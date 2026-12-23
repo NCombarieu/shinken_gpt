@@ -1276,8 +1276,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.is_flapping and type not in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return True
 
-        # Block if host is down
-        if self.host.state != self.host.ok_up:
+        # Block if host is down. If nothing says it because it is only passive, and never got a
+        # result, it is not: Nagios starts with hosts that are UP. Wait for an active check.
+        if self.host.state != self.host.ok_up and \
+                (self.host.state != 'PENDING' or self.host.active_checks_enabled):
             return True
 
         # Block if business rule smart notifications is enabled and all its

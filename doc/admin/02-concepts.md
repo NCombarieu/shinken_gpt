@@ -113,8 +113,8 @@ rétablissement. Il faut pour cela :
    flapping, downtime / down, unreachable…) ;
 3. que l'objet ait des **contacts** (`contacts`, `contact_groups`) ;
 4. que le problème ne soit ni **acquitté** ni en **downtime** ;
-5. pour un service, que son **hôte** soit UP et hors downtime : quand la
-   machine est arrêtée, seule la panne de l'hôte est notifiée.
+5. pour un service, que son **hôte** ne soit ni en panne ni en downtime : quand
+   la machine est arrêtée, seule la panne de l'hôte est notifiée.
 
 Le contact reçoit alors le message selon ses **modes de notification**
 (`notificationways`, par défaut l'e-mail). Détails :

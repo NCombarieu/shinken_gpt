@@ -766,6 +766,52 @@ define host{
         self.check_state(backup, 1, 'HARD')
         self.assertEqual(['backup CRITICAL'], self.messages())
 
+    def test_host_without_any_result(self):
+        """Nothing says that it is down"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+    active_checks_enabled   0
+}
+define service{
+    use                     a-service
+    host_name               remote
+    service_description     web
+}
+""")
+        web = self.service('web', 'remote')
+        self.wait(6)
+        self.codes[web] = CRITICAL
+        self.wait(12)
+        self.assertEqual('PENDING', web.host.state)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_host_down_from_the_start(self):
+        """Its first check comes after the one of its service"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+}
+define service{
+    use                     a-service
+    host_name               remote
+    service_description     web
+    max_check_attempts      1
+}
+""")
+        web = self.service('web', 'remote')
+        self.codes[web], self.codes[web.host] = CRITICAL, DOWN
+        web.launch_check(time.time())
+        self.wait(1)
+        self.assertEqual(('HARD', 'PENDING'), (web.state_type, web.host.state))
+        self.wait(30)
+        self.assertEqual(['remote DOWN'], self.messages())
+        self.codes[web.host] = UP
+        self.wait(12)
+        self.assertCountEqual(['remote UP', 'web CRITICAL'], self.messages())
+
 
 class TestLostNotification(NotificationTest):
     """A HARD problem without notification in progress"""
