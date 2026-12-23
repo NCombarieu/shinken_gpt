@@ -176,6 +176,17 @@ class TestDowntimeDepth(ShinkenTest):
         self._assert_depth(self.svc, 1)
         self.assert_no_log_match('SERVICE NOTIFICATION.*;CRITICAL;')
 
+    def test_flexible_downtime_of_an_impact(self):
+        """Only the host has a problem: its service shows UNKNOWN, but its last check was good"""
+        self.svc.act_depend_of = [(self.host, ['d', 'u', 's', 'f'], 'logic_dep', None, True)]
+        self.scheduler_loop(1, [[self.host, 0, 'UP'], [self.svc, 0, 'OK']])
+        self.scheduler_loop(3, [[self.host, 2, 'DOWN']])
+        self.assertEqual(('UNKNOWN', 'HARD', True),
+                         (self.svc.state, self.svc.state_type, self.svc.is_impact))
+        self._schedule(self.svc, 0, fixed=0)
+        self._loop()
+        self._assert_depth(self.svc, 0)
+
     def test_downtime_added_after_the_start_of_its_trigger(self):
         trigger = self._schedule(self.router, 0)
         self._loop()

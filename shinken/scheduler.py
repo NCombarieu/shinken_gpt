@@ -1563,9 +1563,10 @@ class Scheduler(object):
                 dt.exit()
             elif now >= dt.start_time and not dt.is_in_effect and not dt.can_be_deleted:
                 # A flexible one starts with the problem. For a problem that is already here
-                # when its period begins, or when the user adds it, it is now
+                # when its period begins, or when the user adds it, it is now. Not for the
+                # state that an impact has from the problem of another object
                 if dt.fixed or (dt.trigger_id == 0 and dt.ref.state_type == 'HARD' and
-                                dt.ref.state_id != 0):
+                                dt.ref.get_current_exit_status() != 0):
                     dt.enter()
 
         # A loop where those downtimes are removed
