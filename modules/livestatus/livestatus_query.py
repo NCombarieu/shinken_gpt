@@ -26,13 +26,14 @@ import os
 import re
 import time
 import copy
+from statistics import pstdev
 
 from shinken.log import logger
 from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
 from .livestatus_constraints import LiveStatusConstraints
-from .livestatus_query_metainfo import LiveStatusQueryMetainfo
+from .livestatus_query_metainfo import LiveStatusQueryMetainfo, STATS_AGGREGATORS
 from .livestatus_response import Separators
 from .livestatus_query_error import LiveStatusQueryError
 from functools import reduce
@@ -237,17 +238,17 @@ class LiveStatusQuery(object):
                 self.stats_query = True
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference.startswith('as '):
+                    if attribute in STATS_AGGREGATORS and reference.startswith('as '):
                         attribute, operator = operator, attribute
                         _, alias = reference.split(' ')
                         self.aliases.append(alias)
-                    elif attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference == '=':
+                    elif attribute in STATS_AGGREGATORS and reference == '=':
                         # Workaround for thruk-cmds like: Stats: sum latency =
                         attribute, operator = operator, attribute
                         reference = ''
                 except Exception:
                     _, attribute, operator = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std']:
+                    if attribute in STATS_AGGREGATORS:
                         attribute, operator = operator, attribute
                     reference = ''
                 attribute = self.strip_table_from_column(attribute)
@@ -258,7 +259,7 @@ class LiveStatusQuery(object):
                     self.stats_columns.append(attribute)
                     self.stats_filter_stack.put_stack(self.make_filter(operator, attribute, reference))
                     self.stats_postprocess_stack.put_stack(self.make_filter('count', attribute, None))
-                elif operator in ['sum', 'min', 'max', 'avg', 'std']:
+                elif operator in STATS_AGGREGATORS:
                     self.stats_columns.append(attribute)
                     self.stats_filter_stack.put_stack(self.make_filter('dummy', attribute, None))
                     self.stats_postprocess_stack.put_stack(self.make_filter(operator, attribute, None))
@@ -832,26 +833,31 @@ class LiveStatusQuery(object):
         def extract_postproc(item):
             return [float(obj[attribute]) for obj in item]
 
+        def values(item):
+            return [float(getattr(obj, attribute)(self)) for obj in item]
+
+        # No element: all the results are 0
         def sum_postproc(item):
-            return sum(float(getattr(obj, attribute)(self)) for obj in item)
+            return sum(values(item))
 
         def max_postproc(item):
-            if item != []:
-                return max(float(getattr(obj, attribute)(self)) for obj in item)
-            return 0
+            return max(values(item), default=0)
 
         def min_postproc(item):
-            if item != []:
-                return min(float(getattr(obj, attribute)(self)) for obj in item)
-            return 0
+            return min(values(item), default=0)
 
         def avg_postproc(item):
-            if item != []:
-                return sum(float(getattr(obj, attribute)(self)) for obj in item)
-            return 0
+            return sum(values(item)) / len(item) if item else 0
 
         def std_postproc(item):
-            return 0
+            return pstdev(values(item)) if item else 0
+
+        # Sum and average of the inverses, a null value has none
+        def suminv_postproc(item):
+            return sum(1 / value for value in values(item) if value)
+
+        def avginv_postproc(item):
+            return suminv_postproc(item) / len(item) if item else 0
 
         if operator == '=':
             return eq_filter
@@ -889,6 +895,10 @@ class LiveStatusQuery(object):
             return avg_postproc
         elif operator == 'std':
             return std_postproc
+        elif operator == 'suminv':
+            return suminv_postproc
+        elif operator == 'avginv':
+            return avginv_postproc
         elif operator == 'count':
             # postprocess for stats
             return count_postproc

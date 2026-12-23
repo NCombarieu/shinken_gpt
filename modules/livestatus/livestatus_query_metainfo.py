@@ -29,6 +29,10 @@ from .livestatus_stack import LiveStatusStack
 from shinken.log import logger
 
 
+# Stats: <aggregator> <column>
+STATS_AGGREGATORS = ('sum', 'min', 'max', 'avg', 'std', 'suminv', 'avginv')
+
+
 def has_not_more_than(list1, list2):
     return len(set(list1).difference(set(list2))) == 0
 
@@ -249,14 +253,14 @@ class LiveStatusQueryMetainfo(object):
             elif keyword == 'Stats':
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference.startswith('as '):
+                    if attribute in STATS_AGGREGATORS and reference.startswith('as '):
                         attribute, operator = operator, attribute
-                    elif attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference == '=':
+                    elif attribute in STATS_AGGREGATORS and reference == '=':
                         attribute, operator = operator, attribute
                         reference = ''
                 except Exception:
                     _, attribute, operator = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std']:
+                    if attribute in STATS_AGGREGATORS:
                         attribute, operator = operator, attribute
                     reference = ''
                 self.structured_data.append((keyword, attribute, operator, reference))
