@@ -55,6 +55,59 @@ class TestLines(LogStoreTest):
         self.store_line(store, 'HOST ALERT: test_host_0;UP;HARD;1;d\xe9faut')
         self.assertEqual([['d?faut'], ['d\xe9faut']], self.rows(broker, 'plugin_output'))
 
+    def test_line_types(self):
+        """Every type of line that the core writes is in the log table."""
+        broker, store = self.make_store_broker()
+        host = self.sched.hosts.find_by_name('test_host_0')
+        service = self.sched.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
+        contact = self.sched.contacts.find_by_name('test_contact')
+        period = self.sched.timeperiods.find_by_name('24x7')
+        command = mock.Mock(**{'get_name.return_value': 'restart'})
+        lines = []
+
+        def collect(level, result, *args):
+            lines.append(result % args if args else result)
+
+        for item in (host, service):
+            item.state, item.state_type, item.attempt = 'UP', 'SOFT', 2
+            item.maintenance_state, item.maintenance_check_output = 'PRODUCTION', 'done'
+        service.state = 'CRITICAL'
+        period.is_active = None
+        with mock.patch('shinken.objects.host.naglog_result', collect), \
+                mock.patch('shinken.objects.service.naglog_result', collect), \
+                mock.patch('shinken.objects.contact.naglog_result', collect), \
+                mock.patch('shinken.objects.timeperiod.naglog_result', collect):
+            for item in (host, service):
+                item.raise_alert_log_entry(check_variant='maintenance')
+                item.raise_event_handler_log_entry(command)
+                item.raise_snapshot_log_entry(command)
+            contact.raise_enter_downtime_log_entry()
+            contact.raise_exit_downtime_log_entry()
+            contact.raise_cancel_downtime_log_entry()
+            period.check_and_log_activation_change()
+        for line in lines:
+            self.store_line(store, line)
+
+        host, service = ['test_host_0', '', ''], ['test_host_0', 'test_ok_0', '']
+        contact = ['', '', 'test_contact']
+        self.assertEqual(
+            [['HOST MAINTENANCE ALERT', '1'] + host + ['0', 'PRODUCTION', '0', '', 'done'],
+             ['HOST EVENT HANDLER', '0'] + host + ['0', 'SOFT', '2', 'restart', ''],
+             ['HOST SNAPSHOT', '0'] + host + ['0', 'SOFT', '2', 'restart', ''],
+             ['SERVICE MAINTENANCE ALERT', '1'] + service + ['0', 'PRODUCTION', '0', '', 'done'],
+             ['SERVICE EVENT HANDLER', '0'] + service + ['2', 'SOFT', '2', 'restart', ''],
+             ['SERVICE SNAPSHOT', '0'] + service + ['2', 'SOFT', '2', 'restart', ''],
+             ['CONTACT DOWNTIME ALERT', '1'] + contact + ['0', 'STARTED', '0', '', ''],
+             ['CONTACT DOWNTIME ALERT', '1'] + contact + ['0', 'STOPPED', '0', '', ''],
+             ['CONTACT DOWNTIME ALERT', '1'] + contact + ['0', 'CANCELLED', '0', '', ''],
+             ['TIMEPERIOD TRANSITION', '6'] + ['', '', ''] + ['0', '', '0', '', '']],
+            self.rows(broker, 'type class host_name service_description contact_name state '
+                              'state_type attempt command_name plugin_output'))
+        self.assertEqual([[' Contact has entered a period of scheduled downtime']],
+                         self.rows(broker, 'comment', 'Filter: state_type = STARTED\n'))
+        message, = self.rows(broker, 'message', 'Filter: type = TIMEPERIOD TRANSITION\n')
+        self.assertRegex(message[0], 'TIMEPERIOD TRANSITION: 24x7$')
+
     def test_error_in_a_submodule(self):
         """A sub-module which fails once gets the next lines."""
         broker = self.make_broker()
