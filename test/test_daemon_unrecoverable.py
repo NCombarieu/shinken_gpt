@@ -1,0 +1,87 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""A daemon whose main loop raised must exit, even with external modules.
+
+It stayed alive to wait for the processes of its modules, and its http thread
+answered the ping: nothing showed that the daemon did not work any more.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import unittest
+
+SCRIPT = '''
+import signal
+import time
+from multiprocessing import Process
+
+from shinken.daemons.%(module)s import %(cls)s
+
+
+def module(ignore_sigterm):
+    if ignore_sigterm:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    print("module started", flush=True)
+    time.sleep(120)
+
+
+def main_loop():
+    for ignore_sigterm in (False, True):
+        Process(target=module, args=(ignore_sigterm,)).start()
+    time.sleep(0.5)
+    raise RuntimeError("the main loop is broken")
+
+
+daemon = %(cls)s(%(args)s)
+daemon.debug = False
+daemon.load_config_file = main_loop
+daemon.main()
+'''
+
+
+class TestDaemonUnrecoverable(unittest.TestCase):
+
+    def test_exit_with_external_modules(self):
+        common = 'None, False, False, False, None'
+        for module, cls, args in (
+                ('arbiterdaemon', 'Arbiter', '[""], False, False, False, None, None'),
+                ('schedulerdaemon', 'Shinken', common), ('receiverdaemon', 'Receiver', common),
+                ('brokerdaemon', 'Broker', common),
+                ('pollerdaemon', 'Poller', common + ', None')):
+            proc = subprocess.Popen(
+                [sys.executable, '-c', SCRIPT % {'module': module, 'cls': cls, 'args': args}],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                output = proc.communicate(timeout=20)[0].decode()
+            except subprocess.TimeoutExpired:
+                self.fail('%s: still alive' % cls)
+            finally:
+                # Do not leave the modules behind
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.communicate()
+            self.assertEqual(1, proc.returncode, output)
+            self.assertIn('RuntimeError: the main loop is broken', output)
+
+
+if __name__ == '__main__':
+    unittest.main()

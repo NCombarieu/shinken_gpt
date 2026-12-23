@@ -43,6 +43,7 @@ try:
     is_android = True
 except ImportError:
     is_android = False
+    from multiprocessing import active_children
     from multiprocessing.managers import SyncManager
 
 
@@ -1211,13 +1212,30 @@ class Daemon(object):
 
         return r
 
-    @staticmethod
-    def print_unrecoverable(trace):
+    def print_unrecoverable(self, trace):
+        """Log why the main loop stops, and make sure that the daemon can exit.
+
+        At its exit the interpreter waits for the processes of the external
+        modules and of the workers, that do not know they have to stop. During
+        this time the http thread answers the ping as if the daemon was working.
+        """
         logger.critical("I got an unrecoverable error. I have to exit.")
         logger.critical("You can get help at https://github.com/naparuba/shinken")
         logger.critical("If you think this is a bug, create a new ticket including"
                         "details mentioned in the README")
         logger.critical("Back trace of the error: %s", trace)
+
+        if is_android:
+            return
+        children = active_children()
+        for process in children:
+            process.terminate()
+        for process in children:
+            process.join(timeout=1)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=1)
+
 
     def get_objects_from_from_queues(self):
         ''' Get objects from "from" queues and add them.
