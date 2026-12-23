@@ -140,6 +140,27 @@ class TestReload(ReloadTest):
                 self.play(broks)
                 self.assertEqual(sorted(names + [['aaa']]), sorted(self.rows(request)))
 
+    def test_deleted_objects(self):
+        broks = self.initial_broks()
+        for kind in ('contact', 'command', 'timeperiod'):
+            brok = copy.deepcopy(next(b for b in broks if b.type == 'initial_%s_status' % kind))
+            brok.data[kind + '_name'] = 'deleted'
+            broks.insert(2, brok)
+        self.play(broks)
+        requests = ['GET %s\nColumns: name\nFilter: name = deleted\n' % table
+                    for table in ('contacts', 'commands', 'timeperiods')]
+        for request in requests:
+            self.assertEqual([['deleted']], self.rows(request), request)
+
+        broks = self.initial_broks()
+        end = next(i for i, brok in enumerate(broks) if brok.type == 'initial_broks_done')
+        self.play(broks[:end])
+        for request in requests:
+            self.assertEqual([['deleted']], self.rows(request), request)
+        self.play(broks[end:])
+        for request in requests:
+            self.assertEqual([], self.rows(request), request)
+
     def test_tags_are_counted_once(self):
         for host in self.sched.hosts:
             host.tags = ['linux']
@@ -215,6 +236,30 @@ class TestReloadOfOneInstance(ReloadTest):
             self.assertIs(service.host, self.rg.hosts.find_by_name(service.host_name))
             for group in service.servicegroups:
                 self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
+
+    def test_deleted_from_both_instances(self):
+        """A shared object is deleted when no instance has it any more."""
+        names = {'command': self.rows(OTHERS[2])[0][0], 'hostgroup': 'hostgroup_05'}
+
+        def play_without(kind, instance):
+            self.play([brok for brok in self.stream(instance, self.odd)
+                       if brok.data.get(kind + '_name') != names[kind]])
+
+        def is_known(kind):
+            return [names[kind]] in self.rows('GET %ss\nColumns: name\n' % kind)
+
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        for kind in names:
+            for instances in ((0, 1), (1, 0)):
+                with self.subTest(kind=kind, instances=instances):
+                    play_without(kind, instances[0])
+                    self.assertTrue(is_known(kind))
+                    play_without(kind, instances[1])
+                    self.assertFalse(is_known(kind))
+                    self.play(self.stream(0, self.odd))
+                    self.assertTrue(is_known(kind))
+                    self.play(self.stream(1, self.odd))
 
 
 if __name__ == '__main__':
