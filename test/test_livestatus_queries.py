@@ -14,6 +14,7 @@ import copy
 import itertools
 import json
 import re
+import sys
 import time
 import warnings
 from unittest import mock
@@ -238,7 +239,10 @@ class TestAnswers(QueryTest):
     def test_separators(self):
         self.assertEqual('test_host_0,0|test_router_0,0\n', self.ask(
             'GET hosts\nColumns: name state\nSeparators: 124 44 59 47\n'))
-        for value in ('10', '10 59 44 124 1', 'a b c d', '10 10 44 124', '10 59 44 -1', ''):
+        invalid = ['10', '10 59 44 124 1', 'a b c d', '10 59 44 -1', '']
+        if sys.version_info >= (3, 13):
+            invalid.append('10 10 44 124')  # the csv module does not accept it any more
+        for value in invalid:
             self.assertEqual("Completely invalid GET request 'invalid Separators header'\n",
                              self.ask('GET hosts\nSeparators: %s\n' % value))
 
