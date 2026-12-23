@@ -33,6 +33,7 @@ def timezone(name):
         else:
             os.environ['TZ'] = before
         time.tzset()
+        get_minutes.cache_clear()
 
 
 def weekdays(first, last, hours):
@@ -202,6 +203,14 @@ class TestSearches(unittest.TestCase):
                         with self.subTest(name, excludes=excludes, first_day=days[0]):
                             self.check(new_period(name, excludes),
                                        Oracle(PERIODS[name], excludes), *days)
+
+    def test_another_time_zone(self):
+        # Other dates and another hour for the changes of the clock
+        with timezone('America/New_York'):
+            for name in ('workhours', 'nights', 'sunday_morning', 'half_days'):
+                for days in (((2026, 3, 6), (2026, 3, 10)), ((2026, 10, 30), (2026, 11, 3))):
+                    with self.subTest(name, first_day=days[0]):
+                        self.check(new_period(name), Oracle(PERIODS[name]), *days)
 
 
 if __name__ == '__main__':
