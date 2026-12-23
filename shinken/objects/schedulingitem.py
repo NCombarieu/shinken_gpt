@@ -469,9 +469,10 @@ class SchedulingItem(Item):
     # action can be raise or not by viewing dep status
     # network_dep have to be all raise to be no action
     # logic_dep: just one is enough
+    # It is asked for each result, and each time that a problem may be notified: the
+    # dependency only delays the notification.
     def is_no_action_dependent(self):
-        # Use to know if notif is raise or not
-        # no_action = False
+        now = time.time()
         parent_is_down = []
         # So if one logic is Raise, is dep
         # is one network is no ok, is not dep
@@ -479,6 +480,8 @@ class SchedulingItem(Item):
         for (dep, status, type, tp, inh_par) in self.act_depend_of:
             # For logic_dep, only one state raise put no action
             if type == 'logic_dep':
+                if tp is not None and not tp.is_time_valid(now):
+                    continue
                 for s in status:
                     if dep.is_state(s):
                         return True
@@ -1117,7 +1120,7 @@ class SchedulingItem(Item):
         if c.status == 'waitconsume' and c.depend_on_me == []:
             c.status = 'zombie'
 
-        # Use to know if notif is raise or not
+        # Use to know if I am the root problem or not
         no_action = False
 
         # C was waitdep, but now all dep are resolved, so check for deps
@@ -1192,8 +1195,7 @@ class SchedulingItem(Item):
             self.raise_alert_log_entry()
             self.check_for_flexible_downtime()
             self.remove_in_progress_notifications()
-            if not no_action:
-                self.create_notifications('PROBLEM')
+            self.create_notifications('PROBLEM')
             # Ok, event handlers here too
             self.get_event_handlers()
 
@@ -1213,8 +1215,7 @@ class SchedulingItem(Item):
                 self.raise_alert_log_entry()
                 self.remove_in_progress_notifications()
                 self.check_for_flexible_downtime()
-                if not no_action:
-                    self.create_notifications('PROBLEM')
+                self.create_notifications('PROBLEM')
                 # Oh? This is the typical go for a event handler :)
                 self.get_event_handlers()
 
@@ -1251,8 +1252,7 @@ class SchedulingItem(Item):
                     # the default behavior, just move the following line
                     # into the else-branch below.
                     self.check_for_flexible_downtime()
-                    if not no_action:
-                        self.create_notifications('PROBLEM')
+                    self.create_notifications('PROBLEM')
                     # So event handlers here too
                     self.get_event_handlers()
 
@@ -1279,8 +1279,7 @@ class SchedulingItem(Item):
                         self.unacknowledge_problem_if_not_sticky()
                         self.raise_alert_log_entry()
                         self.remove_in_progress_notifications()
-                        if not no_action:
-                            self.create_notifications('PROBLEM')
+                        self.create_notifications('PROBLEM')
 
                 elif self.in_scheduled_downtime_during_last_check is True and \
                         self.notification_interval != 0:
@@ -1289,8 +1288,7 @@ class SchedulingItem(Item):
                     # are possible again. send an alert immediately
                     # Without interval, only if nobody got it: see just below
                     self.remove_in_progress_notifications()
-                    if not no_action:
-                        self.create_notifications('PROBLEM')
+                    self.create_notifications('PROBLEM')
 
                 # What blocked the notification may be over: try again
                 self.retry_blocked_notification()

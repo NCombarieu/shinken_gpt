@@ -1264,6 +1264,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.state_type == 'SOFT' and type == 'PROBLEM':
             return True
 
+        # Block if another object explains the problem
+        if type == 'PROBLEM' and self.is_no_action_dependent():
+            return True
+
         # Block if the problem has already been acknowledged
         if self.problem_has_been_acknowledged and type != 'ACKNOWLEDGEMENT':
             return True

@@ -665,5 +665,127 @@ define escalation{
         self.assertEqual(['web CRITICAL'], self.messages())
 
 
+class TestDependencies(NotificationTest):
+    """A problem explained by another one is notified if it stays after it."""
+
+    OBJECTS = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     database
+}
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     application
+    %s
+}
+"""
+    DEPENDENCY = """
+define servicedependency{
+    host_name                       srv
+    service_description             database
+    dependent_service_description   application
+    notification_failure_criteria   w,u,c
+    dependency_period               day
+}
+"""
+
+    def start_failure(self, line='service_dependencies srv,database', objects='', at='09:00'):
+        """The database fails, then the application"""
+        self.start(self.OBJECTS % line + objects, at)
+        self.wait(6)
+        database, application = self.service('database'), self.service('application')
+        self.codes[database] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['database CRITICAL'], self.messages())
+        self.codes[application] = CRITICAL
+        self.wait(30)
+        self.assertEqual('HARD', application.state_type)
+        return database, application
+
+    def test_problem_that_stays_after_the_master(self):
+        for interval in (0, 1440):
+            database, application = self.start_failure(
+                'service_dependencies srv,database\n notification_interval %d' % interval)
+            self.assertEqual([], self.messages())
+            self.codes[database] = OK
+            self.wait(12)
+            self.assertCountEqual(['database OK', 'application CRITICAL'], self.messages())
+            self.wait(12 * 60)
+            self.assertEqual([], self.messages())
+
+    def test_problem_that_ends_with_the_master(self):
+        database, application = self.start_failure()
+        self.codes[database] = self.codes[application] = OK
+        self.wait(60)
+        self.assertEqual(['database OK'], self.messages())
+
+    def test_reminders(self):
+        """They stop when the master fails too"""
+        self.start(self.OBJECTS % 'service_dependencies srv,database\n notification_interval 30')
+        self.wait(6)
+        database, application = self.service('database'), self.service('application')
+        self.codes[application] = CRITICAL
+        self.wait(50)
+        self.assertEqual(['application CRITICAL'] * 2, self.messages())
+        self.codes[database] = CRITICAL
+        self.wait(120)
+        self.assertEqual(['database CRITICAL'], self.messages())
+        self.codes[database] = OK
+        self.wait(20)
+        self.assertCountEqual(['database OK', 'application CRITICAL'], self.messages())
+        # The contacts were told
+        self.codes[database] = CRITICAL
+        self.wait(12)
+        self.codes[application] = OK
+        self.wait(12)
+        self.assertEqual(['database CRITICAL', 'application OK'], self.messages())
+
+    def test_period_of_the_dependency(self):
+        self.start_failure('', self.DEPENDENCY)
+        self.assertEqual([], self.messages())
+        self.start_failure('', self.DEPENDENCY, at='19:00')
+        self.assertEqual(['application CRITICAL'], self.messages())
+
+    def test_end_of_the_period_of_the_dependency(self):
+        self.start_failure('', self.DEPENDENCY, at='17:00')
+        self.assertEqual([], self.messages())
+        self.wait(30)
+        self.assertEqual(['application CRITICAL'], self.messages())
+
+    def test_host_down_without_the_unknown_option(self):
+        self.start(self.OBJECTS % 'notification_options w,c,r')
+        self.wait(6)
+        srv, application = self.host(), self.service('application')
+        self.codes[srv] = DOWN
+        self.codes[application] = CRITICAL
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.codes[srv] = UP
+        self.wait(12)
+        self.assertEqual(['srv UP', 'application CRITICAL'], self.messages())
+
+    def test_unreachable_host(self):
+        """Without the option u, it is notified when a parent is back"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               web
+    parents                 srv
+    notification_options    d,r
+}
+""")
+        self.wait(6)
+        srv, web = self.host(), self.host('web')
+        self.codes[srv] = self.codes[web] = DOWN
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.assertEqual(('UNREACHABLE', 'HARD'), (web.state, web.state_type))
+        self.codes[srv] = UP
+        self.wait(12)
+        self.assertEqual(['srv UP', 'web DOWN'], self.messages())
+
+
 if __name__ == '__main__':
     unittest.main()

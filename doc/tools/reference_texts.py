@@ -474,7 +474,8 @@ DESCRIPTIONS = {
                                      "dépendant. Mêmes lettres que "
                                      "`execution_failure_criteria`.",
     'dependency_period': "Période pendant laquelle la dépendance s'applique.",
-    'inherits_parent': "1 = le dépendant suit aussi les dépendances du maître.",
+    'inherits_parent': "1 = le dépendant suit aussi les dépendances du maître, pour ses "
+                       "checks seulement.",
     'explode_hostgroup': "1 = avec `hostgroup_name`, créer la dépendance dans chaque hôte du "
                          "groupe, entre deux de ses services.",
 

@@ -65,14 +65,13 @@ savoir lequel des deux est la cause.
 Un service dépend aussi de **son hôte** : il n'est pas notifié tant que
 l'hôte est DOWN.
 
-Un service qui tombe en panne **pendant** celle de son hôte, et qui ne revient
-pas avec lui, est notifié au premier résultat de check reçu après le retour de
-l'hôte. Exemple : un serveur redémarre, mais son service web ne se relance pas.
-Voir [quand une notification est bloquée](17-notifications.md#quand-une-notification-est-bloquée).
-
-> **Attention** — Après la panne d'un service maître, rien ne part tant que
-> l'état du dépendant ne change pas. Après un incident, regardez les problèmes
-> restants dans l'interface, sans attendre de message.
+Une dépendance retarde la notification, elle ne la supprime pas. Un service qui
+tombe en panne **pendant** celle de son hôte ou du service dont il dépend, et
+qui ne revient pas avec lui, est notifié au premier résultat de check reçu après
+ce retour. Exemple : un serveur redémarre, mais son service web ne se relance
+pas. Les rappels d'un service déjà en panne s'arrêtent aussi pendant la panne du
+maître. Voir
+[quand une notification est bloquée](17-notifications.md#quand-une-notification-est-bloquée).
 
 ## Objets de dépendance
 
@@ -95,7 +94,7 @@ define servicedependency {
 | Directive | Effet quand le maître est dans l'un des états listés |
 |---|---|
 | `execution_failure_criteria` | les checks du dépendant sont suspendus |
-| `notification_failure_criteria` | les notifications du dépendant sont suspendues |
+| `notification_failure_criteria` | les notifications de problème du dépendant sont suspendues |
 
 États : `o` OK/UP, `w` WARNING, `c` CRITICAL, `u` UNKNOWN (service) ou
 UNREACHABLE (hôte), `d` DOWN, `p` PENDING, `n` aucun (valeur par défaut des
