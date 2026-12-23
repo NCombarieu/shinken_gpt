@@ -1288,10 +1288,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        # A custom notification does not come from a check, that can be old
-        t = n.t_to_go if n.type == 'CUSTOM' else self.last_chk
-        return not contact.want_host_notification(t, self.state, n.type, self.business_impact,
-                                                  n.command_call)
+        # The period is about now: the last check can be old, or older than a reminder
+        return not contact.want_host_notification(time.time(), self.state, n.type,
+                                                  self.business_impact, n.command_call)
 
 
     # MACRO PART
