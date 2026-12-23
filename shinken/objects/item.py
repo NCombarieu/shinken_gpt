@@ -739,6 +739,8 @@ class Items(object):
         self.name_to_template = {}
         self.configuration_warnings = []
         self.configuration_errors = []
+        # The wrong values of the templates not reported yet, by template id
+        self.templates_errors = {}
         self.add_items(items, index_items)
 
 
@@ -836,9 +838,9 @@ class Items(object):
         objcls = self.inner_class.my_type
         name = getattr(tpl, 'name', '')
         if not name:
-            mesg = "a %s template has been defined without name%s%s" % \
-                   (objcls, tpl.imported_from, self.get_source(tpl))
-            tpl.configuration_errors.append(mesg)
+            # Not an error: this is how an object is disabled
+            mesg = "a %s template has been defined without name%s" % (objcls, self.get_source(tpl))
+            tpl.configuration_warnings.append(mesg)
         elif name in self.name_to_template:
             tpl = self.manage_conflict(tpl, name)
         self.name_to_template[name] = tpl
@@ -1065,6 +1067,51 @@ class Items(object):
         for i in self:
             i.tags = self.get_all_tags(i)
 
+        self.templates_errors = {tpl.id: list(tpl.configuration_errors)
+                                 for tpl in self.templates.values() if tpl.configuration_errors}
+        self.report_templates_errors(tpl for i in self for tpl in i.templates)
+
+
+    def report_templates_errors(self, used):
+        """Report the wrong values of the templates that are really used.
+
+        A wrong value is not kept in the template, so the objects get another
+        one and they have nothing to report themselves.
+
+        :param used: templates used by the objects. The templates they use
+                     are looked at too
+        """
+        if not self.templates_errors:
+            return
+        seen = set()
+        to_see = list(used)
+        while to_see:
+            tpl = to_see.pop()
+            if tpl.id in seen:
+                continue
+            seen.add(tpl.id)
+            to_see.extend(tpl.templates)
+            for err in self.templates_errors.pop(tpl.id, []):
+                self.configuration_errors.append(self.template_error(tpl, err))
+
+
+    def report_errors_of(self, item):
+        """Report the errors of an item that other ones will replace.
+
+        :param item: a definition with several hosts, for example. It is removed
+                     once a copy of it exists for each host
+        """
+        for (messages, into) in ((item.configuration_errors, self.configuration_errors),
+                                 (item.configuration_warnings, self.configuration_warnings)):
+            into.extend("In the %s%s: %s" % (item.my_type, self.get_source(item), message)
+                        for message in messages)
+
+
+    def template_error(self, tpl, err):
+        name = getattr(tpl, 'name', '') or tpl.get_name()
+        return "In the %s template '%s'%s: %s" % (self.inner_class.my_type, name,
+                                                  self.get_source(tpl), err)
+
 
     def cut_loops_in_templates(self):
         """Report the templates that use themselves, directly or not.
@@ -1124,6 +1171,12 @@ class Items(object):
         """ Remove useless templates (& properties) of our items
             otherwise we could get errors on config.is_correct()
         """
+        # Nobody uses these ones: only a warning
+        for (tpl_id, errors) in self.templates_errors.items():
+            for err in errors:
+                self.configuration_warnings.append(
+                    self.template_error(self.templates[tpl_id], err))
+        self.templates_errors = {}
         del self.templates
 
 

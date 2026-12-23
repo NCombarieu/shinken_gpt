@@ -81,5 +81,94 @@ define service{
         self.assert_refused('[host::h1]', "'r:[a'")
 
 
+class TestTemplatesErrors(ConfFromText):
+
+    def test_host_template(self):
+        self.load("""
+define host{
+    name                top
+    register            0
+    use                 gen-host
+    max_check_attempts  abc
+}
+define host{
+    name                middle
+    register            0
+    use                 top
+}
+define host{
+    use                 middle
+    host_name           h1
+}
+""")
+        self.assert_refused("host template 'top'", 'test.cfg:2', 'max_check_attempts', "'abc'")
+        self.assertEqual(1, self.logs().count("In the host template 'top'"))
+
+    def test_service_template_of_a_host_template(self):
+        services = """
+define service{
+    use                 gen-service
+    host_name           %s
+    service_description s1
+    register            0
+    check_interval      abc
+}
+define host{
+    name                linux
+    register            0
+}
+define host{
+    use                 linux,gen-host
+    host_name           h1
+}
+define host{
+    use                 linux,gen-host
+    host_name           h2
+}
+"""
+        for expression in ('linux', 'linux & !other'):
+            self.load(services % expression)
+            self.assert_refused('service template', 'test.cfg:2', 'check_interval', "'abc'")
+
+    def test_unused_template(self):
+        """Only a warning: nothing uses the wrong value."""
+        self.load(HOST + """
+define host{
+    name                unused
+    register            0
+    max_check_attempts  abc
+}
+define host{
+    host_name           disabled
+    register            0
+}
+""")
+        self.assert_correct()
+        self.assertIn("In the host template 'unused'", self.logs())
+
+    def test_escalations(self):
+        escalation = """
+define hostescalation{
+    %s
+    host_name               h1
+    first_notification      1
+    last_notification       0
+    contacts                admin
+    notification_interval   %s
+}
+"""
+        template = "define hostescalation{\n name tpl\n register 0\n first_notification abc\n}\n"
+        self.load(HOST + contacts('admin') + escalation % ('', 30))
+        self.assert_correct()
+        self.load(HOST + contacts('admin') + escalation % ('', 'abc'))
+        self.assert_refused('hostescalation', 'notification_interval', 'test.cfg:')
+        self.load(HOST + contacts('admin') + template + escalation % ('use tpl', 30))
+        self.assert_refused("hostescalation template 'tpl'", 'first_notification')
+
+    def test_realm(self):
+        self.load(HOST + "define realm{\n realm_name All\n default maybe\n}\n")
+        self.assert_refused('[realm::All]', "'default'", "'maybe'")
+
+
 if __name__ == '__main__':
     unittest.main()

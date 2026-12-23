@@ -1351,9 +1351,10 @@ class Services(Items):
         name = getattr(tpl, 'name', '')
         hname = getattr(tpl, 'host_name', '')
         if not name and not hname:
+            # Not an error: this is how a service is disabled
             mesg = "a %s template has been defined without name nor " \
                    "host_name%s" % (objcls, self.get_source(tpl))
-            tpl.configuration_errors.append(mesg)
+            tpl.configuration_warnings.append(mesg)
         elif name:
             tpl = self.index_template(tpl)
         self.templates[tpl.id] = tpl
@@ -1739,13 +1740,13 @@ class Services(Items):
         if is_complex_expr(hname):
             hnames = self.evaluate_hostgroup_expression(
                 hname.strip(), hosts, hosts.templates, look_in='templates')
-            for name in hnames:
-                self._local_create_service(hosts, name, service)
         else:
-            hnames = [n.strip() for n in hname.split(',') if n.strip()]
-            for hname in hnames:
-                for name in hosts.find_hosts_that_use_template(hname):
-                    self._local_create_service(hosts, name, service)
+            hnames = [name for tname in hname.split(',') if tname.strip()
+                      for name in hosts.find_hosts_that_use_template(tname.strip())]
+        for name in hnames:
+            self._local_create_service(hosts, name, service)
+        if hnames:
+            self.report_templates_errors([service])
 
 
     def explode_services_duplicates(self, hosts, s):

@@ -29,7 +29,7 @@
 from .item import Item, Items
 
 from shinken.brok import Brok
-from shinken.property import StringProp, ListProp, ToGuessProp
+from shinken.property import StringProp, ListProp, ToGuessProp, PythonizeError
 from shinken.log import logger
 
 
@@ -52,18 +52,22 @@ class Itemgroup(Item):
         self.init_running_properties()
 
         for key in params:
-
-            if key in self.properties:
-                val = self.properties[key].pythonize(params[key])
-            elif key in self.running_properties:
-                warning = "using a the running property %s in a config file" % key
-                self.configuration_warnings.append(warning)
-                val = self.running_properties[key].pythonize(params[key])
-            else:
-                warning = "Guessing the property %s type because it is not in %s object properties" % \
-                          (key, cls.__name__)
-                self.configuration_warnings.append(warning)
-                val = ToGuessProp.pythonize(params[key])
+            try:
+                if key in self.properties:
+                    val = self.properties[key].pythonize(params[key])
+                elif key in self.running_properties:
+                    warning = "using a the running property %s in a config file" % key
+                    self.configuration_warnings.append(warning)
+                    val = self.running_properties[key].pythonize(params[key])
+                else:
+                    warning = "Guessing the property %s type because it is not in %s object properties" % \
+                              (key, cls.__name__)
+                    self.configuration_warnings.append(warning)
+                    val = ToGuessProp.pythonize(params[key])
+            except (PythonizeError, ValueError) as expt:
+                err = "Error while pythonizing parameter '%s': %s" % (key, expt)
+                self.configuration_errors.append(err)
+                continue
 
             setattr(self, key, val)
 
@@ -135,7 +139,7 @@ class Itemgroup(Item):
 
         if self.configuration_errors != []:
             for err in self.configuration_errors:
-                logger.error("[itemgroup] %s", err)
+                logger.error("[%s::%s] %s", self.__class__.my_type, self.get_name(), err)
             res = False
 
         return res
