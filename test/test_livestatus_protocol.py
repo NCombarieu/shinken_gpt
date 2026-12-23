@@ -10,6 +10,8 @@
 
 """The Livestatus protocol seen from a socket: requests, answers, timeouts."""
 
+import ast
+import json
 import socket
 import time
 import unittest
@@ -137,6 +139,33 @@ class TestAnswers(lib.LivestatusTest):
         self.assertEqual(404, code)
         self.assertIn("'h\u00f4tes'", body.decode('utf-8'))
         self.assertEqual(b'', lib.read_all(sock))
+
+    def test_json_and_python_rows(self):
+        """Both formats give the same rows; none shows a bytes literal, a
+        generator or a flat header."""
+        broker = self.make_accented_broker()
+        cases = (
+            ('GET hosts\nColumns: name alias state\nFilter: name = test_host_0\n',
+             [['test_host_0', self.TEXT, 0]]),
+            ('GET hosts\nColumns: name alias\nFilter: name = test_host_0\nColumnHeaders: on\n',
+             [['name', 'alias'], ['test_host_0', self.TEXT]]),
+            ('GET hosts\nColumns: name\nFilter: name = unknown\n', []),
+            ('GET hosts\nStats: state = 0\nStats: state = 1\n', [[2, 0]]),
+            ('GET hosts\nStats: sum latency as lat\nColumnHeaders: on\n', [['lat'], [0.0]]),
+            ('GET hosts\nColumns: alias\nFilter: name = test_host_0\n'
+             'Stats: sum latency as lat\nStats: max latency as top\nColumnHeaders: on\n',
+             [['alias', 'lat', 'top'], [self.TEXT, 0.0, 0.0]]),
+        )
+        for request, expected in cases:
+            for outputformat, load in (('json', json.loads), ('python', ast.literal_eval)):
+                answer = self.ask(broker, request + 'OutputFormat: %s\n\n' % outputformat)
+                self.assertEqual(expected, load(answer), (request, outputformat))
+
+    def test_csv_stats_with_headers(self):
+        broker = self.make_accented_broker()
+        self.assertEqual('alias;lat\n%s;0.0\n' % self.TEXT, self.ask(
+            broker, 'GET hosts\nColumns: alias\nFilter: name = test_host_0\n'
+                    'Stats: sum latency as lat\nColumnHeaders: on\n\n'))
 
 
 if __name__ == '__main__':

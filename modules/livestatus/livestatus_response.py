@@ -190,17 +190,7 @@ class LiveStatusResponse:
         return (',' if line_nr else '') + dumps(row)
 
     def _python_end_row(self, row, line_nr=0):
-        ret = [',' if line_nr else '']
-        ret.append('[')
-        for item in row:
-            if isinstance(item, str):
-                item = item.encode('UTF-8')
-            ret.append(repr(item))
-            ret.append(', ')
-        if row:
-            del ret[-1] # skip last ','
-        ret.append(']')
-        return ''.join(ret)
+        return (',' if line_nr else '') + repr(list(row))
 
     _format_2_value_handler = {
         'csv':      (_csv_end_row, _format_csv_value),
@@ -344,25 +334,23 @@ class LiveStatusResponse:
 
             if showheader:
                 lines.insert(0, self.separators.field.join(
-                    (str(aliases[col]) for col in columns) if len(aliases)
-                    else columns))
+                    self._stats_headers(columns, aliases)))
                 lines[0] += self.separators.line
 
             self.output.append(lines)
 
         elif self.outputformat == 'json' or self.outputformat == 'python':
-            encode = dumps if self.outputformat == 'json' else str
-            for item in result:
-                #lines = self._compact(lines)
-                rows = []
-                for c in columns:
-                    if isinstance(item[c], bool):
-                        rows.append(1 if item[c] else 0)
-                    else:
-                        rows.append(item[c])
-                lines.append(rows)
-
+            row_handler, row_item_handler = self._format_2_value_handler[self.outputformat]
+            rows = [[row_item_handler(self, item[c]) for c in columns] for item in result]
             if self.columnheaders == 'on':
-                lines.insert(0, (str(aliases[col]) for col in columns) if len(aliases) else columns)
+                rows.insert(0, self._stats_headers(columns, aliases))
 
-            self.output.append(encode(lines))
+            self.output.append('[%s]' % ''.join(
+                row_handler(self, row, line_nr) for line_nr, row in enumerate(rows)))
+
+    def _stats_headers(self, columns, aliases):
+        ''' The column headers of statsified results: a Stats column is known by its
+        number, a Columns or StatsGroupBy column by its name.
+        '''
+        return [aliases[col] if isinstance(col, int) and col < len(aliases) else str(col)
+                for col in columns]
