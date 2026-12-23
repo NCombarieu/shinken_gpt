@@ -33,6 +33,12 @@ from shinken.objects.timeperiod import Timeperiod
 class TestMaintPeriod(ShinkenTest):
 
     def setUp(self):
+        # Just before 12:01, always: some tests build a period with the minutes to come, and
+        # it can not go over midnight
+        now = time.time()
+        noon = time.mktime(time.localtime(now)[:3] + (12, 0, 50, 0, 0, -1))
+        time_hacker.time_warp(noon - now)
+        self.addCleanup(time_hacker.time_warp, now - noon)
         self.setup_with_file('etc/shinken_maintenance_period.cfg')
 
     def test_check_defined_maintenance_period(self):
