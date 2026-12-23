@@ -52,6 +52,8 @@ import ipaddress
 import selectors
 import socket
 import os
+import re
+import stat
 import time
 import traceback
 import queue
@@ -198,6 +200,10 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.port = int(self.port)
         if self.socket == 'none':
             self.socket = None
+        mode = str(getattr(modconf, 'socket_mode', '0660'))
+        if not re.match(r'^0?[0-7]{3}$', mode):
+            raise ValueError("livestatus: socket_mode must be an octal mode like 0660, not %r" % mode)
+        self.socket_mode = int(mode, 8)
         self.allowed_hosts = parse_allowed_hosts(getattr(modconf, 'allowed_hosts', ''))
         self.max_connections = get_int_option(modconf, 'max_connections', 200)
         self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
@@ -234,6 +240,7 @@ class LiveStatus_broker(BaseModule, Daemon):
 
         self.db = None
         self.listeners = []
+        self._bound_socket = None  # path and stat() of our unix socket
         self._stopped = False  # see do_stop()
         self._next_refusal_log = 0  # monotonic time, see _log_refusal()
         self._listening_thread = threading.Thread(target=self._listening_thread_run)
@@ -474,6 +481,8 @@ class LiveStatus_broker(BaseModule, Daemon):
         for listener in self.listeners:
             full_safe_close(listener)
         self.listeners = []
+        if self._bound_socket:
+            self._remove_unix_socket()
         for client in self.client_connections.values():
             client.request_stop()
         for client in self.client_connections.values():
@@ -502,18 +511,43 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.listeners.append(server)
             logger.info("[Livestatus Broker] listening on tcp port: %d" % self.port)
         if self.socket:
-            if os.path.exists(self.socket):
-                os.remove(self.socket)
-            # I f the socket dir is not existing, create it
-            if not os.path.exists(os.path.dirname(self.socket)):
-                os.mkdir(os.path.dirname(self.socket))
-            os.umask(0)
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.setblocking(0)
-            sock.bind(self.socket)
+            sock = self._create_unix_socket()
             sock.listen(backlog)
             self.listeners.append(sock)
             logger.info("[Livestatus Broker] listening on unix socket: %s" % str(self.socket))
+
+    def _create_unix_socket(self):
+        """Bind the unix socket. Who may write to it may send commands, so it is
+        never open to everybody, not even for a short time."""
+        path = os.path.abspath(self.socket)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            if not stat.S_ISSOCK(os.stat(path).st_mode):
+                raise OSError(errno.EEXIST, 'exists and is not a socket: not removed', path)
+            os.remove(path)  # left by a previous run
+        except FileNotFoundError:
+            pass
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setblocking(0)
+        previous_umask = os.umask(0o177)
+        try:
+            sock.bind(path)
+        finally:
+            os.umask(previous_umask)
+        os.chmod(path, self.socket_mode)
+        self._bound_socket = (path, os.stat(path))
+        return sock
+
+    def _remove_unix_socket(self):
+        """Remove the file of our unix socket, unless another process has
+        already bound its own one at the same place."""
+        path, status = self._bound_socket
+        try:
+            if os.path.samestat(os.stat(path), status):
+                os.remove(path)
+        except OSError as err:
+            logger.warning("[Livestatus Broker] Cannot remove the unix socket: %s", err)
+        self._bound_socket = None
 
     def _listening_thread_run(self):
         with selectors.PollSelector() as selector:

@@ -11,7 +11,9 @@
 """The listening side of the Livestatus module: sockets, access, limits, stop."""
 
 import errno
+import os
 import socket
+import stat
 import threading
 import time
 import unittest
@@ -215,6 +217,92 @@ class TestAllowedHosts(ListenerTest):
         broker = self.make_broker(host='::1', port=str(lib.free_port()), allowed_hosts='::1')
         self.run_broker(broker)
         self.assert_answers(self.client(broker))
+
+
+class TestUnixSocket(ListenerTest):
+
+    def setUp(self):
+        super().setUp()
+        self.previous_umask = os.umask(0o027)
+
+    def tearDown(self):
+        os.umask(self.previous_umask)
+        super().tearDown()
+
+    def mode_of(self, path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    def test_access_rights(self):
+        for options, mode in (({}, 0o660), ({'socket_mode': '0600'}, 0o600),
+                              ({'socket_mode': '666'}, 0o666)):
+            path = os.path.join(self.tmpdir, 'live')
+            broker = self.make_broker(socket=path, **options)
+            umasks = []
+            bind = socket.socket.bind
+
+            class Socket(socket.socket):
+                def bind(self, address):
+                    bind(self, address)
+                    umasks.append(stat.S_IMODE(os.stat(address).st_mode))
+
+            with mock.patch('socket.socket', Socket):
+                broker.create_listeners()
+            self.assertEqual(mode, self.mode_of(path))
+            self.assertEqual([0o600], umasks)  # until the chmod()
+            self.assertEqual(0o027, os.umask(0o027))
+            broker.do_stop()
+            self.assertFalse(os.path.exists(path))
+
+    def test_invalid_mode(self):
+        for mode in ('rw', '888', '1777', '', '0660 '):
+            with self.assertRaisesRegex(ValueError, 'socket_mode'):
+                self.make_broker(socket_mode=mode)
+
+    def test_missing_directories(self):
+        path = os.path.join(self.tmpdir, 'a', 'b', 'live')
+        broker = self.make_broker(socket=path)
+        self.run_broker(broker)
+        self.assert_answers(self.client(broker))
+
+    def test_relative_path(self):
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.tmpdir)
+        broker = self.make_broker(socket='live')
+        broker.create_listeners()
+        os.chdir(cwd)
+        self.assertTrue(os.path.exists(os.path.join(self.tmpdir, 'live')))
+        broker.do_stop()
+        self.assertEqual([], os.listdir(self.tmpdir))
+
+    def test_existing_file(self):
+        path = os.path.join(self.tmpdir, 'live')
+        with open(path, 'w') as handle:
+            handle.write('precious')
+        broker = self.make_broker(socket=path)
+        with self.assertRaisesRegex(OSError, 'not a socket'):
+            broker.create_listeners()
+        with open(path) as handle:
+            self.assertEqual('precious', handle.read())
+
+    def test_socket_of_a_previous_run(self):
+        path = os.path.join(self.tmpdir, 'live')
+        old = self.make_broker(socket=path)
+        old.create_listeners()
+        new = self.make_broker(socket=path)
+        self.run_broker(new)
+        # The end of the old process does not remove the socket of the new one
+        old.do_stop()
+        self.assert_answers(self.client(new))
+
+    def test_tcp_and_unix(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()),
+                                  socket=os.path.join(self.tmpdir, 'live'),
+                                  allowed_hosts='192.0.2.1')
+        self.run_broker(broker)
+        # allowed_hosts is only for TCP
+        self.assert_answers(self.client(broker, 1))
+        self.assertEqual(b'', lib.read_all(self.client(broker, 0)))
 
 
 class TestStop(ListenerTest):
