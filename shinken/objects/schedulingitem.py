@@ -1788,7 +1788,7 @@ class SchedulingItem(Item):
                 rule = '!'.join(elts[1:])
             # Only (re-)evaluate the business rule if it has never been
             # evaluated before, or it contains a macro.
-            if re.match(r"\$[\w\d_-]+\$", rule) or self.business_rule is None:
+            if re.search(r"\$[\w\d_-]+\$", rule) or self.business_rule is None:
                 data = self.get_data_for_checks()
                 m = MacroResolver()
                 rule = m.resolve_simple_macros_in_string(rule, data)
