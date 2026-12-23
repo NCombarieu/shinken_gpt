@@ -1383,7 +1383,10 @@ class Items(object):
             s.modules = new_modules
 
 
-    def evaluate_hostgroup_expression(self, expr, hosts, hostgroups, look_in='hostgroups'):
+    # Return the names of the hosts. The errors are for the item that has this
+    # expression. The ones of a template are for us, as nobody looks at it later.
+    def evaluate_hostgroup_expression(self, item, expr, hosts, hostgroups,
+                                      look_in='hostgroups'):
         # print "\n"*10, "looking for expression", expr
         # Maybe exp is a list, like numerous hostgroups entries in a service, link them
         if isinstance(expr, list):
@@ -1394,11 +1397,17 @@ class Items(object):
         else:  # templates
             f = ComplexExpressionFactory(look_in, hosts, hosts)
         expr_tree = f.eval_cor_pattern(expr)
+        if not expr_tree.is_valid():
+            if item.is_tpl():
+                self.configuration_errors.extend(
+                    "In the %s template '%s'%s: %s" % (
+                        item.my_type, item.get_name(), self.get_source(item), err)
+                    for err in expr_tree.configuration_errors)
+            else:
+                item.configuration_errors.extend(expr_tree.configuration_errors)
+            return []
 
-        set_res = expr_tree.resolve_elements()
-
-        # HOOK DBG
-        return list(set_res)
+        return sorted(expr_tree.resolve_elements())
 
 
     def get_hosts_from_hostgroups(self, hgname, hostgroups):
@@ -1427,7 +1436,7 @@ class Items(object):
         # Expands hostgroups
         if is_complex_expr(hgnames):
             hnames_list.extend(self.evaluate_hostgroup_expression(
-                item.hostgroup_name, hosts, hostgroups))
+                item, item.hostgroup_name, hosts, hostgroups))
         elif hgnames:
             try:
                 hnames_list.extend(

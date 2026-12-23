@@ -1725,7 +1725,7 @@ class Services(Items):
         # Now really create the services
         if is_complex_expr(hname):
             hnames = self.evaluate_hostgroup_expression(
-                hname.strip(), hosts, hosts.templates, look_in='templates')
+                service, hname.strip(), hosts, hosts.templates, look_in='templates')
             for name in hnames:
                 self._local_create_service(hosts, name, service)
         else:
