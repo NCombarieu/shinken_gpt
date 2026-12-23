@@ -41,8 +41,8 @@ def start():
     """Factory of other processes, launched like a script."""
     processes = []
 
-    def start_process(path, *args, **options):
-        path.write_text(SLEEP)
+    def start_process(path, *args, code="", **options):
+        path.write_text(code + SLEEP)
         process = subprocess.Popen([sys.executable, str(path), *args], stdout=subprocess.PIPE,
                                    **options)
         processes.append(process)
@@ -132,7 +132,57 @@ def test_running_daemon_is_replaced_when_asked_for(poller, tmp_path, start, own_
     write(poller, process.pid)
     poller.do_replace = True
     poller.check_parallel_run()
-    assert process.wait(10) == -signal.SIGQUIT
+    assert process.wait(10) == -signal.SIGTERM
+    poller.write_pid()
+
+
+# Its pidfile is in its argument. The stop takes some time, like a big retention
+CLEAN_STOP = """
+import os, signal, sys, time
+
+def stop(sig, frame):
+    time.sleep(2)
+    os.unlink(sys.argv[1])
+    sys.exit(3)
+
+signal.signal(signal.SIGTERM, stop)
+"""
+
+
+def test_daemon_that_ignores_sigquit_is_replaced_after_its_stop(poller, tmp_path, start):
+    """A script that starts it with & does this. It went on, and the new one failed later"""
+    process = start(tmp_path / "shinken-poller", poller.pidfile, code=CLEAN_STOP,
+                    preexec_fn=lambda: signal.signal(signal.SIGQUIT, signal.SIG_IGN))
+    write(poller, process.pid)
+    poller.do_replace = True
+    poller.check_parallel_run()
+    assert process.poll() == 3
+    poller.write_pid()
+    with open(poller.pidfile) as fd:
+        assert fd.read() == str(os.getpid())
+
+
+def test_frozen_daemon_is_killed(poller, tmp_path, start, monkeypatch, caplog):
+    monkeypatch.setattr("shinken.daemon.REPLACE_TIME", 1)
+    process = start(tmp_path / "shinken-poller",
+                    preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))
+    write(poller, process.pid)
+    poller.do_replace = True
+    poller.check_parallel_run()
+    assert process.poll() == -signal.SIGKILL
+    assert "instance %d still runs after 1 seconds and SIGTERM" % process.pid in caplog.text
+    poller.write_pid()
+
+
+def test_other_daemons_of_the_same_script_are_not_stopped(poller, tmp_path, start):
+    """They are in the same process group, as the script did not use --daemon"""
+    first = start(tmp_path / "shinken-scheduler", process_group=0)
+    process = start(tmp_path / "shinken-poller", process_group=first.pid)
+    write(poller, process.pid)
+    poller.do_replace = True
+    poller.check_parallel_run()
+    assert process.poll() == -signal.SIGTERM
+    assert first.poll() is None
     poller.write_pid()
 
 

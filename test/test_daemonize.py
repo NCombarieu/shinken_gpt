@@ -80,13 +80,13 @@ class Program:
             "port=%d" % self.port, "pidfile=%s" % self.pidfile, "local_log=%s" % self.log)))
         self.pids = []
 
-    def launch(self, *options):
+    def launch(self, *options, **kwargs):
         """The command gives the prompt back"""
         done = subprocess.run([sys.executable, "-c", TOMORROW, str(self.tomorrow),
                                os.path.join(BIN, "shinken-" + self.kind),
                                "--daemon", "-c", str(self.config), *options],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=30)
+                              stderr=subprocess.STDOUT, timeout=30, **kwargs)
         if done.returncode == 0:
             self.pids.append(int(self.pidfile.read_text()))
         return done
@@ -138,9 +138,11 @@ def test_daemon_in_the_background(program):
     assert "Traceback" not in program.log.read_text()
 
 
-@pytest.mark.parametrize("program", ["poller"], indirect=True)
+@pytest.mark.parametrize("program", ["scheduler", "poller"], indirect=True)
 def test_replace(program):
-    assert program.launch().returncode == 0
+    # As if it was started with & by a script
+    assert program.launch(
+        preexec_fn=lambda: signal.signal(signal.SIGQUIT, signal.SIG_IGN)).returncode == 0
     first = program.pids[0]
     wait_until(program.ping)
     refused = program.launch()
@@ -153,6 +155,8 @@ def test_replace(program):
     second = program.pids[1]
     assert second != first
     assert not is_running(first)
+    # A clean stop, with the retention
+    assert "Stopping daemon. Exiting" in program.log.read_text()
     wait_until(program.ping)
     assert int(program.pidfile.read_text()) == second
 

@@ -96,6 +96,9 @@ UMASK = 0o27
 # ordinary turn of the main loop
 LOADING_TIME = 900
 
+# Seconds left to the daemon that --replace stops, as many as with systemd
+REPLACE_TIME = 60
+
 # Seconds left to the request in progress when the daemon has to stop
 REQUEST_GRACE = 5
 from shinken.bin import VERSION
@@ -658,23 +661,39 @@ class Daemon(object):
                              "to replace. Exiting." % pid)
 
         self.debug_output.append("Replacing previous instance %d" % pid)
-        try:
-            pgid = os.getpgid(pid)
-            if pgid == os.getpgrp():
-                # Both started by the same script
-                os.kill(pid, signal.SIGQUIT)
-            else:
-                os.killpg(pgid, signal.SIGQUIT)
-        except os.error as err:
-            if err.errno != errno.ESRCH:
-                raise
-
         self.fpid.close()
-        # TODO: give some time to wait that previous instance finishes?
-        time.sleep(1)
+        self.stop_previous_run(pid)
         # we must also reopen the pid file in write mode
         # because the previous instance should have deleted it!!
         self.__open_pidfile(write=True)
+
+
+    def stop_previous_run(self, pid):
+        """Stop the daemon that we replace: it saves its retention and gives its last results.
+
+        It stops its children itself. The others of its process group can be other daemons,
+        started by the same script.
+
+        :param int pid: see check_pid_of_previous_run()
+        :raise OSError: if we have no right to do it
+        """
+        # SIGQUIT is ignored by a daemon that a script started with &
+        for sig, delay in ((signal.SIGTERM, REPLACE_TIME), (signal.SIGKILL, 5)):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                return
+            end = time.monotonic() + delay
+            while time.monotonic() < end:
+                try:
+                    self.check_pid_of_previous_run(pid)
+                except (ValueError, OSError):
+                    # The port is free a little later, when its last children are dead too
+                    time.sleep(1)
+                    return
+                time.sleep(0.1)
+            logger.warning("The previous instance %d still runs after %d seconds and %s",
+                           pid, delay, sig.name)
 
 
     def check_pid_of_previous_run(self, pid):
