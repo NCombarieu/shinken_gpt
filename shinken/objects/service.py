@@ -1824,9 +1824,6 @@ class Services(Items):
         :param triggers:            The triggers container
         """
 
-        # items::explode_trigger_string_into_triggers
-        self.explode_trigger_string_into_triggers(triggers)
-
         for t in self.templates.values():
             self.explode_contact_groups_into_contacts(t, contactgroups)
             self.explode_services_from_templates(hosts, t)
@@ -1877,6 +1874,10 @@ class Services(Items):
         for s in self:
             self.register_service_into_servicegroups(s, servicegroups)
             self.register_service_dependencies(s, servicedependencies)
+
+        # items::explode_trigger_string_into_triggers
+        # Not before: a copy of a service does not keep the triggers
+        self.explode_trigger_string_into_triggers(triggers)
 
 
     # Will create all business tree for the
