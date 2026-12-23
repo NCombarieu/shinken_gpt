@@ -740,6 +740,20 @@ define host{
             self.assertEqual([name + ' DOWNTIMESTART', name + ' DOWNTIMEEND', 'web OK'],
                              self.messages())
 
+    def test_delayed_by_a_command(self):
+        """The delay ends before the next result, that says that everything is fine"""
+        web = self.start_web(60, 0)
+        self.codes[web] = CRITICAL
+        self.downtime(web, 90)
+        self.wait_for('CRITICAL', web)
+        self.wait(3)
+        self.command('DELAY_SVC_NOTIFICATION;srv;web;%d' % (time.time() + 45 * 60))
+        self.codes[web] = OK
+        for downtime in web.downtimes:
+            self.command('DEL_SVC_DOWNTIME;%d' % downtime.id)
+        self.wait(120)
+        self.assertNotIn('web CRITICAL', self.messages())
+
     def test_check_launched_before_the_end(self):
         """The timeout of a check of the host that was down comes after the return of the host"""
         web = self.start_web(5, 0)
