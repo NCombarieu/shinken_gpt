@@ -121,6 +121,33 @@ class TestMacroResolver(ShinkenTest):
         self.assertEqual('gnulinux', env['NAGIOS__HOSTOSTYPE'])
         self.assertNotIn('NAGIOS_USER1', env)
 
+    # A check must not cost more when there are more hosts and services
+    def test_env_macros_do_not_count_all_the_hosts(self):
+        mr = self.get_mr()
+        (svc, hst) = self.get_hst_svc()
+        data = svc.get_data_for_checks()
+        cc = CommandCall(self.conf.commands, "special_macro!$TOTALHOSTSUP$")
+        self.assertNotIn('$', mr.resolve_command(cc, data))
+        self.assertEqual(svc.get_data_for_checks(), data)
+
+        class NotIterable(object):
+            def __iter__(self):
+                raise AssertionError('No need to look at all the elements')
+
+        self.addCleanup(mr.init, self.conf)
+        mr.hosts = mr.services = NotIterable()
+        env = mr.get_env_macros(data)
+        self.assertEqual([], [name for name in env if name.startswith('NAGIOS_TOTAL')
+                              and not name.startswith('NAGIOS_TOTALHOSTSERVICES')])
+        # All the other ones are still here
+        self.assertEqual('test_host_0', env['NAGIOS_HOSTNAME'])
+        self.assertEqual('test_ok_0', env['NAGIOS_SERVICEDESC'])
+        self.assertEqual(self.conf.command_file, env['NAGIOS_COMMANDFILE'])
+        self.assertTrue(env['NAGIOS_TIMET'].isdigit())
+        for macro in ('LONGDATETIME', 'SHORTDATETIME', 'DATE', 'TIME', 'PROCESSSTARTTIME',
+                      'EVENTSTARTTIME', 'PREFIX'):
+            self.assertIn('NAGIOS_' + macro, env)
+
 
     def test_resource_file(self):
         mr = self.get_mr()

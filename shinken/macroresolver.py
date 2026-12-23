@@ -103,6 +103,11 @@ class MacroResolver(Borg):
         'NOTIFICATIONCOMMENT',
     ]
 
+    # The global macros that are in the environment of the commands. Not the TOTAL*
+    # ones: each of them looks at all the hosts or services, for each command.
+    env_macros = ['LONGDATETIME', 'SHORTDATETIME', 'DATE', 'TIME', 'TIMET',
+                  'PROCESSSTARTTIME', 'EVENTSTARTTIME']
+
     # Default value of the configuration, also used without init()
     illegal_macro_output_chars = '`~\\$&|\'"<>;'
 
@@ -209,10 +214,15 @@ class MacroResolver(Borg):
         return eol.join(re.split(r'\r\n|\r|\n', value))
 
     # return a dict with all environment variable came from
-    # the macros of the datas object
+    # the macros of the datas object, and from the global ones
     def get_env_macros(self, data):
         env = {}
+        for macro in self.env_macros:
+            env['NAGIOS_%s' % macro] = self._get_value_from_element(self, self.macros[macro])
 
+        data = list(data)
+        if hasattr(self, 'conf') and self.conf not in data:
+            data.append(self.conf)
         for o in data:
             cls = o.__class__
             macros = cls.macros
@@ -239,7 +249,9 @@ class MacroResolver(Borg):
     # Same thing for a text that is only displayed: nothing is removed from the
     # output macros if clean_outputs is False.
     def resolve_text(self, c_line, data, args=None, clean_outputs=False):
-        # Now we prepare the classes for looking at the class.macros
+        # Now we prepare the classes for looking at the class.macros. Do not change
+        # the list of the caller.
+        data = list(data)
         data.append(self)  # For getting global MACROS
         if hasattr(self, 'conf'):
             data.append(self.conf)  # For USERN macros
