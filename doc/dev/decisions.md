@@ -8,9 +8,9 @@ une décision abandonnée : marquez-la « remplacée par » et ajoutez la nouvel
 
 | Thème | Décisions |
 |---|---|
-| [Sécurité](#sécurité) | secret partagé, appels ouverts, TLS, filtre des sorties, Livestatus, `ADD_SIMPLE_POLLER`, droits des fichiers |
+| [Sécurité](#sécurité) | secret partagé, appels ouverts, clients inconnus, TLS, filtre des sorties, Livestatus, `ADD_SIMPLE_POLLER`, droits des fichiers |
 | [Protocole et Python](#protocole-et-python) | format des échanges, bascule unique, version de Python, méthode « fork » |
-| [Fonctionnement](#fonctionnement) | actions d'un worker mort, commandes en double, répartition des hôtes, `conflict_policy` |
+| [Fonctionnement](#fonctionnement) | actions perdues, problèmes bloqués, commandes en double, réglages gardés, répartition des hôtes, pannes et coupures, `conflict_policy`, configuration illisible |
 | [Ce qui a été retiré ou gardé](#ce-qui-a-été-retiré-ou-gardé) | anciens modules, découverte, commande `shinken` |
 | [Livraison](#livraison) | conteneurs, paquets, signature, numéro de version |
 | [Tests et documentation](#tests-et-documentation) | tests ignorés, langue, référence |
@@ -33,13 +33,37 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   secret, avec un avertissement. À n'utiliser que pendant une mise à jour machine
   par machine.
 
-### `/ping`, `/main_loop_age` et `/` restent ouverts
+### `/ping`, `/main_loop_age`, `/secret_problem` et `/` restent ouverts
 
 - **Situation.** Un test de santé doit marcher sans connaître le secret.
-- **Choix.** Ces trois appels ne donnent que « le daemon répond » et un nombre de
-  secondes. `get_running_id` reste protégé : un mauvais secret se voit ainsi dès la
-  première connexion.
-- **Conséquence.** Qui atteint le port sait qu'un daemon tourne, rien de plus.
+- **Choix.** Ces quatre appels ne donnent que « le daemon répond », un nombre de
+  secondes, et une phrase si le daemon n'a pas de secret utilisable. `get_running_id`
+  reste protégé : un mauvais secret se voit ainsi dès la première connexion.
+- **Conséquence.** Qui atteint le port sait qu'un daemon tourne, et s'il lui manque un
+  secret, rien de plus. Le test de santé n'envoie jamais le secret : un programme qui
+  occuperait le port le recevrait.
+
+### Un inconnu ne rend jamais un daemon *unhealthy*
+
+- **Situation.** Quand deux machines n'ont pas le même secret, il faut que quelqu'un le
+  dise. Un premier essai le demandait au daemon qui refusait un appel. Mais une machine
+  retirée du parc, ou n'importe quel client, pouvait alors le rendre *unhealthy*, et
+  Podman ne démarrait plus l'arbiter.
+- **Choix.** C'est l'arbiter qui le dit, car ce sont ses propres appels qui sont refusés.
+  Son test de santé échoue après 5 minutes. Le daemon qui refuse écrit un avertissement
+  et reste sain.
+- **Conséquence.** Surveillez aussi le test de santé de l'arbiter. **Remplace** le premier
+  essai.
+
+### Un client sans secret n'occupe pas de thread
+
+- **Situation.** Cheroot donne un de ses 16 threads à chaque connexion et garde en mémoire
+  ce que le client envoie. Seize connexions muettes arrêtaient donc un daemon.
+- **Choix.** `shinken/http_server.py` étend Cheroot : une connexion attend sans thread, et
+  le corps d'une requête n'est lu qu'après le contrôle du secret. Changer de serveur a été
+  écarté : les échanges marchent, seul ce point manquait.
+- **Conséquence.** Ce code utilise l'intérieur de Cheroot, que rien ne garantit. Sa version
+  est limitée à 11.1.x. Lancez `test/test_http_strangers.py` avant d'en accepter une autre.
 
 ### TLS désactivé par défaut, 1.2 au minimum
 
@@ -49,7 +73,8 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   `ca_cert`, et son nom avec `hard_ssl_name_check=1`. TLS 1.3 seul a été écarté : il
   bloque des systèmes encore en service.
 - **Choix.** Pas d'option `tls_verify` : un `ca_cert` vide désactive la vérification,
-  avec un avertissement. Un `ca_cert` qui n'existe pas arrête le daemon.
+  avec un avertissement. Un `ca_cert` qui n'existe pas arrête le daemon. Sans ligne
+  `ca_cert`, `/etc/shinken/certs/ca.pem` est utilisé.
 - **Conséquence.** Sans TLS, le secret et les données passent en clair : le réseau
   des daemons doit rester privé.
 
@@ -111,7 +136,8 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 - **Situation.** Le module `re` de Python ne sait pas interrompre une recherche.
 - **Choix.** Le paquet `regex`, facultatif, limite une requête Livestatus à 10
   secondes de recherche. Il est dans l'image et dans l'extra `livestatus`.
-- **Conséquence.** Sans lui, une requête peut bloquer le module Livestatus.
+- **Conséquence.** Sans lui, une requête peut bloquer le module Livestatus. Le module le
+  dit dans son journal au démarrage.
 
 ## Protocole et Python
 
@@ -168,6 +194,8 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 - **Écarté.** Reconnaître le résultat après le redémarrage du scheduler : les numéros
   des actions recommencent, le reactionner oublie donc celles d'avant. Sinon le résultat
   d'une action pourrait être pris pour celui d'une autre.
+- **Remplace** la première règle, « une notification n'est jamais envoyée deux fois » :
+  elle n'était vraie que pour un worker mort.
 
 ### Un problème bloqué est notifié d'après un résultat récent
 
@@ -182,6 +210,8 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   hôte, est notifié au check du lendemain. En échange, le redémarrage d'un serveur ne
   provoque pas une fausse alerte par service. Voir
   [quand une notification est bloquée](../admin/17-notifications.md#quand-une-notification-est-bloquée).
+- **Remplace** la première règle, qui notifiait toujours 30 minutes après la fin du
+  blocage : un service vérifié rarement donnait une fausse alerte.
 
 ### Une commande externe peut être exécutée deux fois
 
@@ -191,6 +221,16 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   serait pire que le poser deux fois.
 - **Conséquence.** Un commentaire ou un downtime peut apparaître en double après une
   panne.
+
+### Les commandes globales survivent à un redémarrage
+
+- **Situation.** `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS` et les autres
+  réglages globaux étaient perdus au premier redémarrage ou rechargement. Un rechargement
+  pendant une intervention envoyait donc les alertes que l'on voulait éviter.
+- **Choix.** Ils sont gardés, comme dans Nagios (`use_retained_program_state=1` par
+  défaut). Le scheduler les rappelle par un avertissement à chaque démarrage.
+- **Conséquence.** Une fonction coupée le reste jusqu'à la commande inverse. Voir
+  [rétention](../admin/25-retention.md#une-fonction-coupée-pour-toute-la-supervision-le-reste).
 
 ### Les commandes externes n'acceptent pas d'arguments de check
 
@@ -206,8 +246,52 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   donnait 0, 149 et 151 hôtes sur trois schedulers égaux.
 - **Choix.** Un calcul nouveau : il tient compte des hôtes, des services et des poids,
   et donne toujours le même résultat pour une même configuration.
+- **Choix.** Si un scheduler sans secours est arrêté quand l'arbiter redémarre, les autres
+  gardent leur part. Avant, un scheduler vivant pouvait recevoir celle du scheduler arrêté
+  et perdre la sienne.
 - **Conséquence.** Des hôtes changent de scheduler une fois, après la mise à jour. Un
   fichier de rétention local ne suit pas un hôte déplacé.
+
+### Un scheduler est connu par le numéro de sa configuration
+
+- **Situation.** Le broker, Livestatus et la page d'état rangeaient les hôtes par
+  scheduler. Après une bascule ou un rechargement, les hôtes d'un scheduler vivant
+  pouvaient disparaître, ou être mêlés à ceux d'un autre.
+- **Choix.** Chaque configuration donnée par l'arbiter a un numéro. Le secours qui la
+  reprend garde ce numéro : ses hôtes remplacent ceux du scheduler mort.
+- **Conséquence.** Un module du broker lit ce numéro dans `brok.data['instance_id']`. Voir
+  [les broks](ecrire-un-module.md#broks).
+
+### Les hôtes d'un scheduler mort restent visibles
+
+- **Situation.** Un scheduler sans secours s'arrête. Personne ne contrôle plus ses hôtes.
+- **Choix.** Livestatus et la page d'état les gardent, avec leur dernier état. Les retirer
+  ferait croire qu'ils n'existent pas, et cacherait des problèmes en cours.
+- **Conséquence.** Un état affiché peut être vieux. La page d'état et `/healthz` le
+  disent, Thruk non : **surveillez les schedulers eux-mêmes**, voir
+  [surveiller Shinken](../exploitation/07-surveiller-shinken.md).
+
+### Après une coupure du réseau, un seul état est gardé
+
+- **Situation.** Pendant une coupure entre deux machines, les deux schedulers travaillent.
+  Au retour, chacun a son état, ses acquittements et ses downtimes.
+- **Choix.** L'arbiter maître garde l'état de son scheduler. Pas de correction dans le code.
+- **Écarté.** Reprendre l'état du secours a été essayé avec de vrais daemons : les
+  acquittements posés sur la machine d'origine sont perdus, et un secours isolé peut avoir
+  vu tout le parc en panne. Réunir les deux états demanderait de choisir pour chaque objet,
+  sans savoir lequel a raison.
+- **Conséquence.** Ce qui a été posé sur le secours est perdu, sauf si l'administrateur
+  [choisit le secours](../exploitation/15-haute-disponibilite.md#coupure-du-réseau-ou-machine-gelée)
+  avant de rétablir le réseau.
+
+### Un dossier de configuration illisible est une erreur
+
+- **Situation.** Un dossier que l'arbiter ne pouvait pas lire était ignoré sans un mot. Ses
+  hôtes n'étaient plus supervisés, et la vérification disait que tout allait bien.
+- **Choix.** Un dossier nommé par `cfg_dir` ou `triggers_dir` donne une erreur. Un
+  sous-dossier donne un avertissement : ce peut être le `lost+found` d'un disque.
+- **Conséquence.** Une installation qui démarrait peut être refusée. Voir la
+  [mise à jour](../exploitation/06-mise-a-jour-retour-arriere.md).
 
 ### `conflict_policy=loose` par défaut
 
