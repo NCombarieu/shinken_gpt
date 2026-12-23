@@ -1292,7 +1292,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     # command. It must be enabled locally and globally
     def get_obsessive_compulsive_processor_command(self):
         cls = self.__class__
-        if not cls.obsess_over or not self.obsess_over_service:
+        if not cls.obsess_over or not self.obsess_over_service or cls.ocsp_command is None:
             return
 
         m = MacroResolver()
