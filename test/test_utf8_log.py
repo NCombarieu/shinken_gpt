@@ -25,6 +25,9 @@
 #
 
 from __future__ import absolute_import
+import os
+import tempfile
+
 from shinken_test import *
 from shinken.log import logger
 
@@ -37,12 +40,31 @@ class TestConfig(ShinkenTest):
     
     # Try to raise an utf8 log message
     def test_utf8log(self):
-        sutf = 'h\351h\351'  # Latin Small Letter E with acute in Latin-1
-        logger.info(sutf)
-        sutf8 = u'I love myself $£¤'  # dollar, pound, currency
-        logger.info(sutf8)
-        s = chr(40960) + u'abcd' + chr(1972)
-        logger.info(s)
+        messages = [
+            'h\351h\351',  # Latin Small Letter E with acute in Latin-1
+            u'I love myself $£¤',  # dollar, pound, currency
+            chr(40960) + u'abcd' + chr(1972),
+        ]
+        handlers = logger.handlers[:]
+        self.addCleanup(setattr, logger, 'handlers', handlers)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'local.log')
+            logger.register_local_log(path)
+            for message in messages:
+                logger.info(message)
+            for handler in logger.handlers:
+                if handler not in handlers:
+                    handler.close()
+            with open(path, encoding='utf-8') as fd:
+                local_log = fd.read().splitlines()
+
+        # In the local log, and in the broks for the broker
+        for brok in self.sched.broks:
+            brok.prepare()
+        broks = [brok.data['log'].strip() for brok in self.sched.broks if brok.type == 'log']
+        for lines in (local_log, broks):
+            self.assertEqual(['INFO: [Shinken] ' + message for message in messages],
+                             [line.split('] ', 1)[1] for line in lines[-3:]])
 
 
 if __name__ == '__main__':
