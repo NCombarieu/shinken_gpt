@@ -67,6 +67,38 @@ def is_ipv4_addr(name):
 
 
 
+def split_values(value):
+    """The elements of a value like "linux, http"."""
+    # A list if the property is several times in the definition
+    if isinstance(value, list):
+        value = ','.join(value)
+    return [elt.strip() for elt in value.split(',') if elt.strip()]
+
+
+def apply_rules(props, rules):
+    """Write in props the properties of the rules, one rule after the other.
+
+    A property replaces the previous value, +property adds its elements to it, and
+    -property removes them, after the ones that the rule adds.
+    """
+    for rule in rules:
+        for (key, value) in rule.writing_properties.items():
+            if key.startswith('+'):
+                elts = split_values(props.get(key[1:], ''))
+                elts.extend(elt for elt in split_values(value) if elt not in elts)
+                props[key[1:]] = ','.join(elts)
+            elif not key.startswith('-'):
+                props[key] = ','.join(value) if isinstance(value, list) else value
+        for (key, value) in rule.writing_properties.items():
+            if key.startswith('-') and key[1:] in props:
+                removed = split_values(value)
+                elts = [elt for elt in split_values(props[key[1:]]) if elt not in removed]
+                if elts:
+                    props[key[1:]] = ','.join(elts)
+                else:
+                    del props[key[1:]]
+
+
 class DiscoveredHost(object):
     my_type = 'host'  # we fake our type for the macro resolving
 
@@ -106,51 +138,8 @@ class DiscoveredHost(object):
             d['address'] = self.data['ip']
 
         self.matched_rules.sort(key=lambda rule: rule.discoveryrule_order)
-
-        for r in self.matched_rules:
-            for k, v in r.writing_properties.items():
-                # If it's a + (add) property, append
-                if k.startswith('+'):
-                    kprop = k[1:]
-                    # If the d do not already have this prop,
-                    # create list
-                    if kprop not in d:
-                        print('New prop', kprop)
-                        d[kprop] = []
-
-                elif not k.startswith('-'):
-                    kprop = k
-                    if kprop not in d:
-                        print('New prop', kprop)
-                    else:
-                        print('Prop', kprop, 'reset with new value')
-                    d[kprop] = []
-
-                for prop in v.split(','):
-                    prop = prop.strip()
-                    # checks that prop does not already exist and adds
-                    if prop not in d[kprop]:
-                        if len(d[kprop]) > 0:
-                            print('Already got', ','.join(d[kprop]), 'add', prop)
-                        else:
-                            print('Add', prop)
-                        d[kprop].append(prop)
-
-            # Now look for - (rem) property
-            for k, v in r.writing_properties.items():
-                if k.startswith('-'):
-                    kprop = k[1:]
-                    if kprop in d:
-                        for prop in v.split(','):
-                            prop = prop.strip()
-                            if prop in d[kprop]:
-                                print('Already got', ','.join(d[kprop]), 'rem', prop)
-                                d[kprop].remove(prop)
-
-        # Change join prop list in string with a ',' separator
-        for (k, v) in d.items():
-            if isinstance(d[k], list):
-                d[k] = ','.join(d[k])
+        # The rules of the services are for their own files
+        apply_rules(d, [r for r in self.matched_rules if r.creation_type == 'host'])
 
         self.properties = d
         print('Update our properties', self.name, d)
@@ -691,8 +680,7 @@ class DiscoveryManager:
         # print srv_rules
         for (desc, rules) in srv_rules.items():
             d = {'service_description': desc, 'host_name': host}
-            for r in rules:
-                d.update(r.writing_properties)
+            apply_rules(d, rules)
             print("Generating", desc, d)
 
             # Maybe we do not got a directory output, but

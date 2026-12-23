@@ -145,6 +145,37 @@ class TestRules(DiscoveryTest):
                          self.properties(files['192.0.2.9/192.0.2.9.cfg'])['use'])
         self.assertIn('rule bad: bad value for discoveryrule_order', self.log)
 
+    def test_add_replace_and_remove(self):
+        files = self.discover(
+            self.runner('scan', SCAN) +
+            rule('first', os='linux', order=1, use='base, linux', contact_groups='admins',
+                 plus__TAGS='a', _PORT='80,80', check_command='check_tcp!80,80') +
+            rule('second', os='linux', order=2, plus_use='http,linux', plus__TAGS='b, a',
+                 minus_use='base', contact_groups='users') +
+            # A rule that only removes something
+            rule('third', os='linux', order=3, minus_use='linux', minus_contact_groups='users',
+                 minus_hostgroups='unknown'))
+        self.assertEqual({'host_name': 'srv-1', 'address': '192.0.2.1', 'use': 'http',
+                          '_TAGS': 'a,b', '_PORT': '80,80', 'check_command': 'check_tcp!80,80'},
+                         self.properties(files['srv-1/srv-1.cfg']))
+
+    def test_service_rules(self):
+        """They do not change the host, and several rules can make one service."""
+        files = self.discover(
+            self.runner('scan', SCAN) +
+            rule('host', isup='1', use='generic-host', check_command='check_host_alive') +
+            rule('http', 'service', openports='^80$', order=1, service_description='Http',
+                 check_command='check_http', use='generic-service') +
+            rule('linux', 'service', os='linux', order=2, service_description='Http',
+                 plus_use='linux-service', check_command='check_http_linux'))
+        self.assertEqual({'host_name': 'srv-1', 'address': '192.0.2.1', 'use': 'generic-host',
+                          'check_command': 'check_host_alive'},
+                         self.properties(files['srv-1/srv-1.cfg']))
+        self.assertEqual({'host_name': 'srv-1', 'service_description': 'Http',
+                          'use': 'generic-service,linux-service',
+                          'check_command': 'check_http_linux'},
+                         self.properties(files['srv-1/Http.cfg']))
+
 
 if __name__ == '__main__':
     unittest.main()

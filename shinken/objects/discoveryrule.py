@@ -94,8 +94,9 @@ class Discoveryrule(MatchingItem):
         # in writing properties if start with + (means 'add this')
         # in writing properties if start with - (means 'del this')
         for key in params:
-            # Some key are quite special
-            if key in cls.properties:
+            # Some key are quite special. The use is for the object to create: a
+            # rule has no template
+            if key in cls.properties and key != 'use':
                 try:
                     setattr(self, key, cls.properties[key].pythonize(params[key]))
                 except (PythonizeError, ValueError) as exp:
