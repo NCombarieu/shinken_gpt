@@ -11,7 +11,7 @@ from conf_from_text import ConfFromText
 from shinken_test import time_hacker
 
 from shinken.dispatcher import Dispatcher
-from shinken.http_client import HTTPException, HTTPNobodyThere
+from shinken.http_client import HTTPException, HTTPNobodyThere, HTTPSecretRefused
 from shinken.safepickle import SafeUnpickler
 
 TIMEOUT = HTTPException('Operation timed out after 3000 milliseconds')
@@ -48,6 +48,8 @@ class FakeDaemon:
         self.calls = []
         # The exception that each request gets, None when the daemon answers
         self.error = None
+        # It was started with another shared secret
+        self.refuses_secret = False
         # Path of a request -> its answer, or the exception to raise
         self.answers = {}
         # Configuration id -> push flavor
@@ -67,6 +69,8 @@ class FakeDaemon:
             time_hacker.time_warp(3)
         if isinstance(answer, Exception):
             raise answer
+        if self.refuses_secret and path != 'ping':
+            raise HTTPSecretRefused('401, it refuses our shared secret')
         if answer is not None:
             return answer
         if path == 'ping':

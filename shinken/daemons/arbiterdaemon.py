@@ -189,6 +189,9 @@ class Arbiter(Daemon):
     # Seconds given to the brokers at each turn, if they are slow
     MAX_PUSH_TIME = 3
 
+    # Seconds before the health check tells that a daemon refuses our shared secret
+    MAX_TIME_REFUSED = 300
+
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
                  debug_file, profile=None, analyse=None, arb_name='',
                  dump_config_file=None):
@@ -223,7 +226,24 @@ class Arbiter(Daemon):
 
         self.interface = IForArbiter(self)
         self.conf = Config()
+        self.dispatcher = None
 
+
+
+    # For the health check: the daemons that refuse our secret do nothing, although they
+    # answer. Anybody can read it, so the names are only in the log. Not at once: it can be a
+    # change of the secret, and Podman must see the start of the arbiter
+    def secret_problem(self):
+        nb_refusals = 0
+        if self.must_run and self.dispatcher is not None:
+            limit = time.monotonic() - self.MAX_TIME_REFUSED
+            for link in self.dispatcher.elements + list(self.dispatcher.arbiters):
+                if link.secret_refused_since is not None and link.secret_refused_since < limit:
+                    nb_refusals += 1
+        if nb_refusals:
+            return ('%d daemon(s) refuse its shared secret, its log names them: copy the same '
+                    'file to every machine, then restart the daemons' % nb_refusals)
+        return super().secret_problem()
 
 
     # Use for adding things like broks

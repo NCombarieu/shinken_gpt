@@ -30,7 +30,8 @@ from shinken.util import get_obj_name_two_args_and_void
 from shinken.objects.item import Item, Items
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp, DictProp, AddrProp
 from shinken.log import logger
-from shinken.http_client import HTTPAbandoned, HTTPClient, HTTPExceptions, HTTPNobodyThere
+from shinken.http_client import (HTTPAbandoned, HTTPClient, HTTPExceptions, HTTPNobodyThere,
+                                 HTTPSecretRefused)
 
 
 
@@ -53,6 +54,9 @@ class SatelliteLink(Item):
     # About the last failures. This is not sent to the other daemons
     # The last ping was refused: nobody listens
     nobody_there = False
+    # It answers, but refuses our shared secret since this time.monotonic(): it does
+    # nothing for us
+    secret_refused_since = None
     # Seconds between two attempts to ping it, if it is dead
     dead_check_interval = DEAD_CHECK_INTERVAL
     # When it can be asked something again (time.monotonic)
@@ -152,7 +156,8 @@ class SatelliteLink(Item):
     # Is it worth to ask it something now? For what is done at each turn: there will
     # be another one soon
     def is_available(self):
-        return self.alive and time.monotonic() >= self.rest_until
+        return (self.alive and self.secret_refused_since is None
+                and time.monotonic() >= self.rest_until)
 
 
     def put_conf(self, conf):
@@ -224,7 +229,8 @@ class SatelliteLink(Item):
     # so we smooth arbiter actions for just useful actions
     # and not cry for a little timeout.
     # But if nobody listens on its port, it is dead or it restarts: the next
-    # attempts are done at once, there is no slow answer to wait for.
+    # attempts are done at once, there is no slow answer to wait for. Same thing if it
+    # refuses our secret: it was restarted without the good one.
     # And we do not wait so long to see that a dead one is back.
     def update_infos(self):
         # First look if it's not too early to ping
@@ -232,7 +238,7 @@ class SatelliteLink(Item):
         since_last_check = now - self.last_check
         if not self.alive:
             interval = min(self.check_interval, self.dead_check_interval)
-        elif self.nobody_there:
+        elif self.nobody_there or self.secret_refused_since is not None:
             interval = 0
         else:
             interval = self.check_interval
@@ -264,12 +270,20 @@ class SatelliteLink(Item):
         try:
             with self.connection() as con:
                 r = con.get('ping')
+                # It answers this to anybody, but does it take our orders?
+                if r == 'pong':
+                    con.get('get_running_id')
         except HTTPAbandoned:
             return
         except HTTPExceptions as exp:
             self.nobody_there = isinstance(exp, HTTPNobodyThere)
+            if not isinstance(exp, HTTPSecretRefused):
+                self.secret_refused_since = None
+            elif self.secret_refused_since is None:
+                self.secret_refused_since = time.monotonic()
             self.add_failed_check_attempt(reason=str(exp))
             return
+        self.secret_refused_since = None
         # Should return us pong string
         if r == 'pong':
             self.set_alive()

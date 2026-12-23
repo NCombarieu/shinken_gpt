@@ -23,7 +23,9 @@ from unittest import mock
 from shinken_test import time_hacker  # noqa: F401 (sets the paths)
 
 from shinken.brok import Brok
+from shinken.daemon import Daemon
 from shinken.daemons.arbiterdaemon import Arbiter
+from shinken.dispatcher import Dispatcher
 from shinken.log import logger
 from shinken.objects.brokerlink import BrokerLink
 
@@ -43,6 +45,45 @@ class Broker(BrokerLink):
         if callable(self.accepts):
             return self.accepts()
         return self.accepts
+
+
+class TestSecretProblem(unittest.TestCase):
+    """What the health check of the arbiter says."""
+
+    def setUp(self):
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.arbiter = Arbiter([''], False, False, False, False, None)
+        # What each daemon says about its own secret
+        patcher = mock.patch.object(Daemon, 'secret_problem', create=True, return_value='')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def refuse(self, broker, *seconds):
+        """The problem seen after each of these times"""
+        broker.secret_refused_since = 0
+        for now in seconds:
+            with mock.patch('time.monotonic', return_value=now):
+                yield self.arbiter.secret_problem()
+
+    def test_secret_problem(self):
+        broker = Broker()
+        self.assertEqual('', self.arbiter.secret_problem())
+        self.arbiter.conf.brokers = [broker]
+        for table in ('arbiters', 'schedulers', 'pollers', 'reactionners', 'receivers'):
+            setattr(self.arbiter.conf, table, [])
+        self.arbiter.conf.max_plugins_output_length = 0
+        self.arbiter.conf.realms = []
+        self.arbiter.conf.confs = {}
+        self.arbiter.dispatcher = Dispatcher(self.arbiter.conf, None)
+        self.assertEqual('', self.arbiter.secret_problem())
+        # The time to change the secret of each daemon, and to start under Podman
+        early, late = self.refuse(broker, 299, 301)
+        self.assertEqual('', early)
+        self.assertTrue(late.startswith('1 daemon(s) refuse its shared secret'), late)
+        self.assertNotIn(broker.get_name(), late)
+        # A spare arbiter that leads no more does not know
+        self.arbiter.must_run = False
+        self.assertEqual([''], list(self.refuse(broker, 1000)))
 
 
 class TestPushBroks(unittest.TestCase):

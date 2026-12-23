@@ -26,6 +26,8 @@ daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenti
 - Trois adresses se passent du secret : `/`, `/ping` et `/main_loop_age`. Elles ne
   changent rien, et ne donnent que `OK`, `pong` et un nombre de secondes.
 - Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
+- `/ping` répond à tout le monde : après lui, l'arbiter demande `/get_running_id`, pour
+  savoir si le daemon accepte aussi ses ordres.
 - Un daemon sans secret refuse tout le reste, sauf avec `http_allow_unauthenticated=1`.
 
 Une nouvelle route est protégée d'office. N'ajoutez un nom à

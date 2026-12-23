@@ -81,6 +81,42 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual((1, 2), (len(self.spare.confs), len(self.poller.confs)))
         self.assertEqual('scheduler-spare', self.poller.confs[-1]['schedulers'][0]['name'])
 
+    def test_scheduler_restarted_with_another_secret(self):
+        """It still answers to the ping, but nothing can be asked to it"""
+        self.master.refuses_secret = True
+        self.master.managed = {}
+        link = self.link('scheduler-master')
+        with self.assertLogs('Shinken', 'WARNING') as logs:
+            self.tick_until(lambda: link.attempt, 60)
+            self.assertEqual('scheduler-master', self.manager())
+            self.tick(2)
+        self.assertIn('Add failed attempt to scheduler-master (1/3) 401, it refuses our '
+                      'shared secret', logs.output[0])
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual((1, 2), (len(self.spare.confs), len(self.poller.confs)))
+        # Restarted with the right one
+        self.master.refuses_secret = False
+        self.tick(60)
+        self.assertTrue(link.alive)
+        self.kill('scheduler-spare')
+        self.tick(63)
+        self.assertEqual('scheduler-master', self.manager())
+
+    def test_every_daemon_refuses_the_secret_of_the_arbiter(self):
+        """Only the arbiter was restarted: they still work together"""
+        managed = dict(self.master.managed)
+        for fake_daemon in self.daemons.values():
+            fake_daemon.refuses_secret = True
+        self.tick(300)
+        self.assertEqual(managed, self.master.managed)
+        self.assertEqual((1, 0, 1),
+                         tuple(len(d.confs) for d in (self.master, self.spare, self.poller)))
+        for fake_daemon in self.daemons.values():
+            fake_daemon.refuses_secret = False
+        self.tick(60)
+        self.assertEqual('scheduler-master', self.manager())
+        self.assertEqual([], self.spare.confs)
+
     def test_arbiter_that_stops(self):
         """It does not wait for the answers: this tells nothing about the scheduler"""
         self.master.error = HTTPAbandoned()
@@ -250,7 +286,8 @@ class TestSpareArbiter(FakeSatellitesTest):
     def test_nominal(self):
         requests = self.requests(30)
         self.assertLess(28, requests.count('do_not_run'))
-        self.assertEqual({'have_conf', 'do_not_run', 'ping', 'what_i_managed'}, set(requests))
+        self.assertEqual({'have_conf', 'do_not_run', 'ping', 'get_running_id', 'what_i_managed'},
+                         set(requests))
 
     def test_dead_spare(self):
         for error in (REFUSED, TIMEOUT):

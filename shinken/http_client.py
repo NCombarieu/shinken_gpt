@@ -57,6 +57,11 @@ class HTTPNobodyThere(HTTPException):
     stopped: the daemon is not only slow to answer, it does not run."""
 
 
+class HTTPSecretRefused(HTTPException):
+    """The daemon answers, but it has not the same shared secret: it will not do anything
+    for us before one of us is restarted with the right one."""
+
+
 class HTTPAbandoned(HTTPException):
     """We stop, so we did not wait for the answer: see abandon_requests_if."""
 
@@ -216,6 +221,7 @@ class HTTPClient(object):
         if code == 200 and error is None:
             return response.getvalue()
         if code == 401 and self.to_daemon:
+            exception_class = HTTPSecretRefused
             error = '401, it refuses our shared secret'
             if _refusals.allows(self.uri):
                 logger.error("The daemon at %s refuses our shared secret (error 401): both "
