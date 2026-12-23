@@ -265,6 +265,25 @@ class TestMacroResolver(ShinkenTest):
         hst.customs['_FOO:TEST_ROUTER_0'] = 'strange name'
         self.assertEqual('strange name', self.resolve('$_HOSTFOO:test_router_0$'))
 
+    # What a plugin prints is text: a macro in it must not be resolved, or any
+    # monitored machine can read the passwords stored in resource macros.
+    def test_macros_in_an_output_are_not_resolved(self):
+        self.conf.illegal_macro_output_chars = ''
+        (svc, hst) = self.get_hst_svc()
+        output = '$USER1$ $HOSTNAME$ $ARG1$ $_HOSTOSTYPE$ $HOSTSTATE:test_host_0$ $$ DOUBLEDOLLAR'
+        svc.output = hst.output = output
+        for macro in ('$SERVICEOUTPUT$', '$HOSTOUTPUT$', '$HOSTOUTPUT:test_host_0$',
+                      '$SERVICEOUTPUT:test_host_0:test_ok_0$'):
+            self.assertEqual('[%s]' % output, self.resolve('[%s]' % macro), macro)
+        self.assertEqual('$HOME plugins $', self.resolve('$$HOME $USER1$ $$'))
+
+    # The resolver must not write itself what it removes from the outputs
+    def test_an_output_can_not_forge_a_dollar(self):
+        (svc, hst) = self.get_hst_svc()
+        for output in ('DOUBLEDOLLAR(id)', '\0(id)', '$(id)', '$$(id)'):
+            svc.output = output
+            self.assertNotIn('$', self.resolve('$SERVICEOUTPUT$'), output)
+
 
 if __name__ == '__main__':
     unittest.main()

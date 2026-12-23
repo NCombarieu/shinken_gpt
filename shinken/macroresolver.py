@@ -79,6 +79,11 @@ class MacroResolver(Borg):
         'SERVICEACKCOMMENT'
     ]
 
+    # Stands for a "$" that does not delimit a macro ("$$" in a command, or any
+    # "$" of an output macro) until all the macros are resolved. A NUL can not
+    # be in a command line, so nobody else uses it.
+    LITERAL_DOLLAR = '\0'
+
     # This must be called ONCE. It just put links for elements
     # by scheduler
     def init(self, conf):
@@ -216,13 +221,7 @@ class MacroResolver(Borg):
                     cls = macros[macro]['class']
                     for elt in data:
                         if elt is not None and elt.__class__ == cls:
-                            prop = cls.macros[macro]
-                            macros[macro]['val'] = self._get_value_from_element(elt, prop)
-                            # Now check if we do not have a 'output' macro. If so, we must
-                            # delete all special characters that can be dangerous
-                            if macro in self.output_macros:
-                                macros[macro]['val'] = \
-                                    self._delete_unwanted_caracters(macros[macro]['val'])
+                            macros[macro]['val'] = self._get_macro_value(elt, macro)
                 if macros[macro]['type'] == 'CUSTOM':
                     cls_type = macros[macro]['class']
                     val = None
@@ -243,14 +242,12 @@ class MacroResolver(Borg):
                 c_line = c_line.replace('$' + macro + '$', macros[macro]['val'])
 
             # A $$ means we want a $, it's not a macro!
-            # We replace $$ by a big dirty thing to be sure to not misinterpret it
-            c_line = c_line.replace("$$", "DOUBLEDOLLAR")
+            c_line = c_line.replace("$$", self.LITERAL_DOLLAR)
 
             if nb_loop > 32:  # too much loop, we exit
                 still_got_macros = False
 
-        # We now replace the big dirty token we made by only a simple $
-        c_line = c_line.replace("DOUBLEDOLLAR", "$")
+        c_line = c_line.replace(self.LITERAL_DOLLAR, "$")
 
         # print "Retuning c_line", c_line.strip()
         return c_line.strip()
@@ -331,7 +328,13 @@ class MacroResolver(Borg):
             return self._get_custom_value(elt, macro) or ''
         if macro not in cls.macros:
             return ''
-        return self._get_value_from_element(elt, cls.macros[macro])
+        value = self._get_value_from_element(elt, cls.macros[macro])
+        # An 'output' macro is written by a plugin or a user: delete all special
+        # characters that can be dangerous, and never look for macros in it.
+        if macro in self.output_macros:
+            value = self._delete_unwanted_caracters(value).replace(self.LITERAL_DOLLAR, '')
+            value = value.replace('$', self.LITERAL_DOLLAR)
+        return value
 
     def _is_custom_macro_of(self, cls, macro):
         return re.match(r'_%s\w' % cls.my_type.upper(), macro) is not None
