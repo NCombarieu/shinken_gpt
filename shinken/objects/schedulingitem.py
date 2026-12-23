@@ -1607,21 +1607,24 @@ class SchedulingItem(Item):
         if not self.is_in_notification_period(now) or self.is_last_notification(n) or \
                 self.look_for_block(n, now):
             return False
-        return not n.blocked_at or now >= self.get_end_of_wait(n.blocked_at)
+        return not n.blocked_at or now >= self.get_end_of_wait(n.blocked_at, now)
 
-    def get_end_of_wait(self, blocked_at):
+    def get_end_of_wait(self, blocked_at, now):
         """Return when a problem that was blocked is notified even without a new result.
 
         Nagios waits for ever. But if no active check is planned there may be no other result,
         and if there is one the poller may be lost. A check that waits for the start of the check
-        period is too far: it is like none.
+        period is too far: it is like none. A restart loses the result of the check in progress:
+        the next one, one interval later, is only waited for if it comes soon.
 
         :param float blocked_at: the end of the block
+        :param float now: the current time
         """
         cls = self.__class__
         wait = NOTIFICATION_WAIT_RESULT * cls.interval_length
+        far = max(blocked_at + self.check_interval * cls.interval_length, now + wait)
         for c in self.get_checks_in_progress():
-            if c.t_to_go <= blocked_at + self.check_interval * cls.interval_length:
+            if c.t_to_go <= far:
                 return max(blocked_at, c.t_to_go) + wait
         if self.notification_interval:
             wait = min(wait, self.notification_interval * cls.interval_length)

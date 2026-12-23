@@ -105,9 +105,16 @@ class NotificationTest(ConfFromText):
         self.objects = self.objects.replace(old, new)
         self.load(OBJECTS + self.objects)
         self.assert_correct()
+        items = list(self.sched.hosts) + list(self.sched.services)
+        # The daemon reads the retention before it plans the first checks
+        self.sched.checks.clear()
+        for item in items:
+            item.next_chk = 0
+            item.actions = []
+            item.checks_in_progress = []
         self.sched.restore_retention_data(pickle.loads(data))
-        self.codes = {item: codes.get(item.get_full_name(), OK)
-                      for item in list(self.sched.hosts) + list(self.sched.services)}
+        self.sched.schedule()
+        self.codes = {item: codes.get(item.get_full_name(), OK) for item in items}
 
     def service(self, name, host='srv'):
         return self.sched.services.find_srv_by_name_and_hostname(host, name)
@@ -776,6 +783,31 @@ define host{
         self.assertEqual('CRITICAL', web.state)
         self.wait(20)
         self.assertEqual(['srv UP'], self.messages())
+
+    def test_restart_during_the_check(self):
+        """Its result is lost: wait for the next one, but not for the one of the next day"""
+        for (check_interval, told) in ((20, set()), (1440, {'web CRITICAL'})):
+            self.start(self.SERVICE % ('web', check_interval, 10, ''))
+            self.wait(1440, step=5)
+            web = self.service('web')
+            self.codes[web] = CRITICAL
+            self.downtime(web, 5)
+            web.next_chk = web.get_checks_in_progress()[0].t_to_go = time.time()
+            self.wait(10)
+            self.assertEqual('CRITICAL', web.state)
+            self.messages()
+            self.codes[web] = OK
+            check = web.get_checks_in_progress()[0]
+            web.next_chk = check.t_to_go = time.time()
+            taken = self.sched.get_to_run_checks(True, False, worker_name='poller')
+            self.assertEqual([check.id], [c.id for c in taken])
+            time.sleep(1)
+            self.restart()
+            web = self.service('web')
+            self.assertEqual(check_interval * 60 - 1,
+                             web.get_checks_in_progress()[0].t_to_go - int(time.time()))
+            self.wait(35)
+            self.assertEqual(told, set(self.messages()))
 
     def test_no_check_to_come(self):
         """Nothing else can say that the problem is over: do not wait more than 30 minutes"""
