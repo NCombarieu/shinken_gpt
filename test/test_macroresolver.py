@@ -28,6 +28,9 @@ from shinken_test import *
 from shinken.macroresolver import MacroResolver
 from shinken.commandcall import CommandCall
 from shinken.objects import Command
+from shinken.objects.host import Host
+from shinken.objects.service import Service
+from shinken.acknowledge import Acknowledge
 
 
 class TestMacroResolver(ShinkenTest):
@@ -283,6 +286,129 @@ class TestMacroResolver(ShinkenTest):
         for output in ('DOUBLEDOLLAR(id)', '\0(id)', '$(id)', '$$(id)'):
             svc.output = output
             self.assertNotIn('$', self.resolve('$SERVICEOUTPUT$'), output)
+
+    def test_default_illegal_macro_output_chars(self):
+        default = Config.properties['illegal_macro_output_chars'].default
+        self.assertEqual(set('`~\\$&|\'"<>;'), set(default))
+
+    # Give a dangerous value to all that a plugin or a user can write
+    def set_outputs(self, value, perfdata=None):
+        (svc, hst) = self.get_hst_svc()
+        for item in (svc, hst):
+            item.output = item.long_output = value
+            item.perf_data = item.last_perf_data = value if perfdata is None else perfdata
+            item.acknowledgement = Acknowledge(item, 1, 0, 1, value, value)
+        return (svc, hst)
+
+    def output_macros(self):
+        res = []
+        for macro in MacroResolver.output_macros:
+            if macro in Service.macros:
+                res += ['$%s$' % macro, '$%s:test_host_0:test_ok_0$' % macro,
+                        '$%s::test_ok_0$' % macro]
+            elif macro in Host.macros:
+                res += ['$%s$' % macro, '$%s:test_host_0$' % macro, '$%s:$' % macro]
+        # 8 macros for each class, in 3 forms
+        self.assertEqual(48, len(res))
+        return res
+
+    def test_all_output_macros_are_cleaned(self):
+        self.conf.illegal_macro_output_chars = \
+            Config.properties['illegal_macro_output_chars'].default
+        self.set_outputs('a`b~c\\d$e&f|g\'h"i<j>k;l m\0n(o)')
+        for macro in self.output_macros():
+            sep = ' ' if 'PERFDATA' in macro else ''
+            self.assertEqual('[abcdefghijk%sl mn(o)]' % sep, self.resolve('[%s]' % macro), macro)
+
+    # A new line is a separator of commands, like ";"
+    def test_new_lines_in_output_macros(self):
+        self.set_outputs('one\ntwo\r\nthree\rfour')
+        for macro in self.output_macros():
+            sep = '\\n' if 'LONG' in macro else ' '
+            self.assertEqual(sep.join(['one', 'two', 'three', 'four']), self.resolve(macro), macro)
+
+    # The same for the text of a notification
+    def test_notification_output_macros_are_cleaned(self):
+        (svc, hst) = self.get_hst_svc()
+        n = Notification(ref=svc)
+        n.author = n.author_name = n.author_alias = n.comment = 'me`$(id)`\n"&'
+        data = svc.get_data_for_notifications(self.sched.contacts.find_by_name('test_contact'), n)
+        for macro in ('NOTIFICATIONAUTHOR', 'NOTIFICATIONAUTHORNAME', 'NOTIFICATIONAUTHORALIAS',
+                      'NOTIFICATIONCOMMENT'):
+            self.assertEqual('[me(id) ]', self.get_mr().resolve_simple_macros_in_string(
+                '[$%s$]' % macro, data), macro)
+
+    # What the administrator wrote is not changed
+    def test_custom_macros_of_the_configuration_are_untouched(self):
+        (svc, hst) = self.get_hst_svc()
+        value = "a & b | c; `d` 'e' \"f\" <g> ~h \\i"
+        svc.customs['_FOO'] = hst.customs['_FOO'] = value + ' $USER1$'
+        for macro in ('$_SERVICEFOO$', '$_HOSTFOO$', '$_HOSTFOO:test_host_0$'):
+            self.assertEqual(value + ' plugins', self.resolve(macro), macro)
+
+    def test_perfdata_macros_stay_valid(self):
+        self.conf.illegal_macro_output_chars = \
+            Config.properties['illegal_macro_output_chars'].default
+        for (perfdata, expected) in (
+                # Valid ones
+                ('load=1.2;5;10', None),
+                ('load=1.2;5.5;10,5;0;+1e3 b=2', None),
+                ('load=1.2;;10;0', None),
+                ('/=80%;80%;90% b=-1;-5;-.5', None),
+                ('a=1;10:20;@5:10;0;100', None),
+                ('a=1;~:10;@~:20;0 b=1;10:;:20', None),
+                ("'a b'=1;2", 'a b=1;2'),
+                # Useless separators
+                ('a=1;2;;;', 'a=1;2'),
+                ('a=1;; b=2;3;', 'a=1 b=2;3'),
+                # What a separator must not start
+                ('a=1;rm x', 'a=1 rm x'),
+                ('a=1;5;rm x', 'a=1;5 rm x'),
+                ('a=1;7z x', 'a=1 7z x'),
+                ('a=1;7;z x', 'a=1;7 z x'),
+                ('a=1;7\'z x', 'a=1 7z x'),
+                ('a=1;7$z x', 'a=1 7z x'),
+                ('a=1;7~z x', 'a=1 7z x'),
+                ('a=1;;7z x', 'a=1 7z x'),
+                ('a=1;~/x', 'a=1 /x'),
+                ('a=1;~x:5', 'a=1 x:5'),
+                ('a=1;: x', 'a=1 : x'),
+                ('a=1;5:6:7 x', 'a=1 5:6:7 x'),
+                ('a=1; rm x', 'a=1 rm x'),
+                ('a=1;\nrm x', 'a=1 rm x'),
+                ('a=1;5\nrm x', 'a=1;5 rm x'),
+                ('a=1;"rm" x', 'a=1 rm x'),
+                ('~/x a~b', '/x ab')):
+            self.set_outputs('', perfdata)
+            if expected is None:
+                expected = perfdata
+            for macro in ('$SERVICEPERFDATA$', '$LASTSERVICEPERFDATA$', '$HOSTPERFDATA$',
+                          '$LASTHOSTPERFDATA$', '$HOSTPERFDATA:test_host_0$',
+                          '$SERVICEPERFDATA:test_host_0:test_ok_0$'):
+                self.assertEqual(expected, self.resolve(macro), '%s: %r' % (macro, perfdata))
+
+    # A plugin must not be able to keep the scheduler busy
+    def test_perfdata_macros_are_fast_to_clean(self):
+        mr = self.get_mr()
+        mr.illegal_macro_output_chars = Config.properties['illegal_macro_output_chars'].default
+        start = time.perf_counter()
+        for part in (';', ';~', '~', '1', ';1', '1:', '1;1:1', '@', ';@~:', '1e', ';;1.'):
+            mr.clean_output('a=1;' + part * (65536 // len(part)) + 'x', 'HOSTPERFDATA')
+        self.assertLess(time.perf_counter() - start, 5)
+
+    # Really void in the configuration: like before, but we say it
+    def test_void_illegal_macro_output_chars(self):
+        self.assertEqual({'illegal_macro_output_chars': ''},
+                         self.conf.clean_params(['illegal_macro_output_chars=']))
+        self.conf.load_params(['illegal_macro_output_chars='])
+        self.assertEqual('', self.conf.illegal_macro_output_chars)
+        self.set_outputs('a;`b`\n"c"')
+        for macro in self.output_macros():
+            self.assertEqual('a;`b`\n"c"', self.resolve(macro), macro)
+        with self.assertLogs(logger, 'WARNING') as logs:
+            self.conf.is_correct()
+        self.assertTrue(self.conf.conf_is_correct)
+        self.assertEqual(1, len([l for l in logs.output if 'illegal_macro_output_chars' in l]))
 
 
 if __name__ == '__main__':

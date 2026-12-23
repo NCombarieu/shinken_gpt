@@ -37,6 +37,16 @@ from shinken.borg import Borg
 from .util import unicode
 
 
+# In performance data, a ";" is legitimate before a threshold, and a "~" at the
+# start of a range: "load=1.2;~:5;@10:20;0". Nothing else can follow them, or
+# "load=1.2;rm x" would run "rm x" if the command does not quote the macro.
+_NUMBER = r'[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][-+]?\d+)?%?'
+_THRESHOLD = r'@?(?:(?:~|{0})?:{0}|(?:~|{0}):|{0})(?=[;\s]|$)'.format(_NUMBER)
+_perfdata_end_separator = re.compile(r'(?<!;);+(?=\s|$)')
+_perfdata_bad_separator = re.compile(r'(?<!;);+(?!;)(?!%s)' % _THRESHOLD)
+_perfdata_bad_tilde = re.compile(r'(?<!;)(?<!;@)~|~(?!:)')
+
+
 class MacroResolver(Borg):
     """Please Add a Docstring to describe the class here"""
 
@@ -68,16 +78,33 @@ class MacroResolver(Borg):
         'EVENTSTARTTIME':       '_get_events_start_time',
     }
 
+    # These macros are written by a plugin or a user, not by the administrator:
+    # illegal_macro_output_chars are removed from them.
     output_macros = [
         'HOSTOUTPUT',
+        'LONGHOSTOUTPUT',
         'HOSTPERFDATA',
+        'LASTHOSTPERFDATA',
         'HOSTACKAUTHOR',
+        'HOSTACKAUTHORNAME',
+        'HOSTACKAUTHORALIAS',
         'HOSTACKCOMMENT',
         'SERVICEOUTPUT',
+        'LONGSERVICEOUTPUT',
         'SERVICEPERFDATA',
+        'LASTSERVICEPERFDATA',
         'SERVICEACKAUTHOR',
-        'SERVICEACKCOMMENT'
+        'SERVICEACKAUTHORNAME',
+        'SERVICEACKAUTHORALIAS',
+        'SERVICEACKCOMMENT',
+        'NOTIFICATIONAUTHOR',
+        'NOTIFICATIONAUTHORNAME',
+        'NOTIFICATIONAUTHORALIAS',
+        'NOTIFICATIONCOMMENT',
     ]
+
+    # Default value of the configuration, also used without init()
+    illegal_macro_output_chars = '`~\\$&|\'"<>;'
 
     # Stands for a "$" that does not delimit a macro ("$$" in a command, or any
     # "$" of an output macro) until all the macros are resolved. A NUL can not
@@ -155,10 +182,31 @@ class MacroResolver(Borg):
 
 
     # For some macros, we need to delete unwanted characters
-    def _delete_unwanted_caracters(self, s):
+    def _delete_unwanted_caracters(self, s, but=''):
         for c in self.illegal_macro_output_chars:
-            s = s.replace(c, '')
+            if c not in but:
+                s = s.replace(c, '')
         return s
+
+    # Make a value written by a plugin or a user safe in a command line
+    def clean_output(self, value, macro=''):
+        illegal_chars = self.illegal_macro_output_chars
+        # Void on purpose: the administrator wants the raw values
+        if not illegal_chars:
+            return value
+        if macro.endswith('PERFDATA'):
+            value = self._delete_unwanted_caracters(value, but=';~')
+            if ';' in illegal_chars:
+                value = _perfdata_end_separator.sub('', value)
+                value = _perfdata_bad_separator.sub(' ', value)
+            if '~' in illegal_chars:
+                value = _perfdata_bad_tilde.sub('', value)
+        else:
+            value = self._delete_unwanted_caracters(value)
+        # A new line ends a shell command. Like Nagios, write the ones of a long
+        # output as a backslash and a n, so that a mail can still have them.
+        eol = r'\n' if macro.startswith('LONG') else ' '
+        return eol.join(re.split(r'\r\n|\r|\n', value))
 
     # return a dict with all environment variable came from
     # the macros of the datas object
@@ -335,7 +383,7 @@ class MacroResolver(Borg):
         # characters that can be dangerous, and never look for macros in it.
         if macro in self.output_macros:
             if clean_outputs:
-                value = self._delete_unwanted_caracters(value)
+                value = self.clean_output(value, macro)
             value = value.replace(self.LITERAL_DOLLAR, '').replace('$', self.LITERAL_DOLLAR)
         return value
 

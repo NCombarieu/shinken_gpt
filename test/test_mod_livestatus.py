@@ -29,6 +29,7 @@ if MODULES_DIR not in sys.path:
 
 from shinken.brok import Brok
 from shinken.external_command import ExternalCommand
+from shinken.macroresolver import MacroResolver
 from shinken.modulesctx import modulesctx
 from shinken.modulesmanager import ModulesManager
 from shinken.objects.module import Module
@@ -104,6 +105,14 @@ class TestLogstoreSelection(unittest.TestCase):
         broker.open_logstore()
         self.assertTrue(os.path.exists(os.path.join(self.tmpdir, 'livestatus.db')))
         store.close()
+
+    def test_init_keeps_the_filter_of_the_output_macros(self):
+        # The macro resolver is shared by all the process
+        broker = self.broker([sqlite_conf(self.tmpdir)])
+        broker.from_q = None
+        broker.init()
+        self.assertIs(MacroResolver.output_macros, MacroResolver().output_macros)
+        self.assertIn('LONGSERVICEOUTPUT', MacroResolver().output_macros)
 
     def test_missing_store_falls_back_to_null(self):
         broker = self.broker([missing_conf()])

@@ -78,6 +78,7 @@ from shinken.objects.receiverlink import ReceiverLink, ReceiverLinks
 from shinken.objects.pollerlink import PollerLink, PollerLinks
 from shinken.graph import Graph
 from shinken.log import logger
+from shinken.macroresolver import MacroResolver
 from shinken.property import (UnusedProp, BoolProp, IntegerProp, CharProp,
                               StringProp, LogLevelProp, ListProp, ToGuessProp)
 from shinken.daemon import get_cur_user, get_cur_group
@@ -489,7 +490,7 @@ class Config(Item):
                                       (Contact, None), (HostExtInfo, None)]),
 
         'illegal_macro_output_chars':
-            StringProp(default='',
+            StringProp(default=MacroResolver.illegal_macro_output_chars,
                        class_inherit=[(Host, None), (Service, None), (Contact, None)]),
 
         'use_regexp_matching':
@@ -820,7 +821,7 @@ class Config(Item):
             if len(elts) == 1:  # error, there is no = !
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no = sign)", elts[0])
-            elif elts[1] == '':
+            elif elts[1] == '' and elts[0] != 'illegal_macro_output_chars':
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no value after =)", elts[0])
             else:
@@ -1930,6 +1931,9 @@ class Config(Item):
         if not self.check_error_on_hard_unmanaged_parameters():
             r = False
             logger.error("Check global parameters failed")
+        if not self.illegal_macro_output_chars:
+            logger.warning("illegal_macro_output_chars is void: the outputs of the plugins are "
+                           "put unfiltered in the commands, and can run any program there")
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',

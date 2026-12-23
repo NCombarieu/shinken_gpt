@@ -59,7 +59,6 @@ import threading
 
 #############################################################################
 
-from shinken.macroresolver import MacroResolver
 from shinken.basemodule import BaseModule
 from shinken.message import Message
 from shinken.log import logger
@@ -316,8 +315,6 @@ class LiveStatus_broker(BaseModule, Daemon):
     def init(self):
         logger.info("[Livestatus Broker] Init of the Livestatus '%s'" % self.name)
         self.prepare_pnp_path()
-        m = MacroResolver() # TODO: don't know/think these 2 lines are necessary..
-        m.output_macros = ['HOSTOUTPUT', 'HOSTPERFDATA', 'HOSTACKAUTHOR', 'HOSTACKCOMMENT', 'SERVICEOUTPUT', 'SERVICEPERFDATA', 'SERVICEACKAUTHOR', 'SERVICEACKCOMMENT']
         self.rg.load_external_queue(self.from_q)
 
     # This is called only when we are in a scheduler

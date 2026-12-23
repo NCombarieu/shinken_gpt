@@ -13,3 +13,14 @@ def test_shipped_configuration_parses_without_phantom_brokers():
     assert [broker["broker_name"] for broker in objects["broker"]] == [["broker-master"]]
     assert all("broker_timeseries" not in module.get("module_type", [])
                for module in objects["module"])
+
+
+def test_shipped_illegal_macro_output_chars_are_the_default_ones():
+    root = Path(__file__).resolve().parents[1]
+    config = Config()
+    config.read_config_silent = 1
+    config.read_config_buf(config.read_config([str(root / "etc/shinken.cfg")]))
+    # The ";" must be escaped in the file, or it starts a comment
+    default = Config.properties["illegal_macro_output_chars"].default
+    assert set(config.illegal_macro_output_chars) == set(default)
+    assert ";" in config.illegal_macro_output_chars
