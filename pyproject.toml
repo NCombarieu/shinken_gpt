@@ -21,6 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: System :: Monitoring",
   "Topic :: System :: Networking :: Monitoring",
 ]
@@ -32,9 +33,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
+test = [
   "pytest>=8.0",
   "pytest-timeout>=2.1",
+  "trustme>=1.1",
+]
+dev = [
+  "shinken[test]",
   "pytest-cov>=4.1",
   "ruff>=0.6",
   "build>=1.0",

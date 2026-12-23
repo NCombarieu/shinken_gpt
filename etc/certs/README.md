@@ -4,44 +4,54 @@ Ce dossier est monté dans les conteneurs sur `/etc/shinken/certs/`. Il ne
 contient aucun certificat : **ne versionnez jamais de clé privée**. Déposez
 ici vos propres fichiers, générés sur le serveur de supervision.
 
-## Générer une petite autorité de certification
+## Certificats des daemons (`use_ssl=1`)
 
-Pour chiffrer les échanges entre daemons (`use_ssl=1`) ou authentifier le
-poller auprès des agents NRPE, il faut une autorité (CA) et un certificat
-par usage. Exemple avec `openssl`, depuis la racine du dépôt :
+Le script `deploy/gen-certs.sh` crée une autorité (CA) et le certificat que
+présentent les daemons. Depuis la racine du dépôt :
 
 ```bash
-cd etc/certs
-# Autorité (à conserver hors du serveur une fois les certificats signés)
-openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
-    -keyout ca.key -out ca.pem -subj "/CN=Supervision CA"
-# Certificat d'un daemon ou du client NRPE
-openssl req -newkey rsa:2048 -sha256 -nodes \
-    -keyout server.key -out server.csr -subj "/CN=shinken.example.com"
-openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
-    -days 825 -sha256 -out server.cert
-rm server.csr
+deploy/gen-certs.sh                         # une seule machine, conteneurs compris
+deploy/gen-certs.sh poller-2 192.0.2.7      # en plus : autres noms et adresses
 ```
 
-Puis rendez les clés lisibles par l'utilisateur des conteneurs uniquement
+| Fichier | Rôle |
+|---|---|
+| `ca.pem` | autorité, à copier sur chaque machine (`ca_cert`) |
+| `server.cert`, `server.key` | certificat et clé des daemons, à copier sur chaque machine |
+| `ca.key` | clé de l'autorité : à garder hors ligne, les daemons n'en ont pas besoin |
+
+Le certificat doit porter tous les noms et adresses écrits dans `address`
+(`pollers/`, `schedulers/`, etc.). Le script ne remplace aucun fichier : pour
+ajouter un nom, supprimez `server.cert` et `server.key` puis relancez-le avec
+`ca.key`.
+
+Rendez ensuite la clé lisible par l'utilisateur des conteneurs uniquement
 (Podman rootless) :
 
 ```bash
-podman unshare chown 10001:10001 server.key
-podman unshare chmod 600 server.key
+podman unshare chown 10001:10001 etc/certs/server.key
 ```
 
-Les chemins attendus par défaut dans `shinken.cfg` et `daemons/*.ini` sont
-`/etc/shinken/certs/ca.pem`, `server.cert` et `server.key`. Voir
-[doc/exploitation/09-securite.md](../../doc/exploitation/09-securite.md) :
-le chiffrement natif entre daemons n'est pas couvert par les tests de cette
-version ; la protection recommandée reste un réseau privé.
+Puis activez le chiffrement partout en même temps, car un daemon en HTTPS ne
+répond plus en HTTP :
+
+- `use_ssl=1` dans `shinken.cfg` et dans chaque `daemons/*.ini` ;
+- `use_ssl 1` dans chaque daemon déclaré (`arbiters/`, `schedulers/`,
+  `pollers/`, `reactionners/`, `brokers/`, `receivers/`) ;
+- en conteneur, l'option `--ssl` de `shinken-healthcheck` dans le test de
+  santé (`healthcheck` de `compose.yaml`, ou `HealthCmd=` des quadlets).
+
+Les chemins par défaut (`/etc/shinken/certs/ca.pem`, `server.cert` et
+`server.key`) conviennent. Un certificat signé par une autre autorité est
+refusé ; `hard_ssl_name_check 1` dans la déclaration d'un daemon exige aussi
+que son certificat porte son `address`. Voir
+[doc/exploitation/09-securite.md](../../doc/exploitation/09-securite.md).
 
 ## Certificats NRPE (TLS client)
 
 Pour un agent NRPE 4 qui exige un certificat client, déposez par exemple
-`nrpe-client.key`, `nrpe-client.crt` et `ca.crt`, puis déclarez une commande
-dédiée :
+`nrpe-client.key`, `nrpe-client.crt` et `ca.crt`, signés par l'autorité de vos
+agents, puis déclarez une commande dédiée :
 
 ```
 define command {

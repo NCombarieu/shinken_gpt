@@ -24,6 +24,7 @@
 
 import sys
 import os
+import re
 import time
 import socket
 import traceback
@@ -32,9 +33,12 @@ import pickle
 from shinken.safepickle import SafeUnpickler
 import json
 
+import bottle
+
 from shinken.objects.config import Config
 from shinken.external_command import ExternalCommandManager
 from shinken.dispatcher import Dispatcher
+from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.daemon import Daemon, Interface
 from shinken.log import logger
 from shinken.stats import statsmgr
@@ -67,12 +71,6 @@ class IForArbiter(Interface):
         self.app.must_run = False
     put_conf.method = 'POST'
     put_conf.doc = doc
-
-
-    doc = 'Get the managed configuration (internal)'
-    def get_config(self):
-        return self.app.conf
-    get_config.doc = doc
 
 
     doc = 'Ask the daemon to do not run'
@@ -149,19 +147,26 @@ class IForArbiter(Interface):
     get_all_states.doc = doc
 
 
-    # Try to give some properties of our objects
-    doc = 'Dump all objects of the type in [hosts, services, contacts, ' \
-          'commands, hostgroups, servicegroups]'
+    # Tables given by get_objects_properties: not the other attributes of the
+    # configuration, such as the values of the password macros
+    OBJECT_TABLES = ('hosts', 'services', 'contacts', 'commands', 'hostgroups', 'servicegroups')
+
+    # Custom variables that hold a secret, from their name
+    SECRET_NAME = re.compile(r'PASS|SECRET|TOKEN|KEY|COMMUNITY', re.IGNORECASE)
+
+    doc = 'Dump all objects of the type in [%s]' % ', '.join(OBJECT_TABLES)
     def get_objects_properties(self, table):
-        logger.debug('ASK:: table= %s', str(table))
-        objs = getattr(self.app.conf, table, None)
-        logger.debug("OBJS:: %s", str(objs))
-        if objs is None or len(objs) == 0:
-            return []
+        if table not in self.OBJECT_TABLES:
+            raise bottle.HTTPError(403, 'This table is not available')
         res = []
-        for obj in objs:
-            l = jsonify_r(obj)
-            res.append(l)
+        for obj in getattr(self.app.conf, table, []):
+            properties = jsonify_r(obj)
+            properties.pop('password', None)
+            if properties.get('customs'):
+                properties['customs'] = {
+                    name: '********' if self.SECRET_NAME.search(name) else value
+                    for name, value in properties['customs'].items()}
+            res.append(properties)
         return res
     get_objects_properties.doc = doc
 
@@ -460,6 +465,7 @@ class Arbiter(Daemon):
 
         # Exit if we are just here for config checking
         if self.verify_only:
+            self.warn_about_shared_secret()
             sys.exit(0)
 
         if self.analyse:
@@ -500,6 +506,18 @@ class Arbiter(Daemon):
         self.port = self.me.port
 
         logger.info("Configuration Loaded")
+
+
+    def warn_about_shared_secret(self):
+        """Tell, when the configuration is only checked, that the daemons could
+        not talk to each other. It is not an error: the machine or the user that
+        checks may have no access to the secret."""
+        try:
+            problem = '' if load_secret(self.conf.shared_secret_file) else NO_SECRET
+        except SharedSecretError as exp:
+            problem = str(exp)
+        if problem:
+            logger.warning('Authentication between daemons: %s', problem)
 
 
     def load_modules_configuration_objects(self, raw_objects):

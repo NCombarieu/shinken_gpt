@@ -47,6 +47,7 @@ except ImportError:
 
 
 import shinken.http_daemon
+from shinken.http_client import set_client_defaults
 from shinken.http_daemon import HTTPDaemon, InvalidWorkDir
 from shinken.log import logger
 from shinken.stats import statsmgr
@@ -55,6 +56,7 @@ from shinken.modulesmanager import ModulesManager
 from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, IntegerProp,\
     LogLevelProp
 from shinken.misc.common import setproctitle
+from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.profilermgr import profiler
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
@@ -92,7 +94,8 @@ except ImportError as exp:  # Like in nt system or Android
 # The standard I/O file descriptors are redirected to /dev/null by default.
 REDIRECT_TO = getattr(os, "devnull", "/dev/null")
 
-UMASK = 27
+# Octal: the files of a daemon are 0640 and its directories 0750
+UMASK = 0o27
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""
@@ -159,20 +162,15 @@ class Interface(object):
     have_conf.doc = doc
 
 
-    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def set_log_level(self, loglevel):
         return logger.setLevel(loglevel)
     set_log_level.doc = doc
 
 
-    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def get_log_level(self):
-        return {logging.NOTSET: 'NOTSET',
-                logging.DEBUG: 'DEBUG',
-                logging.INFO: 'INFO',
-                logging.WARNING: 'WARNING',
-                logging.ERROR: 'ERROR',
-                logging.CRITICAL: 'CRITICAL'}.get(logger._level, 'UNKNOWN')
+        return logging.getLevelName(logger.requested_level)
     get_log_level.doc = doc
 
     doc = 'List the methods available on the daemon'
@@ -207,7 +205,7 @@ class Interface(object):
                 e['doc'] = doc
             res[fclean] = e
         return res
-    api.doc = doc
+    api_full.doc = doc
 
 
 # If we are under android, we can't give parameters
@@ -241,6 +239,8 @@ class Daemon(object):
         'use_local_log': BoolProp(default=True),
         'log_level':     LogLevelProp(default='WARNING'),
         'hard_ssl_name_check':    BoolProp(default=False),
+        'shared_secret_file': StringProp(default=''),
+        'http_allow_unauthenticated': BoolProp(default=False),
         'idontcareaboutsecurity': BoolProp(default=False),
         'daemon_enabled': BoolProp(default=True),
         'graceful_enabled': BoolProp(default=False),
@@ -822,7 +822,8 @@ class Daemon(object):
             ssl_conf = self.conf     # arbiter daemon..
 
         use_ssl = ssl_conf.use_ssl
-        ca_cert = ssl_cert = ssl_key = ''
+        ssl_cert = ssl_key = ''
+        ca_cert = os.path.abspath(ssl_conf.ca_cert) if ssl_conf.ca_cert else ''
         http_backend = self.http_backend
 
         # The SSL part
@@ -832,7 +833,10 @@ class Daemon(object):
                 logger.error('Error : the SSL certificate %s is missing (server_cert).'
                              'Please fix it in your configuration', ssl_cert)
                 sys.exit(2)
-            ca_cert = os.path.abspath(str(ssl_conf.ca_cert))
+            if ca_cert and not os.path.exists(ca_cert):
+                logger.error('Error : the certificate %s of the SSL authority is missing '
+                             '(ca_cert). Please fix it in your configuration', ca_cert)
+                sys.exit(2)
             logger.info("Using ssl ca cert file: %s", ca_cert)
             ssl_key = os.path.abspath(str(ssl_conf.server_key))
             if not os.path.exists(ssl_key):
@@ -844,11 +848,28 @@ class Daemon(object):
             if ssl_conf.hard_ssl_name_check:
                 logger.info("Enabling hard SSL server name verification")
 
+        try:
+            shared_secret = load_secret(ssl_conf.shared_secret_file)
+        except SharedSecretError as exp:
+            logger.error('Error : %s. Please fix it, or shared_secret_file in your '
+                         'configuration', exp)
+            sys.exit(2)
+        if ssl_conf.http_allow_unauthenticated:
+            logger.warning('http_allow_unauthenticated is set: whoever reaches the port %s '
+                           'controls this daemon. Remove it once every machine has the shared '
+                           'secret', self.port)
+        elif not shared_secret:
+            logger.critical('%s', NO_SECRET)
+        # Even without SSL here, the other daemons can use it
+        set_client_defaults(shared_secret=shared_secret,
+                            ca_cert=ca_cert if os.path.exists(ca_cert) else '')
+
         # Let's create the HTTPDaemon, it will be exec after
         self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
                                       use_ssl, ca_cert, ssl_key,
                                       ssl_cert, ssl_conf.hard_ssl_name_check,
-                                      self.daemon_thread_pool_size)
+                                      self.daemon_thread_pool_size,
+                                      shared_secret, ssl_conf.http_allow_unauthenticated)
         # TODO: fix this "hack" :
         shinken.http_daemon.daemon_inst = self.http_daemon
 
@@ -915,7 +936,7 @@ class Daemon(object):
     # if he wants root run (it can override). If change failed we sys.exit(2)
     def change_to_user_group(self, insane=None):
         if insane is None:
-            insane = not self.idontcareaboutsecurity
+            insane = self.idontcareaboutsecurity
 
         if is_android:
             logger.warning("You can't change user on this system")

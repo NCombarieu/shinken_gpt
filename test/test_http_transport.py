@@ -1,27 +1,14 @@
 import base64
-import socket
-import threading
-import time
 from types import SimpleNamespace
 
-import bottle
+from http_test_server import http_daemon_serving
 
 from shinken.http_client import HTTPClient, HTTPException, HTTPExceptions
-from shinken.http_daemon import HTTPDaemon
 from shinken.satellite import Satellite
 from shinken.scheduler import Scheduler
 
 
-def _unused_local_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def test_python3_http_transport_handles_json_raw_and_pickled_post_data():
-    bottle.default_app().routes[:] = []
-    port = _unused_local_port()
-
     class API:
         received = None
 
@@ -43,24 +30,9 @@ def test_python3_http_transport_handles_json_raw_and_pickled_post_data():
             return b"unannotated-binary"
 
     api = API()
-    daemon = HTTPDaemon(
-        "127.0.0.1", port, "cheroot", False, "", "", "", False, 2
-    )
-    daemon.register(api)
-    server_thread = threading.Thread(target=daemon.run, daemon=True)
-    server_thread.start()
-    client = HTTPClient("127.0.0.1", port, timeout=2)
-
-    try:
-        for _ in range(50):
-            try:
-                assert client.get("ping") is True
-                break
-            except Exception:
-                time.sleep(0.05)
-        else:
-            raise AssertionError("HTTP daemon did not start")
-
+    with http_daemon_serving(api) as port:
+        client = HTTPClient("127.0.0.1", port, timeout=2)
+        assert client.get("ping") is True
         value = {"text": "hé", "blob": b"\x00\xff"}
         args = {"value": value}
         assert client.post("receive", args) == "true"
@@ -68,10 +40,6 @@ def test_python3_http_transport_handles_json_raw_and_pickled_post_data():
         assert api.received == value
         assert base64.b64decode(client.get("raw")) == b"raw-payload"
         assert client.get("binary") == b"unannotated-binary"
-    finally:
-        daemon.shutdown()
-        server_thread.join(2)
-        bottle.default_app().routes[:] = []
 
 
 def test_scheduler_brok_batch_zero_means_all_and_positive_is_a_limit():

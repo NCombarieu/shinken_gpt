@@ -9,6 +9,9 @@ etc/ssh_keys
 **/*.pem
 **/*.p12
 **/*secret*
+# ... mais pas le code qui gère le secret partagé
+!bin/shinken-secret
+!shinken/misc/sharedsecret.py
 .env
 .env.*
 !.env.example

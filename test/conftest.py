@@ -49,6 +49,20 @@ if "commands" not in sys.modules:
     sys.modules["commands"] = commands
 
 
+@pytest.fixture(autouse=True, scope="session")
+def shared_secret(tmp_path_factory):
+    """Give the daemons started by the tests, in any process, the same secret.
+
+    Without it they would refuse each other's requests, or use the real secret
+    of a Shinken installed on the machine.
+    """
+    path = tmp_path_factory.mktemp("secret") / "shared_secret"
+    path.write_text("secret-of-the-test-session\n")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("SHINKEN_SHARED_SECRET_FILE", str(path))
+        yield path
+
+
 @pytest.fixture(autouse=True)
 def normalize_legacy_log_paths(monkeypatch):
     """Keep captured legacy log paths stable across checkout locations."""

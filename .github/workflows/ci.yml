@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -78,6 +78,8 @@ jobs:
           shinken-arbiter --version
           shinken --version
           shinken-healthcheck --help > /dev/null
+          shinken-secret create --file "$RUNNER_TEMP/shared_secret"
+          shinken-secret check --file "$RUNNER_TEMP/shared_secret"
 
   lint:
     runs-on: ubuntu-latest
@@ -96,7 +98,7 @@ jobs:
         run: docker run --rm -i docker.io/hadolint/hadolint:v2.12.0 < Containerfile
       - name: Lint shell scripts
         run: >-
-          shellcheck -S warning containers/entrypoint.sh integration/podman-lab.sh
+          shellcheck -S warning containers/entrypoint.sh integration/podman-lab.sh deploy/gen-certs.sh
           plugins-local/check_example.sh integration/e2e/plugins/check_state.sh
 
   compatibility-tests:
@@ -104,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -124,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -134,7 +136,7 @@ jobs:
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest pytest-timeout requests
+          python -m pip install -e '.[test]' requests
       - name: Run complete legacy suite
         working-directory: test
         run: pytest -ra --timeout=60 --timeout-method=signal --junitxml=../legacy-results.xml
@@ -179,11 +181,15 @@ jobs:
     # nagios.cmd and retention across a scheduler restart.
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install Shinken
         run: |
@@ -191,14 +197,16 @@ jobs:
           python -m pip install .
       - name: Run the end-to-end smoke test
         run: python integration/e2e_smoke.py --installed --workdir "$RUNNER_TEMP/e2e"
+      - name: Run it again over TLS
+        run: python integration/e2e_smoke.py --installed --tls --workdir "$RUNNER_TEMP/e2e-tls"
       - name: Upload e2e logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.python-version }}
           path: |
-            ${{ runner.temp }}/e2e/log
-            ${{ runner.temp }}/e2e/out
-            ${{ runner.temp }}/e2e/etc
+            ${{ runner.temp }}/e2e*/log
+            ${{ runner.temp }}/e2e*/out
+            ${{ runner.temp }}/e2e*/etc
           if-no-files-found: warn
           retention-days: 7

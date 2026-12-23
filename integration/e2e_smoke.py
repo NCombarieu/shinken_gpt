@@ -6,12 +6,13 @@ Checks (each reported PASS/FAIL, exit code 1 if any fails):
 
 1. config     shinken-arbiter -v accepts the test configuration
 2. daemons    the six daemons answer GET /ping on their port
-3. checks     active checks run (plugin journal) and reach the scheduler
-4. livestatus Livestatus answers GET hosts on its port (50000 by default)
-5. notify     a CRITICAL HARD state sends an e-mail through the shipped
+3. auth       without the shared secret, the daemons refuse any other request
+4. checks     active checks run (plugin journal) and reach the scheduler
+5. livestatus Livestatus answers GET hosts on its port (50000 by default)
+6. notify     a CRITICAL HARD state sends an e-mail through the shipped
               notify-service-by-email command to a local SMTP sink
-6. nagios.cmd an external command written to the named pipe is applied
-7. retention  an acknowledgement and a downtime survive a scheduler restart
+7. nagios.cmd an external command written to the named pipe is applied
+8. retention  an acknowledgement and a downtime survive a scheduler restart
 
 Usage (from a source checkout or with Shinken installed)::
 
@@ -31,11 +32,13 @@ import os
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -63,6 +66,7 @@ class Smoke:
         self.procs: dict[str, subprocess.Popen] = {}
         self.results: list[tuple[str, bool, str]] = []
         self.sink = None
+        self.tls: ssl.SSLContext | None = None
 
     # ------------------------------------------------------------------ setup
     def render(self):
@@ -75,7 +79,18 @@ class Smoke:
             "@LIBEXEC@": str(ROOT / "libexec"),
             "@PLUGINS@": str(E2E / "plugins"),
             "@SMTP_PORT@": str(self.sink.port),
+            "@TLS@": "use_ssl=0",
+            "@USE_SSL@": "1" if self.args.tls else "0",
         }
+        if self.args.tls:
+            certs = self.work / "certs"
+            certs.mkdir()
+            subprocess.run([str(ROOT / "deploy" / "gen-certs.sh"), "-d", str(certs)],
+                           check=True, stdout=subprocess.DEVNULL)
+            self.tls = ssl.create_default_context(cafile=str(certs / "ca.pem"))
+            values["@TLS@"] = "\n".join([
+                "use_ssl=1", "ca_cert=%s/ca.pem" % certs, "server_cert=%s/server.cert" % certs,
+                "server_key=%s/server.key" % certs])
         for name, port in self.ports.items():
             values["@PORT_%s@" % name.upper()] = str(port)
 
@@ -97,15 +112,19 @@ class Smoke:
             shutil.copy(ROOT / "etc" / "commands" / name, self.etc / "commands" / name)
         for state in ("host", "flip", "static", "passive"):
             self.state(state, 0)
+        subprocess.run(self.program("shinken-secret") + ["create"], env=self.env(),
+                       cwd=self.work, check=True, stdout=subprocess.DEVNULL)
 
     def state(self, name, value):
         (self.work / "var" / ("%s.state" % name)).write_text("%d\n" % value)
 
-    def command(self, role):
+    def program(self, name):
         if self.args.installed:
-            exe = [shutil.which("shinken-%s" % role) or "shinken-%s" % role]
-        else:
-            exe = [sys.executable, str(ROOT / "bin" / ("shinken-%s" % role))]
+            return [shutil.which(name) or name]
+        return [sys.executable, str(ROOT / "bin" / name)]
+
+    def command(self, role):
+        exe = self.program("shinken-%s" % role)
         if role == "arbiter":
             return exe + ["-c", str(self.etc / "shinken.cfg"), "-n", "arbiter-master"]
         return exe + ["-c", str(self.etc / "daemons" / ("%sd.ini" % role))]
@@ -117,6 +136,7 @@ class Smoke:
                 [str(ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
         env.setdefault("TZ", "Europe/Paris")
         env["PYTHONUNBUFFERED"] = "1"
+        env["SHINKEN_SHARED_SECRET_FILE"] = str(self.work / "shared_secret")
         return env
 
     def start(self, role):
@@ -167,10 +187,22 @@ class Smoke:
             time.sleep(interval)
         return last
 
+    def url(self, role, path):
+        return "%s://127.0.0.1:%d/%s" % ("https" if self.tls else "http", self.ports[role], path)
+
     def ping(self, role):
-        url = "http://127.0.0.1:%d/ping" % self.ports[role]
-        with urllib.request.urlopen(url, timeout=3) as resp:
+        with urllib.request.urlopen(self.url(role, "ping"), timeout=3, context=self.tls) as resp:
             return b"pong" in resp.read()
+
+    def http_status(self, role, path, secret=None):
+        request = urllib.request.Request(self.url(role, path))
+        if secret:
+            request.add_header("X-Shinken-Token", secret)
+        try:
+            with urllib.request.urlopen(request, timeout=10, context=self.tls) as resp:
+                return resp.status
+        except urllib.error.HTTPError as exp:
+            return exp.code
 
     def livestatus(self, query):
         if not query.endswith("\n\n"):
@@ -236,6 +268,18 @@ class Smoke:
         dead = [role for role, ok in alive.items() if not ok]
         self.record("daemons", not dead, "all six answer /ping" if not dead
                     else "no answer from %s" % ", ".join(dead))
+
+    def check_authentication(self):
+        paths = {role: "get_running_id" for role in ROLES}
+        paths["arbiter"] = "get_objects_properties?table=hosts"
+        secret = (self.work / "shared_secret").read_text().strip()
+        expected = {None: 401, "wrong": 401, secret: 200}
+        wrong = ["%s answers %d %s" % (role, status, "to the right secret" if value == secret
+                                       else "to a stranger")
+                 for role, path in paths.items() for value, answer in expected.items()
+                 if (status := self.http_status(role, path, value)) != answer]
+        self.record("auth", not wrong, "; ".join(wrong) or
+                    "401 without the shared secret on the six daemons")
 
     def check_checks(self):
         journal = self.work / "out" / "checks.log"
@@ -341,6 +385,7 @@ class Smoke:
                 if not self.check_config():
                     return self.report()
                 self.check_daemons()
+                self.check_authentication()
                 self.check_checks()
                 livestatus_ok = self.check_livestatus()
                 self.check_notification()
@@ -378,6 +423,9 @@ def main(argv=None):
     parser.add_argument("--modules-dir", help="Shinken modules directory (default: modules/)")
     parser.add_argument("--installed", action="store_true",
                         help="Run the shinken-* commands from PATH instead of bin/")
+    parser.add_argument("--tls", action="store_true",
+                        help="The daemons talk over HTTPS, with certificates made by "
+                             "deploy/gen-certs.sh and fully verified")
     parser.add_argument("--timeout", type=int, default=90,
                         help="Timeout of each wait, in seconds (default 90)")
     parser.add_argument("--keep", action="store_true", help="Keep the workdir on success")

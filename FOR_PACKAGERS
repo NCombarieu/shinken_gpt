@@ -12,7 +12,7 @@ Paquet Python
 - « python -m build » produit une wheel pure Python. Elle installe la
   bibliothèque « shinken » et les commandes shinken-arbiter,
   shinken-scheduler, shinken-poller, shinken-reactionner, shinken-broker,
-  shinken-receiver et shinken-healthcheck.
+  shinken-receiver, shinken-healthcheck et shinken-secret.
 - La wheel ne modifie RIEN dans le système : pas de /etc, pas de /var, pas
   d'utilisateur, pas de service. C'est au paquet système de le faire.
 
@@ -23,6 +23,9 @@ Ce que le paquet système doit fournir
   fichiers de configuration) ;
 - /var/lib/shinken (état : rétention, historique Livestatus),
   /var/log/shinken, /var/run/shinken, appartenant à shinken ;
+- le secret partagé des daemons, créé à l'installation s'il n'existe pas :
+    shinken-secret create --file /etc/shinken/shared_secret --group shinken
+  Il est propre à chaque site : ne jamais le livrer dans le paquet ;
 - les modules de modules/ dans le dossier désigné par modules_dir
   (etc/shinken.cfg et etc/daemons/*.ini, /var/lib/shinken/modules par
   défaut) ;

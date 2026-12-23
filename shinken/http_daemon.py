@@ -24,6 +24,7 @@
 
 import base64
 import errno
+import hmac
 import inspect
 import json
 import select
@@ -38,10 +39,25 @@ from cheroot.ssl.builtin import BuiltinSSLAdapter
 from cheroot.wsgi import Server as CherootWSGIServer
 
 from .log import logger
+from shinken.misc.common import RateLimiter
+from shinken.misc.sharedsecret import HEADER as SECRET_HEADER
 from shinken.safepickle import SafeUnpickler
 from shinken.stats import statsmgr
 
 bottle.debug(False)
+
+# Largest HTTP request body accepted by a daemon. A whole configuration part or
+# a whole batch of results or broks travels in one request (about 1 MB for 200
+# hosts with 10 services each): this limit only stops runaway requests.
+MAX_REQUEST_SIZE = 1024 ** 3
+
+# Largest argument once decompressed: a configuration compresses about 10 times,
+# a zlib bomb about 1000 times.
+MAX_ARGUMENT_SIZE = 4 * MAX_REQUEST_SIZE
+
+# Above MEMFILE_MAX (100 KB by default), Bottle silently moves a POST field from
+# request.forms to request.files, where the arguments are not looked for.
+bottle.BaseRequest.MEMFILE_MAX = MAX_REQUEST_SIZE
 
 
 class InvalidWorkDir(Exception):
@@ -50,6 +66,53 @@ class InvalidWorkDir(Exception):
 
 class PortNotFree(Exception):
     pass
+
+
+def discard_request_body(environ):
+    """Read and drop, by small blocks, the body of a refused request.
+
+    Closing a connection that still holds unread data resets it, and the client
+    would get a network error instead of the answer. Without this, Cheroot also
+    loads the unread body in memory to keep the connection alive.
+    """
+    body = environ['wsgi.input']
+    while body.read(65536):
+        pass
+
+
+def decompress(data):
+    """Decompress a zlib stream of at most MAX_ARGUMENT_SIZE bytes.
+
+    :raise ValueError: if the stream is larger, truncated or not zlib data
+    """
+    decompressor = zlib.decompressobj()
+    try:
+        result = decompressor.decompress(data, MAX_ARGUMENT_SIZE)
+    except zlib.error as exp:
+        raise ValueError(str(exp)) from exp
+    if decompressor.unconsumed_tail:
+        raise ValueError("more than %d bytes once decompressed" % MAX_ARGUMENT_SIZE)
+    if not decompressor.eof:
+        raise ValueError("truncated zlib data")
+    return result
+
+
+def limit_request_size(app):
+    """WSGI middleware: answer 413 to a request larger than MAX_REQUEST_SIZE."""
+    def limited_app(environ, start_response):
+        size = int(environ.get('CONTENT_LENGTH') or 0)
+        if size <= MAX_REQUEST_SIZE:
+            return app(environ, start_response)
+        logger.error("HTTP request %s from %s refused: its body has %d bytes, the maximum "
+                     "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
+                     environ.get('PATH_INFO'), environ.get('REMOTE_ADDR'), size,
+                     MAX_REQUEST_SIZE)
+        discard_request_body(environ)
+        answer = b'Request too large'
+        start_response('413 Request Entity Too Large',
+                       [('Content-Type', 'text/plain'), ('Content-Length', str(len(answer)))])
+        return [answer]
+    return limited_app
 
 
 class CherootServer(bottle.ServerAdapter):
@@ -68,11 +131,12 @@ class CherootServer(bottle.ServerAdapter):
             daemon_thread_pool_size,
         )
         if self.options["use_ssl"]:
-            server.ssl_adapter = BuiltinSSLAdapter(
-                self.options["ssl_cert"],
-                self.options["ssl_key"],
-                self.options["ca_cert"],
-            )
+            files = [self.options[name] or None for name in ("ssl_cert", "ssl_key", "ca_cert")]
+            try:
+                server.ssl_adapter = BuiltinSSLAdapter(*files)
+            except OSError as exp:
+                raise ValueError("cannot use server_cert %s, server_key %s and ca_cert %s: %s"
+                                 % (*files, exp)) from exp
         return server
 
 
@@ -92,7 +156,7 @@ class CherootBackend:
                 hard_ssl_name_check=hard_ssl_name_check,
                 daemon_thread_pool_size=daemon_thread_pool_size,
             )
-            self.srv = adapter.run(bottle.default_app())
+            self.srv = adapter.run(limit_request_size(bottle.default_app()))
         except OSError as exp:
             msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
             raise PortNotFree(msg) from exp
@@ -137,11 +201,25 @@ class CherootBackend:
 
 
 class HTTPDaemon:
+    # Endpoints open to anybody: the health checks only need to know that the
+    # daemon answers
+    PUBLIC_ENDPOINTS = frozenset(['ping'])
+
     def __init__(self, host, port, http_backend, use_ssl, ca_cert,
-                 ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size):
+                 ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size,
+                 shared_secret='', allow_unauthenticated=False):
+        """
+        :param str shared_secret: value that each request must carry; without
+            it, everything is refused but the public endpoints
+        :param bool allow_unauthenticated: accept the requests without the
+            secret, only meant for the time of a migration
+        """
         self.port = port
         self.host = host
         self.srv = None
+        self.shared_secret = shared_secret
+        self.allow_unauthenticated = allow_unauthenticated
+        self.refusals = RateLimiter()
         if self.port == 0:
             return
 
@@ -193,6 +271,33 @@ class HTTPDaemon:
             except OSError:
                 pass
 
+    def authenticate(self, endpoint):
+        """Refuse the current request with 401 if it does not carry the secret."""
+        if endpoint in self.PUBLIC_ENDPOINTS:
+            return
+        # raw(): the bytes of the header as they are, get_header() decodes them as UTF-8
+        received = bottle.request.headers.raw(SECRET_HEADER, '').encode('latin-1')
+        if self.shared_secret and hmac.compare_digest(received, self.shared_secret.encode('ascii')):
+            return
+
+        if not self.shared_secret:
+            problem = "this daemon has no shared secret"
+        elif received:
+            problem = "its shared secret is not ours"
+        else:
+            problem = "it has no shared secret"
+        client = bottle.request.environ.get('REMOTE_ADDR')
+        may_log = self.refusals.allows((client, problem))
+        if self.allow_unauthenticated:
+            if may_log:
+                logger.warning("HTTP request %s from %s accepted although %s: "
+                               "http_allow_unauthenticated is set", endpoint, client, problem)
+            return
+        if may_log:
+            logger.warning("HTTP request %s from %s refused (401): %s", endpoint, client, problem)
+        discard_request_body(bottle.request.environ)
+        raise bottle.HTTPError(401, "Shared secret required")
+
     def register(self, obj):
         methods = inspect.getmembers(obj, predicate=inspect.ismethod)
         merge = [fname for (fname, _function) in methods if fname in self.registered_fun_names]
@@ -222,6 +327,28 @@ class HTTPDaemon:
 
             def register_callback(callback_name, callback_args, callback, lock):
                 def f_wrapper():
+                    try:
+                        # Before anything is read from the request
+                        self.authenticate(callback_name)
+                        return call_endpoint()
+                    except bottle.HTTPResponse:
+                        # An answer chosen on purpose (400, 403...)
+                        raise
+                    except Exception:
+                        # Bottle would only write the traceback on stderr, which is
+                        # /dev/null in a daemon. The client gets no detail.
+                        logger.error("HTTP request %s from %s failed: %s", callback_name,
+                                     bottle.request.environ.get('REMOTE_ADDR'),
+                                     traceback.format_exc())
+                        raise bottle.HTTPError(500, "Internal Server Error, "
+                                                    "see the log of the daemon") from None
+
+                def bad_request(message, reason=''):
+                    logger.warning("HTTP request %s from %s refused: %s %s", callback_name,
+                                   bottle.request.environ.get('REMOTE_ADDR'), message, reason)
+                    return bottle.HTTPError(400, message)
+
+                def call_endpoint():
                     t0 = time.time()
                     args_time = aqu_lock_time = calling_time = json_time = 0
                     need_lock = getattr(callback, "need_lock", True)
@@ -233,18 +360,21 @@ class HTTPDaemon:
                         if method == "post":
                             value = bottle.request.forms.get(argument_name, None)
                             if value is not None:
-                                if isinstance(value, str):
-                                    value = value.encode("ascii")
-                                value = base64.b64decode(value)
-                                value = zlib.decompress(value)
-                                value = SafeUnpickler.loads(value)
+                                try:
+                                    value = SafeUnpickler.loads(
+                                        decompress(base64.b64decode(value)))
+                                except Exception as exp:
+                                    # A damaged pickle can raise about anything
+                                    raise bad_request(
+                                        "Invalid argument %s" % argument_name,
+                                        "(%s: %s)" % (type(exp).__name__, exp)) from None
                         elif method == "get":
                             value = bottle.request.query.get(argument_name, None)
 
                         if value is None:
                             default_args = self.registered_fun_defaults.get(callback_name, {})
                             if argument_name not in default_args:
-                                raise ValueError("Missing argument %s" % argument_name)
+                                raise bad_request("Missing argument %s" % argument_name)
                             value = default_args[argument_name]
                         values[argument_name] = value
 

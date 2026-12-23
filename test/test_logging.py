@@ -34,6 +34,7 @@ try:
 except ImportError:  # python 3
     from io import StringIO
 
+import tempfile
 from tempfile import NamedTemporaryFile
 
 import __import_shinken
@@ -165,7 +166,8 @@ class LogCollectMixin:
             for msg in messages:
                 log_method(msg)
         finally:
-            return self._get_logging_output()
+            output = self._get_logging_output()
+        return output
 
 
     def generic_tst(self, fun, msg, lenlist, patterns):
@@ -176,6 +178,26 @@ class LogCollectMixin:
             if length != 0:
                 self.assertRegexpMatches(loglist[i][0], patterns[i])
         return loglist
+
+
+class TestMessagesLoggedBeforeTheLogFile(unittest.TestCase):
+
+    def test_every_level_reaches_the_file(self):
+        """Messages of the daemon start, logged before its log file is open"""
+        log = Log('Shinken')
+        levels = ('debug', 'info', 'warning', 'error', 'critical')
+        log.setLevel('DEBUG')
+        for level in levels:
+            getattr(log, level)('early %s message', level)
+        fd, path = tempfile.mkstemp()
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        log.register_local_log(path)
+        with open(path) as f:
+            content = f.read()
+        log.handlers[0].close()
+        for level in levels:
+            self.assertIn('%s: [Shinken] early %s message' % (level.upper(), level), content)
 
 
 class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):

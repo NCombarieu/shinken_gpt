@@ -124,6 +124,7 @@ class Log(logging.Logger):
 
     def __init__(self, name="Shinken", level=NOTSET, log_set=False):
         logging.Logger.__init__(self, name, level)
+        self.requested_level = level
         self.pre_log_buffer = []
         self.log_set = log_set
 
@@ -134,8 +135,10 @@ class Log(logging.Logger):
         """
         if not isinstance(level, int):
             level = getattr(logging, level, None)
-            if not level or not isinstance(level, int):
+            if not isinstance(level, int):
                 raise TypeError('log level must be an integer')
+        # The one asked for: self.level can be lower
+        self.requested_level = level
         # Not very useful, all we have to do is no to set the level > info for the brok handler
         self.level = min(level, logging.INFO)
         # Only set level to file and/or console handler
@@ -258,6 +261,11 @@ class Log(logging.Logger):
     def error(self, *args, **kwargs):
         self._stack('error', args, kwargs)
         logging.Logger.error(self, *args, **kwargs)
+
+
+    def critical(self, *args, **kwargs):
+        self._stack('critical', args, kwargs)
+        logging.Logger.critical(self, *args, **kwargs)
 
 
 

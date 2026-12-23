@@ -231,11 +231,11 @@ class Scheduler(object):
 
 
     def dump_objects(self):
-        d = tempfile.gettempdir()
-        p = os.path.join(d, 'scheduler-obj-dump-%d' % time.time())
+        # A name that nobody can guess and mode 0600: the directory is public
+        fd, p = tempfile.mkstemp(prefix='scheduler-obj-dump-')
         logger.info('Opening the DUMP FILE %s', p)
         try:
-            f = open(p, 'w')
+            f = os.fdopen(fd, 'w', encoding='utf-8')
             f.write('Scheduler DUMP at %d\n' % time.time())
             for c in self.checks.values():
                 s = 'CHECK: %s:%s:%s:%s:%s:%s\n' % \
@@ -255,11 +255,10 @@ class Scheduler(object):
 
 
     def dump_config(self):
-        d = tempfile.gettempdir()
-        p = os.path.join(d, 'scheduler-conf-dump-%d' % time.time())
+        fd, p = tempfile.mkstemp(prefix='scheduler-conf-dump-')
         logger.info('Opening the DUMP FILE %s', p)
         try:
-            f = open(p, 'w')
+            f = os.fdopen(fd, 'w', encoding='utf-8')
             f.write('Scheduler config DUMP at %d\n' % time.time())
             self.conf.dump(f)
             f.close()

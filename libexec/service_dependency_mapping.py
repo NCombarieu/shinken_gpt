@@ -24,6 +24,8 @@ from shinken.cli_compat import optparse
 import shutil
 import sys
 
+from shinken.http_client import set_client_defaults
+from shinken.misc.sharedsecret import SharedSecretError, load_secret
 from shinken.objects.arbiterlink import ArbiterLink
 from shinken.objects.config import Config
 
@@ -44,6 +46,10 @@ class ShinkenAdmin:
         """Connect to an arbiter daemon."""
         if verbose:
             print("Connection to %s:%s" % (self.addr, self.port))
+        try:
+            set_client_defaults(shared_secret=load_secret())
+        except SharedSecretError as exp:
+            sys.exit("Cannot authenticate to the arbiter: %s" % exp)
         ArbiterLink.use_ssl = False
         self.arb = ArbiterLink({
             'arbiter_name': self.arb_name,

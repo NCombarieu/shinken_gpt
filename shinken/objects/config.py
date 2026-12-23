@@ -69,7 +69,7 @@ from .hostextinfo import HostExtInfo, HostsExtInfo
 from .serviceextinfo import ServiceExtInfo, ServicesExtInfo
 from .trigger import Triggers
 from .pack import Packs
-from shinken.util import split_semicolon, unicode_to_bytes, bytes_to_unicode
+from shinken.util import split_semicolon, bytes_to_unicode
 from shinken.objects.arbiterlink import ArbiterLink, ArbiterLinks
 from shinken.objects.schedulerlink import SchedulerLink, SchedulerLinks
 from shinken.objects.reactionnerlink import ReactionnerLink, ReactionnerLinks
@@ -589,6 +589,15 @@ class Config(Item):
             StringProp(default='etc/certs/server.key'),
 
         'hard_ssl_name_check':
+            BoolProp(default=False),
+
+        # Authentication between daemons: file of the shared secret (see
+        # shinken/misc/sharedsecret.py for the files used when it is empty)
+        'shared_secret_file':
+            StringProp(default=''),
+
+        # Accept the requests without the secret, only for the time of a migration
+        'http_allow_unauthenticated':
             BoolProp(default=False),
 
         # Log format
@@ -2431,6 +2440,7 @@ class Config(Item):
 
 
     def dump(self, f=None):
+        """Write the objects as JSON in the text file f, or in a new temporary file"""
         dmp = {}
 
         for category in ("hosts",
@@ -2452,32 +2462,25 @@ class Config(Item):
                          "schedulers",
                          "realms",
                          ):
-            objs = [jsonify_r(i) for i in getattr(self, category)]
-            container = getattr(self, category)
+            # The configuration received by a scheduler does not have them all
+            container = getattr(self, category, [])
+            objs = [jsonify_r(i) for i in container]
             if category == "services":
                 objs = sorted(objs, key=lambda o: "%s/%s" %
                               (o["host_name"], o["service_description"]))
             elif hasattr(container, "name_property"):
                 np = container.name_property
-                objs = sorted(objs, key=lambda o: getattr(o, np, ''))
+                objs = sorted(objs, key=lambda o: o.get(np) or '')
             dmp[category] = objs
 
         if f is None:
-            d = tempfile.gettempdir()
-            p = os.path.join(d, 'shinken-config-dump-%d' % time.time())
-            f = open(p, "wb")
+            fd, path = tempfile.mkstemp(prefix='shinken-config-dump-')
+            logger.info('Dumping the configuration in %s', path)
+            f = os.fdopen(fd, "w", encoding="utf-8")
             close = True
         else:
             close = False
-        f.write(
-            unicode_to_bytes(json.dumps(
-                dmp,
-                indent=4,
-                separators=(',', ': '),
-                sort_keys=True
-            )
-            )
-        )
+        f.write(json.dumps(dmp, indent=4, separators=(',', ': '), sort_keys=True))
         if close is True:
             f.close()
 

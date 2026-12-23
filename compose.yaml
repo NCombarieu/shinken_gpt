@@ -29,6 +29,8 @@ x-shinken: &shinken
     - no-new-privileges:true
   cap_drop:
     - ALL
+  # shinken-data contient aussi le secret partagé des daemons (shared_secret),
+  # créé au premier démarrage : ce volume doit être commun aux six conteneurs.
   # « z » minuscule : label SELinux partagé, les six conteneurs montent les
   # mêmes volumes (un « Z » privé empêcherait le partage).
   volumes:

@@ -25,6 +25,11 @@
 #     n'existe pas (écoute 0.0.0.0:8080), et status-webui est ajouté à la ligne
 #     « modules » de brokers/broker-master.cfg s'il n'y figure pas.
 #
+# Secret partagé : les daemons ne répondent qu'aux requêtes qui le portent.
+# Si rien n'est fourni (variable SHINKEN_SHARED_SECRET_FILE, ou fichier
+# shared_secret dans la configuration montée), le premier conteneur démarré le
+# crée dans le volume commun /var/lib/shinken ; les autres le réutilisent.
+#
 # Pour voir exactement ce qui tourne :
 #   podman exec <conteneur> diff -ru /etc/shinken /tmp/shinken-config
 set -eu
@@ -32,6 +37,21 @@ set -eu
 role="${1:-arbiter}"
 [ "$#" -gt 0 ] && shift
 config_root="${SHINKEN_CONFIG:-/etc/shinken}"
+
+# Répertoire de données commun aux six conteneurs
+data_root="${SHINKEN_DATA_DIR:-/var/lib/shinken}"
+
+provide_shared_secret() {
+  [ -z "${SHINKEN_SHARED_SECRET_FILE:-}" ] || return 0
+  if [ -e "${config_root}/shared_secret" ]; then
+    SHINKEN_SHARED_SECRET_FILE="${config_root}/shared_secret"
+  else
+    SHINKEN_SHARED_SECRET_FILE="${data_root}/shared_secret"
+    # Création atomique : les conteneurs qui démarrent ensemble gardent le même
+    shinken-secret create --file "$SHINKEN_SHARED_SECRET_FILE" >/dev/null
+  fi
+  export SHINKEN_SHARED_SECRET_FILE
+}
 
 rewrite_addresses() {
   # $1 = fichier .cfg ; réécrit en place (dans la copie) les address par défaut.
@@ -114,6 +134,9 @@ EOF
   config_root="$runtime_root"
 }
 
+case "$role" in
+  arbiter|scheduler|broker|poller|reactionner|receiver) provide_shared_secret ;;
+esac
 prepare_container_config
 
 case "$role" in
