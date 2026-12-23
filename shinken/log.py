@@ -260,6 +260,11 @@ class Log(logging.Logger):
         logging.Logger.error(self, *args, **kwargs)
 
 
+    def critical(self, *args, **kwargs):
+        self._stack('critical', args, kwargs)
+        logging.Logger.critical(self, *args, **kwargs)
+
+
 
 
 # --- create the main logger ---
