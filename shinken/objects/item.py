@@ -1498,7 +1498,7 @@ class Items(object):
         for name in hgname:
             hg = hostgroups.find_by_name(name)
             if hg is None:
-                raise ValueError("the hostgroup '%s' is unknown" % hgname)
+                raise ValueError("the hostgroup '%s' is unknown" % name)
             mbrs = [h.strip() for h in hg.get_hosts() if h.strip()]
             host_names.extend(mbrs)
         return host_names

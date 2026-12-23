@@ -96,6 +96,20 @@ define service{
         self.assertEqual(['h1/s1', 'h3/s3'], [service.get_full_name() for service in
                                               self.conf.servicegroups.find_by_name('g1').members])
 
+    def test_service_on_an_unknown_group(self):
+        """The message has the unknown group alone, not all the groups of the service."""
+        self.load("""define hostgroup{
+    hostgroup_name      linux
+    members             h1
+}
+define service{
+    use                 gen-service
+    hostgroup_name      linux,linxu
+    service_description s3
+}
+""" + OBJECTS)
+        self.assert_refused("the hostgroup 'linxu' is unknown")
+
 
 if __name__ == '__main__':
     unittest.main()
