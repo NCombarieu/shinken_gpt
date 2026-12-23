@@ -1793,6 +1793,11 @@ class Services(Items):
         # the link pass will be done after
         sdeps = [d.strip() for d in
                  getattr(s, "service_dependencies", [])]
+        if len(sdeps) % 2:
+            s.configuration_warnings.append(
+                "service_dependencies must be host,service,host,service: the last value '%s' "
+                "is alone and is ignored, from %s"
+                % (sdeps[-1], getattr(s, 'imported_from', "unknown source")))
         # %2=0 are for hosts, !=0 are for service_description
         i = 0
         hname = ''

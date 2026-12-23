@@ -110,6 +110,18 @@ define service{
 """ + OBJECTS)
         self.assert_refused("the hostgroup 'linxu' is unknown")
 
+    def test_service_dependencies_with_an_odd_number_of_values(self):
+        self.load("""define service{
+    use                     gen-service
+    host_name               h3
+    service_description     s3
+    service_dependencies    h1,s1,h2
+}
+""" + OBJECTS)
+        self.assert_warned('service_dependencies', "'h2'", 'test.cfg:1')
+        self.assertEqual(['h1/s1'], [dep.service_description.get_full_name()
+                                     for dep in self.conf.servicedependencies])
+
 
 if __name__ == '__main__':
     unittest.main()
