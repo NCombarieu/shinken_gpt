@@ -385,6 +385,19 @@ class Dispatcher:
         source.commands_batch = None
 
 
+    # We stop before a configuration was given: the master arbiter has just spoken, for example.
+    # The scheduler that already runs it can take its external commands
+    def assign_running_confs(self):
+        for cfg in [cfg for r in self.realms for cfg in r.confs.values() if not cfg.is_assigned]:
+            for sched in self.schedulers:
+                if sched.conf is None and self.runs(sched, cfg):
+                    sched.conf = cfg
+                    cfg.is_assigned = True
+                    cfg.assigned_to = sched
+                    self.move_external_commands(cfg, sched)
+                    break
+
+
     # Imagine a world where... oh no, wait...
     # Imagine a master got the conf and the network is down
     # a spare takes it (good :) ). Like the Empire, the master

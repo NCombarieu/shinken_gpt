@@ -24,7 +24,7 @@ import time
 import unittest
 from unittest import mock
 
-from fake_satellites import TIMEOUT, FakeSatellitesTest
+from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest
 from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
@@ -344,6 +344,42 @@ class TestArbiterSpare(FakeSatellitesTest):
                 calls = self.daemons['scheduler-master'].commands
                 self.assertEqual(sent, [c.partition(' ')[2] for c in calls])
                 calls.clear()
+
+    def test_commands_when_the_master_is_back_at_once(self):
+        """The spare arbiter took the lead, and stops before it gave the configurations. They
+        still run, so the schedulers can take the commands"""
+        sched = self.daemons['scheduler-master']
+        poller = self.daemons['poller-1']
+        for wait in ('checks', 'daemon that starts', 'other arbiter'):
+            with self.subTest(wait):
+                spare = self.get_waiting_spare()
+                sched.managed = {0: 12}
+                sent = ['DISABLE_NOTIFICATIONS', 'DISABLE_HOST_CHECK;host-0']
+                self.wait_master(spare, (20, lambda c=sent: self.write(*c)))
+                self.assertEqual(2, len(spare.external_commands))
+
+                def master_is_back(path, args, real=poller.answer):
+                    spare.interface.do_not_run()
+                    return real(path, args)
+                if wait == 'checks':
+                    with mock.patch.object(poller, 'answer', master_is_back):
+                        spare.run()
+                elif wait == 'daemon that starts':
+                    poller.error = REFUSED
+                    self.wait_run(spare, turns=2, last=spare.interface.do_not_run)
+                    poller.error = None
+                else:
+                    self.link('scheduler-master').check_interval = 1
+
+                    def master_gives():
+                        sched.managed = {0: 13}
+                        self.write(*sent)
+                    self.wait_run(spare, turns=5, last=master_gives)
+                    sent *= 2
+                self.assertFalse(spare.must_run)
+                self.assertEqual(sent, [c.partition(' ')[2] for c in sched.commands])
+                self.assert_no_log_match('lost')
+                sched.commands.clear()
 
     def test_too_many_commands(self):
         """The master does not speak to it for a long time, but leads: see patience"""

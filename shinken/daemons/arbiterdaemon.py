@@ -1088,6 +1088,7 @@ class Arbiter(Daemon):
                 self.dump_memory()
                 self.need_dump_memory = False
 
+        self.dispatcher.assign_running_confs()
         self.send_last_commands()
         # The command that stops us is about to end: log what it says
         end = time.monotonic() + 1
