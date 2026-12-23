@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import errno
 import os
 import time
 import shlex
@@ -290,12 +291,13 @@ if os.name != 'nt':
                                                 start_new_session=True)
                 self._start_output_collector()
             except OSError as exp:
+                if exp.errno == errno.ENOEXEC and not force_shell:
+                    # A script without a shebang: a shell can run it
+                    return self.execute__(True)
                 # The error gives the name of the program. The arguments can be
                 # passwords: not for everybody who reads the logs
                 logger.error("Fail launching the command of the action %s: %s", self.id, exp)
                 logger.debug("The command of the action %s is: %s", self.id, self.command)
-                if not force_shell and exp.errno == 8:
-                    return self.execute__(True)
                 self.abort(str(exp), exit_status=2)
                 if exp.errno == 24:
                     return 'toomanyopenfiles'

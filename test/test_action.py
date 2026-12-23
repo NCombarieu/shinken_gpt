@@ -138,7 +138,9 @@ class TestAction(ShinkenTest):
         if os.name == 'nt':
             return
         self.assertEqual(False, a.got_shell_characters())
-        a.execute()
+        with mock.patch('shinken.action.logger') as logger:
+            a.execute()
+        logger.error.assert_not_called()
         self.assertEqual('launched', a.status)
         self.wait_finished(a)
         self.assertEqual(0, a.exit_status)
