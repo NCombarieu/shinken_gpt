@@ -84,6 +84,9 @@ Dump an analyse statistics file, for support
 .BI \-n \ ARB_NAME\fR,\fB \ \-\-name\fB= ARB_NAME
 Give the arbiter name to use. Optionnal, will use the hostaddress if not provide to find it.
 .TP
+.BI \-\-dump_conf\fB= FILE
+Write the configuration in this JSON file, as the arbiter understood it. WARNING: with the passwords it holds (contacts, macros, commands). Only you can read the file. Add \-v to stop there
+.TP
 .B  \-\-verbose
 Log at INFO level on the console
 .TP

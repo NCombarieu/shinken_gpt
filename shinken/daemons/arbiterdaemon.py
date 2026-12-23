@@ -27,6 +27,7 @@ import os
 import re
 import time
 import socket
+import stat
 import traceback
 import pickle
 from shinken.safepickle import SafeUnpickler
@@ -174,7 +175,8 @@ class IForArbiter(Interface):
 class Arbiter(Daemon):
 
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
-                 debug_file, profile=None, analyse=None, arb_name=''):
+                 debug_file, profile=None, analyse=None, arb_name='',
+                 dump_config_file=None):
 
         super(Arbiter, self).__init__('arbiter', config_files[0], is_daemon, do_replace,
                                       debug, debug_file)
@@ -184,6 +186,7 @@ class Arbiter(Daemon):
         self.verify_only = verify_only
         self.analyse = analyse
         self.arb_name = arb_name
+        self.dump_config_file = dump_config_file
 
         self.broks = []
         self.is_master = False
@@ -452,6 +455,9 @@ class Arbiter(Daemon):
         # Clean objects of temporary/unnecessary attributes for live work:
         self.conf.clean()
 
+        if self.dump_config_file:
+            self.dump_config()
+
         # Exit if we are just here for config checking
         if self.verify_only:
             self.warn_about_shared_secret()
@@ -542,6 +548,20 @@ class Arbiter(Daemon):
                         logger.debug("Added %i objects to %s from module %s",
                                      len(r[prop]), k, inst.get_name())
 
+
+
+    def dump_config(self):
+        logger.info("Dumping the configuration in %s", self.dump_config_file)
+        try:
+            # It holds passwords: for us only, even if the file was already there
+            fd = os.open(self.dump_config_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with open(fd, 'w', encoding='utf-8') as dump_file:
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.fchmod(fd, 0o600)
+                self.conf.dump(dump_file)
+        except OSError as exp:
+            logger.error("Cannot write the configuration in %s: %s", self.dump_config_file, exp)
+            sys.exit(2)
 
 
     def launch_analyse(self):

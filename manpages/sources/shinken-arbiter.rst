@@ -49,6 +49,7 @@ OPTIONS
   -p PROFILE, --profile=PROFILE             Dump a profile file. Need the python cProfile librairy
   -a ANALYSE, --analyse=ANALYSE             Dump an analyse statistics file, for support
   -n ARB_NAME, --name=ARB_NAME              Give the arbiter name to use. Optionnal, will use the hostaddress if not provide to find it.
+  --dump_conf=FILE                          Write the configuration in this JSON file, as the arbiter understood it. WARNING: with the passwords it holds (contacts, macros, commands). Only you can read the file. Add -v to stop there
   --verbose                                 Log at INFO level on the console
   --debug                                   Log at DEBUG level on the console and in the log files
   --json-logs                               Emit one JSON object per log line (for log aggregation)

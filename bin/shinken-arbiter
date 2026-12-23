@@ -101,6 +101,11 @@ def main():
                       dest="arb_name",
                       help="Give the arbiter name to use. Optionnal, will use the hostaddress "
                            "if not provide to find it.")
+    parser.add_option("--dump_conf",
+                      dest="dump_config_file", metavar="FILE",
+                      help="Write the configuration in this JSON file, as the arbiter understood "
+                           "it. WARNING: with the passwords it holds (contacts, macros, commands). "
+                           "Only you can read the file. Add -v to stop there")
 
     add_logging_options(parser)
     opts, args = parser.parse_args()
