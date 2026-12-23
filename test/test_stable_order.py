@@ -97,6 +97,7 @@ import conftest  # the unittest of the test suite
 from conf_from_text import ShinkenTest
 
 test = ShinkenTest('__init__')
+test.pickle_conf = False  # look at the configuration of the arbiter
 test.setup_with_file(sys.argv[1])
 assert test.conf.conf_is_correct
 conf = test.conf

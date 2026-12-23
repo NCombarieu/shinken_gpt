@@ -44,7 +44,7 @@ class TestDump(ConfFromText):
         self.load(''.join("define host{\n use gen-host\n host_name %s\n}\n" % name
                           for name in ('h2', 'h3', 'h1')))
         self.assert_correct()
-        out = io.BytesIO()
+        out = io.StringIO()
         self.conf.dump(out)
         hosts = json.loads(out.getvalue())['hosts']
         self.assertEqual(['h1', 'h2', 'h3'], [host['host_name'] for host in hosts])

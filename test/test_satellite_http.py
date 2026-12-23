@@ -17,20 +17,16 @@
 
 """Dialogs of the pollers and reactionners through a real HTTP server."""
 
-import socket
-import threading
 import types
 import unittest
 
-import bottle
-
+from http_test_server import http_daemon_serving
 from shinken.check import Check
 from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.schedulerdaemon import IChecks
 from shinken.eventhandler import EventHandler
-from shinken.http_client import HTTPClient, HTTPException
-from shinken.http_daemon import HTTPDaemon
+from shinken.http_client import HTTPClient
 from shinken.satellite import IForArbiter
 from shinken.scheduler import Scheduler
 
@@ -39,28 +35,8 @@ class TestSatelliteHTTP(unittest.TestCase):
 
     def serve(self, interface):
         """Publish an interface and return a client connected to it."""
-        bottle.default_app().routes[:] = []
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            port = sock.getsockname()[1]
-        daemon = HTTPDaemon('127.0.0.1', port, 'cheroot', False, '', '', '', False, 2)
-        daemon.register(interface)
-        thread = threading.Thread(target=daemon.run, daemon=True)
-        thread.start()
-
-        def stop():
-            daemon.shutdown()
-            thread.join(2)
-            bottle.default_app().routes[:] = []
-        self.addCleanup(stop)
-        client = HTTPClient('127.0.0.1', port, timeout=3)
-        for _ in range(100):
-            try:
-                client.get('ping')
-                return client
-            except HTTPException:
-                threading.Event().wait(0.05)
-        self.fail('The HTTP daemon did not start')
+        port = self.enterContext(http_daemon_serving(interface))
+        return HTTPClient('127.0.0.1', port, timeout=3)
 
     def get_actions(self, daemon, client, tags, module_types):
         """Commands given by the scheduler to a satellite."""
