@@ -203,8 +203,13 @@ class CherootBackend:
 
 class HTTPDaemon:
     # Endpoints open to anybody: the health checks only need to know that the
-    # daemon answers, and for how long its main loop has not
-    PUBLIC_ENDPOINTS = frozenset(['ping', 'main_loop_age'])
+    # daemon answers, for how long its main loop has not, and that it can talk
+    # to the others
+    PUBLIC_ENDPOINTS = frozenset(['ping', 'main_loop_age', 'secret_problem'])
+
+    # The arbiter calls each daemon every minute. After this time without a right
+    # secret, a wrong one means that the daemons do not have the same
+    MAX_TIME_WITHOUT_SECRET = 300
 
     def __init__(self, host, port, http_backend, use_ssl, ca_cert,
                  ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size,
@@ -221,6 +226,8 @@ class HTTPDaemon:
         self.shared_secret = shared_secret
         self.allow_unauthenticated = allow_unauthenticated
         self.refusals = RateLimiter()
+        # Last times when a client gave the right secret, and another one
+        self.last_right_secret = self.last_wrong_secret = None
         if self.port == 0:
             return
 
@@ -283,6 +290,10 @@ class HTTPDaemon:
             and hmac.compare_digest(received, self.shared_secret.encode('ascii'))
         if accepted or self.allow_unauthenticated:
             bottle.request.environ[TRUST_CLIENT]()
+        if accepted:
+            self.last_right_secret = time.monotonic()
+        elif received:
+            self.last_wrong_secret = time.monotonic()
         if accepted or endpoint in self.PUBLIC_ENDPOINTS:
             return
 
@@ -302,6 +313,26 @@ class HTTPDaemon:
         if may_log:
             logger.warning("HTTP request %s from %s refused (401): %s", endpoint, client, problem)
         raise bottle.HTTPError(401, "Shared secret required")
+
+    def secret_problem(self, secret_of_file):
+        """Return why the daemons refuse each other, '' when no reason is known.
+
+        Anybody can read it.
+
+        :param str secret_of_file: what this daemon would read if it started now, '' if unknown
+        """
+        if self.allow_unauthenticated:
+            return ''
+        if not self.shared_secret:
+            return ('it has no shared secret and refuses the other daemons: create the secret or '
+                    'copy it (see shinken-secret), then restart this daemon')
+        if secret_of_file and secret_of_file != self.shared_secret:
+            return 'the file of its shared secret has changed since it started: restart it'
+        right, wrong = self.last_right_secret, self.last_wrong_secret
+        if wrong is not None and (right is None or wrong > right + self.MAX_TIME_WITHOUT_SECRET):
+            return ('it refuses a daemon that has another shared secret: copy the same file to '
+                    'every machine, then restart the daemons')
+        return ''
 
     def register(self, obj):
         methods = inspect.getmembers(obj, predicate=inspect.ismethod)

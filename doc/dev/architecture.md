@@ -173,7 +173,7 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 - Client : `shinken/http_client.py` — **pycurl**, connexions persistantes.
 - Secret partagé : chaque requête porte l'en-tête `X-Shinken-Token`
   (`shinken/misc/sharedsecret.py`). Sans lui, le daemon répond 401, sauf sur
-  `/ping` et `/main_loop_age`.
+  les adresses du test de santé (`HTTPDaemon.PUBLIC_ENDPOINTS`).
 - Sérialisation : pickle, compressé et encodé, avec désérialisation
   restreinte (`shinken/safepickle.py`). Détails :
   [protocole entre daemons](protocole-inter-daemons.md).
@@ -184,8 +184,9 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 |---|---|
 | `/ping` | le serveur HTTP répond, même si la boucle principale est bloquée |
 | `/main_loop_age` | secondes depuis le dernier tour de la boucle principale |
+| `/secret_problem` | pourquoi ce daemon et les autres se refusent à cause du secret |
 | `/get_stats_struct` | version, état des modules, métriques internes |
-| `shinken-healthcheck` | combine `/ping` et `/main_loop_age` ; utilisé par l'image |
+| `shinken-healthcheck` | combine les trois premières ; utilisé par l'image |
 | `shinken/stats.py` | envoie les métriques internes à StatsD |
 
 ## Autres composants

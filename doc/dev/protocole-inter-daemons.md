@@ -24,8 +24,9 @@ le secret : [sécurité](../exploitation/09-securite.md). Cette page décrit les
 Chaque requête porte l'en-tête `X-Shinken-Token`, avec le secret partagé par tous les
 daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenticate`).
 
-- Trois adresses se passent du secret : `/`, `/ping` et `/main_loop_age`. Elles ne
-  changent rien, et ne donnent que `OK`, `pong` et un nombre de secondes.
+- Quatre adresses se passent du secret : `/`, `/ping`, `/main_loop_age` et
+  `/secret_problem`. Elles ne changent rien, et ne donnent que `OK`, `pong`, un nombre de
+  secondes, et une phrase si les daemons n'ont pas le même secret.
 - Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
 - Un daemon sans secret refuse tout le reste, sauf avec `http_allow_unauthenticated=1`.
 
@@ -73,6 +74,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 |---|---|---|
 | `/ping` | GET | test de vie |
 | `/main_loop_age` | GET | secondes depuis le dernier tour de la boucle principale |
+| `/secret_problem` | GET | vide, ou pourquoi ce daemon et les autres se refusent à cause du secret |
 | `/get_running_id`, `/get_start_time` | GET | détecter un redémarrage |
 | `/get_stats_struct` | GET | état du daemon : modules, files d'attente, nombre d'objets |
 | `/get_log_level`, `/set_log_level?loglevel=` | GET | niveau du journal du processus principal, jusqu'au redémarrage |

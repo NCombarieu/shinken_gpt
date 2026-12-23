@@ -21,11 +21,11 @@ def unused_local_port():
 
 @contextlib.contextmanager
 def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="",
-                        shared_secret=SECRET, **options):
+                        shared_secret=SECRET, owner=None, **options):
     """Serve the methods of ``api`` with an HTTPDaemon, yield the port.
 
     The clients created in the meantime send SECRET and trust ``ca_cert``, unless
-    they choose something else.
+    they choose something else. ``owner`` is the Shinken daemon that knows this server.
     """
     port = unused_local_port()
     client_defaults = dict(http_client._client_defaults)
@@ -36,6 +36,8 @@ def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="",
         daemon = HTTPDaemon("127.0.0.1", port, "cheroot", use_ssl, ca_cert, ssl_key,
                             ssl_cert, False, 2, shared_secret, **options)
         daemon.register(api)
+        if owner is not None:
+            owner.http_daemon = daemon
         thread = threading.Thread(target=daemon.run, daemon=True)
         thread.start()
         try:

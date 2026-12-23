@@ -6,7 +6,9 @@ Two modes:
 * Daemon probe (``--daemon ROLE``, used by the container HEALTHCHECK):
   calls ``GET /ping`` on the HTTP port of the daemon and expects ``pong``,
   then ``GET /main_loop_age``: a daemon whose main loop is stuck still answers
-  to /ping. With ``--livestatus`` it also sends ``GET status`` to Livestatus.
+  to /ping, and ``GET /secret_problem``: a daemon and the others can refuse each
+  other because of their shared secrets. With ``--livestatus`` it also sends
+  ``GET status`` to Livestatus.
   Exit 0 when everything answers, 1 otherwise, with one line explaining what
   failed.
   ``--daemon auto`` finds the role from the container command line
@@ -103,7 +105,7 @@ def detect_role(cmdline_path="/proc/1/cmdline"):
 def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
     """Check a daemon by its public URLs; return None when healthy, else an error string."""
     scheme = "https" if use_ssl else "http"
-    url = "%s://%s:%d/ping" % (scheme, host, port)
+    base = "%s://%s:%d/" % (scheme, host, port)
     context = None
     if use_ssl:
         # Daemons usually run with a private CA: only liveness matters here.
@@ -114,26 +116,29 @@ def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
     if context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
+
+    def get(page):
+        with opener.open(base + page, timeout=timeout) as resp:
+            return resp.read(1000).decode("utf-8", "replace")
+
     try:
-        with opener.open(url, timeout=timeout) as resp:
-            body = resp.read(256).decode("utf-8", "replace")
+        body = get("ping")
     except (OSError, urllib.error.URLError) as exp:
-        return "%s unreachable: %s" % (url, getattr(exp, "reason", exp))
+        return "%sping unreachable: %s" % (base, getattr(exp, "reason", exp))
     if "pong" not in body:
-        return "%s answered %r instead of pong" % (url, body[:80])
-    if not max_loop_age:
-        return None
-    url = "%s://%s:%d/main_loop_age" % (scheme, host, port)
-    try:
-        with opener.open(url, timeout=timeout) as resp:
-            age = float(resp.read(256))
-    except urllib.error.HTTPError:
-        # Older daemon: /ping is all it can tell
-        return None
-    except (OSError, ValueError) as exp:
-        return "%s: %s" % (url, getattr(exp, "reason", exp))
-    if age > max_loop_age:
-        return "main loop stuck for %d s (more than %d s)" % (age, max_loop_age)
+        return "%sping answered %r instead of pong" % (base, body[:80])
+    for page, read in (("main_loop_age", float), ("secret_problem", json.loads)):
+        try:
+            answer = read(get(page))
+        except urllib.error.HTTPError:
+            # Older daemon, that does not know this page
+            continue
+        except (OSError, ValueError) as exp:
+            return "%s%s: %s" % (base, page, getattr(exp, "reason", exp))
+        if page == "main_loop_age" and 0 < max_loop_age < answer:
+            return "main loop stuck for %d s (more than %d s)" % (answer, max_loop_age)
+        if page == "secret_problem" and answer:
+            return str(answer)
     return None
 
 
