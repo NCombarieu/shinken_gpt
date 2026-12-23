@@ -36,7 +36,7 @@ cleanup() {
             -exec cat {} ';' >&2 || true
     fi
     for container in "${CONTAINERS[@]}"; do
-        podman rm -f "$container" >/dev/null 2>&1 || true
+        podman rm -f -v "$container" >/dev/null 2>&1 || true
     done
     podman network rm "$NETWORK" >/dev/null 2>&1 || true
     rm -rf "$CONFIG_DIR" "$STATE_DIR"
