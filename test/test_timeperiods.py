@@ -513,6 +513,17 @@ class TestTimeperiods(ShinkenTest):
             invalid_tm = time.mktime(dt.timetuple())
             self.assertFalse(tp.is_time_valid(invalid_tm))
 
+    def test_last_fraction_of_a_second_of_the_day(self):
+        full = self.conf.timeperiods.find_by_name('24x7')
+        monday = Timeperiod()
+        monday.timeperiod_name = 'monday'
+        monday.resolve_daterange(monday.dateranges, 'monday 22:00-24:00')
+        # The end of Monday, July 12th 2010
+        midnight = time.mktime((2010, 7, 13, 0, 0, 0, 0, 0, -1))
+        for offset in (-1.5, -1, -0.9, -0.5, -0.01, 0, 0.5):
+            self.assertTrue(full.is_time_valid(midnight + offset), offset)
+            self.assertEqual(offset < 0, monday.is_time_valid(midnight + offset), offset)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -204,6 +204,8 @@ class Daterange(object):
         return t_day_epoch + tr_mins
 
     def is_time_day_valid(self, t):
+        # The end is the last second of a day, valid until its last fraction
+        t = int(t)
         (start_time, end_time) = self.get_start_and_end_time(t)
         if start_time <= t <= end_time:
             return True
