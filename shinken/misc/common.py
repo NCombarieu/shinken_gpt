@@ -49,7 +49,7 @@ DICT_MODATTR = {
     "failure_prediction_enabled":
         ModAttr("MODATTR_FAILURE_PREDICTION_ENABLED", "failure_prediction_enabled", 32),
     "MODATTR_PERFORMANCE_DATA_ENABLED":
-        ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_performance_data", 64),
+        ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_perf_data", 64),
     "process_performance_data":
         ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_performance_data", 64),
     "process_perf_data":
