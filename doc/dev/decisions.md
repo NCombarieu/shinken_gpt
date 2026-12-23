@@ -282,6 +282,9 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   donc pas pour savoir qui a les états de quels hôtes : il note dans
   [`push_flavor`](protocole-inter-daemons.md#travail-et-données) pour quel scheduler il a
   fait la configuration.
+- **Choix.** La rétention ne s'en sert pas non plus. La configuration contient le nom du
+  scheduler pour lequel elle est faite, `made_for` : le fichier de rétention le garde pour
+  chaque hôte, et le scheduler y reconnaît ce que son secours a enregistré.
 - **Conséquence.** Un module du broker lit ce numéro dans `brok.data['instance_id']`. Voir
   [les broks](ecrire-un-module.md#broks).
 

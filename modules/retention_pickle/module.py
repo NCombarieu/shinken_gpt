@@ -306,9 +306,12 @@ class PickleRetentionFile(BaseModule):
 
     @staticmethod
     def is_mine(saver, conf):
-        """This scheduler saved this, or one that had its part of the configuration: a spare one"""
-        _, _, name, part, _ = saver
-        return name == conf.instance_name or part == conf.instance_id
+        """This scheduler saved this, or a spare one that replaced it.
+
+        The number of its configuration is not enough: it changes with the list of schedulers.
+        """
+        _, _, name, made_for, _ = saver
+        return name == conf.instance_name or made_for == getattr(conf, 'made_for', None)
 
     @staticmethod
     def is_recent(saver, conf):
@@ -332,9 +335,9 @@ class PickleRetentionFile(BaseModule):
         for long.
 
         ``savers`` has, for each host, when its scheduler received its configuration, when it
-        saved the host, its name, the number of its configuration, and True if the host left it:
-        it saved again without this host. A single scheduler and the older versions do not write
-        it, and ignore it.
+        saved the host, its name, the one of the scheduler that it replaces if it is a spare one,
+        and True if the host left it: it saved again without this host. A single scheduler and
+        the older versions do not write it, and ignore it.
 
         :param dict data: what this scheduler saves, see ``Scheduler.get_retention_data()``
         :param conf: its configuration, that names the hosts of the other schedulers
@@ -342,7 +345,7 @@ class PickleRetentionFile(BaseModule):
         """
         others = self.read_last_good_file() or {'hosts': {}, 'services': {}}
         now = time.time()
-        me = conf.instance_name, conf.instance_id
+        me = conf.instance_name, conf.made_for
         savers = others.get('savers', {})
         # Without savers, the file is the one that we read when we received our configuration
         savers = {name: savers.get(name, (0, min(now, self.since), *me, False))
@@ -462,12 +465,12 @@ class PickleRetentionFile(BaseModule):
 
     def forget_hosts_that_left(self, data, conf):
         """Remove the hosts that this scheduler had, but not when it saved for the last time, if
-        only itself and its spare one save in this file.
+        only itself and its spare one have hosts in this file.
 
         The scheduler that had them meanwhile has another file. What this one says is old: maybe
         the acknowledgement of a problem that was solved since, and that came back.
         """
-        if not all(self.is_mine(saver, conf) for saver in self.savers.values()):
+        if not all(saver[-1] or self.is_mine(saver, conf) for saver in self.savers.values()):
             return
         left = {name for name, saver in self.savers.items() if saver[-1]}
         data['hosts'] = {name: host for name, host in data['hosts'].items() if name not in left}

@@ -2457,8 +2457,11 @@ class Config(Item):
         # REF: doc/pack-agregation.png
         offset = 0
         for r in self.realms:
+            schedulers = r.get_nominal_schedulers()
             for i in r.packs:
                 pack = r.packs[i]
+                # A spare one may receive it. The retention modules look for whose hosts they are
+                self.confs[i + offset].made_for = schedulers[i].get_name()
                 for h in pack:
                     h.pack_id = i
                     self.confs[i + offset].hosts.append(h)

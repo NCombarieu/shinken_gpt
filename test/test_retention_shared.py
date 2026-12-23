@@ -48,12 +48,13 @@ class FakeScheduler:
     """A scheduler that has just received its configuration, with the states that the test gives,
     and its module. The other schedulers have the other hosts of ALL_HOSTS."""
 
-    def __init__(self, path, hosts, schedulers=2, spares=0, name=None):
+    def __init__(self, path, hosts, schedulers=2, spares=0, name=None, made_for=None):
         self.module = make_module(path)
         parts = {host: number for number, host in enumerate(ALL_HOSTS)}
+        made_for = made_for or 'scheduler of ' + hosts[0]
         self.conf = SimpleNamespace(
             nb_instances=schedulers, nb_schedulers=schedulers + spares,
-            instance_name=name or 'scheduler of ' + hosts[0], instance_id=parts.get(hosts[0]),
+            instance_name=name or made_for, instance_id=parts.get(hosts[0]), made_for=made_for,
             other_elements={host: parts[host] for host in ALL_HOSTS if host not in hosts},
             retention_update_interval=60)
         self.sched_daemon = SimpleNamespace(cur_conf=self.conf)
@@ -334,6 +335,25 @@ class TestSharedRetentionFile(unittest.TestCase):
                     sched = FakeScheduler(self.path, 'abc', name=name)
                     sched.load()
                     self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+
+    def test_host_that_comes_back_when_a_scheduler_was_added(self):
+        """It was saved by the spare one, with another number of configuration"""
+        FakeScheduler(self.path, ['a', 'c'], name='spare').save()
+        for hosts, expected in (['a'], {'a': 'new'}), (['a', 'c'], {'a': 'new', 'c': None}):
+            sched = FakeScheduler(self.path, hosts)
+            sched.conf.instance_id = 5
+            sched.load()
+            self.assertEqual(expected, sched.states)
+            sched.save()
+
+    def test_host_that_comes_back_when_its_scheduler_was_renamed(self):
+        for hosts in ['a', 'c'], ['a']:
+            FakeScheduler(self.path, hosts).save()
+        for hosts, expected in (['a'], {'a': 'new'}), (['a', 'c'], {'a': 'new', 'c': None}):
+            sched = FakeScheduler(self.path, hosts, made_for='renamed')
+            sched.load()
+            self.assertEqual(expected, sched.states)
+            sched.save()
 
     def test_host_that_comes_back_from_a_dead_scheduler(self):
         """The configuration changed while this one was dead: it never had the host"""
