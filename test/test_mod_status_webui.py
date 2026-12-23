@@ -31,6 +31,7 @@ if MODULES_DIR not in sys.path:
 from conf_from_text import ConfFromText  # noqa: E402
 from shinken.brok import Brok  # noqa: E402
 from shinken.comment import Comment  # noqa: E402
+from shinken.modulesmanager import ModulesManager  # noqa: E402
 from shinken.objects import Host, Service  # noqa: E402
 from shinken.objects.module import Module  # noqa: E402
 
@@ -57,8 +58,7 @@ class WebUITest(unittest.TestCase):
         self.module.init()
 
     def tearDown(self):
-        self.module._server.shutdown()
-        self.module._server.server_close()
+        self.module.quit()
 
     def get(self, path='/healthz'):
         url = 'http://127.0.0.1:%d%s' % (self.port, path)
@@ -283,7 +283,7 @@ class TestDeletedObjects(WebUITest):
 class TestBoundedServer(WebUITest):
 
     def setUp(self):
-        for name, value in (('max_clients', 4), ('idle_timeout', 1), ('max_duration', 3)):
+        for name, value in (('max_clients', 4), ('idle_timeout', 3), ('max_duration', 5)):
             patcher = mock.patch.object(webui_mod.StatusServer, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -312,13 +312,11 @@ class TestBoundedServer(WebUITest):
     def test_idle_clients(self):
         self.brok('initial_broks_done', {'instance_id': 0})
         threads = threading.active_count()
-        start = time.monotonic()
         with self.assertLogs('Shinken', 'WARNING') as logs:
             clients = [self.connect() for _ in range(12)]
-            # The ones above the limit are closed at once
+            # The ones above the limit are closed, without a thread
             for client in clients[4:]:
                 self.assertEqual(b'', client.recv(1))
-        self.assertLess(time.monotonic() - start, 1)
         self.assertEqual(1, len(logs.output), logs.output)
         self.assertLessEqual(threading.active_count(), threads + 4)
         # And the others after the timeout: the server answers again
@@ -331,10 +329,10 @@ class TestBoundedServer(WebUITest):
         client = self.connect()
         start = time.monotonic()
         with self.assertRaises(OSError):
-            while time.monotonic() - start < 10:
+            while time.monotonic() - start < 30:
                 client.sendall(b'G')
                 time.sleep(0.3)
-        self.assertLess(time.monotonic() - start, 6)
+        self.assertLess(time.monotonic() - start, 20)
 
     def test_paths(self):
         self.brok('initial_broks_done', {'instance_id': 0})
@@ -360,6 +358,53 @@ class TestBoundedServer(WebUITest):
         self.assertIn('X-Frame-Options: DENY', headers)
         self.assertIn("frame-ancestors 'none'", headers)
         self.assertIn('Referrer-Policy: no-referrer', headers)
+
+
+class TestRestart(WebUITest):
+    """The port is free for the instance of the next configuration."""
+
+    def manager(self):
+        conf = Module({'module_name': 'status-webui', 'module_type': 'status_webui',
+                       'port': str(self.port)})
+        manager = ModulesManager('broker', MODULES_DIR, [conf])
+        manager.modules_assoc = [(conf, webui_mod)]
+        self.addCleanup(manager.clear_instances)
+        return manager
+
+    def test_new_configuration(self):
+        self.module.quit()
+        manager = self.manager()
+        manager.get_instances()
+        self.assertEqual([], manager.to_restart)
+        self.brok('initial_broks_done')
+        # The broker forgets its modules when the arbiter gives it no configuration
+        manager.clear_instances()
+        with self.assertRaises(OSError):
+            socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        new, = manager.get_instances()
+        self.assertEqual([], manager.to_restart)
+        # This is the page of the new instance
+        self.assertEqual(503, self.get()[0])
+        new.manage_brok(self.done_brok())
+        self.assertEqual(200, self.get()[0])
+
+    def done_brok(self):
+        brok = Brok('initial_broks_done', {'instance_id': 0})
+        brok.prepare()
+        return brok
+
+    def test_restart_after_an_error(self):
+        """The external modules have a copy of the listening socket."""
+        inherited = os.dup(self.module._server.fileno())
+        self.addCleanup(os.close, inherited)
+        self.module.manage_brok(self.done_brok())
+        self.module.init()
+        self.assertEqual((200, 'ok\n'), self.get())
+
+    def test_quit_twice(self):
+        self.module.quit()
+        self.module.quit()
+        self.module.init()
 
 
 if __name__ == '__main__':

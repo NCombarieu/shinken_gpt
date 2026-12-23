@@ -277,6 +277,13 @@ class ModulesManager(object):
             logger.debug("Ask stop process for %s", inst.get_name())
             inst.stop_process()
             logger.debug("Stop process done")
+        # An internal one has no process to stop, but it can hold a port or a thread
+        elif callable(getattr(inst, 'quit', None)):
+            try:
+                inst.quit()
+            except Exception:
+                logger.error("The module %s failed to quit: %s",
+                             inst.get_name(), traceback.format_exc())
 
         inst.clear_queues(self.manager)
 

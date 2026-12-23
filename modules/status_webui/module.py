@@ -164,6 +164,8 @@ class StatusWebUI(BaseModule):
 
     def init(self):
         module = self
+        # The broker calls us again after an error in manage_brok()
+        self.quit()
 
         class Handler(BaseHTTPRequestHandler):
             timeout = StatusServer.idle_timeout
@@ -216,6 +218,17 @@ class StatusWebUI(BaseModule):
         )
         self._server_thread.start()
         logger.info("[status-webui] listening on http://%s:%s", self.bind_host, self.port)
+
+    def quit(self):
+        """Stop listening: the port must be free for the next instance."""
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.shutdown()
+        # The external modules were forked with this socket: closing our copy is
+        # not enough to stop listening
+        _shutdown_socket(server.socket)
+        server.server_close()
 
     def manage_brok(self, brok):
         brok_type = str(brok.type)
