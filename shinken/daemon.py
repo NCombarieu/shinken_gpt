@@ -940,7 +940,7 @@ class Daemon(object):
     # if he wants root run (it can override). If change failed we sys.exit(2)
     def change_to_user_group(self, insane=None):
         if insane is None:
-            insane = not self.idontcareaboutsecurity
+            insane = self.idontcareaboutsecurity
 
         if is_android:
             logger.warning("You can't change user on this system")
