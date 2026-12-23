@@ -124,12 +124,16 @@ class ServicesExtInfo(Items):
             if hasattr(ei, 'register') and not getattr(ei, 'register'):
                 # We don't have to merge template
                 continue
-            for prop in ('host_name', 'service_description'):
-                if not getattr(ei, prop, ''):
-                    self.configuration_errors.append(
-                        "a serviceextinfo has been defined without %s%s"
-                        % (prop, self.get_source(ei)))
             if not getattr(ei, 'service_description', ''):
+                self.configuration_errors.append(
+                    "a serviceextinfo has been defined without service_description%s"
+                    % self.get_source(ei))
+                continue
+            if not getattr(ei, 'host_name', ''):
+                # Not an error, like for a hostextinfo: it never was
+                self.configuration_warnings.append(
+                    "a serviceextinfo has been defined without host_name%s, it is ignored"
+                    % self.get_source(ei))
                 continue
             hosts_names = ei.get_name().split(",")
             for host_name in hosts_names:

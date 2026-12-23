@@ -144,6 +144,8 @@ ABSENT = {
     'resultmodulation': {'modulation_period': 'toujours'},
     'businessimpactmodulation': {'modulation_period': 'toujours'},
     'arbiter': {'host_name': 'nom de la machine'},
+    'hostextinfo': {'host_name': 'bloc ignoré, avec un avertissement'},
+    'serviceextinfo': {'host_name': 'bloc ignoré, avec un avertissement'},
 }
 for _type in ('contact', 'notificationway'):
     for _name in ('host_notification_options', 'service_notification_options'):
