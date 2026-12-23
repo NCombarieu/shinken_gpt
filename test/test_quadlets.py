@@ -1,6 +1,7 @@
 """The quadlets of deploy/quadlet give valid podman commands."""
 
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -86,3 +87,12 @@ def test_systemd_leaves_the_time_of_a_clean_stop(units, role):
     systemd = int(text.partition("\nTimeoutStopSec=")[2].split()[0])
     assert options(units["shinken-" + role], "--stop-timeout") == ["60"]
     assert systemd > 60
+
+
+def test_backup_page_names_the_volumes_of_the_quadlets():
+    names = [re.search(r"(?m)^VolumeName=(\S+)$", path.read_text(encoding="utf-8")).group(1)
+             for path in sorted(QUADLETS.glob("*.volume"))]
+    page = (QUADLETS.parents[1] / "doc" / "exploitation" / "05-sauvegarde-restauration.md")
+    row = re.search(r"(?m)^\| quadlets \|(.*)\|$", page.read_text(encoding="utf-8")).group(1)
+    assert re.findall(r"`([^`]+)`", row) == names
+    assert "systemd-shinken" not in page.read_text(encoding="utf-8")
