@@ -226,6 +226,34 @@ def test_client_that_does_not_read_the_answers(port):
         assert_answers(port)
 
 
+TWO_REQUESTS = (b"GET /ping" + HEAD + b"\r\n") * 2
+
+
+@pytest.mark.parametrize("data", [
+    TWO_REQUESTS,
+    b"POST /put_conf" + HEAD + b"Content-Length: 90000\r\n\r\n\r\n\r\n",
+    b"GET /ping" + HEAD + b"X-Header: " + b"A" * 200000,
+    b"GET /ping" + HEAD + TRUSTED + b"Connection: close\r\n\r\n" + TWO_REQUESTS,
+], ids=["two requests", "empty line in a refused body", "too large", "after ours"])
+def test_input_that_nobody_reads(port, tls_port, certificates, monkeypatch, data):
+    """The connection was given to a thread again and again, for ten seconds."""
+    calls = []
+    communicate = http_server.Connection.communicate
+
+    def counted(connection):
+        calls.append(connection)
+        return communicate(connection)
+
+    monkeypatch.setattr(http_server.Connection, "communicate", counted)
+    for number, tls in ((port, None), (tls_port, certificates["ca_cert"])):
+        del calls[:]
+        with connected(number, data, tls=tls) as sock:
+            time.sleep(0.5)
+            assert len(calls) < 50
+            assert sock.recv(4096).startswith(b"HTTP/1.1 ")
+        assert_answers(number, use_ssl=bool(tls))
+
+
 @pytest.fixture
 def one_second(monkeypatch):
     """A server that gives one second to its clients, instead of ten."""

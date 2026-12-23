@@ -78,6 +78,10 @@ class RequestReader(StreamReader):
         self._read_buf = self._read_buf[self._read_pos:] + data
         self._read_pos = 0
 
+    def clear(self):
+        self._read_buf = b''
+        self._read_pos = 0
+
     def has_data(self):
         """Tell Cheroot whether there is a request to process: a part of one is not enough."""
         return (len(self._read_buf) - self._read_pos >= MAX_HEAD_SIZE + _LINE_PIECE
@@ -197,6 +201,9 @@ class Connection(HTTPConnection):
         reset, and the client could lose the answer.
         """
         self.answered = True
+        # What was already received is dropped too. If it held the head of another request,
+        # Cheroot would give the connection to a thread again and again, without any pause
+        self.rfile.clear()
         self.deadline = time.monotonic() + self.server.timeout
         self.socket.settimeout(0)
         self.socket.shutdown(socket.SHUT_WR)
