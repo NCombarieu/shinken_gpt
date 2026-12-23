@@ -47,6 +47,17 @@ define service{
 """)
         self.assert_refused("h1/s1: I've got no check_command")
 
+    def test_a_service_without_host_keeps_its_name(self):
+        self.load(HOST % ('', '') + """
+define service{
+    use                     gen-service
+    service_description     lost
+    check_command           check_it
+}
+""")
+        self.assert_refused("lost: my check_command 'check_it' is invalid")
+        self.assert_refused('[service::lost] a service has been defined without host_name')
+
     def test_notification_way(self):
         for kind in ('host', 'service'):
             self.load(HOST % ('', '') + """
