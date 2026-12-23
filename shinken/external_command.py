@@ -349,7 +349,7 @@ class ExternalCommandManager:
         'ENABLE_SVC_NOTIFICATIONS':
             {'global': False, 'args': ['service']},
         'PROCESS_FILE':
-            {'global': True, 'args': [None, 'to_bool']},
+            {'global': True, 'args': [None, 'to_bool'], 'unsupported': True},
         'PROCESS_HOST_CHECK_RESULT':
             {'global': False, 'args': ['host', 'to_int', None]},
         'PROCESS_HOST_OUTPUT':
@@ -359,7 +359,7 @@ class ExternalCommandManager:
         'PROCESS_SERVICE_OUTPUT':
             {'global': False, 'args': ['service', None]},
         'READ_STATE_INFORMATION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'REMOVE_HOST_ACKNOWLEDGEMENT':
             {'global': False, 'args': ['host']},
         'REMOVE_SVC_ACKNOWLEDGEMENT':
@@ -426,7 +426,7 @@ class ExternalCommandManager:
         'SET_SVC_NOTIFICATION_NUMBER':
             {'global': False, 'args': ['service', 'to_int']},
         'SHUTDOWN_PROGRAM':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'START_ACCEPTING_PASSIVE_HOST_CHECKS':
             {'global': True, 'args': []},
         'START_ACCEPTING_PASSIVE_SVC_CHECKS':
@@ -969,6 +969,20 @@ class ExternalCommandManager:
         contact.modified_attributes = value
 
     @staticmethod
+    def get_all_childs(host):
+        """Return the hosts that are behind ``host``, whatever the level is, once each."""
+        found = {host.id: host}
+        to_look = list(host.childs)
+        while to_look:
+            h = to_look.pop()
+            if h.id not in found:
+                found[h.id] = h
+                to_look.extend(h.childs)
+        del found[host.id]
+        return list(found.values())
+
+
+    @staticmethod
     def set_contact_period(contact, prop, timeperiod):
         """Change the ``prop`` notification period of a contact and of its notification ways."""
         # The contact itself only has the name of the period, for the broks
@@ -1044,13 +1058,17 @@ class ExternalCommandManager:
 
     # CHANGE_GLOBAL_HOST_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_HOST_EVENT_HANDLER(self, event_handler_command):
-        # TODO: DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        pass
+        self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        self.conf.global_host_event_handler = CommandCall(self.commands, event_handler_command)
+        self.conf.explode_global_conf()
+        self.sched.get_and_register_update_program_status_brok()
 
-    # CHANGE_GLOBAL_SVC_EVENT_HANDLER;<event_handler_command> # TODO
+    # CHANGE_GLOBAL_SVC_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_SVC_EVENT_HANDLER(self, event_handler_command):
-        # TODO: DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        pass
+        self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        self.conf.global_service_event_handler = CommandCall(self.commands, event_handler_command)
+        self.conf.explode_global_conf()
+        self.sched.get_and_register_update_program_status_brok()
 
     # CHANGE_HOST_CHECK_COMMAND;<host_name>;<check_command>
     def CHANGE_HOST_CHECK_COMMAND(self, host, check_command):
@@ -1250,7 +1268,9 @@ class ExternalCommandManager:
 
     # DISABLE_ALL_NOTIFICATIONS_BEYOND_HOST;<host_name>
     def DISABLE_ALL_NOTIFICATIONS_BEYOND_HOST(self, host):
-        pass
+        for child in self.get_all_childs(host):
+            self.DISABLE_HOST_NOTIFICATIONS(child)
+            self.DISABLE_HOST_SVC_NOTIFICATIONS(child)
 
     # DISABLE_CONTACTGROUP_HOST_NOTIFICATIONS;<contactgroup_name>
     def DISABLE_CONTACTGROUP_HOST_NOTIFICATIONS(self, contactgroup):
@@ -1338,7 +1358,8 @@ class ExternalCommandManager:
 
     # DISABLE_HOST_AND_CHILD_NOTIFICATIONS;<host_name>
     def DISABLE_HOST_AND_CHILD_NOTIFICATIONS(self, host):
-        pass
+        for h in [host] + self.get_all_childs(host):
+            self.DISABLE_HOST_NOTIFICATIONS(h)
 
     # DISABLE_HOST_CHECK;<host_name>
     def DISABLE_HOST_CHECK(self, host):
@@ -1497,7 +1518,9 @@ class ExternalCommandManager:
 
     # ENABLE_ALL_NOTIFICATIONS_BEYOND_HOST;<host_name>
     def ENABLE_ALL_NOTIFICATIONS_BEYOND_HOST(self, host):
-        pass
+        for child in self.get_all_childs(host):
+            self.ENABLE_HOST_NOTIFICATIONS(child)
+            self.ENABLE_HOST_SVC_NOTIFICATIONS(child)
 
     # ENABLE_CONTACTGROUP_HOST_NOTIFICATIONS;<contactgroup_name>
     def ENABLE_CONTACTGROUP_HOST_NOTIFICATIONS(self, contactgroup):
@@ -1574,7 +1597,8 @@ class ExternalCommandManager:
 
     # ENABLE_HOST_AND_CHILD_NOTIFICATIONS;<host_name>
     def ENABLE_HOST_AND_CHILD_NOTIFICATIONS(self, host):
-        pass
+        for h in [host] + self.get_all_childs(host):
+            self.ENABLE_HOST_NOTIFICATIONS(h)
 
     # ENABLE_HOST_CHECK;<host_name>
     def ENABLE_HOST_CHECK(self, host):
@@ -1719,10 +1743,6 @@ class ExternalCommandManager:
             service.notifications_enabled = True
             self.sched.get_and_register_status_brok(service)
 
-    # PROCESS_FILE;<file_name>;<delete>
-    def PROCESS_FILE(self, file_name, delete):
-        pass
-
     # TODO: say that check is PASSIVE
     # PROCESS_HOST_CHECK_RESULT;<host_name>;<status_code>;<plugin_output>
     def PROCESS_HOST_CHECK_RESULT(self, host, status_code, plugin_output):
@@ -1806,10 +1826,6 @@ class ExternalCommandManager:
     def PROCESS_SERVICE_OUTPUT(self, service, plugin_output):
         self.PROCESS_SERVICE_CHECK_RESULT(service, service.state_id, plugin_output)
 
-    # READ_STATE_INFORMATION
-    def READ_STATE_INFORMATION(self):
-        pass
-
     # REMOVE_HOST_ACKNOWLEDGEMENT;<host_name>
     def REMOVE_HOST_ACKNOWLEDGEMENT(self, host):
         host.unacknowledge_problem()
@@ -1873,19 +1889,27 @@ class ExternalCommandManager:
 
     # SAVE_STATE_INFORMATION
     def SAVE_STATE_INFORMATION(self):
-        pass
+        self.sched.update_retention_file(forced=True)
 
     # SCHEDULE_AND_PROPAGATE_HOST_DOWNTIME;<host_name>;<start_time>;<end_time>;
     # <fixed>;<trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_AND_PROPAGATE_HOST_DOWNTIME(self, host, start_time, end_time,
                                              fixed, trigger_id, duration, author, comment):
-        pass
+        self.SCHEDULE_HOST_DOWNTIME(host, start_time, end_time, fixed, trigger_id, duration,
+                                    author, comment)
+        for child in self.get_all_childs(host):
+            self.SCHEDULE_HOST_DOWNTIME(child, start_time, end_time, fixed, 0, duration,
+                                        author, comment)
 
     # SCHEDULE_AND_PROPAGATE_TRIGGERED_HOST_DOWNTIME;<host_name>;<start_time>;<end_time>;<fixed>;
     # <trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_AND_PROPAGATE_TRIGGERED_HOST_DOWNTIME(self, host, start_time, end_time, fixed,
                                                        trigger_id, duration, author, comment):
-        pass
+        dt = self.SCHEDULE_HOST_DOWNTIME(host, start_time, end_time, fixed, trigger_id, duration,
+                                         author, comment)
+        for child in self.get_all_childs(host):
+            self.SCHEDULE_HOST_DOWNTIME(child, start_time, end_time, fixed, dt.id, duration,
+                                        author, comment)
 
     # SCHEDULE_CONTACT_DOWNTIME;<contact_name>;<start_time>;<end_time>;<author>;<comment>
     def SCHEDULE_CONTACT_DOWNTIME(self, contact, start_time, end_time, author, comment):
@@ -1955,6 +1979,7 @@ class ExternalCommandManager:
         }
 
         self.sched.add_Brok(Brok('schedule_host_downtime', data))
+        return dt
 
     # SCHEDULE_HOST_SVC_CHECKS;<host_name>;<check_time>
     def SCHEDULE_HOST_SVC_CHECKS(self, host, check_time):
@@ -2044,15 +2069,17 @@ class ExternalCommandManager:
 
     # SET_HOST_NOTIFICATION_NUMBER;<host_name>;<notification_number>
     def SET_HOST_NOTIFICATION_NUMBER(self, host, notification_number):
-        pass
+        if self.is_below(notification_number, 0, "notification number", host):
+            return
+        host.set_notification_number(notification_number)
+        self.sched.get_and_register_status_brok(host)
 
     # SET_SVC_NOTIFICATION_NUMBER;<host_name>;<service_description>;<notification_number>
     def SET_SVC_NOTIFICATION_NUMBER(self, service, notification_number):
-        pass
-
-    # SHUTDOWN_PROGRAM
-    def SHUTDOWN_PROGRAM(self):
-        pass
+        if self.is_below(notification_number, 0, "notification number", service):
+            return
+        service.set_notification_number(notification_number)
+        self.sched.get_and_register_status_brok(service)
 
     # START_ACCEPTING_PASSIVE_HOST_CHECKS
     def START_ACCEPTING_PASSIVE_HOST_CHECKS(self):

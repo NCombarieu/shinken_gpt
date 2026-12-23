@@ -51,7 +51,7 @@ class TestAllExternalCommands(ShinkenTest):
             self._cmd(';'.join([name] + [VALUES[arg] for arg in entry['args']]))
             self.assert_no_log_match('ERROR')
             if entry.get('unsupported'):
-                self.assert_any_log_match("WARNING.*%s' is not supported" % name)
+                self.assert_any_log_match("WARNING.*%s.* is not supported" % name)
             else:
                 self.assert_no_log_match('WARNING.*(alformed|ignored|nknown|supported)')
                 self.assertTrue(callable(getattr(self.sched.external_command, name)))
