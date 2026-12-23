@@ -222,12 +222,6 @@ class Timeperiod(Item):
     def get_not_in_min_from_t(self, f):
         pass
 
-    def find_next_valid_time_from_cache(self, t):
-        try:
-            return self.cache[t]
-        except KeyError:
-            return None
-
     # will look for active/un-active change. And log it
     # [1327392000] TIMEPERIOD TRANSITION: <name>;<from>;<to>
     # from is -1 on startup.  to is 1 if the timeperiod starts
@@ -278,68 +272,32 @@ class Timeperiod(Item):
             del self.invalid_cache[t]
 
     def get_next_valid_time_from_t(self, t):
-        # first find from cache
+        """Return the first timestamp >= ``t`` inside this period and outside all its excludes,
+        or ``None`` if there is none in the year after ``t``"""
         t = int(t)
+        if t in self.cache:
+            return self.cache[t]
+
         original_t = t
-
-        # logger.debug("[%s] Check valid time for %s" %
-        #  ( self.get_name(), time.asctime(time.localtime(t)))
-
-        res_from_cache = self.find_next_valid_time_from_cache(t)
-        if res_from_cache is not None:
-            return res_from_cache
-
-        still_loop = True
-
-        # Loop for all minutes...
-        while still_loop:
-            local_min = None
-
-            # Ok, not in cache...
-            dr_mins = []
-            s_dr_mins = []
-
-            for dr in self.dateranges:
-                dr_mins.append(dr.get_next_valid_time_from_t(t))
-
-            s_dr_mins = sorted([d for d in dr_mins if d is not None])
-
-            for t1 in s_dr_mins:
-                if not self.exclude and still_loop is True:
-                    # No Exclude so we are good
-                    local_min = t1
-                    still_loop = False
-                else:
-                    for tp in self.exclude:
-                        if not tp.is_time_valid(t1) and still_loop is True:
-                            # OK we found a date that is not valid in any exclude timeperiod
-                            local_min = t1
-                            still_loop = False
-
-            if local_min is None:
-                # print "Looking for next valid date"
-                exc_mins = []
-                if s_dr_mins != []:
-                    for tp in self.exclude:
-                        exc_mins.append(tp.get_next_invalid_time_from_t(s_dr_mins[0]))
-
-                s_exc_mins = sorted([d for d in exc_mins if d is not None])
-
-                if s_exc_mins != []:
-                    local_min = s_exc_mins[0]
-
-            if local_min is None:
-                still_loop = False
-            else:
-                t = local_min
-                # No loop more than one year
-                if t > original_t + 3600 * 24 * 366 + 1:
-                    still_loop = False
-                    local_min = None
+        res = None
+        while t <= original_t + MAX_SEARCH_TIME:
+            if not any(dr.is_time_valid(t) for dr in self.dateranges):
+                next_times = [dr.get_next_valid_time_from_t(t) for dr in self.dateranges]
+                next_times = [next_t for next_t in next_times if next_t is not None]
+                if not next_times:
+                    break
+                t = min(next_times)
+                continue
+            excludes = [tp for tp in self.exclude if tp.is_time_valid(t)]
+            if not excludes:
+                res = t
+                break
+            # Nothing is valid before the end of all of them
+            t = max(tp.get_next_invalid_time_from_t(t) for tp in excludes)
 
         # Ok, we update the cache...
-        self.cache[original_t] = local_min
-        return local_min
+        self.cache[original_t] = res
+        return res
 
     def get_next_invalid_time_from_t(self, t):
         """Return the first timestamp >= ``t`` outside this period or inside one of its excludes.
@@ -349,19 +307,22 @@ class Timeperiod(Item):
             return self.invalid_cache[t]
 
         original_t = t
-        limit = t + MAX_SEARCH_TIME
-        while t < limit and self.is_time_valid(t):
-            # The end of the dateranges we are in, or the start of an exclude before it
-            next_times = [tp.get_next_valid_time_from_t(t) for tp in self.exclude]
-            next_times = [next_t for next_t in next_times if next_t is not None]
-            next_times.append(max(dr.get_next_invalid_time_from_t(t) for dr in self.dateranges
-                                  if dr.is_time_valid(t)))
-            t = min(next_times)
-        res = min(t, limit)
+        if self.is_time_valid(t):
+            # It is over when an exclude starts...
+            starts = [tp.get_next_valid_time_from_t(t) for tp in self.exclude]
+            limit = min([start for start in starts if start is not None] + [t + MAX_SEARCH_TIME])
+            # ... or before it, when we are out of all the dateranges
+            while t < limit:
+                ends = [dr.get_next_invalid_time_from_t(t) for dr in self.dateranges
+                        if dr.is_time_valid(t)]
+                if not ends:
+                    break
+                t = max(ends)
+            t = min(t, limit)
 
         # Ok, we update the cache...
-        self.invalid_cache[original_t] = res
-        return res
+        self.invalid_cache[original_t] = t
+        return t
 
     def has(self, prop):
         return hasattr(self, prop)

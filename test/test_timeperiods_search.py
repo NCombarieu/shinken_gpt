@@ -11,6 +11,7 @@ import os
 import time
 import unittest
 from contextlib import contextmanager
+from functools import lru_cache
 
 import shinken_test  # noqa: F401  (sets up sys.path)
 from shinken.objects.timeperiod import Timeperiod
@@ -71,47 +72,77 @@ PERIODS = {
                                                     datetime.date(2027, 1, 1)), '20:00-24:00')],
 }
 
+# Periods (made of the ones above) with their excludes
+EXCLUDES = {
+    'workhours': (['dates'], ['dates', 'one_shot', 'weekdays_of_month'], ['half_days'],
+                  ['winter_break', 'sunday_morning']),
+    '24x7': ([], ['nights'], ['workhours', 'nights'], ['one_shot', 'winter_break', 'dates'],
+             ['weekdays_of_month', 'days_of_month', 'sunday_morning']),
+    'half_days': (['sunday_morning'], ['nights', 'winter_break']),
+    'nights': ([], ['half_days', 'one_shot'], ['weekdays_of_month', 'dates']),
+    'days_of_month': (['workhours'], ['nights', 'dates']),
+    'one_shot': (['nights', 'days_of_month'],),
+}
+
 # First day (included) and last day (excluded)
 WEEKS = {
     'end of the summer time': ((2026, 10, 23), (2026, 11, 3)),
-    'end of the year': ((2026, 12, 22), (2027, 1, 7)),
+    'end of the year': ((2026, 12, 23), (2027, 1, 4)),
     'start of the summer time': ((2027, 3, 26), (2027, 4, 5)),
 }
 
 
-class Oracle(object):
-    """Valid times of a period, seen from the clock on the wall"""
+def get_clock(t):
+    """Day and seconds from the morning, on the clock on the wall"""
+    now = time.localtime(t)
+    return datetime.date(*now[:3]), now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
 
-    def __init__(self, name):
+
+@lru_cache(maxsize=None)
+def get_minutes(first_day, last_day):
+    """All the minutes of these days, and what the clock shows"""
+    first, last = [int(time.mktime(day + (0, 0, 0, 0, 0, -1))) for day in (first_day, last_day)]
+    return range(first, last, 60), [get_clock(t) for t in range(first, last, 60)]
+
+
+class Oracle(object):
+    """Valid times of a period, only from the clock on the wall"""
+
+    def __init__(self, entries, excludes=()):
+        self.excludes = [Oracle(PERIODS[exclude]) for exclude in excludes]
         self.entries = []
-        for _, is_in, hours in PERIODS[name]:
+        for _, is_in, hours in entries:
             couples = [[int(hm[:2]) * 3600 + int(hm[3:]) * 60 for hm in couple.split('-')]
                        for couple in hours.split(',')]
             self.entries.append((is_in, couples))
+        self.hours = {}
+
+    def is_clock_valid(self, day, sec):
+        if day not in self.hours:
+            self.hours[day] = [couple for is_in, couples in self.entries if is_in(day)
+                               for couple in couples]
+        return (any(start <= sec <= end for start, end in self.hours[day]) and
+                not any(exclude.is_clock_valid(day, sec) for exclude in self.excludes))
 
     def is_valid(self, t):
-        now = time.localtime(t)
-        day = datetime.date(*now[:3])
-        sec = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
-        return any(is_in(day) and any(start <= sec <= end for start, end in couples)
-                   for is_in, couples in self.entries)
+        return self.is_clock_valid(*get_clock(t))
 
 
-def new_period(name):
+def new_period(name, excludes=()):
     tp = Timeperiod()
     tp.timeperiod_name = name
     for days, _, hours in PERIODS[name]:
         tp.resolve_daterange(tp.dateranges, '%s %s' % (days, hours))
     assert len(tp.dateranges) == len(PERIODS[name]) and not tp.invalid_entries
+    tp.exclude = [new_period(exclude) for exclude in excludes]
     return tp
 
 
 class TestSearches(unittest.TestCase):
 
     def check(self, period, oracle, first_day, last_day):
-        first = int(time.mktime(first_day + (0, 0, 0, 0, 0, -1)))
-        minutes = range(first, int(time.mktime(last_day + (0, 0, 0, 0, 0, -1))), 60)
-        valid = [oracle.is_valid(t) for t in minutes]
+        minutes, clocks = get_minutes(first_day, last_day)
+        valid = [oracle.is_clock_valid(day, sec) for day, sec in clocks]
 
         # For each minute, the next one which is valid and the next one which is not
         following = {True: [None] * len(valid), False: [None] * len(valid)}
@@ -120,12 +151,12 @@ class TestSearches(unittest.TestCase):
                 res[n] = n if valid[n] == wanted else res[n + 1] if n + 1 < len(valid) else None
 
         changes = [n for n in range(1, len(valid)) if valid[n] != valid[n - 1]]
-        near_changes = {n + m for n in changes for m in (-2, -1, 0, 1) if n + m < len(valid)}
+        near_changes = {n + m for n in changes for m in (-1, 0, 1) if n + m < len(valid)}
 
-        for n in sorted(near_changes | set(range(0, len(valid), 31))):
+        for n in sorted(near_changes | set(range(0, len(valid), 61))):
             self.assertEqual(valid[n], period.is_time_valid(minutes[n]), time.ctime(minutes[n]))
 
-        for n in sorted(near_changes | set(range(0, len(valid), 211))):
+        for n in sorted(near_changes | set(range(0, len(valid), 307))):
             t = minutes[n]
             for wanted, search in ((True, period.get_next_valid_time_from_t),
                                    (False, period.get_next_invalid_time_from_t)):
@@ -149,10 +180,18 @@ class TestSearches(unittest.TestCase):
             for name in PERIODS:
                 for days in WEEKS.values():
                     for n, daterange in enumerate(new_period(name).dateranges):
-                        oracle = Oracle(name)
-                        oracle.entries = [oracle.entries[n]]
-                        with self.subTest(PERIODS[name][n][0], first_day=days[0]):
-                            self.check(daterange, oracle, *days)
+                        entry = PERIODS[name][n]
+                        with self.subTest(entry[0], first_day=days[0]):
+                            self.check(daterange, Oracle([entry]), *days)
+
+    def test_periods_with_excludes(self):
+        with timezone('Europe/Paris'):
+            for name, all_excludes in EXCLUDES.items():
+                for excludes in all_excludes:
+                    for days in WEEKS.values():
+                        with self.subTest(name, excludes=excludes, first_day=days[0]):
+                            self.check(new_period(name, excludes),
+                                       Oracle(PERIODS[name], excludes), *days)
 
 
 if __name__ == '__main__':

@@ -47,28 +47,22 @@ def find_day_by_weekday_offset(year, month, weekday, offset):
         return None
 
     # thanks calendar :)
-    cal = calendar.monthcalendar(year, month_id)
-
-    # If we ask for a -1 day, just reverse cal
-    if offset < 0:
-        offset = abs(offset)
-        cal.reverse()
-
-    # ok go for it
-    nb_found = 0
-    try:
-        for i in range(0, offset + 1):
-            # in cal 0 mean "there are no day here :)"
-            if cal[i][weekday_id] != 0:
-                nb_found += 1
-            if nb_found == offset:
-                return cal[i][weekday_id]
+    (first_weekday, days_in_month) = calendar.monthrange(year, month_id)
+    if offset > 0:
+        day = 1 + (weekday_id - first_weekday) % 7 + 7 * (offset - 1)
+    else:
+        # -1 is the last one: look from the end of the month
+        last_weekday = first_weekday + days_in_month - 1
+        day = days_in_month - (last_weekday - weekday_id) % 7 + 7 * (offset + 1)
+    if offset == 0 or not 1 <= day <= days_in_month:
         return None
-    except Exception:
-        return None
+    return day
 
 
 def find_day_by_offset(year, month, offset):
+    # These days are in all the months. The holidays are asked again and again: be quick.
+    if 0 < offset <= 28:
+        return offset
     month_id = Daterange.get_month_id(month)
     if month_id is None:
         return None
@@ -264,11 +258,12 @@ class Daterange(object):
         return sorted(res)
 
     def get_next_valid_day(self, t):
-        """Start of the first day of the range from the day of ``t``, None if it is over"""
+        """First timestamp >= ``t`` in a day of the range, whatever the hours are. None if the
+        range is over."""
         (start_time, end_time) = self.get_start_and_end_time(t)
         if start_time is None or t > end_time:
             return None
-        return max(start_time, get_day(t))
+        return max(start_time, t)
 
     def get_next_valid_time_from_t(self, t):
         """Return the first timestamp >= ``t`` inside this daterange.
@@ -283,10 +278,9 @@ class Daterange(object):
             return t
 
         for _ in range(MAX_SEARCH_DAYS):
-            t_day = self.get_next_valid_day(t)
-            if t_day is None:
+            t = self.get_next_valid_day(t)
+            if t is None:
                 return None
-            t = max(t, t_day)
             for start, end in self.get_valid_times(t):
                 if t <= end:
                     return max(t, start)
