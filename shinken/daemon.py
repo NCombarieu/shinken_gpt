@@ -131,6 +131,12 @@ class Interface(object):
     main_loop_age.need_lock = False
     main_loop_age.doc = doc
 
+    doc = 'Why the other daemons are refused, or nothing, for the health checks. No secret needed'
+    def secret_problem(self):
+        return self.app.secret_problem()
+    secret_problem.need_lock = False
+    secret_problem.doc = doc
+
     doc = 'Profiling data'
     def profiling_data(self):
         return profiler.output_stats()
@@ -243,9 +249,9 @@ class Daemon(object):
         'user':          StringProp(default=get_cur_user()),
         'group':         StringProp(default=get_cur_group()),
         'use_ssl':       BoolProp(default=False),
-        'server_key':     StringProp(default='etc/certs/server.key'),
-        'ca_cert':       StringProp(default='etc/certs/ca.pem'),
-        'server_cert':   StringProp(default='etc/certs/server.cert'),
+        'server_key':     StringProp(default='/etc/shinken/certs/server.key'),
+        'ca_cert':       StringProp(default='/etc/shinken/certs/ca.pem'),
+        'server_cert':   StringProp(default='/etc/shinken/certs/server.cert'),
         'use_local_log': BoolProp(default=True),
         'log_level':     LogLevelProp(default='WARNING'),
         # Number of old files kept for local_log and --logfile, 0 for all
@@ -286,6 +292,8 @@ class Daemon(object):
         self.sleep_time = 0.0  # used to track the time we wait
 
         self.http_daemon = None
+        # Value of shared_secret_file at the start
+        self.secret_file = ''
 
         # Log init
         # self.log = logger
@@ -896,7 +904,7 @@ class Daemon(object):
         if use_ssl:
             ssl_cert = os.path.abspath(str(ssl_conf.server_cert))
             if not os.path.exists(ssl_cert):
-                logger.error('Error : the SSL certificate %s is missing (server_cert).'
+                logger.error('Error : the SSL certificate %s is missing (server_cert). '
                              'Please fix it in your configuration', ssl_cert)
                 sys.exit(2)
             if ca_cert and not os.path.exists(ca_cert):
@@ -906,7 +914,7 @@ class Daemon(object):
             logger.info("Using ssl ca cert file: %s", ca_cert)
             ssl_key = os.path.abspath(str(ssl_conf.server_key))
             if not os.path.exists(ssl_key):
-                logger.error('Error : the SSL key %s is missing (server_key).'
+                logger.error('Error : the SSL key %s is missing (server_key). '
                              'Please fix it in your configuration', ssl_key)
                 sys.exit(2)
             logger.info("Using ssl server cert/key files: %s/%s", ssl_cert, ssl_key)
@@ -914,8 +922,9 @@ class Daemon(object):
             if ssl_conf.hard_ssl_name_check:
                 logger.info("Enabling hard SSL server name verification")
 
+        self.secret_file = ssl_conf.shared_secret_file
         try:
-            shared_secret = load_secret(ssl_conf.shared_secret_file)
+            shared_secret = load_secret(self.secret_file)
         except SharedSecretError as exp:
             logger.error('Error : %s. Please fix it, or shared_secret_file in your '
                          'configuration', exp)
@@ -1219,6 +1228,18 @@ class Daemon(object):
         if self.loading:
             age -= LOADING_TIME
         return max(0, int(age))
+
+
+    # Why the daemons refuse each other because of the shared secret, '' if they do not
+    def secret_problem(self):
+        if self.http_daemon is None:
+            return ''
+        try:
+            secret_of_file = load_secret(self.secret_file)
+        except SharedSecretError:
+            # Seen at the next start: until then, this daemon works
+            secret_of_file = ''
+        return self.http_daemon.secret_problem(secret_of_file)
 
 
     # Check for a possible system time change and act correspondingly.

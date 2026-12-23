@@ -68,7 +68,7 @@ def test_proxy_of_the_environment_is_ignored(web_server, monkeypatch, variable):
     daemon, proxy = web_server(), web_server()
     monkeypatch.setenv(variable, proxy.url)
     assert HTTPClient(uri=daemon.url).get("ping") == "pong"
-    assert daemon.requests == ["/ping?"]
+    assert daemon.requests == ["/ping"]
     assert proxy.requests == []
 
 
@@ -79,5 +79,14 @@ def test_configured_proxy_is_used(web_server):
     client = HTTPClient(uri=daemon.url)
     client.set_proxy(proxy.url)
     client.get("ping")
-    assert [url.rstrip("?") for url in proxy.requests] == [daemon.url + "ping"] * 2
+    assert proxy.requests == [daemon.url + "ping"] * 2
     assert daemon.requests == []
+
+
+def test_arguments_of_a_get(web_server):
+    daemon = web_server()
+    client = HTTPClient(uri=daemon.url)
+    client.get("get_checks", {"do_checks": True, "poller_tags": ["None", "dmz"]})
+    client.get("get_checks", {})
+    assert daemon.requests == [
+        "/get_checks?do_checks=True&poller_tags=%5B%27None%27%2C+%27dmz%27%5D", "/get_checks"]

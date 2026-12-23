@@ -6,7 +6,9 @@ Two modes:
 * Daemon probe (``--daemon ROLE``, used by the container HEALTHCHECK):
   calls ``GET /ping`` on the HTTP port of the daemon and expects ``pong``,
   then ``GET /main_loop_age``: a daemon whose main loop is stuck still answers
-  to /ping. With ``--livestatus`` it also sends ``GET status`` to Livestatus.
+  to /ping, and ``GET /secret_problem``: a daemon and the others can refuse each
+  other because of their shared secrets. With ``--livestatus`` it also sends
+  ``GET status`` to Livestatus.
   Exit 0 when everything answers, 1 otherwise, with one line explaining what
   failed.
   ``--daemon auto`` finds the role from the container command line
@@ -24,11 +26,13 @@ needing the shinken package installed.
 
 import argparse
 import configparser
+import errno
 import json
 import os
 import re
 import socket
 import ssl
+import stat
 import sys
 import time
 import urllib.error
@@ -44,6 +48,8 @@ DAEMON_PORTS = {
     "receiver": 7773,
 }
 
+# Folder of the configuration adapted by shinken-entrypoint, in a container
+RUNTIME_CONFIG = "/tmp/shinken-config"
 
 HOST_STATE_NAMES = {0: "UP", 1: "DOWN", 2: "UNREACHABLE"}
 SERVICE_STATE_NAMES = {0: "OK", 1: "WARNING", 2: "CRITICAL", 3: "UNKNOWN"}
@@ -63,18 +69,52 @@ COLORS = {
 RESET = "\033[0m"
 
 
-def livestatus_query(host, port, query, timeout):
+class LivestatusError(ValueError):
+    """Livestatus did not give the rows; ``code`` is its answer, 0 if there is none."""
+
+    def __init__(self, message, code=0):
+        ValueError.__init__(self, message)
+        self.code = code
+
+
+def livestatus_query(host, port, query, timeout, auth_user=""):
+    """Return the rows given by Livestatus.
+
+    :raise LivestatusError: if it answers something else
+    """
+    # With this header, the first 16 bytes are the code and the length of the answer
+    query += "ResponseHeader: fixed16\nOutputFormat: json\n"
+    if auth_user:
+        query += "AuthUser: %s\n" % auth_user
+    query += "\n"
+    chunks = []
     with socket.create_connection((host, port), timeout=timeout) as sock:
-        sock.sendall(query.encode("utf-8"))
-        sock.shutdown(socket.SHUT_WR)
-        chunks = []
-        while True:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    raw = b"".join(chunks).decode("utf-8", "replace").strip()
-    return json.loads(raw) if raw else []
+        try:
+            sock.sendall(query.encode("utf-8"))
+            sock.shutdown(socket.SHUT_WR)
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except OSError as exp:
+            # A client that is not in allowed_hosts is closed before or after its question
+            if exp.errno not in (errno.ECONNRESET, errno.EPIPE, errno.ENOTCONN):
+                raise
+    raw = b"".join(chunks)
+    if not raw:
+        raise LivestatusError("connection closed without an answer, see allowed_hosts and the "
+                              "log of the broker")
+    header = re.match(rb"(\d{3}) +(\d+)\n", raw)
+    if header is None:
+        raise LivestatusError("unexpected answer: %r" % raw[:80])
+    code, size = map(int, header.groups())
+    body = raw[header.end():].decode("utf-8", "replace").strip()
+    if len(raw) < header.end() + size:
+        raise LivestatusError("incomplete answer")
+    if code != 200:
+        raise LivestatusError("answer %d: %s" % (code, body[:200]), code)
+    return json.loads(body)
 
 
 def container_command(cmdline_path="/proc/1/cmdline"):
@@ -103,7 +143,7 @@ def detect_role(cmdline_path="/proc/1/cmdline"):
 def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
     """Check a daemon by its public URLs; return None when healthy, else an error string."""
     scheme = "https" if use_ssl else "http"
-    url = "%s://%s:%d/ping" % (scheme, host, port)
+    base = "%s://%s:%d/" % (scheme, host, port)
     context = None
     if use_ssl:
         # Daemons usually run with a private CA: only liveness matters here.
@@ -114,27 +154,45 @@ def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
     if context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
+
+    def get(page):
+        with opener.open(base + page, timeout=timeout) as resp:
+            return resp.read(1000).decode("utf-8", "replace")
+
     try:
-        with opener.open(url, timeout=timeout) as resp:
-            body = resp.read(256).decode("utf-8", "replace")
+        body = get("ping")
     except (OSError, urllib.error.URLError) as exp:
-        return "%s unreachable: %s" % (url, getattr(exp, "reason", exp))
+        return "%sping unreachable: %s" % (base, getattr(exp, "reason", exp))
     if "pong" not in body:
-        return "%s answered %r instead of pong" % (url, body[:80])
-    if not max_loop_age:
-        return None
-    url = "%s://%s:%d/main_loop_age" % (scheme, host, port)
-    try:
-        with opener.open(url, timeout=timeout) as resp:
-            age = float(resp.read(256))
-    except urllib.error.HTTPError:
-        # Older daemon: /ping is all it can tell
-        return None
-    except (OSError, ValueError) as exp:
-        return "%s: %s" % (url, getattr(exp, "reason", exp))
-    if age > max_loop_age:
-        return "main loop stuck for %d s (more than %d s)" % (age, max_loop_age)
+        return "%sping answered %r instead of pong" % (base, body[:80])
+    for page, read in (("main_loop_age", float), ("secret_problem", json.loads)):
+        try:
+            answer = read(get(page))
+        except urllib.error.HTTPError:
+            # Older daemon, that does not know this page
+            continue
+        except (OSError, ValueError) as exp:
+            return "%s%s: %s" % (base, page, getattr(exp, "reason", exp))
+        if page == "main_loop_age" and 0 < max_loop_age < answer:
+            return "main loop stuck for %d s (more than %d s)" % (answer, max_loop_age)
+        if page == "secret_problem" and answer:
+            return str(answer)
     return None
+
+
+def runtime_folder(cmdline_path="/proc/1/cmdline"):
+    """Return the copy of the configuration made by shinken-entrypoint, or None."""
+    folder = os.environ.get("SHINKEN_RUNTIME_CONFIG")
+    if folder:
+        return folder
+    # On a machine without containers, any user can create this folder: the daemon does not
+    # read it, and it could name a server that always answers
+    try:
+        owners = (0, os.geteuid(), os.stat(cmdline_path).st_uid)
+        status = os.lstat(RUNTIME_CONFIG)
+    except OSError:
+        return None
+    return RUNTIME_CONFIG if stat.S_ISDIR(status.st_mode) and status.st_uid in owners else None
 
 
 def config_file(role, cmdline_path="/proc/1/cmdline"):
@@ -148,11 +206,10 @@ def config_file(role, cmdline_path="/proc/1/cmdline"):
                 return arg.partition("=")[2]
     name = "shinken.cfg" if role == "arbiter" else "daemons/%sd.ini" % role
     # As in shinken-entrypoint: the copy adapted to the containers comes first
-    for folder in (os.environ.get("SHINKEN_RUNTIME_CONFIG") or "/tmp/shinken-config",
+    for folder in (runtime_folder(cmdline_path),
                    os.environ.get("SHINKEN_CONFIG") or "/etc/shinken"):
-        path = os.path.join(folder, name)
-        if os.path.isfile(path):
-            return path
+        if folder and os.path.isfile(os.path.join(folder, name)):
+            return os.path.join(folder, name)
     return None
 
 
@@ -233,9 +290,12 @@ def daemon_settings(role, cmdline_path="/proc/1/cmdline"):
 def check_livestatus(host, port, timeout):
     """Send GET status to Livestatus; return None when healthy, else an error."""
     try:
-        rows = livestatus_query(host, port,
-                                "GET status\nColumns: program_version\n"
-                                "OutputFormat: json\n\n", timeout)
+        rows = livestatus_query(host, port, "GET status\nColumns: program_version\n", timeout)
+    except LivestatusError as exp:
+        if exp.code == 403:
+            # require_authuser is set: it works, and this check gives no user name
+            return None
+        return "livestatus %s:%d: %s" % (host, port, exp)
     except (OSError, ValueError) as exp:
         return "livestatus %s:%d unreachable: %s" % (host, port, exp)
     if not rows:
@@ -302,6 +362,9 @@ def main():
                          help="Livestatus port (default: 50000)")
     parser.add_argument("--timeout", type=float, default=5,
                          help="Socket timeout in seconds (default: 5)")
+    parser.add_argument("--auth-user", default="", metavar="CONTACT",
+                         help="Only show what this contact may see; needed when the "
+                              "livestatus module has require_authuser 1")
     parser.add_argument("--stale-after", type=int, default=0,
                          help="Flag a check as stale if it hasn't run in N "
                               "seconds (0 = disabled, default)")
@@ -343,21 +406,22 @@ def main():
         hosts = livestatus_query(
             args.host, args.port,
             "GET hosts\n"
-            "Columns: name state plugin_output has_been_checked last_check\n"
-            "OutputFormat: json\n\n",
-            args.timeout,
+            "Columns: name state plugin_output has_been_checked last_check\n",
+            args.timeout, args.auth_user,
         )
         services = livestatus_query(
             args.host, args.port,
             "GET services\n"
             "Columns: host_name description state plugin_output "
-            "has_been_checked last_check\n"
-            "OutputFormat: json\n\n",
-            args.timeout,
+            "has_been_checked last_check\n",
+            args.timeout, args.auth_user,
         )
     except (OSError, ValueError) as exp:
-        print("ERREUR : impossible d'interroger Livestatus sur %s:%d (%s)"
-              % (args.host, args.port, exp), file=sys.stderr)
+        advice = ""
+        if getattr(exp, "code", 0) == 403 and not args.auth_user:
+            advice = ". Donnez le nom d'un contact avec --auth-user"
+        print("ERREUR : impossible d'interroger Livestatus sur %s:%d (%s)%s"
+              % (args.host, args.port, exp, advice), file=sys.stderr)
         sys.exit(2)
 
     print("== Hosts ==")

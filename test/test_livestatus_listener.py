@@ -13,10 +13,12 @@
 import errno
 import os
 import re
+import runpy
 import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -75,6 +77,63 @@ class ListenerTest(lib.LivestatusTest):
     def assert_answers(self, sock):
         sock.sendall(QUERY)
         self.assertEqual(ANSWER, lib.read_exactly(sock, len(ANSWER)))
+
+
+class TestHealthCheck(ListenerTest):
+    """bin/shinken-healthcheck, with the options of the module that change the answers."""
+
+    def healthcheck(self, port, *options):
+        script = os.path.join(lib.REPO, 'bin', 'shinken-healthcheck')
+        return subprocess.run([sys.executable, script, '--port', str(port), *options],
+                              capture_output=True, text=True, timeout=30)
+
+    def check_livestatus(self, port):
+        """What --daemon broker --livestatus adds to the probe of the daemon."""
+        script = runpy.run_path(os.path.join(lib.REPO, 'bin', 'shinken-healthcheck'))
+        return script['check_livestatus']('127.0.0.1', port, 5)
+
+    def broker(self, **options):
+        port = lib.free_port()
+        self.run_broker(self.make_broker(host='127.0.0.1', port=str(port), **options))
+        return port
+
+    def test_usual_options(self):
+        port = self.broker()
+        self.assertIsNone(self.check_livestatus(port))
+        done = self.healthcheck(port)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn('2 host(s), 1 service(s)', done.stdout)
+
+    def test_require_authuser(self):
+        port = self.broker(require_authuser='1')
+        # Livestatus works, and refuses us as it was asked to
+        self.assertIsNone(self.check_livestatus(port))
+        done = self.healthcheck(port)
+        self.assertEqual(2, done.returncode)
+        self.assertIn('answer 403: Forbidden: the AuthUser header is required', done.stderr)
+        self.assertIn('--auth-user', done.stderr)
+        done = self.healthcheck(port, '--auth-user', 'test_contact')
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn('2 host(s), 1 service(s)', done.stdout)
+
+    def test_other_errors(self):
+        port = self.broker(allowed_hosts='192.0.2.7')
+        self.assertIn('without an answer', self.check_livestatus(port))
+        self.assertIn('without an answer', self.healthcheck(port).stderr)
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            def answer():
+                for text in (b'500          10\ninternal!\n', b'nonsense', b'200          99\n[]'):
+                    client, _ = server.accept()
+                    with client:
+                        lib.read_all(client)
+                        client.sendall(text)
+            thread = threading.Thread(target=answer, daemon=True)
+            thread.start()
+            port = server.getsockname()[1]
+            self.assertIn('answer 500: internal!', self.check_livestatus(port))
+            self.assertIn('nonsense', self.check_livestatus(port))
+            self.assertIn('incomplete', self.check_livestatus(port))
+            thread.join(10)
 
 
 class TestListeningThread(ListenerTest):

@@ -13,7 +13,7 @@ La colonne « Fichier livré » est remplie quand les fichiers de `etc/daemons/`
 | Option | Type | Défaut | Fichier livré | Effet |
 |---|---|---|---|---|
 | `aggressive_memory_management` | 0 ou 1 | `0` |   | 1 = rendre régulièrement la mémoire libre au système (`malloc_trim` de la glibc). |
-| `ca_cert` | texte | `etc/certs/ca.pem` |   | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
+| `ca_cert` | texte | `/etc/shinken/certs/ca.pem` |   | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
 | `daemon_enabled` | 0 ou 1 | `1` |   | 0 = le daemon s'arrête aussitôt. |
 | `daemon_thread_pool_size` | entier | `16` |   | Nombre de requêtes HTTP servies en même temps. |
 | `graceful_enabled` | 0 ou 1 | `0` |   | 1 = à chaque nouvelle configuration, et quand `harakiri_threshold` est dépassé, le daemon laisse la place à un nouveau processus. À réserver à un daemon lancé avec `-d`. |
@@ -26,8 +26,8 @@ La colonne « Fichier livré » est remplie quand les fichiers de `etc/daemons/`
 | `log_level` | niveau | `WARNING` |   | Messages gardés : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`. |
 | `max_queue_size` | entier | `0` | `100000` (`brokerd.ini`) | Nombre d'événements en attente au-delà duquel un module externe bloqué est tué et relancé. 0 = pas de limite. |
 | `modules_dir` | chemin | `/var/lib/shinken/modules` |   | Dossier des modules. |
-| `server_cert` | texte | `etc/certs/server.cert` |   | Certificat du daemon. Donner un chemin complet. |
-| `server_key` | texte | `etc/certs/server.key` |   | Clé privée du certificat. Donner un chemin complet. |
+| `server_cert` | texte | `/etc/shinken/certs/server.cert` |   | Certificat du daemon. Donner un chemin complet. |
+| `server_key` | texte | `/etc/shinken/certs/server.key` |   | Clé privée du certificat. Donner un chemin complet. |
 | `shared_secret_file` | texte |   |   | Fichier du secret partagé. Vide = variable `SHINKEN_SHARED_SECRET_FILE`, puis `/etc/shinken/shared_secret`, puis `/var/lib/shinken/shared_secret`. Sans secret, le daemon ne répond qu'à `/ping`. |
 | `use_local_log` | 0 ou 1 | `1` |   | 0 = pas de fichier journal. |
 | `use_ssl` | 0 ou 1 | `0` |   | 1 = écouter en HTTPS. À régler aussi dans la déclaration du daemon. Voir [sécurité](../../exploitation/09-securite.md). |

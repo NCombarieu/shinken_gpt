@@ -43,9 +43,10 @@ def test_daemon_is_accepted_by_a_strict_client(tmp_path):
                              ssl_cert=str(tmp_path / "server.cert"),
                              ssl_key=str(tmp_path / "server.key")) as port:
         connection = http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=context)
+        connection.connect()
+        names = {name for _, name in connection.sock.getpeercert()["subjectAltName"]}
         connection.request("GET", "/ping")
         assert connection.getresponse().status == 200
-        names = {name for _, name in connection.sock.getpeercert()["subjectAltName"]}
         connection.close()
         assert HTTPClient("127.0.0.1", port, use_ssl=True, strong_ssl=True).get("ping") == "pong"
     assert names == {"arbiter", "scheduler", "poller", "reactionner", "broker", "receiver",

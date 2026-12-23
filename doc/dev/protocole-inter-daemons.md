@@ -9,8 +9,9 @@ le secret : [sécurité](../exploitation/09-securite.md). Cette page décrit les
 
 - **HTTP/1.1** sur les ports des daemons (7768 à 7773 par défaut, directive
   `port` des `.ini` et des définitions de daemons).
-- Serveur : Bottle sur Cheroot (`shinken/http_daemon.py`). La directive
-  `http_backend` est conservée pour compatibilité mais ignorée.
+- Serveur : Bottle (`shinken/http_daemon.py`) sur Cheroot, que `shinken/http_server.py`
+  adapte à un port ouvert à tous. La directive `http_backend` est conservée pour
+  compatibilité mais ignorée.
 - Client : pycurl (`shinken/http_client.py`), connexions persistantes, délais
   `timeout` (test de vie, 3 s par défaut) et `data_timeout` (données, 120 s). Il ne suit
   aucune redirection et ignore les variables `http_proxy`, `https_proxy` et `all_proxy`.
@@ -23,8 +24,9 @@ le secret : [sécurité](../exploitation/09-securite.md). Cette page décrit les
 Chaque requête porte l'en-tête `X-Shinken-Token`, avec le secret partagé par tous les
 daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenticate`).
 
-- Trois adresses se passent du secret : `/`, `/ping` et `/main_loop_age`. Elles ne
-  changent rien, et ne donnent que `OK`, `pong` et un nombre de secondes.
+- Quatre adresses se passent du secret : `/`, `/ping`, `/main_loop_age` et
+  `/secret_problem`. Elles ne changent rien, et ne donnent que `OK`, `pong`, un nombre de
+  secondes, et une phrase si les daemons n'ont pas le même secret.
 - Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
 - Un daemon sans secret refuse tout le reste, sauf avec `http_allow_unauthenticated=1`.
 
@@ -42,6 +44,21 @@ request = urllib.request.Request("http://localhost:7768/get_stats_struct",
 print(urllib.request.urlopen(request).read().decode())'
 ```
 
+### Un client sans secret
+
+Il ne doit ni occuper un thread, ni remplir la mémoire (`shinken/http_server.py`) :
+
+- la négociation TLS, la première ligne et les en-têtes arrivent sans occuper de
+  thread. Le client a 10 secondes pour les envoyer ;
+- le corps n'est lu qu'après le contrôle du secret. Sinon la réponse part, et la suite est
+  jetée, pendant 10 secondes au plus ;
+- la connexion est fermée après une réponse. Seul un client qui a montré le secret la
+  garde ;
+- un corps envoyé en morceaux (`Transfer-Encoding: chunked`) est toujours refusé.
+
+`test/test_http_strangers.py` vérifie ces règles. Une nouvelle route publique ne doit donc
+pas lire de corps, ni envoyer une longue réponse.
+
 ## Routes
 
 `HTTPDaemon.register(obj)` publie chaque méthode publique de l'objet interface sous
@@ -57,6 +74,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 |---|---|---|
 | `/ping` | GET | test de vie |
 | `/main_loop_age` | GET | secondes depuis le dernier tour de la boucle principale |
+| `/secret_problem` | GET | vide, ou pourquoi ce daemon et les autres se refusent à cause du secret |
 | `/get_running_id`, `/get_start_time` | GET | détecter un redémarrage |
 | `/get_stats_struct` | GET | état du daemon : modules, files d'attente, nombre d'objets |
 | `/get_log_level`, `/set_log_level?loglevel=` | GET | niveau du journal du processus principal, jusqu'au redémarrage |
@@ -128,6 +146,8 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 
 | Limite | Valeur | Constante |
 |---|---|---|
+| première ligne et en-têtes d'une requête | 64 Kio | `MAX_HEAD_SIZE` (`shinken/http_server.py`) |
+| connexions en attente d'une requête | 200, la plus ancienne est alors fermée | `MAX_WAITING_CONNECTIONS` |
 | corps d'une requête | 1 Gio | `MAX_REQUEST_SIZE` (`shinken/http_daemon.py`) |
 | un argument décompressé | 4 Gio | `MAX_ARGUMENT_SIZE` |
 
@@ -137,7 +157,9 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | 401 | `Shared secret required` | secret absent ou faux |
 | 403 | `This table is not available` | `get_objects_properties` sur une autre table |
 | 404, 405 | | route inconnue, mauvais verbe |
+| 411 | `The size of the body is needed` | corps envoyé en morceaux |
 | 413 | `Request too large` | corps au-delà de la limite |
+| 413, 414 | | en-têtes ou première ligne au-delà de la limite |
 | 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
 | 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
 | 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête ou vient de démarrer |
