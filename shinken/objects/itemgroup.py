@@ -31,6 +31,7 @@ from .item import Item, Items
 from shinken.brok import Brok
 from shinken.property import StringProp, ListProp, ToGuessProp, PythonizeError
 from shinken.log import logger
+from shinken.util import uniq
 
 
 # TODO: subclass Item & Items for Itemgroup & Itemgroups?
@@ -137,6 +138,9 @@ class Itemgroup(Item):
                              self.get_name(), self.__class__.my_type, m)
             res = False
 
+        for err in self.configuration_warnings:
+            logger.warning("[%s::%s] %s", self.__class__.my_type, self.get_name(), err)
+
         if self.configuration_errors != []:
             for err in self.configuration_errors:
                 logger.error("[%s::%s] %s", self.__class__.my_type, self.get_name(), err)
@@ -185,3 +189,42 @@ class Itemgroups(Items):
         if g is None:
             return []
         return getattr(g, 'members', [])
+
+
+    def add_members_of_sub_groups(self, prop):
+        """Add to the groups the members of their sub groups, at any depth.
+
+        :param prop: name of the property that lists the sub groups
+        """
+        sub_groups = {}
+        for group in self:
+            names = [name.strip() for name in getattr(group, prop, '').split(',')]
+            subs = [(name, self.find_by_name(name)) for name in uniq(names) if name]
+            for name in [name for (name, sub) in subs if sub is None]:
+                group.configuration_warnings.append(
+                    "the %s got an unknown group '%s'%s, it is ignored"
+                    % (prop, name, self.get_source(group)))
+            sub_groups[group.id] = [sub for (_, sub) in subs if sub is not None]
+
+        members = {}
+        for group in self:
+            if not sub_groups[group.id]:
+                continue
+            # A group can be there by several ways, but it is seen only once
+            seen = set()
+            to_see = [group]
+            members[group.id] = []
+            while to_see:
+                current = to_see.pop()
+                if current.id in seen:
+                    continue
+                seen.add(current.id)
+                members[group.id].extend(getattr(current, 'members', None) or [])
+                to_see.extend(reversed(sub_groups[current.id]))
+            if any(group in sub_groups[group_id] for group_id in seen):
+                group.configuration_warnings.append(
+                    "there is a loop in the %s%s" % (prop, self.get_source(group)))
+
+        for group in self:
+            if group.id in members:
+                group.members = members[group.id]

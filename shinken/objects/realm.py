@@ -301,6 +301,10 @@ class Realms(Itemgroups):
                 new_mbr = self.find_by_name(mbr)
                 if new_mbr is not None:
                     new_mbrs.append(new_mbr)
+                elif mbr:
+                    p.configuration_warnings.append(
+                        "the realm_members got an unknown realm '%s'%s, it is ignored"
+                        % (mbr, self.get_source(p)))
             # We find the id, we replace the names
             p.realm_members = new_mbrs
 

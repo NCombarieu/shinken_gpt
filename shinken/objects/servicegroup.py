@@ -53,6 +53,19 @@ class Servicegroup(Itemgroup):
         'SERVICEGROUPACTIONURL': 'action_url'
     }
 
+    def __init__(self, params={}):
+        super(Servicegroup, self).__init__(params)
+        # The members are host1,service1,host2,service2... What comes later is
+        # added at the end, so a host without service would shift all of it.
+        # When there is only one name, it is reported as an unknown member
+        members = getattr(self, 'members', None)
+        if members and len(members) > 1 and len(members) % 2:
+            alone = members.pop()
+            if alone:
+                self.configuration_warnings.append(
+                    "the members must be pairs of host and service, '%s' is alone in %s, "
+                    "it is ignored" % (alone, getattr(self, 'imported_from', 'unknown')))
+
     def get_services(self):
         if getattr(self, 'members', None) is not None:
             return self.members
@@ -61,48 +74,6 @@ class Servicegroup(Itemgroup):
 
     def get_name(self):
         return self.servicegroup_name
-
-    def get_servicegroup_members(self):
-        if self.has('servicegroup_members'):
-            return [m.strip() for m in self.servicegroup_members.split(',')]
-        else:
-            return []
-
-    # We fillfull properties with template ones if need
-    # Because hostgroup we call may not have it's members
-    # we call get_hosts_by_explosion on it
-    def get_services_by_explosion(self, servicegroups):
-        # First we tag the hg so it will not be explode
-        # if a son of it already call it
-        self.already_explode = True
-
-        # Now the recursive part
-        # rec_tag is set to False every HG we explode
-        # so if True here, it must be a loop in HG
-        # calls... not GOOD!
-        if self.rec_tag:
-            logger.error("[servicegroup::%s] got a loop in servicegroup definition",
-                         self.get_name())
-            if self.has('members'):
-                return self.members
-            else:
-                return ''
-        # Ok, not a loop, we tag it and continue
-        self.rec_tag = True
-
-        sg_mbrs = self.get_servicegroup_members()
-        for sg_mbr in sg_mbrs:
-            sg = servicegroups.find_by_name(sg_mbr.strip())
-            if sg is not None:
-                value = sg.get_services_by_explosion(servicegroups)
-                if value is not None:
-                    self.add_string_member(value)
-
-        if self.has('members'):
-            return self.members
-        else:
-            return ''
-
 
     def is_correct(self):
         r = super(Servicegroup, self).is_correct()
@@ -172,25 +143,6 @@ class Servicegroups(Itemgroups):
         else:
             sg.add_string_member(cname)
 
-    # Use to fill members with contactgroup_members
+    # Use to fill members with servicegroup_members
     def explode(self):
-        # We do not want a same hg to be explode again and again
-        # so we tag it
-        for sg in self:
-            sg.already_explode = False
-
-        for sg in self:
-            if sg.has('servicegroup_members') and not sg.already_explode:
-                # get_services_by_explosion is a recursive
-                # function, so we must tag hg so we do not loop
-                for sg2 in self:
-                    sg2.rec_tag = False
-                sg.get_services_by_explosion(self)
-
-        # We clean the tags
-        for sg in self:
-            try:
-                del sg.rec_tag
-            except AttributeError:
-                pass
-            del sg.already_explode
+        self.add_members_of_sub_groups('servicegroup_members')

@@ -60,46 +60,6 @@ class Contactgroup(Itemgroup):
     def get_name(self):
         return getattr(self, 'contactgroup_name', 'UNNAMED-CONTACTGROUP')
 
-    def get_contactgroup_members(self):
-        if self.has('contactgroup_members'):
-            return [m.strip() for m in self.contactgroup_members.split(',')]
-        else:
-            return []
-
-    # We fillfull properties with template ones if need
-    # Because hostgroup we call may not have it's members
-    # we call get_hosts_by_explosion on it
-    def get_contacts_by_explosion(self, contactgroups):
-        # First we tag the hg so it will not be explode
-        # if a son of it already call it
-        self.already_explode = True
-
-        # Now the recursive part
-        # rec_tag is set to False every CG we explode
-        # so if True here, it must be a loop in HG
-        # calls... not GOOD!
-        if self.rec_tag:
-            logger.error("[contactgroup::%s] got a loop in contactgroup definition",
-                         self.get_name())
-            if self.has('members'):
-                return self.members
-            else:
-                return ''
-        # Ok, not a loop, we tag it and continue
-        self.rec_tag = True
-
-        cg_mbrs = self.get_contactgroup_members()
-        for cg_mbr in cg_mbrs:
-            cg = contactgroups.find_by_name(cg_mbr.strip())
-            if cg is not None:
-                value = cg.get_contacts_by_explosion(contactgroups)
-                if value is not None:
-                    self.add_string_member(value)
-        if self.has('members'):
-            return self.members
-        else:
-            return ''
-
 
 class Contactgroups(Itemgroups):
     name_property = "contactgroup_name"  # is used for finding contactgroup
@@ -155,21 +115,4 @@ class Contactgroups(Itemgroups):
 
     # Use to fill members with contactgroup_members
     def explode(self):
-        # We do not want a same hg to be explode again and again
-        # so we tag it
-        for tmp_cg in self.items.values():
-            tmp_cg.already_explode = False
-
-        for cg in self.items.values():
-            if cg.has('contactgroup_members') and not cg.already_explode:
-                # get_contacts_by_explosion is a recursive
-                # function, so we must tag hg so we do not loop
-                for tmp_cg in self.items.values():
-                    tmp_cg.rec_tag = False
-                cg.get_contacts_by_explosion(self)
-
-        # We clean the tags
-        for tmp_cg in self.items.values():
-            if hasattr(tmp_cg, 'rec_tag'):
-                del tmp_cg.rec_tag
-            del tmp_cg.already_explode
+        self.add_members_of_sub_groups('contactgroup_members')

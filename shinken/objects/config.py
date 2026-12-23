@@ -1073,6 +1073,9 @@ class Config(Item):
                 # so we must get all and strip it
                 tmp_type = ' '.join(elts[1:]).strip()
                 tmp_type = tmp_type.split('{')[0].strip()
+                if tmp_type not in types:
+                    logger.warning("[config] unknown type of object '%s' in %s:%d, it is ignored",
+                                   tmp_type, filefrom, line_nb)
             else:
                 if in_define:
                     tmp.append(line)
