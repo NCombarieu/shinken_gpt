@@ -1938,6 +1938,8 @@ class Config(Item):
             for err in container.configuration_errors:
                 r = False
                 logger.error("[config] %s", err)
+        for warning in self.modules.configuration_warnings:
+            logger.warning("[config] %s", warning)
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',

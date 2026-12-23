@@ -272,5 +272,19 @@ define service{
         self.assert_refused('host dependency', 'test.cfg:1', 'host_name', "'nope'")
 
 
+class TestModuleErrors(ConfFromText):
+
+    def test_unknown_module_of_a_module(self):
+        """The configuration is still accepted, but the check of the configuration tells where"""
+        self.load('define module{\n module_name m1\n module_type x\n modules m2, nope\n}\n'
+                  'define module{\n module_name m2\n module_type x\n}\n')
+        self.assert_correct()
+        warnings = [line for line in self.logs().splitlines() if 'WARNING' in line and 'nope' in line]
+        self.assertEqual(1, len(warnings), self.logs())
+        self.assertIn("'m1'", warnings[0])
+        self.assertIn('test.cfg:1', warnings[0])
+        self.assertEqual(['m2'], self.names(self.conf.modules.find_by_name('m1').modules))
+
+
 if __name__ == '__main__':
     unittest.main()
