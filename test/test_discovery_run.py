@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from shinken.objects.config import Config
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # A runner writes the content of its file. Its arguments are kept, to know what it got
@@ -488,6 +490,22 @@ with open(sys.argv[-1], 'w') as handle:
 
 
 class TestShippedConfiguration(DiscoveryTest):
+
+    def test_templates_of_the_rules_exist(self):
+        """Otherwise the arbiter refuses the hosts that are found."""
+        config = Config()
+        config.read_config_silent = 1
+        names = {template['name'][0]
+                 for objects in config.read_config_buf(config.read_config(
+                     [os.path.join(REPO, 'etc', 'shinken.cfg')])).values()
+                 for template in objects if 'name' in template}
+        self.assertIn('generic-host', names)
+        rules = config.read_config_buf(config.read_config(
+            [os.path.join(REPO, 'etc', 'discovery', 'discovery_rules.cfg')]))['discoveryrule']
+        self.assertNotEqual([], rules)
+        for rule in rules:
+            used = ','.join(rule.get('use', []) + rule.get('+use', [])).split(',')
+            self.assertEqual([], [name for name in used if name and name not in names], rule)
 
     def test_nmap(self):
         """The configuration of etc/, the real runner and a fake nmap."""

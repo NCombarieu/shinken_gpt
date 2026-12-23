@@ -162,8 +162,7 @@ Le script `nmap` donne `isup`, `os`, `osversion`, `ostype`, `osvendor`,
 autres servent aux filtres, et ne sont pas écrites dans les fichiers.
 
 La règle fournie `HostGeneric` a l'ordre 999 pour que `generic-host` soit le
-**dernier** modèle. Les règles fournies `fs_*` sont des exemples : elles ajoutent
-des modèles (`fs_root`, `fs_var`…) qui ne sont pas livrés.
+**dernier** modèle.
 
 ## Script de second niveau
 
