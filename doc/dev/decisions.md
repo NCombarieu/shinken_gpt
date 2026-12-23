@@ -189,6 +189,9 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
     personne ne dira plus rien. Le scheduler renvoie la notification après 5 minutes
     (`time_to_orphanage`), même si cette valeur est 0. Une alerte en double vaut mieux
     qu'une alerte perdue.
+  - Le reactionner s'arrête **normalement** : il finit d'abord les commandes qu'il a
+    prises, pendant 10 secondes au plus. Sinon, chaque redémarrage pourrait envoyer un
+    mail en retard, ou deux fois.
 - **Conséquence.** Dans le second cas, un mail peut partir deux fois. Un event handler
   aussi, si c'est le reactionner qui a disparu ; il n'est pas gardé au redémarrage du
   scheduler.

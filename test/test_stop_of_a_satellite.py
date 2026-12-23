@@ -1,5 +1,6 @@
 """A poller stops soon, even if a scheduler does not answer, and gives its last results."""
 
+import multiprocessing
 import queue
 import signal
 import socket
@@ -20,8 +21,10 @@ from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.external_command import ExternalCommand
 from shinken.http_client import HTTPException, HTTPNobodyThere, abandon_requests_if
+from shinken.notification import Notification
 from shinken.safepickle import SafeUnpickler
 from shinken.satellite import Satellite
+from shinken.worker import Worker
 
 
 class FakeScheduler(Interface):
@@ -178,6 +181,76 @@ def test_results_that_come_back_at_the_end(poller):
         with pytest.raises(SystemExit):
             poller.do_mainloop()
     assert scheduler.results == [12]
+
+
+class LastMails:
+    """A reactionner that sends one mail at a time, with a real worker."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("shinken.satellite.LAST_ACTIONS_TIME", 3)
+        self.sent = tmp_path / "sent"
+        self.scheduler = FakeScheduler()
+        self.daemon = daemon = Reactionner(None, False, False, False, None, None)
+        daemon.unlink = mock.Mock()
+        daemon.passive = False
+        daemon.results_batch = 0
+        daemon.returns_queue = multiprocessing.Queue()
+        daemon.modules_manager = mock.Mock(instances=[])
+        self.worker = Worker(1, multiprocessing.Queue(), daemon.returns_queue, 1)
+        self.worker.module_name = "fork"
+        daemon.workers[self.worker.id] = self.worker
+        self.queue = self.worker._process._args[1]
+        daemon.q_by_mod["fork"] = {self.worker.id: self.queue}
+
+    def stop_while_it_sends(self, commands):
+        """Stop it during the first mail, and give the duration of the stop."""
+        self.worker.start()
+        with http_daemon_serving(self.scheduler) as port:
+            add_scheduler(self.daemon, port)
+            mails = []
+            for id, command in enumerate(commands, 1):
+                command = "echo %d >> %s; %s" % (id, self.sent, command)
+                mail = Notification("PROBLEM", "scheduled", command, None, None, None, 0)
+                mail.id, mail.timeout = id, 30
+                mails.append(mail)
+            self.daemon.add_actions(mails, 0)
+            while not self.sent.exists():
+                time.sleep(0.05)
+            start = time.monotonic()
+            with pytest.raises(SystemExit):
+                self.daemon.request_stop()
+            return time.monotonic() - start
+
+
+def test_reactionner_finishes_its_mails(tmp_path, monkeypatch, caplog):
+    """The scheduler sent them again 5 minutes later: twice, or late"""
+    stopped = LastMails(tmp_path, monkeypatch)
+    assert stopped.stop_while_it_sends(["sleep 0.5", "true"]) < 4
+    assert stopped.sent.read_text() == "1\n2\n"
+    assert stopped.scheduler.results == [1, 2]
+    assert "Some commands do not end" not in caplog.text
+
+
+def test_reactionner_does_not_wait_for_a_frozen_mail(tmp_path, monkeypatch, caplog):
+    stopped = LastMails(tmp_path, monkeypatch)
+    assert stopped.stop_while_it_sends(["true", "sleep 6"]) < 6
+    assert stopped.scheduler.results == [1]
+    assert "Some commands do not end" in caplog.text
+
+
+def test_reactionner_does_not_wait_for_a_dead_worker(tmp_path, monkeypatch):
+    """All the processes got the signal"""
+    stopped = LastMails(tmp_path, monkeypatch)
+    is_alive = stopped.worker.is_alive
+
+    def killed():
+        stopped.worker._process.kill()
+        stopped.worker.join()
+        return is_alive()
+
+    stopped.worker.is_alive = killed
+    assert stopped.stop_while_it_sends(["sleep 6"]) < 2
+    assert stopped.scheduler.results == []
 
 
 def test_receiver_has_no_results():

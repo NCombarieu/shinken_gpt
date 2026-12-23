@@ -171,7 +171,8 @@ Shinken ChangeLog
              scheduler retiré.
         Fix: un daemon dont la boucle principale échoue se termine avec le code 1.
         Fix: un daemon s'arrête en quelques secondes même si un autre ne répond pas ; un
-             poller donne d'abord ses derniers résultats.
+             poller donne d'abord ses derniers résultats, un reactionner finit d'envoyer
+             ses mails (10 secondes au plus) au lieu de les envoyer en retard ou deux fois.
         Fix: quand l'heure du système change, les daemons, Livestatus et l'archive de
              l'historique continuent de travailler et s'arrêtent normalement.
         Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;

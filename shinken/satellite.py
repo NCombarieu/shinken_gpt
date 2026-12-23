@@ -71,6 +71,9 @@ LAST_RESULTS_TIME = 10
 # Same thing for the last external commands, that the arbiter asks at each turn of its loop
 LAST_COMMANDS_TIME = 5
 
+# Same thing for the mails and the event handlers that are still running
+LAST_ACTIONS_TIME = 10
+
 
 # For the logs: the names and addresses of the daemons only. The links hold
 # everything we got from these daemons, and the configuration holds passwords
@@ -700,12 +703,27 @@ class Satellite(BaseSatellite):
         w.start()
 
 
+    # The scheduler does not know what we did of the actions without result: it launches them
+    # again after some minutes. A mail that is being sent would come late, or twice
+    def finish_last_actions(self):
+        end = time.monotonic() + LAST_ACTIONS_TIME
+        while any(w.is_alive() and self.has_actions(w) for w in list(self.workers.values())):
+            if time.monotonic() > end:
+                logger.warning("[%s] Some commands do not end, I do not wait for them any more: "
+                               "their scheduler will launch them again", self.name)
+                break
+            self.handleRequests(0.1)
+            self.get_workers_results()
+
+
     # The ones that do_loop_turn() could not give, for example because the signal came during a
     # request. Nobody will have them after us: the schedulers would wait for some minutes
     # before they launch these checks again
     def give_last_results(self):
         if self.passive:
             return
+        if self.do_actions:
+            self.finish_last_actions()
         # Its own time: a frozen scheduler may have used the one of the other requests
         self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
         self.get_workers_results()
