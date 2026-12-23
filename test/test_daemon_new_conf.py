@@ -162,11 +162,10 @@ class TestNewConf(FakeSatellitesTest):
         app.returns_queue = mock.Mock(empty=lambda: True)
         app.timeout = 0
         app.interrupted = True
-        with mock.patch.multiple(app, create_and_launch_worker=mock.DEFAULT,
-                                 get_new_actions=mock.DEFAULT, manage_returns=mock.DEFAULT) as calls:
+        names = ('create_and_launch_worker', 'get_new_actions', 'manage_returns')
+        with mock.patch.multiple(app, **dict.fromkeys(names, mock.DEFAULT)) as calls:
             app.do_loop_turn()
-        self.assertEqual([0, 0, 1], [calls[name].call_count for name in (
-            'create_and_launch_worker', 'get_new_actions', 'manage_returns')])
+        self.assertEqual([0, 0, 1], [calls[name].call_count for name in names])
         app.check_and_del_zombie_modules()
         self.assertEqual([], app.modules_manager.method_calls)
         with self.assertRaises(bottle.HTTPError) as error:
@@ -177,7 +176,8 @@ class TestNewConf(FakeSatellitesTest):
         app = Arbiter([''], False, False, False, False, None)
         magic_hash = str(self.arbiter_conf.magic_hash)
         self.assertFalse(app.interface.have_conf(magic_hash))
-        app.host, app.port = 'arbiter-spare', 7770
+        # What the load of its own files gives
+        app.me, app.host, app.port = self.link('arbiter-spare'), 'arbiter-spare', 7770
         app.interface.put_conf(self.daemons['arbiter-spare'].confs[0])
         # It is not loaded yet, but the master must not send it again
         self.assertTrue(app.interface.have_conf(magic_hash))

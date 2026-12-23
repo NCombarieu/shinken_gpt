@@ -662,12 +662,18 @@ class Arbiter(Daemon):
         self.conf = conf
         if self.aggressive_memory_management:
             free_memory()
-        for arb in self.conf.arbiters:
-            if (arb.address, arb.port) == (self.host, self.port):
-                self.me = arb
-                arb.is_me = lambda x: True  # we now definitively know who we are, just keep it.
-            else:
-                arb.is_me = lambda x: False  # and we know who we are not, just keep it.
+        # Our address may not be written in the same way in our own configuration files
+        me = conf.arbiters.find_by_name(self.me.get_name()) or next(
+            (arb for arb in conf.arbiters
+             if (arb.address, arb.port) == (self.host, self.port)), None)
+        if me is None:
+            logger.error("The arbiter %s is not in the configuration of the master arbiter",
+                         self.me.get_name())
+        else:
+            self.me = me
+        for arb in conf.arbiters:
+            # we now definitively know who we are and who we are not, just keep it.
+            arb.is_me = lambda name, is_me=arb is me: is_me
 
 
     def do_loop_turn(self):

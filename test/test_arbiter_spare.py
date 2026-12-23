@@ -54,6 +54,22 @@ class TestArbiterSpare(FakeSatellitesTest):
         self.assertEqual(['arbiter-spare'], [arb.get_name() for arb in spare.conf.arbiters
                                              if arb.is_me('')])
 
+    def test_who_is_the_spare(self):
+        """Its own files can give it another address or another name"""
+        for name, address, expected in (
+                ('arbiter-spare', 'localhost', 'arbiter-spare'),
+                ('old-name', 'arbiter-spare', 'arbiter-spare'),
+                ('old-name', 'localhost', 'old-name')):
+            with self.subTest(name=name, address=address):
+                spare = self.get_spare()
+                spare.host = address
+                spare.interface.put_conf(self.arbiter_conf.whole_conf_pack)
+                spare.me = mock.Mock(spare=True, get_name=lambda: name)
+                spare.setup_new_conf()
+                self.assertEqual(expected, spare.me.get_name())
+                self.assertEqual([expected] if expected == 'arbiter-spare' else [], [
+                    arb.get_name() for arb in spare.conf.arbiters if arb.is_me('')])
+
     def wait_master(self, spare, *events):
         """Run the wait loop of the spare. Each event is a function called after some seconds.
         Return the number of seconds before the end of the wait"""
