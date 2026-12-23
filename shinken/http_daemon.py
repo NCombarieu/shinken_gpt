@@ -23,7 +23,6 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import base64
-import errno
 import hmac
 import inspect
 import json
@@ -467,13 +466,7 @@ class HTTPDaemon:
             self.srv = None
 
     def get_socks_activity(self, timeout):
-        try:
-            ins, _, _ = select.select(self.get_sockets(), [], [], timeout)
-        except select.error as exc:
-            errnum, _ = exc
-            if errnum == errno.EINTR:
-                return []
-            raise
+        ins, _, _ = select.select(self.get_sockets(), [], [], timeout)
         return ins
 
 

@@ -881,13 +881,7 @@ class Daemon(object):
         if socks == []:
             time.sleep(timeout)
             return []
-        try:
-            ins, _, _ = select.select(socks, [], [], timeout)
-        except select.error as e:
-            errnum, _ = e
-            if errnum == errno.EINTR:
-                return []
-            raise
+        ins, _, _ = select.select(socks, [], [], timeout)
         return ins
 
     # Find the absolute path of the shinken module directory and returns it.

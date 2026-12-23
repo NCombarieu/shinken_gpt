@@ -58,7 +58,7 @@ class TestParsePerfdata(ShinkenTest):
 
         s = 'ramused=1009MB;;;0;1982 swapused=540MB;;;; memused=90%'
         p = PerfDatas(s)
-        p.metrics
+        self.assertEqual(['ramused', 'swapused', 'memused'], [metric.name for metric in p])
         m = p['swapused']
         self.assertEqual('swapused', m.name)
         self.assertEqual(540, m.value)
@@ -81,7 +81,7 @@ class TestParsePerfdata(ShinkenTest):
 
         s = "'Physical Memory Used'=12085620736Bytes; 'Physical Memory Utilisation'=94%;80;90;"
         p = PerfDatas(s)
-        p.metrics
+        self.assertEqual(['Physical Memory Used', 'Physical Memory Utilisation'], [metric.name for metric in p])
         m = p['Physical Memory Used']
         self.assertEqual('Physical Memory Used', m.name)
         self.assertEqual(12085620736, m.value)
@@ -102,7 +102,7 @@ class TestParsePerfdata(ShinkenTest):
 
         s = "'C: Space'=35.07GB; 'C: Utilisation'=87.7%;90;95;"
         p = PerfDatas(s)
-        p.metrics
+        self.assertEqual(['C: Space', 'C: Utilisation'], [metric.name for metric in p])
         m = p['C: Space']
         self.assertEqual('C: Space', m.name)
         self.assertEqual(35.07, m.value)

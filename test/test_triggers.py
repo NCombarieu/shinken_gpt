@@ -26,6 +26,7 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 from shinken.objects.trigger import Trigger
+from shinken.trigger_functions import allperfs
 
 
 class TestTriggers(ShinkenTest):
@@ -66,6 +67,14 @@ class TestTriggers(ShinkenTest):
         self.assertEqual("avgtime=2ms", svc.perf_data)
     
     
+    # All the metrics of an object
+    def test_function_allperfs(self):
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "AVG-HTTP")
+        svc.perf_data = "time=2ms size=40KB"
+        self.assertEqual({'time': 2, 'size': 40},
+                         {name: metric.value for name, metric in allperfs(svc).items()})
+
+
     # Try to catch the perf_datas of self
     def test_function_custom(self):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "sample_custom_function")
