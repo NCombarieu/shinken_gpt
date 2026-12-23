@@ -499,8 +499,9 @@ class ExternalCommandManager:
         # Will change for each command read, so if a command need it,
         # it can get it
         self.current_timestamp = 0
-        # A sender with a wrong clock gives results all the time: one line per hour and object
-        self.passive_warnings = RateLimiter(period=3600)
+        # A sender with a wrong clock, or that knows an object that was removed, gives results
+        # all the time: one line per hour and object
+        self.repeated_warnings = RateLimiter(period=3600)
         self.refusal_logged = False
         # The name and the EventHandler of the running command that reloads or restarts Shinken
         self.admin_command = None
@@ -704,16 +705,20 @@ class ExternalCommandManager:
                 self.log_unknown_object(command, 'host', "host '%s'" % host_name)
 
 
-    @staticmethod
-    def log_unknown_object(command, kind, target):
-        """Say why a command does nothing.
+    def log_unknown_object(self, command, kind, target):
+        """Say why a command does nothing. The first time, then once per hour.
 
         :param str command: the command line
         :param str kind: what does not exist, host or service
         :param str target: its name
         """
+        name = command.split(';')[0].split(' ')[-1]
+        if not self.repeated_warnings.allows((name, target)):
+            return
+        others = self.repeated_warnings.pop_refusals((name, target))
         logger.warning("A command was received for %s, but the %s could not be found! "
-                       "It was %s", target, kind, command.split(';')[0].split(' ')[-1])
+                       "It was %s%s", target, kind, name,
+                       " (and %d others since the last warning)" % others if others else "")
 
 
     # Takes a PROCESS_SERVICE_CHECK_RESULT
@@ -1814,14 +1819,14 @@ class ExternalCommandManager:
         if date > now:
             # With this date, all the next results would be too old until then. A few seconds
             # between two clocks are normal
-            if date > now + 60 and self.passive_warnings.allows((item.my_type, item.id, 'new')):
+            if date > now + 60 and self.repeated_warnings.allows((item.my_type, item.id, 'new')):
                 logger.warning("A passive result of the %s '%s' comes from the future (%s): its "
                                "date is replaced by the current one. Look at the clock of its "
                                "sender", item.my_type, item.get_full_name(), format_date(date))
             return now
         # A last check in the future comes from a wrong clock too: nothing to compare with
         if date < item.last_chk <= now:
-            if self.passive_warnings.allows((item.my_type, item.id, 'old')):
+            if self.repeated_warnings.allows((item.my_type, item.id, 'old')):
                 logger.warning("A passive result of the %s '%s' is ignored: its date (%s) is "
                                "before the last check (%s)", item.my_type, item.get_full_name(),
                                format_date(date), format_date(item.last_chk))

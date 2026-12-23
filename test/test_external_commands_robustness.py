@@ -158,6 +158,7 @@ class TestExternalCommandsRobustness(ShinkenTest):
 
     def test_malformed_commands_in_a_batch(self):
         for accept in (False, True):
+            self.setUp()  # the same warning is not repeated
             self.sched.conf.accept_passive_unknown_check_results = accept
             for line in MALFORMED:
                 self.clear_logs()
@@ -171,6 +172,41 @@ class TestExternalCommandsRobustness(ShinkenTest):
                 self.assertEqual(1, len(warnings), (line, warnings))
                 if not line.endswith((';1', ';unknown', ';;')) and 'NOTIFICATIONS;unk' not in line:
                     self.assertIn(line.strip(), warnings[0])
+
+    def test_unknown_objects_do_not_fill_the_log(self):
+        """A script goes on sending the results of an object that was removed"""
+        host = 'PROCESS_HOST_CHECK_RESULT;gone;0;OK'
+        lines = (host, 'PROCESS_SERVICE_CHECK_RESULT;gone;web;0;OK',
+                 'PROCESS_SERVICE_CHECK_RESULT;test_host_0;gone;0;OK',
+                 'DEL_ALL_HOST_COMMENTS;gone', 'PROCESS_HOST_CHECK_RESULT;other;0;OK')
+        arbiter = mock.Mock(accept_passive_unknown_check_results=False)
+        dispatcher = ExternalCommandManager(self.conf, 'dispatcher')
+        dispatcher.load_arbiter(arbiter)
+        for manager in self.sched.external_command, dispatcher:
+            def warnings(count, *commands):
+                self.clear_logs()
+                for command in commands * count:
+                    manager.resolve_command(ExternalCommand('[%d] %s' % (time.time(), command)))
+                return self.get_log_match('could not be found')
+
+            # The scheduler looks for the service too, the arbiter only for the host
+            known = 0 if manager is dispatcher else 1
+            clock = [10 ** 6]
+            with mock.patch('time.monotonic', lambda: clock[0]):
+                logged = warnings(3, *lines)
+                self.assertEqual(4 + known, len(logged), logged)
+                self.assertFalse([line for line in logged if 'others' in line])
+                for delay in 1, 3598:
+                    clock[0] += delay
+                    self.assertEqual([], warnings(1, *lines))
+                clock[0] += 1
+                logged = warnings(1, *lines)
+                self.assertEqual(4 + known, len(logged), logged)
+                for line in logged:
+                    self.assertIn('(and 4 others since the last warning)', line)
+                clock[0] += 3600
+                logged, = warnings(1, host)
+                self.assertRegex(logged, "host 'gone'.*It was PROCESS_HOST_CHECK_RESULT$")
 
     def test_failure_in_a_command_is_logged(self):
         def broken(host):
