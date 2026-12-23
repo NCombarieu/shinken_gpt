@@ -1603,11 +1603,6 @@ class Hosts(Items):
                 if cc:
                     cc.late_linkify_with_command(commands)
 
-            # Ok also link checkmodulations
-            for cw in h.checkmodulations:
-                cw.late_linkify_cw_by_commands(commands)
-                print(cw)
-
 
     # Create dependencies:
     # Dependencies at the host level: host parent

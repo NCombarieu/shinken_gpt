@@ -1314,6 +1314,8 @@ class Config(Item):
         self.hosts.late_linkify_h_by_commands(self.commands)
         self.services.late_linkify_s_by_commands(self.commands)
         self.contacts.late_linkify_c_by_commands(self.commands)
+        # The hosts and the services share the check modulations
+        self.checkmodulations.late_linkify_cw_by_commands(self.commands)
 
 
     # Some properties are dangerous to be send like that
