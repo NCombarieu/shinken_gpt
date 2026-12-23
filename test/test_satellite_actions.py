@@ -449,6 +449,42 @@ class TestSatelliteActions(unittest.TestCase):
             self.assertEqual(([0, 1], [1]), (self.given(first), self.given(second)))
             self.assertEqual([], satellite.previous_schedulers)
 
+    def test_same_scheduler_given_again(self):
+        """The arbiter restarted for example. Before our next request to this scheduler, we stop,
+        or its configuration is given to another one"""
+        satellite = self.satellite
+        satellite.schedulers.clear()
+
+        def new_conf(address='192.0.2.1'):
+            satellite.new_conf = get_conf()
+            satellite.new_conf['schedulers'][3]['address'] = address
+            satellite.setup_new_conf()
+
+        with mock.patch('shinken.satellite.HTTPClient') as client:
+            con = client.return_value
+            con.get.return_value = '10.1'
+            con.post.return_value = True
+            new_conf()
+            satellite.add_actions([make_check(0)], 3)
+            new_conf()
+            # Its result only comes when we stop
+            satellite.interrupted = True
+            satellite.get_workers_results = lambda: self.finish(0, 3)
+            satellite.do_loop_turn()
+            satellite.give_last_results()
+            self.assertEqual([0], self.given(con))
+
+            satellite.interrupted = False
+            for take_away in (lambda: satellite.interface.remove_from_conf('3'),
+                              lambda: new_conf('192.0.2.2')):
+                new_conf()
+                satellite.add_actions([make_check(1)], 3)
+                new_conf()
+                self.finish(1, 3)
+                take_away()
+                satellite.manage_returns()
+                self.assertEqual([], satellite.previous_schedulers)
+
     def test_running_actions_of_a_dead_scheduler(self):
         """It was replaced: we do not wait for it"""
         satellite = self.satellite

@@ -691,7 +691,7 @@ class ExternalCommandManager:
             daemon = getattr(self, 'receiver', getattr(self, 'arbiter', None))
             b = None
             if daemon.accept_passive_unknown_check_results and (
-                    self.mode != 'receiver' or daemon.knows_all_hosts()):
+                    self.mode != 'receiver' or daemon.is_unknown_host(host_name)):
                 b = self.get_unknown_check_result_brok(command)
             # There is a brok only for the passive check results
             if b is not None:

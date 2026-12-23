@@ -97,7 +97,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/scheduler_is_down?sched_id=` | GET | broker | aucun scheduler ne peut prendre cette configuration : garder le dernier état de ses objets |
 | `/push_broks` | POST | broker | broks de l'arbiter. Chaque minute, et après un `/put_conf`, il y a l'état de tous les daemons, précédé de leurs noms (`daemon_names`) : un module oublie les autres. |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
-| `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
+| `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`, `push_flavor`) |
 | `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
 
@@ -120,6 +120,17 @@ retient les 1 000 derniers. L'arbiter et les receivers en envoient. Les conséqu
 En mode passif, le scheduler envoie aussi `push_flavor` : le numéro que l'arbiter a donné à
 cette répartition. Un scheduler bloqué puis réveillé, ou retiré de la configuration, a le
 même `sched_id` que son remplaçant. Le satellite ne lui prend rien et ne lui donne rien.
+
+Un receiver envoie aussi `push_flavor` avec `/run_external_commands` : il a choisi le scheduler
+avec les hôtes de cette configuration. Pendant un rechargement, les schedulers ont la nouvelle
+avant les receivers. Un scheduler qui en a une autre refuse donc les commandes (503), et le
+receiver les remet à l'arbiter. Un scheduler plus ancien ignore cet argument.
+
+Ce numéro dit aussi pour quel scheduler la configuration a été faite : `push_flavor >> 32` est
+le CRC-32 du nom de ce scheduler, ou 0 si l'arbiter est plus ancien. Chaque daemon rend le
+numéro dans `/what_i_managed`. Un arbiter qui démarre voit donc qui a les états de quels hôtes.
+Le `sched_id` ne suffit pas : c'est un rang parmi tous les realms, et il change quand un
+scheduler est ajouté ou retiré.
 
 ### Pour les outils
 
@@ -174,6 +185,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | 413, 414 | | en-têtes ou première ligne au-delà de la limite |
 | 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
 | 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
+| 503 | `I have another configuration, send the commands to the arbiter` | `run_external_commands` d'un receiver, avec le `push_flavor` d'une autre configuration |
 | 503 | `I am stopping, or I do not know this scheduler`, `I have no worker for these actions` | `push_actions` sur un satellite qui s'arrête, qui vient de démarrer, ou de secours. Le scheduler garde les actions, et réessaie après 5 secondes. |
 
 Côté client, tout échec lève `HTTPException`. `HTTPNobodyThere` (nom inconnu ou

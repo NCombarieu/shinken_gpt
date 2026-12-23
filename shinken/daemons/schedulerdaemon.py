@@ -203,15 +203,19 @@ class IForArbiter(IArb):
 
     # arbiter is sending us a external command.
     # it can send us global command, or specific ones
-    # If it did not get our answer it sends the same batch again. A receiver too
-    def run_external_commands(self, cmds, batch_id=None):
+    # If it did not get our answer it sends the same batch again. A receiver too, and it gives
+    # the flavor of the configuration whose hosts made it choose us
+    def run_external_commands(self, cmds, batch_id=None, push_flavor=None):
         # A spare that waits, or a configuration that we did not load yet: the
         # commands would be applied to nothing, or to objects that go away
         if self.app.cur_conf is None or self.app.new_conf is not None:
             raise bottle.HTTPError(503, 'No configuration is loaded, send the commands later')
+        if batch_id is not None and batch_id in self.last_batches:
+            return
+        if push_flavor is not None and push_flavor != self.app.cur_conf.push_flavor:
+            raise bottle.HTTPError(503, 'I have another configuration, send the commands to '
+                                        'the arbiter')
         if batch_id is not None:
-            if batch_id in self.last_batches:
-                return
             self.last_batches.append(batch_id)
         self.app.sched.run_external_commands(cmds)
     run_external_commands.method = 'POST'

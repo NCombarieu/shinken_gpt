@@ -1365,6 +1365,9 @@ class Satellite(BaseSatellite):
             self.schedulers[sched_id]['active'] = s['active']
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']
+            # The one that we already have may have been restarted: we connect again at our next
+            # request, but we may have to give results before
+            self.schedulers[sched_id]['con'] = None
 
             # Do not connect if we are a passive satellite
             if not self.passive and not already_got:

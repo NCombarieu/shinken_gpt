@@ -149,10 +149,11 @@ Une chaîne de parents qui relie tout le parc met donc tout sur un seul
 scheduler. `shinken-arbiter -v` donne le nombre de groupes :
 `Number of hosts in the realm All: 120 (distributed in 34 linked packs)`.
 
-> **Attention** — Ajouter des hôtes ou un scheduler peut changer la
-> répartition. Un hôte qui change de scheduler perd ses états, acquittements et
-> downtimes : chaque scheduler garde l'état de **ses** hôtes dans son propre
-> fichier de rétention (voir [rétention](25-retention.md)).
+> **Attention** — Ajouter des hôtes, ou ajouter ou retirer un scheduler, peut changer
+> la répartition **dans leur realm** ; les autres realms ne bougent pas. Un hôte qui
+> change de scheduler perd ses états, acquittements et downtimes : chaque scheduler
+> garde l'état de **ses** hôtes dans son propre fichier de rétention (voir
+> [rétention](25-retention.md)).
 
 ## Daemons de secours (spare)
 

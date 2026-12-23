@@ -17,12 +17,17 @@
 
 """Receiver with direct_routing=1: no command is lost, whatever its target is."""
 
+import pickle
 from unittest import mock
 
+import bottle
+import test_dispatcher_failover
+from fake_satellites import FakeSatellitesTest, daemon
 from shinken_test import *
 from shinken.daemons.schedulerdaemon import IForArbiter
 from shinken.http_client import (HTTPException, HTTPNobodyThere, HTTPNotReady,
                                  HTTPSecretRefused)
+from shinken.safepickle import SafeUnpickler
 
 COMMANDS = ExternalCommandManager.commands
 
@@ -30,21 +35,28 @@ COMMANDS = ExternalCommandManager.commands
 class FakeCon:
     """A connection to the real interface of a scheduler"""
 
-    def __init__(self, error=None):
-        self.error = error
+    def __init__(self, push_flavor):
+        self.error = None
         # It takes the commands, but its answer is lost
         self.loses_answers = False
         self.nb_calls = 0
         self.sent = []
-        app = mock.Mock(new_conf=None)
-        app.sched.run_external_commands = lambda cmds: self.sent.extend(cmds)
-        self.interface = IForArbiter(app)
+        self.app = mock.Mock(new_conf=None)
+        self.app.cur_conf.push_flavor = push_flavor
+        self.app.sched.run_external_commands = lambda cmds: self.sent.extend(cmds)
+        self.interface = IForArbiter(self.app)
+
+    def get(self, path):
+        return '1797772940.1'
 
     def post(self, path, args):
         self.nb_calls += 1
         if self.error:
             raise self.error
-        self.interface.run_external_commands(**args)
+        try:
+            self.interface.run_external_commands(**args)
+        except bottle.HTTPError as exp:
+            raise HTTPNotReady(exp.body) from None
         if self.loses_answers:
             raise HTTPException('timeout')
 
@@ -61,11 +73,16 @@ class TestReceiverDirectRouting(ShinkenTest):
         patcher = mock.patch('time.monotonic', lambda: self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.cons = [FakeCon(), FakeCon()]
+        self.cons = [FakeCon(10), FakeCon(11)]
         for i in (0, 1):
-            self.receiver.schedulers[i] = {'external_commands': [], 'con': self.cons[i],
-                                           'active': True}
+            self._link(i, self.cons[i])
             self.receiver.push_host_names(i, ['host-%d' % i])
+
+    def _link(self, sched_id, con):
+        """The configuration that comes from the arbiter resets the state of the link"""
+        self.receiver.schedulers[sched_id] = {
+            'external_commands': [], 'con': con, 'active': True,
+            'push_flavor': con.app.cur_conf.push_flavor}
 
     def _push(self, *lines):
         for line in lines:
@@ -118,7 +135,7 @@ class TestReceiverDirectRouting(ShinkenTest):
         for accept in (True, False):
             self.receiver.accept_passive_unknown_check_results = accept
             self.receiver.host_assoc = {}
-            self.receiver.known_scheds = set()
+            self.receiver.known_flavors = {}
             self.receiver.external_commands = []
             self.receiver.push_host_names(1, ['host-1'])
             self._push(line)
@@ -128,6 +145,17 @@ class TestReceiverDirectRouting(ShinkenTest):
             self._push(line)
             self.assertEqual([line], self.cons[0].sent)
             self.cons[0].sent = []
+
+    def test_host_of_a_dead_scheduler(self):
+        """No other one can replace it. The arbiter keeps its commands"""
+        self.receiver.accept_passive_unknown_check_results = True
+        self.receiver.interface.remove_from_conf(0)
+        lines = ['[1234567890] PROCESS_HOST_CHECK_RESULT;%s;0;OK' % name
+                 for name in ('host-0', 'unknown', 'host-1')]
+        self._push(*lines)
+        self.assertEqual(lines[:1], self._for_arbiter())
+        self.assertEqual(['unknown_host_check_result'], self._broks())
+        self.assertEqual(lines[2:], self.cons[1].sent)
 
     def test_hosts_of_a_new_configuration(self):
         self.receiver.push_host_names(0, ['host-1', 'host-2'])
@@ -185,26 +213,39 @@ class TestReceiverDirectRouting(ShinkenTest):
             self.receiver.external_commands = []
 
     def test_commands_that_wait_for_a_scheduler_that_goes_away(self):
-        """Another scheduler takes its hosts, or nobody does"""
+        """Another scheduler has its id, maybe with other hosts, or nobody does"""
         lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(3)]
+        self.cons[0].error = HTTPException('timeout')
         for is_replaced in (True, False):
-            self.cons[0].error = HTTPException('timeout')
+            self._link(0, self.cons[0])
             for line in lines:
                 self._push(line)
             self.assertEqual([], self._for_arbiter())
-            # The new configuration resets the state of the scheduler that changed
+            other = FakeCon(12)
             if is_replaced:
-                spare = FakeCon()
-                self.receiver.schedulers[0] = {'external_commands': [], 'con': spare,
-                                               'active': True}
-                self._push()
-                self._push()
-                self.assertEqual(lines, spare.sent)
-                self.receiver.schedulers[0]['con'] = self.cons[0]
+                self._link(0, other)
             else:
                 del self.receiver.schedulers[0]
-                self._push()
-                self.assertEqual(lines, self._for_arbiter())
+            self._push()
+            self.assertEqual(lines, self._for_arbiter())
+            self._push()
+            self.assertEqual([], other.sent)
+            self.receiver.external_commands = []
+
+    def test_scheduler_that_has_another_configuration(self):
+        """The arbiter gave it to the scheduler, and did not speak to the receiver yet"""
+        lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(3)]
+        self._push(lines[0])
+        # It runs the second one, but we do not know it
+        self.cons[0].loses_answers = True
+        self._push(lines[1])
+        self.cons[0].loses_answers = False
+        self.cons[0].app.cur_conf.push_flavor = 20
+        self.clock += 6
+        self._push(lines[2])
+        self._push()
+        self.assertEqual(lines[:2], self.cons[0].sent)
+        self.assertEqual(lines[2:], self._for_arbiter())
 
     def test_too_many_waiting_commands(self):
         lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(20)]
@@ -217,6 +258,84 @@ class TestReceiverDirectRouting(ShinkenTest):
         self._push()
         self._push()
         self.assertEqual(lines[:1] + lines[-10:], self.cons[0].sent)
+
+
+class TestReload(FakeSatellitesTest):
+    """The arbiter is restarted with one more scheduler, or one less: the ids and the hosts of the
+    others change. After each request of the arbiter to a daemon, a command for each host comes"""
+
+    @staticmethod
+    def cluster(**schedulers):
+        return (test_dispatcher_failover.TestSchedulersAddedOrRemoved.cluster(**schedulers)
+                + daemon('receiver', 'receiver-1', 7773, direct_routing=1))
+
+    def setUp(self):
+        self.objects = self.cluster()
+        super().setUp()
+        self.receiver = Receiver(None, False, False, False, None)
+        self.receiver.load_config_file()
+        # Scheduler -> its connection, and its hosts
+        self.cons, self.hosts = {}, {}
+        self.loads_at_once = True
+        self.count = 0
+        patcher = mock.patch('shinken.satellite.HTTPClient',
+                             lambda uri, **options: self.cons[uri.split('/')[2].split(':')[0]])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.connect_daemons()
+
+    def schedulers(self):
+        return [link.get_name() for link in self.arbiter_conf.schedulers]
+
+    def connect_daemons(self):
+        for name, fake in self.daemons.items():
+            fake.answer = lambda path, args, name=name: self.answer(name, path, args)
+
+    def answer(self, name, path, args):
+        answered = type(self.daemons[name]).answer(self.daemons[name], path, args)
+        if path == 'put_conf' and name in self.schedulers():
+            conf = SafeUnpickler.loads(args['conf']['conf'])
+            con = self.cons.setdefault(name, FakeCon(0))
+            con.app.cur_conf.push_flavor = args['conf']['push_flavor']
+            self.hosts[name] = {host.get_name() for host in conf.hosts}
+        elif name == 'receiver-1' and path in ('put_conf', 'push_host_names', 'remove_from_conf'):
+            getattr(self.receiver.interface, path)(**pickle.loads(pickle.dumps(args)))
+        if self.loads_at_once and self.receiver.new_conf:
+            self.receiver.setup_new_conf()
+        if self.receiver.cur_conf:
+            self.check_commands()
+        return answered
+
+    def check_commands(self):
+        """Return the names of the hosts whose commands go to the arbiter"""
+        self.count += 1
+        lines = {'[%d] DISABLE_HOST_CHECK;%s' % (self.count, host.get_name())
+                 for host in self.arbiter_conf.hosts}
+        for line in lines:
+            self.receiver.add(ExternalCommand(line))
+        self.receiver.push_external_commands_to_schedulers()
+        given = [command.cmd_line for command in self.receiver.get_external_commands()]
+        for_arbiter = {line.split(';')[1] for line in given}
+        for name, con in self.cons.items():
+            self.assertEqual(set(), {line.split(';')[1] for line in con.sent} - self.hosts[name],
+                             'given to the wrong scheduler ' + name)
+            given.extend(con.sent)
+            con.sent = []
+        self.assertCountEqual(lines, given)
+        return for_arbiter
+
+    def test_reload(self):
+        for self.loads_at_once in (True, False):
+            for schedulers in ({}, {'north': ('n1', 'n2')}, {}, {'south': ('s1', 's2', 's3')},
+                               {'north': ('n0', 'n1'), 'south': ('s2',)}, {}):
+                with self.subTest(schedulers, loads_at_once=self.loads_at_once):
+                    self.reload(self.cluster(**schedulers))
+                    self.connect_daemons()
+                    self.tick(5)
+                    if self.receiver.new_conf:
+                        self.receiver.setup_new_conf()
+                    # Then the arbiter has nothing more to do
+                    self.assertEqual(set(), self.check_commands())
 
 
 if __name__ == '__main__':

@@ -350,8 +350,8 @@ class SatelliteLink(Item):
 
         try:
             # Ok protect against json that is changing keys as string instead of int
-            self.managed_confs = {int(k): v for (k, v) in tab.items()}
-        except (AttributeError, ValueError):
+            self.managed_confs = {int(k): int(v) for (k, v) in tab.items()}
+        except (AttributeError, TypeError, ValueError):
             logger.warning("[%s] Malformed answer to what_i_managed, I ignore it: %.200r",
                            self.get_name(), tab)
 
