@@ -396,6 +396,7 @@ Shinken ChangeLog
              acquittements et downtimes perdus, notifications renvoyées. Chacun garde
              maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
              de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours.
+             Les schedulers n'enregistrent plus tous à la même minute.
         Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
              notifications en cours avec ceux d'un autre hôte.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.

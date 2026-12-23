@@ -78,9 +78,9 @@ DEFAULT_PATH = '/var/lib/shinken/retention.dat'
 DEFAULT_PROTOCOL = 2
 # Number of bad files kept, for each reason
 MAX_BAD_FILES = 3
-# Seconds that a scheduler waits for its turn. A container is killed 60 seconds after the
-# request to stop
-LOCK_TIMEOUT = 20
+# Seconds that a scheduler waits for its turn: each one reads and writes the states of all, a
+# second for 20,000 services. It is killed 60 seconds after the request to stop
+LOCK_TIMEOUT = 45
 # Seconds that a scheduler with new hosts leaves to the one that had them to save their states:
 # an arbiter gives them their configurations at the same time, and it takes a second to stop
 MOVE_DELAY = 2

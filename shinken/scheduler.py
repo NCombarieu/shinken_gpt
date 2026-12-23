@@ -1929,6 +1929,10 @@ class Scheduler(object):
         # del zombies etc
         ticks = 0
         timeout = 1.0  # For the select
+        # The schedulers start together, but they may have the same retention file, where each
+        # one waits for the others: share the time between their saves
+        shifts = {'update_retention_file': self.conf.retention_update_interval * 60 *
+                  self.instance_id // getattr(self.conf, 'nb_instances', 1)}
 
         gogogo = time.monotonic()
 
@@ -1969,7 +1973,7 @@ class Scheduler(object):
                 (name, f, nb_ticks) = self.recurrent_works[i]
                 # A 0 in the tick will just disable it
                 if nb_ticks != 0:
-                    if ticks % nb_ticks == 0:
+                    if (ticks + shifts.get(name, 0)) % nb_ticks == 0:
                         # Call it and save the time spend in it
                         _t = time.time()
                         f()

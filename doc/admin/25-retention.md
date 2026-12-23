@@ -170,12 +170,27 @@ Pour ne rien perdre, envoyez la
 et attendez quelques secondes avant de recharger une configuration qui ajoute des hôtes ou
 un scheduler.
 
-Chaque enregistrement relit le fichier commun : environ une seconde de plus pour
-20 000 services.
+### Très gros parcs
 
-Si le verrou n'est pas possible, ou n'arrive pas en 20 secondes, le scheduler enregistre
+Chaque scheduler relit et réécrit l'état de **tous** les hôtes, l'un après l'autre. À un
+arrêt commun, ces durées s'ajoutent : comptez 1,5 seconde par scheduler et par tranche de
+20 000 services au total. Mesures sur une machine de quatre cœurs :
+
+| Parc | Attente du dernier scheduler | Mémoire de chaque scheduler pendant l'enregistrement |
+|---|---|---|
+| 2 schedulers, 20 000 services au total | 3 secondes | 0,4 Go |
+| 4 schedulers, 80 000 services au total | 22 secondes | 1,3 Go |
+| 8 schedulers, 64 000 services au total | 36 secondes | 1,1 Go |
+
+Un scheduler ne répond pas pendant ce temps. Il attend son tour 45 secondes au plus,
+car il est tué 60 secondes après la demande d'arrêt. Si vous approchez de 30 secondes,
+donnez plutôt un fichier à chaque scheduler, commun avec son secours. Un hôte qui
+change de scheduler repart alors sans état. Les enregistrements périodiques, eux, sont
+répartis dans le temps : ils ne s'attendent pas.
+
+Si le verrou n'est pas possible, ou n'arrive pas en 45 secondes, le scheduler enregistre
 sans lui et écrit ce message. Deux enregistrements au même moment peuvent alors
-s'écraser :
+s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement précédent :
 
 ```
 [PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …

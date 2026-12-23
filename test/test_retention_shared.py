@@ -23,6 +23,7 @@ import itertools
 import multiprocessing
 import os
 import pickle
+import re
 import shutil
 import signal
 import tempfile
@@ -34,7 +35,7 @@ from unittest import mock
 from fake_satellites import (ARBITERS, CONTACT, HOSTS, SATELLITES, FakeSatellitesTest,
                              daemon)
 from shinken_test import time_hacker, unittest
-from test_mod_retention_pickle import MODULES_DIR, make_module, retention_mod
+from test_mod_retention_pickle import MODULES_DIR, REPO, make_module, retention_mod
 
 from shinken.comment import Comment
 from shinken.daemons.schedulerdaemon import Shinken
@@ -106,6 +107,7 @@ class TestSharedRetentionFile(unittest.TestCase):
         self.tmpdir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
         self.path = os.path.join(self.tmpdir, 'retention.dat')
+        self.lock_timeout = retention_mod.LOCK_TIMEOUT
         for name, value in {'MOVE_DELAY': 0, 'LOCK_TIMEOUT': 10}.items():
             patcher = mock.patch.object(retention_mod, name, value)
             patcher.start()
@@ -571,6 +573,18 @@ class TestSharedRetentionFile(unittest.TestCase):
         sched.save()
         self.assertEqual(2, len(self.warnings()))
 
+    def test_wait_shorter_than_a_stop(self):
+        """A scheduler that is killed while it waits saves nothing. The write takes some time"""
+        delays = {}
+        for path, pattern in (('compose.yaml', r'stop_grace_period: (\d+)s'),
+                              ('deploy/quadlet/shinken-scheduler.container',
+                               r'--stop-timeout=(\d+)'),
+                              ('packaging/systemd/shinken-scheduler.service',
+                               r'TimeoutStopSec=(\d+)')):
+            with open(os.path.join(REPO, path), encoding='utf-8') as handle:
+                delays[path] = int(re.search(pattern, handle.read()).group(1))
+        self.assertLessEqual(self.lock_timeout + 15, min(delays.values()), delays)
+
     def test_network_lock_that_hangs(self):
         """Even the request that should not wait does not come back"""
         answer = threading.Event()
@@ -756,6 +770,26 @@ class TestRealSchedulers(FakeSatellitesTest):
                 self.assertEqual({host: self.problem('spare') for host in self.hosts_of('one')},
                                  self.look('spare'))
                 os.unlink(self.path)
+
+    def test_periodic_saves_do_not_meet(self):
+        """Each one holds the lock. These schedulers get their configurations together"""
+        def save(_):
+            saves[-1].append(len(turns))
+        for names, expected in ((['one'], [[60, 120]]),
+                                (['one', 'two'], [[30, 90], [60, 120]]),
+                                (['one', 'two', 'three'], [[20, 80], [40, 100], [60, 120]])):
+            self.configure(**dict.fromkeys(names, 0))
+            saves = []
+            for name in names:
+                self.start_scheduler(name)
+                self.daemons[name].confs[-1]['override_conf']['retention_update_interval'] = 1
+                saves.append([])
+                turns = []
+                with mock.patch.object(retention_mod.PickleRetentionFile, 'hook_save_retention',
+                                       side_effect=save):
+                    self.run_scheduler(name, *[lambda: turns.append(1)] * 129, self.stop(name))
+                self.assertEqual(129, saves[-1].pop())  # the stop
+            self.assertEqual(expected, sorted(saves))
 
     def test_removed_host(self):
         """It is new when it comes back: if it has a problem, nobody has acknowledged this one"""
