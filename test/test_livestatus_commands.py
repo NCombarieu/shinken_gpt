@@ -10,9 +10,12 @@
 
 """External commands received through Livestatus (COMMAND requests)."""
 
+import socket
 import unittest
 
 import livestatus_testlib as lib
+
+from livestatus.livestatus_command_query import describe_command
 
 
 class TestCommandLines(lib.LivestatusTest):
@@ -56,6 +59,106 @@ class TestCommandLines(lib.LivestatusTest):
                          'COMMAND [2] ENABLE_NOTIFICATIONS\r\n\r\n')
         self.assertEqual(['[1] DISABLE_NOTIFICATIONS', '[2] ENABLE_NOTIFICATIONS'],
                          self.commands(broker))
+
+
+class TestCommandAccess(lib.LivestatusTest):
+    """Who may send commands, and what is logged."""
+
+    QUERY = 'GET contacts\nColumns: name\nResponseHeader: fixed16\n'
+
+    def test_allowed_by_default(self):
+        for options in ({}, {'allow_commands': '1'}, {'allow_commands': 'on'}):
+            broker = self.make_broker(**options)
+            self.assertEqual('', self.ask(broker, 'COMMAND [1] DISABLE_NOTIFICATIONS\n\n'))
+            self.assertEqual(1, len(lib.drain(broker.from_q)))
+
+    def test_invalid_value(self):
+        for value in ('', '2', 'maybe'):
+            with self.assertRaisesRegex(ValueError, 'allow_commands'):
+                self.make_broker(allow_commands=value)
+
+    def test_read_only(self):
+        broker = self.make_broker(allow_commands='0')
+        with self.assertLogs('Shinken', 'WARNING') as logs:
+            # No answer: like the one of an accepted command, the client does
+            # not expect it. With KeepAlive it would be read as the next one.
+            _, sock = self.connect(broker)
+            sock.sendall(b'COMMAND [1] DISABLE_HOST_CHECK;srv-1\nKeepAlive: on\n\n')
+            sock.sendall(self.QUERY.encode() + b'\n')
+            self.assertEqual((200, b'test_contact\n'), lib.read_fixed16(sock))
+            # Error 403 when the client asks for an answer
+            for request in ('COMMAND [1] DISABLE_HOST_CHECK;srv-1\nResponseHeader: fixed16\n\n',
+                            'COMMAND [1] DISABLE_HOST_CHECK;srv-1\n' + self.QUERY + '\n'):
+                self.assertRegex(self.ask(broker, request), '^403 +[0-9]+\n.*commands')
+        self.assertEqual([], lib.drain(broker.from_q))
+        self.assertEqual(3, len(logs.output))
+        for line in logs.output:
+            self.assertIn('Command from 192.0.2.7:41234 (AuthUser: none) refused', line)
+            self.assertIn('DISABLE_HOST_CHECK;srv-1', line)
+
+    def test_acknowledgement(self):
+        """The headers sent with a command are not another query."""
+        broker = self.make_broker()
+        for headers, answer in (('', ''),
+                                ('AuthUser: bob\n', ''),
+                                ('KeepAlive: on\n', ''),
+                                ('ResponseHeader: fixed16\n', '200           1\n\n')):
+            for commands in (1, 2):
+                request = 'COMMAND [1] DISABLE_NOTIFICATIONS\n' * commands + headers + '\n'
+                self.assertEqual(answer, self.ask(broker, request), request)
+                self.assertEqual(commands, len(lib.drain(broker.from_q)), request)
+
+    def test_command_with_a_query(self):
+        broker = self.make_broker()
+        self.assertEqual('200          13\ntest_contact\n',
+                         self.ask(broker, 'COMMAND [1] DISABLE_NOTIFICATIONS\n'
+                                          + self.QUERY + '\n'))
+        self.assertEqual(1, len(lib.drain(broker.from_q)))
+
+    def test_empty_command(self):
+        broker = self.make_broker()
+        for request in ('COMMAND\n\n', 'COMMAND \n\n'):
+            self.assertEqual('', self.ask(broker, request))
+        self.assertEqual([], lib.drain(broker.from_q))
+
+    def audit_lines(self, broker, request, address=lib.CLIENT_ADDRESS):
+        with self.assertLogs('Shinken', 'INFO') as logs:
+            thread, sock = self.connect(broker, address=address)
+            sock.sendall(request.encode('utf-8'))
+            sock.shutdown(socket.SHUT_WR)
+            lib.read_all(sock)
+        return [record.getMessage() for record in logs.records
+                if 'Command from' in record.getMessage()]
+
+    def test_audit_line(self):
+        broker = self.make_broker()
+        self.assertEqual(
+            ['[Livestatus] Command from 192.0.2.7:41234 (AuthUser: bob): '
+             'CHANGE_CUSTOM_SVC_VAR;srv-1;Load'],
+            self.audit_lines(broker, 'COMMAND [1] CHANGE_CUSTOM_SVC_VAR;srv-1;Load;_KEY;secret\n'
+                                     'AuthUser: bob\n\n'))
+        self.assertEqual(
+            ['[Livestatus] Command from unix socket (AuthUser: none): DISABLE_NOTIFICATIONS',
+             '[Livestatus] Command from unix socket (AuthUser: none): DEL_HOST_COMMENT;12'],
+            self.audit_lines(broker, 'COMMAND [1] DISABLE_NOTIFICATIONS\n'
+                                     'COMMAND [1] DEL_HOST_COMMENT;12\n\n', address=''))
+
+    def test_description(self):
+        for command, expected in (
+                ('[1] ADD_HOST_COMMENT;srv-1;1;bob;private text', 'ADD_HOST_COMMENT;srv-1'),
+                ('[1] ACKNOWLEDGE_SVC_PROBLEM;srv-1;Load;1;1;1;bob;text',
+                 'ACKNOWLEDGE_SVC_PROBLEM;srv-1;Load'),
+                ('[1] CHANGE_CUSTOM_CONTACT_VAR;bob;_PASSWORD;secret',
+                 'CHANGE_CUSTOM_CONTACT_VAR;bob'),
+                ('[1] SCHEDULE_HOSTGROUP_HOST_DOWNTIME;web;1;2;1;0;1;bob;text',
+                 'SCHEDULE_HOSTGROUP_HOST_DOWNTIME;web'),
+                ('[1] CHANGE_GLOBAL_HOST_EVENT_HANDLER;restart!secret',
+                 'CHANGE_GLOBAL_HOST_EVENT_HANDLER'),
+                ('[1] UNKNOWN;secret', 'UNKNOWN'),
+                ('[1] SHUTDOWN_PROGRAM', 'SHUTDOWN_PROGRAM'),
+                ('DISABLE_HOST_CHECK', 'DISABLE_HOST_CHECK'),
+                ('', '')):
+            self.assertEqual(expected, describe_command(command))
 
 
 if __name__ == '__main__':

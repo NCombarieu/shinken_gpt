@@ -149,6 +149,24 @@ def get_int_option(modconf, name, default):
     return int(value)
 
 
+def get_bool_option(modconf, name, default):
+    """Read an option of the module which must be a boolean."""
+    value = str(getattr(modconf, name, default)).strip().lower()
+    if value in ('1', 'on', 'true', 'yes'):
+        return True
+    if value in ('0', 'off', 'false', 'no'):
+        return False
+    raise ValueError("livestatus: %s must be 0 or 1, not %r" % (name, value))
+
+
+def is_loopback(host):
+    """Tell whether only the local machine can reach a listening address."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == 'localhost'
+
+
 def parse_allowed_hosts(value):
     """Read the ``allowed_hosts`` option: IPv4 or IPv6 addresses and networks,
     separated by commas.
@@ -205,6 +223,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             raise ValueError("livestatus: socket_mode must be an octal mode like 0660, not %r" % mode)
         self.socket_mode = int(mode, 8)
         self.allowed_hosts = parse_allowed_hosts(getattr(modconf, 'allowed_hosts', ''))
+        self.allow_commands = get_bool_option(modconf, 'allow_commands', '1')
         self.max_connections = get_int_option(modconf, 'max_connections', 200)
         self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
         self.idle_timeout = get_int_option(modconf, 'idle_timeout', IDLE_TIMEOUT)
@@ -510,6 +529,11 @@ class LiveStatus_broker(BaseModule, Daemon):
             server.listen(backlog)
             self.listeners.append(server)
             logger.info("[Livestatus Broker] listening on tcp port: %d" % self.port)
+            if self.allow_commands and not self.allowed_hosts and not is_loopback(self.host):
+                logger.warning(
+                    "[Livestatus Broker] Every machine which can reach %s:%d may send external "
+                    "commands: Livestatus has no authentication. Listen on 127.0.0.1, set "
+                    "allowed_hosts, or set allow_commands to 0.", self.host, self.port)
         if self.socket:
             sock = self._create_unix_socket()
             sock.listen(backlog)

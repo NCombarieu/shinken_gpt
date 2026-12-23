@@ -86,7 +86,9 @@ class LiveStatusClientThread(threading.Thread):
         broker_db.max_logs_age = 0
         self.livestatus = LiveStatus(broker.datamgr, broker.query_cache,
                                      broker_db, broker.pnp_path, broker.from_q,
-                                     counters=broker.livestatus.counters)
+                                     counters=broker.livestatus.counters,
+                                     allow_commands=broker.allow_commands,
+                                     client=self.client_name)
         self.stop_requested = False
         self.buffer = bytearray()  # data received and not handled yet
         self.searched = 0  # no end of request before this position of the buffer

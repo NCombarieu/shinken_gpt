@@ -305,6 +305,30 @@ class TestUnixSocket(ListenerTest):
         self.assertEqual(b'', lib.read_all(self.client(broker, 0)))
 
 
+class TestStartWarning(ListenerTest):
+    """Commands accepted from every machine of the network: say it."""
+
+    def warnings(self, **options):
+        params = {'host': '0.0.0.0', 'port': str(lib.free_port())}
+        params.update(options)
+        broker = self.make_broker(**params)
+        with self.assertLogs('Shinken', 'INFO') as logs:
+            broker.create_listeners()
+        broker.do_stop()
+        return [record.getMessage() for record in logs.records if record.levelname == 'WARNING']
+
+    def test_open_to_everybody(self):
+        for host in ('0.0.0.0', '*'):
+            warning, = self.warnings(host=host)
+            self.assertIn('allowed_hosts', warning)
+            self.assertIn('0.0.0.0', warning)
+
+    def test_restricted(self):
+        for options in ({'host': '127.0.0.1'}, {'host': 'localhost'}, {'host': '127.0.0.2'},
+                        {'allow_commands': '0'}, {'allowed_hosts': '192.0.2.1'}):
+            self.assertEqual([], self.warnings(**options), options)
+
+
 class TestStop(ListenerTest):
 
     def test_stop_twice(self):
