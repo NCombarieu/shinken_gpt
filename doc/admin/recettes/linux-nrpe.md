@@ -98,7 +98,7 @@ Préférez des commandes figées côté agent.
 
 | Message | Cause |
 |---|---|
-| `Connection refused by host` | agent arrêté ou pare-feu |
+| `connect to address … port 5666: Connection refused` | agent arrêté, ou pare-feu qui refuse |
 | `CHECK_NRPE: Error - Could not connect ... Connection reset by peer` | adresse du poller absente de `allowed_hosts` |
 | `NRPE: Command 'xxx' not defined` | commande absente de `nrpe.cfg`, ou agent non redémarré |
 | `CHECK_NRPE STATE UNKNOWN: Socket timeout` | commande trop longue côté agent (le délai de `check_nrpe` est de 9 s) |
