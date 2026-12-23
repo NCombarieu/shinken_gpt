@@ -24,6 +24,7 @@
 
 from __future__ import print_function
 from __future__ import absolute_import
+import copy
 import time
 
 from shinken_test import ShinkenTest, unittest
@@ -74,6 +75,30 @@ class TestRegenerator(ShinkenTest):
                 self.assertTrue(same_pbs)
             # Look for same host
             self.assertEqual(orig_s.host.get_name(), s.host.get_name())
+
+    def test_maintenance_checks(self):
+        """Their command and period are objects, like those of the other checks."""
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        for item in (host, svc):
+            item.maintenance_check_command = copy.copy(svc.check_command)
+            item.maintenance_check_period = svc.check_period
+        self.sched.conf.skip_initial_broks = False
+        self.sched.brokers['Default-Broker'] = {'broks': [], 'has_full_broks': False}
+        self.sched.fill_initial_broks('Default-Broker')
+        updates = [host.get_update_status_brok(), svc.get_update_status_brok()]
+        self.rg = Regenerator()
+        for broks in (self.sched.brokers['Default-Broker']['broks'], updates):
+            for b in broks:
+                b.prepare()
+                self.rg.manage_brok(b)
+            for item in (self.rg.hosts.find_by_name("test_host_0"),
+                         self.rg.services.find_srv_by_name_and_hostname("test_host_0",
+                                                                        "test_ok_0")):
+                command = item.maintenance_check_command.command
+                self.assertIs(self.rg.commands.find_by_name(command.get_name()), command)
+                self.assertIs(self.rg.timeperiods.find_by_name("24x7"),
+                              item.maintenance_check_period)
 
     def test_regenerator(self):
         #

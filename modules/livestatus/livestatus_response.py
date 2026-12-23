@@ -122,6 +122,8 @@ class LiveStatusResponse:
     def __init__(self, responseheader='off', outputformat='csv', keepalive='off', columnheaders='off', separators=separators):
         self.responseheader = responseheader
         self.outputformat = outputformat
+        # The json output in an object which tells the columns and the number of rows too
+        self.wrapped_json = False
         self.keepalive = keepalive
         self.columnheaders = columnheaders
         self.separators = separators
@@ -211,6 +213,9 @@ class LiveStatusResponse:
             # There is no pre-selected list of columns. In this case
             # we output all columns.
 
+        table_class = self.query.table_class_map[self.query.table][1]
+        functions = [getattr(table_class, 'lsm_' + col, None) for col in columns]
+
         headers = list((aliases[col] for col in columns)
                         if len(aliases)
                         else columns)
@@ -223,7 +228,7 @@ class LiveStatusResponse:
             has_no_item = True
 
         if self.outputformat != 'csv':
-            showheader = self.columnheaders == 'on'
+            showheader = self.columnheaders == 'on' and not self.wrapped_json
         else: # csv has a somehow more complicated showheader rule than json or python..
             showheader = (
             (has_no_item and self.columnheaders == 'on')
@@ -242,20 +247,9 @@ class LiveStatusResponse:
         #for item in result: # little trick, can you see it ? (hint: item)
         while True:
             # Construct one line of output for each object found
-            l = []
-            for c in columns:
-                attribute = 'lsm_' + c
-                try:
-                    value = getattr(item, attribute)(self.query)
-                except Exception as err:
-                    #logger.warning('Error on getattr(item, attribute)(query) with item=%r attribute=%r : %s ; falling back on default..' % (
-                    #    item, attribute, err))
-                    if hasattr(item, attribute):
-                        value = getattr(item.__class__, attribute).default
-                    else:
-                        # If nothing else helps, leave the column blank
-                        value = ''
-                l.append(row_item_handler(self, value))
+            # An unknown column is blank
+            l = [row_item_handler(self, self.query.get_value(function, item) if function else '')
+                 for function in functions]
 
             yield row_handler(self, l, line_nr)
 
@@ -267,16 +261,22 @@ class LiveStatusResponse:
 
 
     def make_live_data_generator(self, result, columns, aliases):
-        assert self.outputformat in ('csv', 'json', 'python')
+        rows = self.make_live_data_generator2(result, columns, aliases)
+        if self.outputformat == 'csv':
+            yield from rows
+            return
 
-        if self.outputformat in ('json', 'python'):
-            yield '['
+        # If the first row is an error, there must not be a bracket before it
+        first_row = next(rows, '')
+        yield ('{"data":[' if self.wrapped_json else '[') + first_row
+        yield from rows
+        yield ']'
+        if self.wrapped_json:
+            yield self._end_of_wrapped_json(
+                columns or self.query.table_class_map[self.query.table][1].lsm_columns)
 
-        for value in self.make_live_data_generator2(result, columns, aliases):
-            yield value
-
-        if self.outputformat in ('json', 'python'):
-            yield ']'
+    def _end_of_wrapped_json(self, columns):
+        return ',"total_count":%d,"columns":%s}' % (self.query.total_count, dumps(list(columns)))
 
     def format_live_data(self, result, columns, aliases):
         '''
@@ -287,9 +287,19 @@ class LiveStatusResponse:
         :return:
         '''
         if self.query.stats_query:
+            if self.wrapped_json:
+                names = [aliases[c] if isinstance(c, int) and c < len(aliases) else str(c)
+                         for c in columns]
+                self.output.append('{"data":' + dumps([[row[c] for c in columns] for row in result])
+                                   + self._end_of_wrapped_json(names))
+                return
             return self.format_live_data_stats(result, columns, aliases)
 
-        self.output.append(self.make_live_data_generator(result, columns, aliases))
+        parts = self.make_live_data_generator(result, columns, aliases)
+        first_part = next(parts, None)  # with it come most of the errors
+        if first_part is not None:
+            self.output.append(first_part)
+            self.output.append(parts)
 
 
     def format_live_data_stats(self, result, columns, aliases):

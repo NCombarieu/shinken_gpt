@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+"""Livestatus answers while a scheduler sends its configuration again.
+
+The broker keeps the module alive over the reloads of the arbiter: the clients
+must see the old configuration, then the new one, and nothing in between.
+"""
+
+import copy
+import threading
+
+from shinken_modules import BigLivestatusTest
+from shinken_test import unittest
+
+HOSTS = 'GET hosts\nColumns: name num_services\n'
+SERVICES = 'GET services\nColumns: host_name description host_state\n'
+GROUPS = 'GET hostgroups\nColumns: name members\n'
+SERVICEGROUPS = 'GET servicegroups\nColumns: name num_services\n'
+CONTACT = 'GET services\nAuthUser: test_contact\nColumns: host_name description\n'
+OTHERS = tuple('GET %s\nColumns: name\n' % table
+               for table in ('contacts', 'contactgroups', 'commands', 'timeperiods'))
+REQUESTS = (HOSTS, SERVICES, GROUPS, SERVICEGROUPS, CONTACT) + OTHERS
+
+
+class ReloadTest(BigLivestatusTest):
+
+    size = {'routers': 2, 'hosts': 10, 'services': 10}
+    generation = 0
+
+    def setUp(self):
+        super(ReloadTest, self).setUp()
+        self.play(self.initial_broks())
+        self.addCleanup(self.play, self.initial_broks())
+
+    def initial_broks(self):
+        """What the scheduler sends after a reload: other ids, same names."""
+        ReloadTest.generation += 1
+
+        def new_id(old):
+            return '%s-%d' % (old, self.generation)
+
+        self.sched.brokers['reload'] = {'broks': [], 'has_full_broks': False}
+        self.sched.conf.skip_initial_broks = False
+        self.sched.fill_initial_broks('reload')
+        broks = self.sched.brokers.pop('reload')['broks']
+        for brok in broks:
+            brok.prepare()
+            if brok.type in ('initial_host_status', 'initial_service_status'):
+                brok.data['id'] = new_id(brok.data['id'])
+            elif brok.type in ('initial_hostgroup_status', 'initial_servicegroup_status'):
+                brok.data['members'] = [(new_id(old), name) for old, name in brok.data['members']]
+        return broks
+
+    def play(self, broks, after_each=lambda: None):
+        for brok in broks:
+            self.rg.manage_brok(copy.deepcopy(brok))
+            after_each()
+
+    def answers(self):
+        return {request: sorted([[sorted(cell, key=str) if isinstance(cell, list) else cell
+                                  for cell in row] for row in self.rows(request)])
+                for request in REQUESTS}
+
+
+class TestReload(ReloadTest):
+
+    def test_same_answers_after_every_brok(self):
+        expected = self.answers()
+        self.assertEqual(12, len(expected[HOSTS]))
+        self.assertEqual(100, len(expected[SERVICES]))
+        self.assertEqual(100, len(expected[CONTACT]))
+        self.play(self.initial_broks(),
+                  lambda: self.assertEqual(expected, self.answers()))
+
+    def test_clients_during_reloads(self):
+        expected = {request: len(self.rows(request)) for request in REQUESTS}
+        wrong = []
+        stop = threading.Event()
+
+        def client(request):
+            while not stop.is_set():
+                rows = self.rows(request)
+                if len(rows) != expected[request]:
+                    wrong.append((request, len(rows)))
+
+        clients = [threading.Thread(target=client, args=(request,)) for request in REQUESTS[:5]]
+        for thread in clients:
+            thread.start()
+        try:
+            for _ in range(5):
+                self.play(self.initial_broks())
+        finally:
+            stop.set()
+            for thread in clients:
+                thread.join(30)
+        self.assertEqual([], wrong)
+
+    def test_answer_started_before_a_reload(self):
+        output, _ = self.livestatus_broker.livestatus.handle_request(SERVICES)
+        parts = iter(output)
+        first = next(parts)
+        self.play(self.initial_broks())
+        self.assertEqual(100, len((first + ''.join(parts)).strip().split('\n')))
+
+    def test_changed_groups(self):
+        broks = [brok for brok in self.initial_broks()
+                 if brok.data.get('hostgroup_name') != 'hostgroup_05']
+        for brok in broks:
+            if brok.data.get('hostgroup_name') == 'router':
+                brok.data['alias'] = 'New alias'
+        self.play(broks)
+        aliases = dict(self.rows('GET hostgroups\nColumns: name alias\n'))
+        self.assertEqual('New alias', aliases['router'])
+        self.assertNotIn('hostgroup_05', aliases)
+        self.assertEqual([], self.rows('GET hosts\nFilter: groups >= hostgroup_05\n'))
+
+    def test_renumbered_objects(self):
+        # A new object at the beginning of the configuration shifts the others
+        for kind, name in (('hostgroup', 'hostgroup_name'), ('servicegroup', 'servicegroup_name'),
+                           ('contactgroup', 'contactgroup_name'), ('command', 'command_name'),
+                           ('timeperiod', 'timeperiod_name'), ('contact', 'contact_name')):
+            with self.subTest(kind=kind):
+                request = 'GET %ss\nColumns: name\n' % kind
+                names = self.rows(request)
+                broks = self.initial_broks()
+                same = [brok for brok in broks if brok.type == 'initial_%s_status' % kind]
+                new = copy.deepcopy(same[0])
+                new.data[name] = 'aaa'
+                for brok in same:
+                    brok.data['id'] += 1
+                broks.insert(broks.index(same[0]), new)
+                self.play(broks)
+                self.assertEqual(sorted(names + [['aaa']]), sorted(self.rows(request)))
+
+    def test_tags_are_counted_once(self):
+        for host in self.sched.hosts:
+            host.tags = ['linux']
+        for service in self.sched.services:
+            service.tags = ['http']
+        self.play(self.initial_broks())
+        self.play(self.initial_broks())
+        self.assertEqual({'linux': 12}, self.rg.tags)
+        self.assertEqual({'http': 100}, self.rg.services_tags)
+
+    def test_updates_are_linked_before_they_are_visible(self):
+        seen = []
+        update_element = self.rg.update_element
+
+        def spy(element, data):
+            seen.append((data['impacts'], data['source_problems']))
+            update_element(element, data)
+
+        self.rg.update_element = spy
+        self.addCleanup(self.rg.__dict__.pop, 'update_element')
+        host = self.find_host('test_host_000')
+        host.impacts = [self.find_service('test_host_000', 'test_ok_00')]
+        host.source_problems = [self.find_host('test_router_0')]
+        self.addCleanup(host.__dict__.update, impacts=[], source_problems=[])
+        brok = host.get_update_status_brok()
+        brok.prepare()
+        self.rg.manage_brok(brok)
+        self.assertEqual([([self.rg.services.find_srv_by_name_and_hostname(
+            'test_host_000', 'test_ok_00')], [self.rg.hosts.find_by_name('test_router_0')])], seen)
+
+
+class TestReloadOfOneInstance(ReloadTest):
+    """Two schedulers: the reload of one of them must not disturb the other."""
+
+    def stream(self, instance, is_mine):
+        """What the scheduler of this instance sends."""
+        broks = []
+        for brok in self.initial_broks():
+            brok.data['instance_id'] = instance
+            if brok.type not in ('initial_host_status', 'initial_service_status') \
+                    or is_mine(brok.data['host_name']) == bool(instance):
+                broks.append(brok)
+        return broks
+
+    @staticmethod
+    def odd(host_name):
+        return int(host_name[-1]) % 2 == 1
+
+    def test_reload_of_one_instance(self):
+        expected = self.answers()
+
+        def check():
+            self.assertEqual(expected, self.answers())
+
+        self.play(self.stream(0, self.odd))
+        self.assertEqual(6, len(self.rows(HOSTS)))
+        self.play(self.stream(1, self.odd))
+        check()
+        self.play(self.stream(0, self.odd), check)
+        self.play(self.stream(1, self.odd), check)
+        self.assertEqual(6, len([h for h in self.rg.hosts if h.instance_id == 1]))
+
+        # The hosts of the instance 0 go to the instance 1 too, then only there
+        self.play(self.stream(1, lambda host_name: True), check)
+        self.assertEqual({1}, {host.instance_id for host in self.rg.hosts})
+        self.play(self.stream(0, lambda host_name: True), check)
+        # Every object is linked to the current groups
+        for group in self.rg.hostgroups:
+            for host in group.members:
+                self.assertIn(group, host.hostgroups)
+                self.assertIs(host, self.rg.hosts.find_by_name(host.host_name))
+        for service in self.rg.services:
+            self.assertIs(service.host, self.rg.hosts.find_by_name(service.host_name))
+            for group in service.servicegroups:
+                self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
+
+
+if __name__ == '__main__':
+    unittest.main()
