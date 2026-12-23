@@ -162,20 +162,15 @@ class Interface(object):
     have_conf.doc = doc
 
 
-    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def set_log_level(self, loglevel):
         return logger.setLevel(loglevel)
     set_log_level.doc = doc
 
 
-    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def get_log_level(self):
-        return {logging.NOTSET: 'NOTSET',
-                logging.DEBUG: 'DEBUG',
-                logging.INFO: 'INFO',
-                logging.WARNING: 'WARNING',
-                logging.ERROR: 'ERROR',
-                logging.CRITICAL: 'CRITICAL'}.get(logger._level, 'UNKNOWN')
+        return logging.getLevelName(logger.requested_level)
     get_log_level.doc = doc
 
     doc = 'List the methods available on the daemon'
@@ -210,7 +205,7 @@ class Interface(object):
                 e['doc'] = doc
             res[fclean] = e
         return res
-    api.doc = doc
+    api_full.doc = doc
 
 
 # If we are under android, we can't give parameters
