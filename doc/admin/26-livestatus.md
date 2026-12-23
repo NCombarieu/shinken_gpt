@@ -42,8 +42,9 @@ charge ses modules qu'une fois.
   `allowed_hosts`, autorisez ce réseau, **et** `127.0.0.1` pour le test de vie
   du conteneur. Un client refusé est écrit dans le journal du broker :
   `Connection attempt from illegal ip address 10.89.3.1`.
-- Ne mettez pas `require_authuser 1` : `shinken-healthcheck` n'envoie pas cet
-  en-tête et le conteneur du broker serait déclaré en panne.
+- Avec `require_authuser 1`, le test de vie du conteneur marche toujours. Pour
+  l'état des hôtes, ajoutez un nom de contact :
+  `shinken-healthcheck --auth-user admin`.
 
 ### Historique : `logstore-sqlite`
 

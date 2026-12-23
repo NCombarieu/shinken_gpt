@@ -26,6 +26,7 @@ needing the shinken package installed.
 
 import argparse
 import configparser
+import errno
 import json
 import os
 import re
@@ -68,18 +69,52 @@ COLORS = {
 RESET = "\033[0m"
 
 
-def livestatus_query(host, port, query, timeout):
+class LivestatusError(ValueError):
+    """Livestatus did not give the rows; ``code`` is its answer, 0 if there is none."""
+
+    def __init__(self, message, code=0):
+        ValueError.__init__(self, message)
+        self.code = code
+
+
+def livestatus_query(host, port, query, timeout, auth_user=""):
+    """Return the rows given by Livestatus.
+
+    :raise LivestatusError: if it answers something else
+    """
+    # With this header, the first 16 bytes are the code and the length of the answer
+    query += "ResponseHeader: fixed16\nOutputFormat: json\n"
+    if auth_user:
+        query += "AuthUser: %s\n" % auth_user
+    query += "\n"
+    chunks = []
     with socket.create_connection((host, port), timeout=timeout) as sock:
-        sock.sendall(query.encode("utf-8"))
-        sock.shutdown(socket.SHUT_WR)
-        chunks = []
-        while True:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    raw = b"".join(chunks).decode("utf-8", "replace").strip()
-    return json.loads(raw) if raw else []
+        try:
+            sock.sendall(query.encode("utf-8"))
+            sock.shutdown(socket.SHUT_WR)
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except OSError as exp:
+            # A client that is not in allowed_hosts is closed before or after its question
+            if exp.errno not in (errno.ECONNRESET, errno.EPIPE, errno.ENOTCONN):
+                raise
+    raw = b"".join(chunks)
+    if not raw:
+        raise LivestatusError("connection closed without an answer, see allowed_hosts and the "
+                              "log of the broker")
+    header = re.match(rb"(\d{3}) +(\d+)\n", raw)
+    if header is None:
+        raise LivestatusError("unexpected answer: %r" % raw[:80])
+    code, size = map(int, header.groups())
+    body = raw[header.end():].decode("utf-8", "replace").strip()
+    if len(raw) < header.end() + size:
+        raise LivestatusError("incomplete answer")
+    if code != 200:
+        raise LivestatusError("answer %d: %s" % (code, body[:200]), code)
+    return json.loads(body)
 
 
 def container_command(cmdline_path="/proc/1/cmdline"):
@@ -255,9 +290,12 @@ def daemon_settings(role, cmdline_path="/proc/1/cmdline"):
 def check_livestatus(host, port, timeout):
     """Send GET status to Livestatus; return None when healthy, else an error."""
     try:
-        rows = livestatus_query(host, port,
-                                "GET status\nColumns: program_version\n"
-                                "OutputFormat: json\n\n", timeout)
+        rows = livestatus_query(host, port, "GET status\nColumns: program_version\n", timeout)
+    except LivestatusError as exp:
+        if exp.code == 403:
+            # require_authuser is set: it works, and this check gives no user name
+            return None
+        return "livestatus %s:%d: %s" % (host, port, exp)
     except (OSError, ValueError) as exp:
         return "livestatus %s:%d unreachable: %s" % (host, port, exp)
     if not rows:
@@ -324,6 +362,9 @@ def main():
                          help="Livestatus port (default: 50000)")
     parser.add_argument("--timeout", type=float, default=5,
                          help="Socket timeout in seconds (default: 5)")
+    parser.add_argument("--auth-user", default="", metavar="CONTACT",
+                         help="Only show what this contact may see; needed when the "
+                              "livestatus module has require_authuser 1")
     parser.add_argument("--stale-after", type=int, default=0,
                          help="Flag a check as stale if it hasn't run in N "
                               "seconds (0 = disabled, default)")
@@ -365,21 +406,22 @@ def main():
         hosts = livestatus_query(
             args.host, args.port,
             "GET hosts\n"
-            "Columns: name state plugin_output has_been_checked last_check\n"
-            "OutputFormat: json\n\n",
-            args.timeout,
+            "Columns: name state plugin_output has_been_checked last_check\n",
+            args.timeout, args.auth_user,
         )
         services = livestatus_query(
             args.host, args.port,
             "GET services\n"
             "Columns: host_name description state plugin_output "
-            "has_been_checked last_check\n"
-            "OutputFormat: json\n\n",
-            args.timeout,
+            "has_been_checked last_check\n",
+            args.timeout, args.auth_user,
         )
     except (OSError, ValueError) as exp:
-        print("ERREUR : impossible d'interroger Livestatus sur %s:%d (%s)"
-              % (args.host, args.port, exp), file=sys.stderr)
+        advice = ""
+        if getattr(exp, "code", 0) == 403 and not args.auth_user:
+            advice = ". Donnez le nom d'un contact avec --auth-user"
+        print("ERREUR : impossible d'interroger Livestatus sur %s:%d (%s)%s"
+              % (args.host, args.port, exp, advice), file=sys.stderr)
         sys.exit(2)
 
     print("== Hosts ==")
