@@ -1,9 +1,11 @@
 """Change of log file at midnight, with processes that share the file."""
 
+import errno
 import logging
 import multiprocessing
 import os
 import time
+from unittest import mock
 
 import pytest
 
@@ -148,6 +150,76 @@ def test_file_removed_by_someone(log):
     log.warning("message")
     assert files(path) == [path.name]
     assert path.read_text() == "message\n"
+
+
+def refuse(function, error):
+    return mock.patch(function, side_effect=OSError(error, os.strerror(error)))
+
+
+@pytest.mark.parametrize("function, error", [
+    # Opened by root with --logfile, before the change of user
+    ("shinken.log.open", errno.EACCES),
+    # The daemon has too many open files at midnight
+    ("shinken.log.open", errno.EMFILE),
+    ("shinken.log.LogFileHandler._open", errno.EMFILE),
+    # Sticky directory, or read only
+    ("os.rename", errno.EACCES),
+])
+def test_no_line_is_lost_when_the_file_cannot_be_changed(log, function, error):
+    path, log, handler = log
+    log.warning("yesterday")
+    midnight(handler)
+    with mock.patch("shinken.log.open", open, create=True), refuse(function, error):
+        for number in range(3):
+            log.warning("today %d", number)
+        # The next tries are silent
+        handler.rolloverAt = time.time() - 1
+        log.warning("today 3")
+    lines = [line for name in files(path) for line in (path.parent / name).read_text().split("\n")]
+    warning = "Cannot change the log file at midnight, going on in this one: "
+    assert [line for line in lines if line and warning not in line] == [
+        "yesterday", "today 0", "today 1", "today 2", "today 3"]
+    assert len([line for line in lines if warning in line]) == 1
+    # Not at each line, but not one day later either
+    assert 0 < handler.rolloverAt - time.time() <= 60
+    handler.rolloverAt = time.time() - 1
+    log.warning("end")
+    assert path.read_text() == "end\n"
+    assert files(path) == [path.name, yesterday(path)]
+    assert handler.rolloverAt - time.time() > 60
+
+
+def test_file_system_without_locks(log):
+    """An NFS server without lock service. Only the daemon renames the file."""
+    path, log, handler = log
+    log.warning("yesterday")
+    midnight(handler)
+
+    def child():
+        log.warning("child")
+        assert 0 < handler.rolloverAt - time.time() <= 60
+
+    with refuse("fcntl.flock", errno.ENOLCK):
+        run(child)
+        assert files(path) == [path.name]
+        log.warning("today")
+        assert path.read_text() == "today\n"
+        # The child follows
+        midnight(handler)
+        handler.rolloverAt = time.time() + 3600
+        run(lambda: log.warning("other child"))
+    assert path.read_text() == "today\nother child\n"
+    assert (path.parent / yesterday(path)).read_text() == "yesterday\nchild\n"
+
+
+def test_clock_that_was_in_the_future(tmp_path):
+    """A machine without battery, before the first answer of its time server."""
+    with mock.patch("time.time", return_value=time.time() + 1000 * DAY):
+        handler = LogFileHandler(str(tmp_path / "daemon.log"))
+    handler.handle(logging.makeLogRecord({"msg": "message"}))
+    assert time.time() < handler.rolloverAt <= time.time() + DAY + 3600
+    assert files(tmp_path / "daemon.log") == ["daemon.log"]
+    handler.close()
 
 
 def test_special_file_is_never_renamed(tmp_path):

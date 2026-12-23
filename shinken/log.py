@@ -25,6 +25,7 @@
 
 import fcntl
 import logging
+import multiprocessing
 import sys
 import os
 import stat
@@ -124,36 +125,87 @@ class LogFileHandler(TimedRotatingFileHandler):
     """ A log file renamed at midnight, shared by a daemon and the processes it forked.
 
     The first of them that logs after midnight renames the file, the others only have
-    to open the new one.
+    to open the new one. When the file cannot be changed, the lines go on in the current
+    one: a line is never lost because of the rotation.
     """
+
+    # Seconds before the next try, when the file cannot be changed
+    retry_period = 60
 
     def __init__(self, path, when='midnight', backupCount=5):
         TimedRotatingFileHandler.__init__(self, path, when, backupCount=backupCount)
         # Not a pipe nor /dev/stdout
         self.can_be_renamed = stat.S_ISREG(os.fstat(self.stream.fileno()).st_mode)
+        self.has_warned = False
 
 
     def shouldRollover(self, record):
         # The method of the parent looks at the path twice. When another process renames the
         # file in the meantime, it takes it for a special file and waits for the next day
-        return self.can_be_renamed and time.time() >= self.rolloverAt
+        now = time.time()
+        if self.rolloverAt > now + 2 * self.interval:
+            # It was computed while the clock was in the future
+            self.rolloverAt = self.computeRollover(int(now))
+        return self.can_be_renamed and now >= self.rolloverAt
 
 
     def doRollover(self):
-        # A new descriptor: a lock on ours would be shared with the forked processes
-        with open(self.baseFilename, 'a') as current:
-            fcntl.flock(current, fcntl.LOCK_EX)
-            if self.stream and os.path.samestat(os.stat(self.baseFilename),
-                                                os.fstat(self.stream.fileno())):
-                TimedRotatingFileHandler.doRollover(self)
-            else:
-                if self.stream:
-                    self.stream.close()
-                self.stream = self._open()
-        # When it was not up to us to rename the file, the next time is still to compute
+        error = None
+        try:
+            # A new descriptor: a lock on ours would be shared with the forked processes
+            with open(self.baseFilename, 'a') as current:
+                changed = self._change_file(self._lock(current))
+        except OSError as exp:
+            changed, error = False, exp
         now = int(time.time())
-        if self.rolloverAt <= now:
+        if not changed:
+            self.rolloverAt = now + self.retry_period
+        elif self.rolloverAt <= now:
+            # When it was not up to us to rename the file, the next time is still to compute
             self.rolloverAt = self.computeRollover(now)
+        if error and not self.has_warned:
+            # Only in this file: logging it, with this handler locked, could block another one
+            FileHandler.emit(self, logging.makeLogRecord({
+                'name': logger.name, 'levelno': logging.WARNING, 'levelname': 'WARNING',
+                'msg': 'Cannot change the log file at midnight, going on in this one: %s',
+                'args': (error,)}))
+        self.has_warned = error is not None
+
+
+    @staticmethod
+    def _lock(current):
+        """ Tell whether we are the only process that can rename the file """
+        try:
+            fcntl.flock(current, fcntl.LOCK_EX)
+        except OSError:
+            # Not on all the file systems: some of the network ones have no locks
+            return False
+        return True
+
+
+    def _change_file(self, locked):
+        """ Rename the file, or only open the new one if another process did it.
+
+        Return False if it is to be done later.
+        """
+        previous = self.stream
+        if previous is None or not os.path.samestat(os.stat(self.baseFilename),
+                                                    os.fstat(previous.fileno())):
+            self.stream = self._open()
+        elif not locked and multiprocessing.parent_process() is not None:
+            # Two processes could rename it at the same time: leave this to the daemon
+            return False
+        else:
+            # The parent class closes our file before it knows whether it can open a new one
+            self.stream = None
+            try:
+                TimedRotatingFileHandler.doRollover(self)
+            finally:
+                if self.stream is None:
+                    self.stream = previous
+        if previous is not None and previous is not self.stream:
+            previous.close()
+        return True
 
 
 class Log(logging.Logger):
