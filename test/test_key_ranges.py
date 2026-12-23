@@ -2,9 +2,12 @@
 
 # The keys of a duplicate_foreach property can have ranges of numbers.
 
+import time
+
 from conf_from_text import ConfFromText, unittest
 from shinken.util import (get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_NODE,
-                          GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR)
+                          GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR,
+                          GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX)
 
 
 class TestKeyRanges(ConfFromText):
@@ -39,6 +42,26 @@ class TestKeyRanges(ConfFromText):
     def test_values_are_not_ranges(self):
         keys, _ = get_key_value_sequence('C$([1-3,5])$,D$(2)$')
         self.assertEqual([('C', '[1-3,5]'), ('D', '2')], [(k['KEY'], k['VALUE']) for k in keys])
+
+    def test_empty_elements_are_ignored(self):
+        for entry in ('C,,D$(2)$', ',C,D$(2)$', 'C,D$(2)$,', 'C, ,D$(2)$', 'C,D$(2)$,,'):
+            keys, error = get_key_value_sequence(entry, '1')
+            self.assertEqual(GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR, error, entry)
+            self.assertEqual([('C', '1'), ('D', '2')], [(k['KEY'], k['VALUE']) for k in keys])
+        for entry in ('', ',', ' , '):
+            self.assertEqual((None, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX),
+                             get_key_value_sequence(entry, '1'), entry)
+
+    def test_mistake_in_a_long_list(self):
+        """The time doubled with each value, or with each element: the arbiter was frozen."""
+        start = time.monotonic()
+        keys, _ = get_key_value_sequence('disk ' + '  '.join(
+            '$(%d)$' % i for i in range(200)) + 'oops,', '')
+        self.assertEqual(1, len(keys))
+        keys, _ = get_key_value_sequence(','.join('d%d$(%d)$' % (i, i) for i in range(200)) + ',,',
+                                         '')
+        self.assertEqual(200, len(keys))
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_invalid_ranges(self):
         for entry in ('eth[-]', 'eth[1-]', 'eth[-3]', 'eth[5-3]', 'eth[1,]', 'eth[1-2-3]',

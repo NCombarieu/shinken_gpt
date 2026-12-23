@@ -559,44 +559,35 @@ GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT = 2
 GET_KEY_VALUE_SEQUENCE_ERROR_NODE = 3
 
 
+# One element of such a list. It ends with a comma, but not with one of a range nor of a
+# value. The values are taken together, from the first $( to the )$ that ends the element:
+# trying the ways to share them here takes a time that doubles with each one of them
+KEY_VALUES = re.compile(r"""(?x)
+\s*(?P<key>(?:%(ranges)s|(?!%(ranges)s)[^,])+?)(?P<values>(?:\s*\$\(.*?\)\$\s*)?)(?:,|$)
+""" % {'ranges': KEY_RANGES})
+
+
+def split_key_values(entry):
+    """Get the elements of a list of keys. The empty ones, between two commas, are ignored.
+
+    :param entry: for example ``C$(80%)$$(90%)$, D``
+    :return: the key and the text of its values for each element:
+        ``[('C', '$(80%)$$(90%)$'), ('D', '')]``
+    """
+    return [(mat.group('key'), mat.group('values')) for mat in KEY_VALUES.finditer(entry)
+            if mat.group('key').strip() or mat.group('values')]
+
+
 def get_key_value_sequence(entry, default_value=None):
     array1 = []
     array2 = []
-    conf_entry = entry
 
-    # match a key$(value1..n)$. The key ends with a comma, but not one in a range
-    keyval_pattern_txt = r"""
-\s*(?P<key>(?:%(ranges)s|(?!%(ranges)s)[^,])+?)(?P<values>(\s*\$\(.*?\)\$\s*)*)(?:[,]|$)
-""" % {'ranges': KEY_RANGES}
-    keyval_pattern = re.compile('(?x)' + keyval_pattern_txt)
-    # match a whole sequence of key$(value1..n)$
-    all_keyval_pattern = re.compile('(?x)^(' + keyval_pattern_txt + ')+$')
-    # match a single value
-    value_pattern = re.compile(r'(?:\s*\$\((?P<val>.*?)\)\$\s*)')
-    # match a sequence of values
-    all_value_pattern = re.compile(r'^(?:\s*\$\(.*?\)\$\s*)+$')
-
-    if all_keyval_pattern.match(conf_entry):
-        for mat in re.finditer(keyval_pattern, conf_entry):
-            r = {'KEY': mat.group('key')}
-            # The key is in mat.group('key')
-            # If there are also value(s)...
-            if mat.group('values'):
-                if all_value_pattern.match(mat.group('values')):
-                    # If there are multiple values, loop over them
-                    valnum = 1
-                    for val in re.finditer(value_pattern, mat.group('values')):
-                        r['VALUE' + str(valnum)] = val.group('val')
-                        valnum += 1
-                else:
-                    # Value syntax error
-                    return (None, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX)
-            else:
-                r['VALUE1'] = None
-            array1.append(r)
-    else:
-        # Something is wrong with the values. (Maybe unbalanced '$(')
-        # TODO: count opening and closing brackets in the pattern
+    for (key, values) in split_key_values(entry):
+        r = {'KEY': key, 'VALUE1': None}
+        for (valnum, value) in enumerate(re.findall(r'\$\((.*?)\)\$', values), 1):
+            r['VALUE' + str(valnum)] = value
+        array1.append(r)
+    if not array1:
         return (None, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX)
 
     # now fill the empty values with the default value
