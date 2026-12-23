@@ -31,7 +31,7 @@ from shinken.log import logger
 # How many arguments name the target of a command, by type of the first one.
 # No argument is shown for the other types.
 _TARGET_SIZES = {'service': 2, 'host': 1, 'host_group': 1, 'service_group': 1, 'contact': 1,
-                 'contact_group': 1, 'to_int': 1}
+                 'contact_group': 1, 'to_int': 1, 'id': 1}
 
 
 def describe_command(cmd_line):
