@@ -141,7 +141,9 @@ Avec plusieurs schedulers dans un realm, l'arbiter répartit les hôtes :
   business rules) restent ensemble sur le même scheduler ;
 - les groupes ainsi formés sont répartis selon leur charge (nombre d'hôtes et
   de services) et le `weight` de chaque scheduler. `weight 2` reçoit deux fois
-  plus de travail que `weight 1`, `weight 0` ne reçoit rien.
+  plus de travail que `weight 1`, `weight 0` ne reçoit rien ;
+- tant que la configuration ne change pas, chaque scheduler reçoit toujours les
+  mêmes hôtes, même si un autre est arrêté.
 
 Une chaîne de parents qui relie tout le parc met donc tout sur un seul
 scheduler. `shinken-arbiter -v` donne le nombre de groupes :

@@ -89,6 +89,11 @@ class Dispatcher:
             # if a satellite already got it or not :)
             cfg.push_flavor = 0
 
+        # Configuration id -> the scheduler that it was made for: its weight, its retention
+        self.nominal_schedulers = {}
+        for r in self.realms:
+            self.nominal_schedulers.update(zip(sorted(r.confs), r.get_nominal_schedulers()))
+
         # Add satellites in the good lists
         self.elements.extend(self.schedulers)
 
@@ -462,14 +467,39 @@ class Dispatcher:
         return scheds
 
 
+    # This scheduler runs this configuration, that has the size for its weight. It has not
+    # when a scheduler with another weight was added: the numbers of the others changed
+    def can_keep(self, sched, conf):
+        return conf.id in sched.managed_confs and (
+            sched.spare or sched.weight == self.nominal_schedulers[conf.id].weight)
+
+
     # The schedulers of a realm for one configuration, the best one is the last. When
     # the arbiter starts, or when the spare one takes the lead, they already run: a
     # configuration stays where it is, for the states and the retention. But the
     # master arbiter comes back to the nominal schedulers if they are alive again
     def sort_schedulers_for_conf(self, scheds, conf):
         keep_spares = self.arbiter is not None and self.arbiter.spare
-        scheds.sort(key=lambda s: (keep_spares or not s.spare, conf.id in s.managed_confs,
+        scheds.sort(key=lambda s: (keep_spares or not s.spare, self.can_keep(s, conf),
+                                   s is self.nominal_schedulers[conf.id],
                                    not s.managed_confs))
+
+
+    # This scheduler runs another configuration that is still to be given, and it can keep it.
+    # If it took this one, the hosts of the other one would not be checked any more, and
+    # their states would stay in its retention: the scheduler of this one is maybe only down
+    def must_keep_its_conf(self, sched, conf):
+        return any(self.can_keep(sched, cfg) and cfg is not conf and not cfg.is_assigned
+                   and sched in self.get_scheduler_ordered_list(r)
+                   for r in self.realms for cfg in r.confs.values())
+
+
+    # The order in which the configurations look for a scheduler: first the ones whose own
+    # scheduler is there, then the ones that nobody runs
+    def sort_confs_to_dispatch(self, confs):
+        confs.sort(key=lambda conf: (
+            not self.nominal_schedulers[conf.id].is_available(),
+            any(self.can_keep(s, conf) for s in self.schedulers)))
 
 
     # Another scheduler runs this configuration, like a spare that is not needed any
@@ -531,6 +561,7 @@ class Dispatcher:
 
             for r in self.realms:
                 conf_to_dispatch = [cfg for cfg in r.confs.values() if not cfg.is_assigned]
+                self.sort_confs_to_dispatch(conf_to_dispatch)
                 nb_conf = len(conf_to_dispatch)
                 if nb_conf > 0:
                     log_attempt("Dispatching Realm %s", r.get_name())
@@ -559,13 +590,15 @@ class Dispatcher:
                         log_attempt('[%s] but there a no alive schedulers in this realm!',
                                     r.get_name())
 
-                    self.sort_schedulers_for_conf(scheds, conf)
+                    candidates = [s for s in scheds if not self.must_keep_its_conf(s, conf)]
+                    self.sort_schedulers_for_conf(candidates, conf)
 
                     # we need to loop until the conf is assigned
                     # or when there are no more schedulers available
                     while True:
                         try:
-                            sched = scheds.pop()
+                            sched = candidates.pop()
+                            scheds.remove(sched)
                         except IndexError:  # No more schedulers.. not good, no loop
                             # need_loop = False
                             # The conf does not need to be dispatch

@@ -149,10 +149,10 @@ class Scheduler(object):
         self.reactionners = {}
 
 
+    # The results that wait stay: during a reload, the satellites give the ones of the
+    # notifications that are in progress, and the retention gives us these ones back
     def reset(self):
         self.must_run = True
-        with self.waiting_results_lock:
-            del self.waiting_results[:]
         for o in self.checks, self.actions, self.downtimes,\
                 self.contact_downtimes, self.comments,\
                 self.brokers:
@@ -1447,6 +1447,12 @@ class Scheduler(object):
         return b
 
 
+    # They are for a configuration that we do not have any more
+    def forget_results(self):
+        with self.waiting_results_lock:
+            self.waiting_results = []
+
+
     # Called every 1sec to consume every result in services or hosts
     # with these results, they are OK, CRITICAL, UP/DOWN, etc...
     def consume_results(self):
@@ -1967,6 +1973,11 @@ class Scheduler(object):
 
             # Checks if memory consumption did not exceed allowed thresold
             self.sched_daemon.check_memory_usage()
+
+        # What we save must hold the results of the last second: nobody sends a passive one
+        # again, and without its result a notification is sent a second time
+        self.get_new_actions()
+        self.consume_results()
 
         # WE must save the retention at the quit BY OURSELF
         # because our daemon will not be able to do it for us

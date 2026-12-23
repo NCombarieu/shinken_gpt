@@ -20,11 +20,13 @@
 import pickle
 import signal
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import bottle
 from fake_satellites import REFUSED, FakeSatellitesTest, daemon
+from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.brokerdaemon import Broker
@@ -32,6 +34,8 @@ from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
+from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPNotReady
 from shinken.macroresolver import MacroResolver
 
 DAEMONS = {'scheduler-master': Shinken, 'poller-1': Poller, 'reactionner-1': Reactionner,
@@ -114,6 +118,48 @@ class TestNewConf(FakeSatellitesTest):
                 self.assertEqual('http://scheduler-spare:7768/', app.schedulers[0]['uri'])
                 self.assertEqual(self.link(name).managed_confs, app.interface.what_i_managed())
 
+    def test_restart_of_the_scheduler(self):
+        """The satellites see another running id before the arbiter gives the configuration"""
+        for name in ('poller-1', 'reactionner-1', 'receiver-1'):
+            with self.subTest(name), mock.patch('shinken.satellite.HTTPClient') as client:
+                con = client.return_value
+                con.get.return_value = '1797772940.1'
+                app = self.create(name)
+                self.put_conf(app, name)
+                app.new_conf['global']['direct_routing'] = True
+                app.setup_new_conf()
+                self.assertIs(con, app.schedulers[0]['con'])
+
+                con.get.return_value = '1797779999.2'
+                app.pynag_con_init(0)
+                self.assertIs(con, app.schedulers[0]['con'])
+                self.assertEqual(1797779999.2, app.schedulers[0]['running_id'])
+
+    def test_receiver_and_restart_of_the_scheduler(self):
+        """With direct_routing, no command is lost and the receiver goes on"""
+        app = self.create('receiver-1')
+        with mock.patch('shinken.satellite.HTTPClient') as client:
+            con = client.return_value
+            con.get.return_value = '1797772940.1'
+            self.put_conf(app, 'receiver-1')
+            app.new_conf['global']['direct_routing'] = True
+            app.setup_new_conf()
+            app.push_host_names(0, ['host-0'])
+
+            con.get.return_value = '1797779999.2'
+            con.post.side_effect = HTTPNotReady('503, No configuration is loaded')
+            for date in (1, 2, 3):
+                app.add(ExternalCommand('[%d] DISABLE_HOST_CHECK;host-0' % date))
+                app.push_external_commands_to_schedulers()
+            self.assertEqual(3, len(app.external_commands))
+
+            con.post.side_effect = None
+            app.add(ExternalCommand('[4] DISABLE_HOST_CHECK;host-0'))
+            app.push_external_commands_to_schedulers()
+            self.assertEqual(3, len(app.external_commands))
+            self.assertEqual(['[4] DISABLE_HOST_CHECK;host-0'],
+                             con.post.call_args.args[1]['cmds'])
+
     def test_scheduler(self):
         app = self.create('scheduler-master')
         self.put_conf(app, 'scheduler-master')
@@ -141,6 +187,104 @@ class TestNewConf(FakeSatellitesTest):
             app.do_loop_turn()
         run.assert_called_once_with()
         self.assertEqual({}, app.interface.what_i_managed())
+
+    def run_scheduler(self, app, *turns):
+        """Run the main loop of the scheduler until a new configuration or an order to stop.
+
+        :param turns: what comes from the other daemons at each turn, functions
+        """
+        turns = list(turns)
+
+        def handle_requests(timeout):
+            time_hacker.time_warp(1)
+            turns.pop(0)()
+            return 0, [], 0
+
+        def hook_point(name):
+            if name == 'save_retention':
+                self.retention = pickle.dumps(app.sched.get_retention_data())
+                self.after_save()
+            elif name == 'load_retention' and self.retention:
+                app.sched.restore_retention_data(pickle.loads(self.retention))
+        with mock.patch.object(app, 'handleRequests', handle_requests), \
+                mock.patch.object(app.sched, 'hook_point', hook_point):
+            app.do_loop_turn()
+        self.assertEqual([], turns)
+        return {host.get_name(): host for host in app.sched.hosts}
+
+    def send_results(self, app, state):
+        app.interface.run_external_commands(
+            ['[%d] PROCESS_HOST_CHECK_RESULT;host-%d;%d;result' % (time.time(), i, state)
+             for i in range(4)])
+
+    @staticmethod
+    def after_save():
+        """What comes when the scheduler has just saved its retention"""
+
+    def test_last_passive_results_of_the_scheduler(self):
+        """Received just before a reload, a stop, or the order to give the configuration back"""
+        for name, end in (
+                ('reload', lambda: self.put_conf(app, 'scheduler-master')),
+                ('stop', lambda: app.manage_signal(signal.SIGTERM, None)),
+                ('give back', lambda: app.interface.wait_new_conf())):
+            with self.subTest(name):
+                self.retention = None
+                app = self.create('scheduler-master')
+                self.put_conf(app, 'scheduler-master')
+                self.run_scheduler(app, lambda: self.send_results(app, 2), lambda: None,
+                                   lambda: self.send_results(app, 2) or end())
+                app = self.create('scheduler-master')
+                self.put_conf(app, 'scheduler-master')
+                hosts = self.run_scheduler(app, app.sched.die)
+                self.assertEqual({('DOWN', 'HARD', 2, 'result')}, {
+                    (h.state, h.state_type, h.attempt, h.output) for h in hosts.values()})
+                # The notifications of this second result are sent by the next scheduler
+                self.assertEqual(4, len(self.get_notifications(app)))
+
+    @staticmethod
+    def get_notifications(app):
+        """Give the notifications to the reactionner"""
+        return [a for a in app.sched.get_to_run_checks(do_actions=True, worker_name='reactionner-1')
+                if a.is_a == 'notification']
+
+    def test_notification_that_ends_during_a_reload(self):
+        """The reactionner gives its result while the scheduler loads its new configuration"""
+        self.retention = None
+        app = self.create('scheduler-master')
+        self.put_conf(app, 'scheduler-master')
+        sent = []
+
+        def after_save():
+            for notification in sent:
+                notification.status, notification.exit_status = 'done', 0
+                notification.check_time = time.time()
+                del notification.ref, notification.contact
+            app.ichecks.put_results(sent)
+        self.after_save = after_save
+        self.run_scheduler(app, lambda: self.send_results(app, 2), lambda: None,
+                           lambda: self.send_results(app, 2), lambda: None,
+                           lambda: sent.extend(self.get_notifications(app)),
+                           lambda: self.put_conf(app, 'scheduler-master'))
+        self.assertEqual(4, len(sent))
+        self.after_save = lambda: None
+        again = []
+        # Without its result, a notification is sent again after time_to_orphanage
+        turns = [lambda: again.extend(self.get_notifications(app))] * 700
+        hosts = self.run_scheduler(app, *turns, app.sched.die)
+        self.assertEqual([], again)
+        self.assertEqual({(1, True)}, {
+            (h.current_notification_number, h.last_notification > 0) for h in hosts.values()})
+
+    def test_results_for_a_configuration_that_was_given_back(self):
+        """A spare scheduler that waits, maybe for days"""
+        app = self.create('scheduler-master')
+        app.sched.waiting_results = [mock.Mock()]
+        with mock.patch.object(app, 'handleRequests') as handle_requests:
+            handle_requests.side_effect = lambda timeout: (
+                self.put_conf(app, 'scheduler-master') or (0, [], 0))
+            with mock.patch.object(app.sched, 'run'):
+                app.do_loop_turn()
+        self.assertEqual([], app.sched.waiting_results)
 
     def test_signal_during_the_load_of_the_scheduler(self):
         """load_conf() prepares the scheduler to run: the signal must not be lost"""

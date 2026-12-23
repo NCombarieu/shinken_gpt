@@ -82,6 +82,12 @@ class Realm(Itemgroup):
                 r.append(s)
         return r
 
+    # The ones that have a configuration of their own, in the order of these configurations.
+    # The last one declared has the first: in another order, each scheduler would check other
+    # hosts, whose states are not in its retention file
+    def get_nominal_schedulers(self):
+        return [s for s in reversed(self.schedulers) if not s.spare]
+
     def count_reactionners(self):
         self.nb_reactionners = 0
         for reactionner in self.reactionners:

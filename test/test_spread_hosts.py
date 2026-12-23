@@ -26,8 +26,11 @@ class TestSpreadHosts(ConfFromText):
             objects += ("define service{\n use gen-service\n host_name h0-0\n"
                         " service_description s%d\n}\n" % i)
         self.load(objects)
-        return [sorted(host.host_name for host in conf.hosts)
-                for (_, conf) in sorted(self.conf.confs.items())]
+        realm = self.conf.realms.find_by_name('All')
+        confs = [conf for (_, conf) in sorted(self.conf.confs.items())]
+        hosts = {sched.get_name(): sorted(host.host_name for host in conf.hosts)
+                 for sched, conf in zip(realm.get_nominal_schedulers(), confs)}
+        return [hosts[name] for name in sorted(hosts)]
 
     def sizes(self, *args, **kwargs):
         res = [len(hosts) for hosts in self.spread(*args, **kwargs)]
@@ -64,7 +67,8 @@ class TestSpreadHosts(ConfFromText):
 
     def test_services_count(self):
         """A host with 9 services is as much work as 10 hosts."""
-        self.assertEqual([1, 10], self.sizes([1] * 11, ('weight 1', 'weight 1'), services=9))
+        self.assertEqual([1, 10],
+                         sorted(self.sizes([1] * 11, ('weight 1', 'weight 1'), services=9)))
 
     def test_no_weight_at_all(self):
         self.spread([1], ('weight 0',))

@@ -48,7 +48,7 @@ from shinken.stats import statsmgr
 from shinken.brok import Brok
 from shinken.external_command import ExternalCommand
 from shinken.property import BoolProp
-from shinken.misc.common import limit_queue
+from shinken.misc.common import RateLimiter, limit_queue
 from shinken.util import jsonify_r, get_memory, free_memory
 
 # Interface for the other Arbiter
@@ -230,6 +230,8 @@ class Arbiter(Daemon):
 
         # Now tab for external_commands
         self.external_commands = []
+        # Maybe a script always sends the same ones to the two arbiters
+        self.dropped_commands_warnings = RateLimiter(period=3600)
         # Rank of the next satellite that is asked for its external commands
         self.next_sat_asked = 0
 
@@ -816,15 +818,34 @@ class Arbiter(Daemon):
         self.last_master_speack = time.monotonic()
         logger.info("I'll wait master for %d seconds", self.get_master_timeout())
 
+        now = heard = self.last_master_speack
+        # Seconds since then when we could not hear the master
+        absence = 0
         while not self.interrupted:
+            last_turn = now
             self.handleRequests(1.0)
             if self.new_conf:
                 self.setup_new_conf()
 
             self.show_waiting()
 
+            now = time.monotonic()
+            if self.last_master_speack != heard:
+                heard, absence = self.last_master_speack, 0
+                self.drop_commands_for_the_master()
+            # Our modules go on: maybe the master has just died, and somebody already sends
+            # his commands to us
+            self.get_objects_from_from_queues()
+            limit_queue(self.external_commands, self.MAX_WAITING_COMMANDS,
+                        'external commands for the master arbiter')
+
+            # Maybe we were frozen, with our machine for example. The master takes some time
+            # before it calls us again
+            if now - last_turn > 2:
+                absence = min(now - heard, absence + now - last_turn - 1)
+
             # Now check if master is dead or not. It calls do_not_run while it leads
-            if time.monotonic() - self.last_master_speack > self.get_master_timeout():
+            if now - heard - absence > self.get_master_timeout():
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:
@@ -832,6 +853,18 @@ class Arbiter(Daemon):
                         arb.alive = False
                 self.must_run = True
                 break
+
+
+    # A command written in the pipe of a waiting spare arbiter. If it waited for the death of
+    # the master, it would be run in some days or months
+    def drop_commands_for_the_master(self):
+        if not self.external_commands:
+            return
+        if self.dropped_commands_warnings.allows('master'):
+            logger.warning("I am the spare arbiter and the master works: I drop the external "
+                           "commands that my modules get (%d now), send them to the master",
+                           len(self.external_commands))
+        self.external_commands = []
 
 
     # Take all external commands, make packs and send them to

@@ -361,7 +361,10 @@ class Shinken(BaseSatellite):
 
     def do_loop_turn(self):
         # Ok, now the conf
-        self.wait_for_initial_conf()
+        if not self.new_conf:
+            self.wait_for_initial_conf()
+            # What came meanwhile is for the configuration that we gave back
+            self.sched.forget_results()
         if not self.new_conf:
             return
         logger.info("New configuration received")

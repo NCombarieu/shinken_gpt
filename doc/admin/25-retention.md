@@ -13,7 +13,7 @@ renotifiés.
 | Conservé | Perdu au redémarrage ou au rechargement |
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
-| acquittements, commentaires, downtimes des hôtes et services | |
+| acquittements, commentaires, downtimes des hôtes et services | event handlers que le reactionner n'a pas encore pris (ils ne sont pas lancés) |
 | downtimes des contacts | |
 | historique de flapping, notifications en cours | |
 | réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |

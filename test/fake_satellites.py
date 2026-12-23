@@ -56,6 +56,8 @@ class FakeDaemon:
         self.managed = {}
         self.got_conf = False
         self.confs = []
+        # The external commands that a scheduler got
+        self.commands = []
         # A scheduler that has to give its configuration back saves its retention
         # first: number of requests before the end
         self.release_time = 0
@@ -106,6 +108,8 @@ class FakeDaemon:
                 self.managed = {}
         elif path == 'remove_from_conf':
             self.managed.pop(args['sched_id'], None)
+        elif path == 'run_external_commands':
+            self.commands.extend(args['cmds'])
         elif path == 'get_external_commands':
             return pickle.dumps([])
         return None
