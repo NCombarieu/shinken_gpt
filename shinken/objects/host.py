@@ -750,8 +750,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                            self.get_name(), source)
 
         if getattr(self, 'event_handler', None) and not self.event_handler.is_valid():
-            logger.error("%s: my event_handler %s is invalid",
-                         self.get_name(), self.event_handler.command)
+            logger.error("%s: my event_handler '%s' is invalid, it is not a defined command",
+                         self.get_name(), self.event_handler.get_command_name())
             state = False
 
         if getattr(self, 'check_command', None) is None:
@@ -760,8 +760,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         # Ok got a command, but maybe it's invalid
         else:
             if not self.check_command.is_valid():
-                logger.error("%s: my check_command %s is invalid",
-                             self.get_name(), self.check_command.command)
+                logger.error("%s: my check_command '%s' is invalid, it is not a defined "
+                             "command", self.get_name(), self.check_command.get_command_name())
                 state = False
             if self.got_business_rule:
                 if not self.business_rule.is_valid():
