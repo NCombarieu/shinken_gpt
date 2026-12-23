@@ -23,7 +23,7 @@ cleanup() {
         while IFS= read -r diagnostic_file; do
             echo "--- ${diagnostic_file#"$STATE_DIR"/} ---" >&2
             cat "$diagnostic_file" >&2 || true
-        done < <(find "$STATE_DIR" -type f -print)
+        done < <(find "$STATE_DIR" -type f ! -name '*shared_secret*' -print)
     fi
     for container in "${CONTAINERS[@]}"; do
         podman rm -f "$container" >/dev/null 2>&1 || true
@@ -119,8 +119,11 @@ cd "$ROOT_DIR"
 podman build --format docker --tag "$IMAGE" --file Containerfile .
 podman network create "$NETWORK" >/dev/null
 
+# One data directory for all, as the shinken-data volume of compose.yaml: the
+# containers share the secret that the first one creates there.
+install -d -m 0777 "$STATE_DIR/data"
 for role in arbiter scheduler poller reactionner broker receiver; do
-    install -d -m 0777 "$STATE_DIR/$role/data" "$STATE_DIR/$role/log"
+    install -d -m 0777 "$STATE_DIR/$role/log"
 done
 
 common_args=(
@@ -132,6 +135,7 @@ common_args=(
     -e TZ=Europe/Paris
     -v "$CONFIG_DIR:/etc/shinken:ro,Z"
     -v "$ROOT_DIR/integration:/opt/shinken-integration:ro,Z"
+    -v "$STATE_DIR/data:/var/lib/shinken:z"
 )
 
 run_daemon() {
@@ -139,7 +143,6 @@ run_daemon() {
     shift
     podman run -d --name "lab-$role" --network-alias "$role" \
         "${common_args[@]}" \
-        -v "$STATE_DIR/$role/data:/var/lib/shinken:Z" \
         -v "$STATE_DIR/$role/log:/var/log/shinken:Z" \
         "$@" "$IMAGE" "$role" >/dev/null
 }
@@ -154,7 +157,6 @@ run_daemon broker -p 127.0.0.1:18080:8080 -p 127.0.0.1:15000:50000
 run_daemon receiver
 
 podman run --rm "${common_args[@]}" \
-    -v "$STATE_DIR/arbiter/data:/var/lib/shinken:Z" \
     -v "$STATE_DIR/arbiter/log:/var/log/shinken:Z" \
     "$IMAGE" check
 run_daemon arbiter
@@ -169,7 +171,7 @@ while (( SECONDS < deadline )); do
         fi
     done
 
-    markers=$(cat "$STATE_DIR/poller/data/integration-checks.log" 2>/dev/null || true)
+    markers=$(cat "$STATE_DIR/data/integration-checks.log" 2>/dev/null || true)
     status_json=$(curl -fsS http://127.0.0.1:18080/api/status 2>/dev/null || true)
     dashboard=$(curl -fsS http://127.0.0.1:18080/ 2>/dev/null || true)
     livestatus=$(python3 "$ROOT_DIR/bin/shinken-healthcheck" --port 15000 --no-color 2>/dev/null || true)

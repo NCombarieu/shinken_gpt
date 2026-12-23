@@ -78,6 +78,8 @@ jobs:
           shinken-arbiter --version
           shinken --version
           shinken-healthcheck --help > /dev/null
+          shinken-secret create --file "$RUNNER_TEMP/shared_secret"
+          shinken-secret check --file "$RUNNER_TEMP/shared_secret"
 
   lint:
     runs-on: ubuntu-latest
