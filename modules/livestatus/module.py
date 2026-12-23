@@ -232,7 +232,6 @@ class LiveStatus_broker(BaseModule, Daemon):
         self.max_wait_time = get_int_option(modconf, 'max_wait_time', MAX_WAIT_TIME)
         self.pnp_path = getattr(modconf, 'pnp_path', '')
         self.debug = getattr(modconf, 'debug', None)
-        self.debug_queries = (getattr(modconf, 'debug_queries', '0') == '1')
         self.use_query_cache = (getattr(modconf, 'query_cache', '0') == '1')
         if getattr(modconf, 'service_authorization', 'loose') == 'strict':
             self.service_authorization_strict = True
