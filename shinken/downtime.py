@@ -26,6 +26,7 @@ import datetime
 import time
 from shinken.comment import Comment
 from shinken.property import BoolProp, IntegerProp, StringProp
+from shinken.brok import Brok
 
 
 """ Schedules downtime for a specified service. If the "fixed" argument is set
@@ -239,6 +240,26 @@ class Downtime:
         if self.extra_comment is not None:
             self.extra_comment.can_be_deleted = True
             # self.ref.del_comment(self.comment_id)
+
+
+    # Fill data with info of item by looking at brok_type
+    # in props of properties or running_properties
+    def fill_data_brok_from(self, data, brok_type):
+        cls = self.__class__
+        # Now config properties
+        for prop, entry in cls.properties.items():
+            if hasattr(prop, 'fill_brok'):
+                if brok_type in entry['fill_brok']:
+                    data[prop] = getattr(self, prop)
+
+
+    # Get a brok with initial status
+    def get_initial_status_brok(self):
+        data = {'id': self.id}
+
+        self.fill_data_brok_from(data, 'full_status')
+        b = Brok('downtime_raise', data)
+        return b
 
 
     # Call by pickle for dataify the downtime
