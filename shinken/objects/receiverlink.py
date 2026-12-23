@@ -25,7 +25,6 @@
 
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
 from shinken.property import BoolProp, IntegerProp, StringProp
-from shinken.log import logger
 from shinken.http_client import HTTPExceptions
 
 
