@@ -155,7 +155,8 @@ scheduler. `shinken-arbiter -v` donne le nombre de groupes :
 
 Un daemon déclaré avec `spare 1` reste inactif tant que le daemon principal
 de même type répond. Si l'arbiter constate que ce dernier est mort, il confie
-sa configuration à un spare du même realm.
+sa configuration à un spare du même realm. Pour un scheduler, un spare d'un
+realm parent convient aussi.
 
 ```
 define scheduler {
@@ -170,12 +171,12 @@ define scheduler {
 Délais de bascule, état conservé, arbiter de secours, procédure d'essai : voir
 [haute disponibilité](../exploitation/15-haute-disponibilite.md).
 
-> **Limites.** La bascule est testée automatiquement avec tous les daemons sur
-> **une** machine. Elle ne l'est pas sur plusieurs machines, ni avec HTTPS.
-> Testez-la avant de vous y fier. Le déploiement fourni (une pile Podman sur
+> **Limites.** Un script du projet teste la bascule avec tous les daemons sur
+> **une** machine. Elle n'est testée ni sur plusieurs machines, ni avec HTTPS.
+> Essayez-la avant de vous y fier. Le déploiement fourni (une pile Podman sur
 > une machine) ne l'utilise pas : plusieurs machines demandent une
-> [installation avec les paquets](../exploitation/01-installation.md) ou vos
-> propres conteneurs.
+> [installation avec les paquets](../exploitation/14-installation-native.md) ou
+> vos propres conteneurs.
 
 ## Poller « passif »
 
