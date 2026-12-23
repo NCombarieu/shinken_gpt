@@ -294,6 +294,10 @@ Like temporary attributes such as "imported_from", etc.. """
         # the least defined template wins (if property is set).
         for i in self.templates:
             value = i.get_property_by_inheritance(prop, deep_level + 1)
+            # Take our own copy of a list: a change made on us later must not
+            # reach the template and the other objects that use it
+            if isinstance(value, list):
+                value = list(value)
 
             if value is not None and value != []:
                 # If our template give us a '+' value, we should continue to loop
@@ -1254,10 +1258,8 @@ class Items(object):
                 cnames = contactgroups.get_members_by_name(cgname)
                 # We add contacts into our contacts
                 if cnames != []:
-                    if hasattr(item, 'contacts'):
-                        item.contacts.extend(cnames)
-                    else:
-                        item.contacts = cnames
+                    # but never in place: the list may belong to other objects too
+                    item.contacts = list(getattr(item, 'contacts', [])) + list(cnames)
 
 
     # Link a timeperiod property (prop)

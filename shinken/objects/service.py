@@ -1611,7 +1611,9 @@ class Services(Items):
                 if not hasattr(s, prop) and hasattr(s, 'host_name'):
                     h = hosts.find_by_name(s.host_name)
                     if h is not None and hasattr(h, prop):
-                        setattr(s, prop, getattr(h, prop))
+                        value = getattr(h, prop)
+                        # Each service has its own list
+                        setattr(s, prop, list(value) if isinstance(value, list) else value)
 
     # Create dependencies for services (daddy ones)
     def apply_dependencies(self):
