@@ -217,7 +217,8 @@ Le changement dure jusqu'au prochain rechargement de la configuration, et au-del
 | `CHANGE_GLOBAL_SVC_EVENT_HANDLER` | `<commande>` | Change `global_service_event_handler`. |
 | `CHANGE_HOST_CHECK_TIMEPERIOD` | `<hôte>;<période>` | Change `check_period` de l'hôte. |
 | `CHANGE_SVC_CHECK_TIMEPERIOD` | `<hôte>;<service>;<période>` | Change `check_period` du service. |
-| `CHANGE_SVC_NOTIFICATION_TIMEPERIOD` | `<hôte>;<service>;<période>` | Change `notification_period` du service. Il n'existe pas de commande pour l'hôte. |
+| `CHANGE_HOST_NOTIFICATION_TIMEPERIOD` | `<hôte>;<période>` | Change `notification_period` de l'hôte. Un problème qui attendait l'ancienne période suit la nouvelle. |
+| `CHANGE_SVC_NOTIFICATION_TIMEPERIOD` | `<hôte>;<service>;<période>` | Change `notification_period` du service. Un problème qui attendait l'ancienne période suit la nouvelle. |
 | `CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD` | `<contact>;<période>` | Change `host_notification_period` du contact. |
 | `CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD` | `<contact>;<période>` | Change `service_notification_period` du contact. |
 | `CHANGE_NORMAL_HOST_CHECK_INTERVAL` | `<hôte>;<minutes>` | Change `check_interval` de l'hôte. |

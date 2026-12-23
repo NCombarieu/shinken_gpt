@@ -28,6 +28,7 @@ from __future__ import absolute_import
 from shinken_test import *
 
 from multiprocessing import Queue
+from shinken.commandcall import CommandCall
 from shinken.worker import Worker
 from shinken.objects.service import Service
 from shinken.objects.host import Host
@@ -62,7 +63,9 @@ class TestTimeout(ShinkenTest):
         # We prepare a notification for the worker.
         c = Contact()
         c.contact_name = "mr.schinken"
-        n = Notification('PROBLEM', 'scheduled', 'libexec/sleep_command.sh 7', '', svc, '', '', id=1)
+        cmd = CommandCall(self.sched.commands, 'sleep-command!7')
+        n = Notification('PROBLEM', 'scheduled', 'libexec/sleep_command.sh 7', cmd, svc, '', '',
+                         id=1)
         n.status = "queue"
         n.t_to_go = time.time()
         n.contact = c
@@ -101,7 +104,9 @@ class TestTimeout(ShinkenTest):
         self.sched.actions[n.id] = n
         self.sched.put_results(o)
         self.show_logs()
-        self.assert_any_log_match("Contact mr.schinken service notification command 'libexec/sleep_command.sh 7 ' timed out after 2 seconds")
+        self.assert_any_log_match("The notification command 'sleep-command' for contact "
+                                  "'mr.schinken' and service 'test_host_0/test_ok_0' "
+                                  "timed out after 2 seconds")
 
     def test_notification_timeout_on_command(self):
         #

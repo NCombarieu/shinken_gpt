@@ -131,6 +131,7 @@ class TestTimeperiodNeverValid(ShinkenTest):
         svc.launch_check(now, force=True)
         svc.launch_check(now, force=True, check_variant='maintenance')
         notif = Notification('PROBLEM', 'scheduled', 'VOID', None, host, None, now + 200)
+        notif.blocked_at = now - 100
         self.sched.add(notif)
         self.sched.get_new_actions()
         checks = [host.get_checks_in_progress('state')[0], svc.get_checks_in_progress('state')[0],
@@ -142,6 +143,7 @@ class TestTimeperiodNeverValid(ShinkenTest):
             self.sched.sched_daemon.compensate_system_time_change(difference)
             self.assertEqual(expected, [item.t_to_go for item in checks + [notif]])
             self.assertEqual({'scheduled'}, {item.status for item in checks + [notif]})
+            self.assertEqual((notif.t_to_go, notif.t_to_go - 300), (notif.due_at, notif.blocked_at))
         self.assertEqual(checks[0].t_to_go, host.next_chk)
         self.assertEqual(checks[2].t_to_go, svc.next_maintenance_chk)
         self.assertIsNone(svc.next_chk)

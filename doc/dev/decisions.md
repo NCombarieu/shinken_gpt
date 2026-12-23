@@ -151,13 +151,37 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 
 ## Fonctionnement
 
-### Une notification n'est jamais relancée deux fois
+### Quand le résultat d'une action est perdu
 
-- **Situation.** Quand un worker meurt, on ne sait pas si son action a eu lieu.
-- **Choix.** Un check est relancé une fois : c'est sans danger. Une notification ou un
-  event handler est signalé en échec, pas relancé.
-- **Conséquence.** Une panne au mauvais moment peut faire perdre un mail, jamais en
-  envoyer deux ni redémarrer deux fois un service.
+- **Situation.** Un reactionner a pris une notification, et son résultat ne revient
+  pas : on ne sait pas si le mail est parti.
+- **Choix.**
+  - Un **worker** meurt : le reactionner le voit. Il signale la notification ou l'event
+    handler en échec, sans le relancer. Un check, lui, est relancé une fois : c'est
+    sans danger.
+  - Le **reactionner** disparaît, ou le **scheduler** redémarre pendant l'envoi :
+    personne ne dira plus rien. Le scheduler renvoie la notification après 5 minutes
+    (`time_to_orphanage`). Une alerte en double vaut mieux qu'une alerte perdue.
+- **Conséquence.** Dans le second cas, un mail peut partir deux fois. Un event handler
+  aussi, si c'est le reactionner qui a disparu ; il n'est pas gardé au redémarrage du
+  scheduler.
+- **Écarté.** Reconnaître le résultat après le redémarrage du scheduler : les numéros
+  des actions recommencent, le reactionner oublie donc celles d'avant. Sinon le résultat
+  d'une action pourrait être pris pour celui d'une autre.
+
+### Un problème bloqué est notifié d'après un résultat récent
+
+- **Situation.** Un hôte est DOWN, ou en downtime : les problèmes de ses services
+  attendent. À la fin, leur dernier résultat date souvent de la panne. Nagios attend le
+  résultat suivant, même s'il ne vient jamais.
+- **Choix.** Si un check actif est prévu, Shinken attend son résultat, même un jour
+  entier, et 30 minutes de plus au plus si le poller est perdu. Si aucun n'est prévu
+  (check passif, désactivé, hors de sa période), le problème est notifié 30 minutes
+  après la fin du blocage.
+- **Conséquence.** Un service vérifié une fois par jour, qui reste en panne après son
+  hôte, est notifié au check du lendemain. En échange, le redémarrage d'un serveur ne
+  provoque pas une fausse alerte par service. Voir
+  [quand une notification est bloquée](../admin/17-notifications.md#quand-une-notification-est-bloquée).
 
 ### Une commande externe peut être exécutée deux fois
 

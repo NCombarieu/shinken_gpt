@@ -110,6 +110,7 @@ class Scheduler(object):
             20: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
             # A module of the scheduler can also ask for a reload
             21: ('check_admin_command', self.check_admin_command, 1),
+            22: ('look_for_blocked_problems', self.look_for_blocked_problems, 10),
         }
 
         # stats part
@@ -596,6 +597,10 @@ class Scheduler(object):
                     # We use it to create "child" notifications (for the contacts and
                     # notification_commands) which are executed in the reactionner.
                     item = a.ref
+                    if a.type == 'RECOVERY' and item.state != item.ok_up:
+                        # It waited for the notification period and the item fails again: it is
+                        # told when it comes back, or removed if this problem becomes HARD
+                        continue
                     childnotifications = []
                     self.set_author_contact(a)
                     if a.options & Notification.FORCED or item.can_notify_now(a, now):
@@ -630,6 +635,17 @@ class Scheduler(object):
                         # and we don't repeat recover/downtime/flap/etc...
                         item.remove_in_progress_notification(a)
                         self.actions[a.id].status = 'zombie'
+
+
+    def look_for_blocked_problems(self):
+        """Remember what blocks the problems, even those that must be notified later.
+
+        A block can start and end between the last result and the message.
+        """
+        now = time.time()
+        for a in self.actions.values():
+            if a.is_a == 'notification' and a.type == 'PROBLEM' and not a.contact:
+                a.ref.look_for_block(a, now)
 
 
     # Called by poller to get checks
@@ -727,15 +743,12 @@ class Scheduler(object):
 
                 # If we' ve got a problem with the notification, raise a Warning log
                 if timeout:
-                    logger.warning("Contact %s %s notification command '%s ' "
-                                   "timed out after %d seconds",
-                                   self.actions[c.id].contact.contact_name,
-                                   self.actions[c.id].ref.__class__.my_type,
-                                   self.actions[c.id].command,
-                                   int(execution_time))
+                    self.log_failure_of_notification(
+                        self.actions[c.id], "timed out after %d seconds" % int(execution_time))
                 elif c.exit_status != 0:
-                    logger.warning("The notification command '%s' raised an error "
-                                   "(exit code=%d): '%s'", c.command, c.exit_status, c.output)
+                    self.log_failure_of_notification(
+                        self.actions[c.id],
+                        "raised an error (exit code=%d): '%s'" % (c.exit_status, c.output))
 
             except KeyError as exp:  # bad number for notif, not that bad
                 logger.warning('put_results:: get unknown notification : %s ', str(exp))
@@ -770,6 +783,21 @@ class Scheduler(object):
                 self.add(b)
         else:
             logger.error("The received result type in unknown! %s", str(c.is_a))
+
+
+    def log_failure_of_notification(self, notification, failure):
+        """Say which message was not sent.
+
+        :param Notification notification: the one of a contact
+        :param str failure: what happened to its command
+        """
+        item = notification.ref
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("The notification command '%s' for contact '%s' and %s '%s' %s",
+                       notification.command_call.get_command_name(),
+                       notification.contact.get_name(), item.my_type, item.get_full_name(),
+                       failure)
+        logger.debug("The command that failed is: %s", notification.command)
 
 
     def log_failure_of_event_handler(self, action, result):
@@ -1195,6 +1223,7 @@ class Scheduler(object):
             self.add(a)
             # Also raise the action id, so ids do not overlap
             a.assume_at_least_id(a.id)
+        o.plan_waiting_notifications()
         for c in o.comments:
             c.ref = o
             self.add(c)

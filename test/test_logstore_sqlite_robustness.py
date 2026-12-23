@@ -20,6 +20,7 @@ from unittest import mock
 import livestatus_testlib as lib
 
 import logstore_null.module as logstore_null
+from shinken.commandcall import CommandCall
 from shinken.modulesmanager import ModulesManager
 from shinken.objects.module import Module
 
@@ -64,7 +65,7 @@ class TestLines(LogStoreTest):
         service = self.sched.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
         contact = self.sched.contacts.find_by_name('test_contact')
         period = self.sched.timeperiods.find_by_name('24x7')
-        command = mock.Mock(**{'get_name.return_value': 'restart'})
+        command = CommandCall(self.conf.commands, 'restart!password')
         lines = []
 
         def collect(level, result, *args):

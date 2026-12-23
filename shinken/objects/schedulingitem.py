@@ -816,6 +816,8 @@ class SchedulingItem(Item):
             self.configuration_values = values
         if prop == 'customs':
             self.modified_customs = {}
+        elif prop == 'notification_period':
+            self.plan_waiting_notifications()
         self.modified_attributes &= ~DICT_MODATTR[modattr].value
 
 
@@ -1253,8 +1255,7 @@ class SchedulingItem(Item):
             # it is smarter to log error before notification)
             self.raise_alert_log_entry()
             self.check_for_flexible_downtime()
-            self.remove_in_progress_notifications()
-            self.create_notifications('PROBLEM')
+            self.notify_problem(c)
             # Ok, event handlers here too
             self.get_event_handlers()
 
@@ -1274,9 +1275,8 @@ class SchedulingItem(Item):
                 # if max_attempts == 1 we're already in deep trouble
                 self.state_type = 'HARD'
                 self.raise_alert_log_entry()
-                self.remove_in_progress_notifications()
                 self.check_for_flexible_downtime()
-                self.create_notifications('PROBLEM')
+                self.notify_problem(c)
                 # Oh? This is the typical go for a event handler :)
                 self.get_event_handlers()
 
@@ -1306,13 +1306,12 @@ class SchedulingItem(Item):
                     # Ok here is when we just go to the hard state
                     self.state_type = 'HARD'
                     self.raise_alert_log_entry()
-                    self.remove_in_progress_notifications()
                     # There is a request in the Nagios trac to enter downtimes
                     # on soft states which does make sense. If this becomes
                     # the default behavior, just move the following line
                     # into the else-branch below.
                     self.check_for_flexible_downtime()
-                    self.create_notifications('PROBLEM')
+                    self.notify_problem(c)
                     # So event handlers here too
                     self.get_event_handlers()
 
@@ -1338,8 +1337,7 @@ class SchedulingItem(Item):
                             self.was_in_hard_unknown_reach_phase:
                         self.unacknowledge_problem_if_not_sticky()
                         self.raise_alert_log_entry()
-                        self.remove_in_progress_notifications()
-                        self.create_notifications('PROBLEM')
+                        self.notify_problem(c)
 
                 elif self.in_scheduled_downtime_during_last_check is True and \
                         self.notification_interval != 0:
@@ -1347,11 +1345,10 @@ class SchedulingItem(Item):
                     # the status is still critical and notifications
                     # are possible again. send an alert immediately
                     # Without interval, only if nobody got it: see just below
-                    self.remove_in_progress_notifications()
-                    self.create_notifications('PROBLEM')
+                    self.notify_problem(c)
 
                 # What blocked the notification may be over: try again
-                self.confirm_problem_notification()
+                self.confirm_problem_notification(c)
 
                 # PROBLEM/IMPACT
                 # Forces problem/impact registration even if no state change
@@ -1557,14 +1554,9 @@ class SchedulingItem(Item):
                         es.notification_interval < notification_interval:
                     notification_interval = es.notification_interval
 
-        # So take the by default time
-        std_time = n.t_to_go + notification_interval * cls.interval_length
-
-        # Maybe the notification comes from retention data and
-        # next notification alert is in the past
-        # if so let use the now value instead
-        if std_time < now:
-            std_time = now + notification_interval * cls.interval_length
+        # So take the by default time, from the message that just left: like in Nagios, when
+        # it should have left does not matter
+        std_time = now + notification_interval * cls.interval_length
 
         # standard time is a good one
         res = std_time
@@ -1583,26 +1575,60 @@ class SchedulingItem(Item):
         # And we take the minimum of this result. Can be standard or escalation asked
         return res
 
+    def notification_is_blocked_by_item(self, type, t_wished=None):
+        """Say if a notification of this type can not leave now, with the period of t_wished."""
+        if t_wished is None:
+            t_wished = time.time()
+        return not self.is_in_notification_period(t_wished) or \
+            self.notification_is_blocked_now(type)
+
+    def look_for_block(self, n, now):
+        """Say if something else than the notification period blocks a "master" notification.
+
+        Its date is kept in ``n.blocked_at``: the results that come from before the end of the
+        block say nothing any more, see can_notify_now(). So it is asked regularly, not only
+        when the notification must leave: see Scheduler.look_for_blocked_problems().
+        """
+        if not self.notification_is_blocked_now(n.type):
+            return False
+        n.blocked_at = now
+        return True
+
     def can_notify_now(self, n, now):
         """Say if this "master" notification can be given to the contacts now.
 
         What blocked a problem is often its cause: the host is down, a maintenance is in
         progress. When it ends, the last result says nothing any more, so the next one
-        decides. Nagios does the same, but waits for ever: a passive service may have no
-        other result, so its problem is notified after a while.
+        decides, like in Nagios. See confirm_problem_notification().
 
         :param Notification n: the "master" notification
         :param float now: the current time
         """
-        if not self.is_in_notification_period(now) or self.is_last_notification(n):
+        if not self.is_in_notification_period(now) or self.is_last_notification(n) or \
+                self.look_for_block(n, now):
             return False
-        if self.notification_is_blocked_by_item(n.type, now):
-            n.blocked_at = now
-            return False
-        delay = NOTIFICATION_WAIT_RESULT
+        return not n.blocked_at or now >= self.get_end_of_wait(n.blocked_at, now)
+
+    def get_end_of_wait(self, blocked_at, now):
+        """Return when a problem that was blocked is notified even without a new result.
+
+        Nagios waits for ever. But if no active check is planned there may be no other result,
+        and if there is one the poller may be lost. A check that waits for the start of the check
+        period is too far: it is like none. A restart loses the result of the check in progress:
+        the next one, one interval later, is only waited for if it comes soon.
+
+        :param float blocked_at: the end of the block
+        :param float now: the current time
+        """
+        cls = self.__class__
+        wait = NOTIFICATION_WAIT_RESULT * cls.interval_length
+        far = max(blocked_at + self.check_interval * cls.interval_length, now + wait)
+        for c in self.get_checks_in_progress():
+            if c.t_to_go <= far:
+                return max(blocked_at, c.t_to_go) + wait
         if self.notification_interval:
-            delay = min(delay, self.notification_interval)
-        return not n.blocked_at <= now < n.blocked_at + delay * self.__class__.interval_length
+            wait = min(wait, self.notification_interval * cls.interval_length)
+        return blocked_at + wait
 
     def is_in_notification_period(self, t):
         return self.notification_period is None or self.notification_period.is_time_valid(t)
@@ -1612,21 +1638,73 @@ class SchedulingItem(Item):
     def is_last_notification(self, n):
         return self.notification_interval == 0 and n.contacts_notified
 
-    def confirm_problem_notification(self):
+    def get_master_notifications(self, type):
+        return [n for n in self.notifications_in_progress.values()
+                if n.type == type and not n.contact]
+
+    def get_problem_notification_time(self, now):
+        """Return when a problem found now must be notified, whatever the period is."""
+        if self.current_notification_number != 0:
+            return now
+        # 0: this happens at initial
+        failing_since = self.last_time_non_ok_or_up() or now
+        delay = self.first_notification_delay * self.__class__.interval_length
+        return max(now, failing_since + delay)
+
+    def notify_problem(self, c):
+        """Notify a HARD problem that is new, or to tell again: its state is another one, the
+        service is volatile, a downtime is over.
+
+        If the first message still waits, it does not wait longer: first_notification_delay
+        counts from the start of the problem. Else a problem that is told again at each result
+        would never be notified.
+
+        :param Check c: the check that gave this result
+        """
+        now = time.time()
+        masters = self.get_master_notifications('PROBLEM')
+        waiting = [n.due_at for n in masters if not n.contacts_notified]
+        blocked_at = max([n.blocked_at for n in masters], default=0)
+        self.remove_in_progress_notifications()
+        t_wished = None
+        if waiting:
+            t_wished = max(now, min(waiting + [self.get_problem_notification_time(now)]))
+        self.create_notifications('PROBLEM', t_wished)
+        for n in self.get_master_notifications('PROBLEM'):
+            n.blocked_at = blocked_at
+        self.confirm_problem_notification(c)
+
+    def is_result_doubtful(self, c):
+        """Say if the host, or another dependency, came back while this check was running.
+
+        A check of a host that is down can last one minute: its failure says nothing. A passive
+        result has no duration.
+        """
+        return c.check_type == 0 and any(
+            dep.last_state_change > c.check_time and dep.last_state != 'PENDING'
+            for (dep, _, _, _, _) in self.act_depend_of)
+
+    def confirm_problem_notification(self, c):
         """A new result confirms a HARD problem: its notification has not to wait any more.
 
         Such a problem has a "master" notification in progress, unless it is over. If there is
         none, create it again: the queue was too long (see Scheduler.clean_queues()), an older
         version removed it before the last save of the retention, or notification_interval
         is not 0 any more.
+
+        :param Check c: the check that gave this result
         """
         now = time.time()
-        masters = [n for n in self.notifications_in_progress.values()
-                   if n.type == 'PROBLEM' and not n.contact]
+        masters = self.get_master_notifications('PROBLEM')
+        doubtful = self.is_result_doubtful(c)
         for n in masters:
-            if n.blocked_at:
+            if self.look_for_block(n, now):
+                continue
+            if doubtful:
+                n.blocked_at = n.blocked_at or now
+            elif n.blocked_at:
                 n.blocked_at = 0
-                n.t_to_go = int(now)
+                n.t_to_go = max(int(now), n.due_at)
         if masters or not self.is_in_notification_period(now):
             return
         if self.current_notification_number == 0:
@@ -1640,7 +1718,7 @@ class SchedulingItem(Item):
 
         It is over when a contact got it and it must not be repeated. As long as nobody got
         it, whatever the reason is, it is tried again, like in Nagios: at the start of the
-        notification period, at each result of the check (see confirm_problem_notification())
+        notification period, at the next result of the check (see confirm_problem_notification())
         and every few minutes.
 
         :param Notification n: the "master" notification
@@ -1653,10 +1731,12 @@ class SchedulingItem(Item):
             self.current_notification_number = n.notif_nb
             n.contacts_notified = len(sent)
             n.blocked_at = 0
+            # The next result has not to tell again a problem that is known since the downtime
+            self.in_scheduled_downtime_during_last_check = False
         if self.is_last_notification(n):
             return False
         if sent:
-            n.t_to_go = self.get_next_notification_time(n)
+            n.t_to_go = n.due_at = self.get_next_notification_time(n)
         elif not self.is_in_notification_period(now):
             n.t_to_go = self.notification_period.get_next_valid_time_from_t(now)
         else:
@@ -1667,6 +1747,19 @@ class SchedulingItem(Item):
         n.notif_nb = self.current_notification_number + 1
         # None: the period has no future valid time
         return n.t_to_go is not None
+
+    def plan_waiting_notifications(self):
+        """The notification period may be another one: do not wait for the start of the old one."""
+        now = time.time()
+        for n in self.notifications_in_progress.values():
+            # Only the "master" ones, not the ones that already go to the contacts
+            if n.contact or n.status != 'scheduled' or n.options & Notification.FORCED:
+                continue
+            t = max(now, n.due_at)
+            if self.notification_period is not None:
+                t = self.notification_period.get_next_valid_time_from_t(t)
+            # None: the period has no future valid time, see plan_next_notification()
+            n.t_to_go = t or n.t_to_go
 
     # Get all contacts (uniq) from eligible escalations
     def get_escalable_contacts(self, n):
@@ -1695,17 +1788,10 @@ class SchedulingItem(Item):
         # t_wished==None for the first notification launch after consume
         # here we must look at the self.notification_period
         if t_wished is None:
-            now = time.time()
-            t_wished = now
+            t_wished = time.time()
             # if first notification, we must add first_notification_delay
-            if self.current_notification_number == 0 and type == 'PROBLEM':
-                last_time_non_ok_or_up = self.last_time_non_ok_or_up()
-                if last_time_non_ok_or_up == 0:
-                    # this happens at initial
-                    t_wished = now + self.first_notification_delay * cls.interval_length
-                else:
-                    t_wished = last_time_non_ok_or_up + \
-                        self.first_notification_delay * cls.interval_length
+            if type == 'PROBLEM':
+                t_wished = self.get_problem_notification_time(t_wished)
             if self.notification_period is None:
                 t = int(t_wished)
             else:
@@ -1752,6 +1838,7 @@ class SchedulingItem(Item):
                          timeout=cls.notification_timeout,
                          notif_nb=next_notif_nb,
                          author=author, comment=comment, options=options)
+        n.due_at = t_wished
 
         # Keep a trace in our notifications queue
         self.notifications_in_progress[n.id] = n
@@ -1762,9 +1849,8 @@ class SchedulingItem(Item):
     def set_notification_number(self, number):
         self.current_notification_number = number
         # The "master" notifications in progress have the number of the next one
-        for n in self.notifications_in_progress.values():
-            if n.type == 'PROBLEM' and not n.contact:
-                n.notif_nb = number + 1
+        for n in self.get_master_notifications('PROBLEM'):
+            n.notif_nb = number + 1
 
     # In create_notifications we created a notification "template". When it's
     # time to hand it over to the reactionner, this master notification needs
@@ -2144,11 +2230,6 @@ class SchedulingItem(Item):
             state = 0
             c.execution_time = 0
             c.output = 'Host assumed to be UP'
-        # Echo is just putting the same state again
-        elif c.command == '_echo':
-            state = self.state
-            c.execution_time = 0
-            c.output = self.output
         else:
             state = 3
             c.output = "Unknown internal command: %s" % c.command

@@ -84,6 +84,9 @@ class Notification(Action, metaclass=AutoSlots):
         'comment':             StringProp(default=''),
         # Options of a custom notification, see below
         'options':             IntegerProp(default=0),
+        # "Master" notification: when it should leave. t_to_go is the next try, that can be later:
+        # start of the notification period, end of what blocks it...
+        'due_at':              IntegerProp(default=0),
         # "Master" notification of a problem: when something blocked it for the last time.
         # 0 if nothing did, or if a result confirmed the problem since.
         'blocked_at':          IntegerProp(default=0),
@@ -176,6 +179,7 @@ class Notification(Action, metaclass=AutoSlots):
         self.author_alias = ''
         self.comment = comment
         self.options = options
+        self.due_at = t_to_go or 0
         self.blocked_at = 0
 
     # return a copy of the check but just what is important for execution
@@ -281,3 +285,5 @@ class Notification(Action, metaclass=AutoSlots):
             self.options = 0
         if not hasattr(self, 'blocked_at'):
             self.blocked_at = 0
+        if not hasattr(self, 'due_at'):
+            self.due_at = self.t_to_go or 0

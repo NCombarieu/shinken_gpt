@@ -304,7 +304,8 @@ DESCRIPTIONS = {
     'notification_interval:hostescalation': "Minutes entre deux rappels pendant l'escalade.",
     'notification_interval:serviceescalation': "Minutes entre deux rappels pendant "
                                                "l'escalade.",
-    'first_notification_delay': "Minutes d'attente avant la première notification.",
+    'first_notification_delay': "Minutes d'attente avant la première notification, comptées "
+                                "depuis l'état HARD.",
     'notification_period': "Période pendant laquelle les notifications partent.",
     'notification_options': "Événements notifiés. Hôte : `d` (DOWN), `u` (UNREACHABLE), `r` "
                             "(retour), `f` (flapping), `s` (downtime), `n` (aucun). Service : "
@@ -1272,8 +1273,12 @@ COMMANDS = [
         'CHANGE_GLOBAL_SVC_EVENT_HANDLER': "Change `global_service_event_handler`.",
         'CHANGE_HOST_CHECK_TIMEPERIOD': "Change `check_period` de l'hôte.",
         'CHANGE_SVC_CHECK_TIMEPERIOD': "Change `check_period` du service.",
-        'CHANGE_SVC_NOTIFICATION_TIMEPERIOD': "Change `notification_period` du service. Il "
-                                              "n'existe pas de commande pour l'hôte.",
+        'CHANGE_HOST_NOTIFICATION_TIMEPERIOD': "Change `notification_period` de l'hôte. "
+                                               "Un problème qui attendait l'ancienne période "
+                                               "suit la nouvelle.",
+        'CHANGE_SVC_NOTIFICATION_TIMEPERIOD': "Change `notification_period` du service. Un "
+                                              "problème qui attendait l'ancienne période suit "
+                                              "la nouvelle.",
         'CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD': "Change `host_notification_period` du "
                                                        "contact.",
         'CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD': "Change `service_notification_period` du "

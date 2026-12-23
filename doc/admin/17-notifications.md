@@ -116,9 +116,19 @@ blocage retarde l'alerte, il ne la fait pas perdre, même avec
 |---|---|
 | hors de la `notification_period` de l'objet | au début de la plage suivante |
 | aucun contact ne peut la recevoir (hors de sa période, désactivé, en downtime) | quand l'un d'eux le peut, à 5 minutes près |
-| hôte DOWN, [dépendance](13-dependances-escalades.md), downtime, acquittement, flapping, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Sans nouveau résultat (check passif), 30 minutes après |
+| hôte DOWN, [dépendance](13-dependances-escalades.md), downtime, acquittement, flapping, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Le résultat d'un check lancé avant le retour de l'hôte ne compte pas |
 
-Ces délais ne dépassent jamais `notification_interval`, s'il n'est pas à 0.
+Le dernier cas évite les fausses alertes : après le redémarrage d'un serveur, le
+dernier résultat de ses services date souvent de l'arrêt. Shinken attend donc le
+check suivant, même s'il n'a lieu qu'une fois par jour. Pour une réponse plus
+rapide, [forcez un check](03-interface-web.md#actions-depuis-thruk).
+
+Il n'attend pas toujours :
+
+| Situation | Attente maximale |
+|---|---|
+| aucun check actif n'est prévu : check passif, checks désactivés, hors de la `check_period` | 30 minutes après la fin du blocage (ou `notification_interval`, s'il est plus court) |
+| le check prévu ne donne rien : poller arrêté | 30 minutes après l'heure de ce check |
 
 > **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
 > 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre
@@ -172,7 +182,7 @@ Il ne concerne que les objets dont `business_impact` vaut au moins 1
 | Directive (hôte ou service) | Effet |
 |---|---|
 | `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = ni rappel, ni escalade) |
-| `first_notification_delay` | minutes d'attente avant le premier message (laisse le temps à une auto-réparation) |
+| `first_notification_delay` | minutes d'attente avant le premier message, comptées depuis l'état HARD (laisse le temps à une auto-réparation) |
 | `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
 
 Un problème qui change de gravité (WARNING vers CRITICAL, ou l'inverse) est
@@ -212,8 +222,8 @@ notifié de nouveau, même avec `notification_interval 0`.
 | Ligne du journal | Signification |
 |---|---|
 | `SERVICE NOTIFICATION: admin;localhost;Charge;CRITICAL;notify-service-by-email;…` | la notification est confiée au reactionner |
-| `The notification command '…' raised an error (exit code=2): '… Failed to send notification to admin@example.com via smtp.example.com: …'` | le script a échoué ; la cause est à la fin |
-| `Contact admin service notification command '…' timed out after 30 seconds` | délai `notification_timeout` dépassé |
+| `The notification command 'notify-service-by-email' for contact 'admin' and service 'localhost/Charge' raised an error (exit code=2): '… Failed to send notification to admin@example.com via smtp.example.com: …'` | le script a échoué ; la cause est à la fin |
+| `The notification command '…' for contact 'admin' and service '…' timed out after 30 seconds` | délai `notification_timeout` dépassé |
 | `The custom notification of 'admin' for '…' is not sent: …` | notification de test bloquée ; la raison est donnée |
 | aucune ligne | une condition de [qui reçoit quoi](#qui-reçoit-quoi) n'est pas remplie |
 

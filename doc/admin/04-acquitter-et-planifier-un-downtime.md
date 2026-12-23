@@ -72,8 +72,10 @@ n'est envoyée pendant la période.
   pendant un downtime (`no_event_handlers_during_downtimes=1` dans le
   `shinken.cfg` fourni).
 - Si le problème existe encore à la fin du downtime, il est notifié au
-  résultat de check suivant. Avec un downtime de l'hôte, un problème de service
-  que les contacts ont déjà reçu garde le rythme de ses rappels.
+  résultat de check suivant. Un check passif n'en a peut-être pas : l'attente est
+  alors [limitée à 30 minutes](17-notifications.md#quand-une-notification-est-bloquée).
+  Avec un downtime de l'hôte, un problème de service que les contacts ont déjà
+  reçu garde le rythme de ses rappels.
 
 ### Depuis Thruk
 

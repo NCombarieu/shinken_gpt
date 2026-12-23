@@ -35,7 +35,7 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 | `escalations` | liste |   | Objets [escalation](objet-escalation.md) appliqués. |
 | `event_handler` | texte |   | Commande lancée à chaque échec non confirmé (SOFT), à la confirmation de la panne et au retour à la normale. Voir [event handlers](../14-flapping-et-event-handlers.md). |
 | `event_handler_enabled` | 0 ou 1 | `0` | 1 = lancer `event_handler`. |
-| `first_notification_delay` | entier | `0` | Minutes d'attente avant la première notification. |
+| `first_notification_delay` | entier | `0` | Minutes d'attente avant la première notification, comptées depuis l'état HARD. |
 | `flap_detection_enabled` | 0 ou 1 | `1` | 1 = détecter les changements d'état trop fréquents. |
 | `flap_detection_options` | liste | `o,w,c,u` | États comptés comme un changement : `o`, `d`, `u` pour un hôte ; `o`, `w`, `c`, `u` pour un service. |
 | `freshness_threshold` | entier | `0` | Âge maximal du dernier résultat, en **secondes**. `additional_freshness_latency` s'y ajoute. 0 = pas de contrôle. |
