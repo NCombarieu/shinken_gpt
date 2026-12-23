@@ -469,6 +469,8 @@ class ShinkenTest(unittest.TestCase):
                 if index == lognum:
                     print((brok.data['log']))
                     if re.search(regex, brok.data['log']):
+                        self.assertFalse(no_match, "The log line %s matches %r:\n%s" % (
+                            index, pattern, brok.data['log']))
                         return
                 lognum += 1
         
