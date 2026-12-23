@@ -177,5 +177,48 @@ class TestRules(DiscoveryTest):
                          self.properties(files['srv-1/Http.cfg']))
 
 
+class TestSecondLevel(DiscoveryTest):
+    """A runner with a filter is launched for each host that it matches."""
+
+    RULES = (rule('snmp', snmp='1', plus_use='snmp') + rule('up', isup='1', plus_use='generic-host'))
+
+    def test_second_level(self):
+        files = self.discover(
+            self.runner('scan', SCAN) +
+            self.runner('snmp', 'srv-1::snmp=1\nsrv-1::_COMMUNITY=public\n',
+                        args='$HOSTNAME$ $_HOSTIP$ $_HOSTOPENPORTS$', openports='^22$') +
+            self.runner('windows', '', os='windows') + self.RULES)
+        self.assertEqual([[]], self.launches('scan'))
+        # Not at the same time as the scan, without the data of a host
+        self.assertEqual([['srv-1', '192.0.2.1', '22,80']], self.launches('snmp'))
+        self.assertEqual([], self.launches('windows'))
+        self.assertEqual({'host_name': 'srv-1', 'address': '192.0.2.1', '_COMMUNITY': 'public',
+                          'use': 'generic-host,snmp'},
+                         self.properties(files['srv-1/srv-1.cfg']))
+
+    def test_whole_names(self):
+        files = self.discover(
+            'strip_idname_fqdn=0\n' + self.runner('scan', SCAN) +
+            self.runner('snmp', 'srv-1.example.com::snmp=1\n', args='$HOSTNAME$', os='linux') +
+            self.RULES)
+        self.assertEqual([['srv-1.example.com']], self.launches('snmp'))
+        host = self.properties(files['srv-1.example.com/srv-1.example.com.cfg'])
+        self.assertEqual('generic-host,snmp', host['use'])
+
+    def test_timeout(self):
+        files = self.discover(
+            'runners_timeout=1\n' + self.runner('scan', SCAN) +
+            'define command {\n command_name slow\n command_line /bin/sleep 100\n}\n'
+            'define discoveryrun {\n discoveryrun_name slow\n discoveryrun_command slow\n'
+            ' os linux\n}\n' + self.RULES)
+        self.assertIn('srv-1/srv-1.cfg', files)
+
+    def test_chosen_runners(self):
+        self.discover(self.runner('scan', SCAN) + self.runner('other', '') + self.RULES,
+                      '-r', 'scan')
+        self.assertEqual([], self.launches('other'))
+        self.assertEqual([[]], self.launches('scan'))
+
+
 if __name__ == '__main__':
     unittest.main()

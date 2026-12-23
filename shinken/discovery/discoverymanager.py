@@ -106,7 +106,8 @@ class DiscoveredHost(object):
         'HOSTNAME':          'name',
     }
 
-    def __init__(self, name, rules, runners, merge=False, first_level_only=False):
+    def __init__(self, name, rules, runners, merge=False, first_level_only=False,
+                 strip_fqdn=True, runners_timeout=3600):
         self.name = name
         self.data = {}
         self.rules = rules
@@ -120,6 +121,8 @@ class DiscoveredHost(object):
         self.properties = {}
         self.customs = {}
         self.first_level_only = first_level_only
+        self.strip_fqdn = strip_fqdn
+        self.runners_timeout = runners_timeout
 
     # In final phase, we keep only _ properties and
     # rule based one
@@ -217,8 +220,7 @@ class DiscoveredHost(object):
             # We can choose to keep only the basename
             # of the nameid, so strip the fqdn
             # But not if it's a plain ipv4 addr
-            # TODO : gt this! if self.conf.strip_idname_fqdn:
-            if not is_ipv4_addr(name):
+            if self.strip_fqdn and not is_ipv4_addr(name):
                 name = name.split('.', 1)[0]
 
             data = '::'.join(elts[1:])
@@ -248,8 +250,9 @@ class DiscoveredHost(object):
 
     def launch_runners(self):
         for r in self.in_progress_runners:
-            print("I", self.name, " is launching", r.get_name(), "with a %d seconds timeout" % 3600)
-            r.launch(timeout=3600, ctx=[self])
+            print("I", self.name, " is launching", r.get_name(),
+                  "with a %d seconds timeout" % self.runners_timeout)
+            r.launch(timeout=self.runners_timeout, ctx=[self])
             self.launched_runners.append(r)
 
 
@@ -449,7 +452,9 @@ class DiscoveryManager:
                                                        self.discoveryrules,
                                                        self.discoveryruns,
                                                        merge=self.merge,
-                                                       first_level_only=self.first_level_only)
+                                                       first_level_only=self.first_level_only,
+                                                       strip_fqdn=self.conf.strip_idname_fqdn,
+                                                       runners_timeout=self.conf.runners_timeout)
 
             # Now get key,values
             if '=' not in data:
@@ -502,8 +507,10 @@ class DiscoveryManager:
         return False
 
 
+    # The other runners need the data of a host: loop_discovery() launches them
     def allowed_runners(self):
-        return [r for r in self.discoveryruns if self.is_allowing_runners(r.get_name())]
+        return [r for r in self.discoveryruns
+                if r.is_first_level() and self.is_allowing_runners(r.get_name())]
 
 
     def launch_runners(self):
