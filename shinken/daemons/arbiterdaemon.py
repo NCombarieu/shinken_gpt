@@ -44,6 +44,7 @@ from shinken.stats import statsmgr
 from shinken.brok import Brok
 from shinken.external_command import ExternalCommand
 from shinken.property import BoolProp
+from shinken.misc.common import limit_queue
 from shinken.util import jsonify_r, get_memory, free_memory
 
 # Interface for the other Arbiter
@@ -173,6 +174,13 @@ class IForArbiter(Interface):
 # Main Arbiter Class
 class Arbiter(Daemon):
 
+    # Broks that wait for a broker. An arbiter raises some for each line of its log and each
+    # check of a satellite: this is hours without a broker
+    MAX_WAITING_BROKS = 50000
+
+    # Seconds given to the brokers at each turn, if they are slow
+    MAX_PUSH_TIME = 3
+
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
                  debug_file, profile=None, analyse=None, migrate=None, arb_name=''):
 
@@ -219,21 +227,28 @@ class Arbiter(Daemon):
     # We must push our broks to the broker
     # because it's stupid to make a crossing connection
     # so we find the broker responsible for our broks,
-    # and we send it to him
+    # and we send it to him. If it refuses them, they are for the next one, or
+    # for the next turn: the main loop has other things to do
     # TODO: better find the broker, here it can be dead?
     # or not the good one?
     def push_broks_to_broker(self):
-        brokers = self.conf.brokers
-        for brk in [b for b in brokers if b.manage_arbiters and b.alive]:
-            while len(self.broks) > 0:
+        brokers = [b for b in self.conf.brokers if b.manage_arbiters]
+        if not brokers:
+            # Nobody will ever take them
+            del self.broks[:]
+        end = time.monotonic() + self.MAX_PUSH_TIME
+        for brk in [b for b in brokers if b.alive]:
+            while self.broks and not self.interrupted and time.monotonic() < end:
                 count = len(self.broks)
                 if brk.broks_batch > 0:
                     count = min(brk.broks_batch, count)
-                is_send = brk.push_broks(self.broks[:count])
-                if is_send:
-                    # They are gone, we keep none!
-                    del self.broks[:count]
-                    statsmgr.incr('core.arbiter.broks.out', count, 'queue')
+                if not brk.push_broks(self.broks[:count]):
+                    break
+                # They are gone, we keep none!
+                del self.broks[:count]
+                statsmgr.incr('core.arbiter.broks.out', count, 'queue')
+        limit_queue(self.broks, self.MAX_WAITING_BROKS, 'broks for the broker')
+
 
     # We must take external_commands from all satellites
     # like brokers, pollers, reactionners or receivers

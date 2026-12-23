@@ -24,6 +24,8 @@
 import time
 from collections import namedtuple
 
+from shinken.log import logger
+
 ModAttr = namedtuple('ModAttr', ['modattr', 'attribute', 'value'])
 
 DICT_MODATTR = {
@@ -111,3 +113,20 @@ class RateLimiter(object):
                            if now - last < self.period}
         self.last_times[subject] = now
         return True
+
+
+# One warning per hour and per queue
+_full_queues = RateLimiter(period=3600)
+
+
+def limit_queue(queue, maximum, description):
+    """Drop the oldest elements of a list that waits for a daemon, if it is too long.
+
+    :param str description: what is in the queue and for whom, for the warning
+    """
+    if len(queue) <= maximum:
+        return
+    del queue[:-maximum]
+    if _full_queues.allows(description):
+        logger.warning('More than %d %s are waiting: the oldest ones are dropped',
+                       maximum, description)

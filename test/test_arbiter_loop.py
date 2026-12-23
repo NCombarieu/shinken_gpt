@@ -1,0 +1,142 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""The main loop of the arbiter must go on whatever the other daemons answer."""
+
+import unittest
+from unittest import mock
+
+from shinken_test import time_hacker  # noqa: F401 (sets the paths)
+
+from shinken.brok import Brok
+from shinken.daemons.arbiterdaemon import Arbiter
+from shinken.log import logger
+from shinken.objects.brokerlink import BrokerLink
+
+
+class Broker(BrokerLink):
+    """A link to a broker that takes the broks, or not."""
+
+    def __init__(self, name='broker-1', **params):
+        super().__init__(dict(broker_name=name, address='192.0.2.1', manage_arbiters='1', **params))
+        self.fill_default()
+        self.accepts = True
+        self.received = []
+
+    def push_broks(self, broks):
+        self.received.append([brok.data for brok in broks])
+        assert len(self.received) < 100, 'the arbiter never leaves this loop'
+        if callable(self.accepts):
+            return self.accepts()
+        return self.accepts
+
+
+class TestPushBroks(unittest.TestCase):
+
+    def setUp(self):
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.arbiter = Arbiter([''], False, False, False, False, None)
+
+    def push(self, *brokers):
+        """One turn: what each broker was asked to take"""
+        self.arbiter.conf.brokers = list(brokers)
+        for broker in brokers:
+            broker.received = []
+        self.arbiter.push_broks_to_broker()
+        return [broker.received for broker in brokers]
+
+    def add_broks(self, first, last):
+        for nb in range(first, last):
+            brok = Brok('test', None)
+            brok.data = nb
+            self.arbiter.add(brok)
+
+    def waiting(self):
+        return [brok.data for brok in self.arbiter.broks]
+
+    def test_broker_that_refuses(self):
+        broker = Broker(broks_batch=2)
+        self.add_broks(0, 5)
+        broker.accepts = False
+        self.assertEqual([[[0, 1]]], self.push(broker))
+        self.add_broks(5, 7)
+        self.assertEqual([[[0, 1]]], self.push(broker))
+        self.assertEqual([0, 1, 2, 3, 4, 5, 6], self.waiting())
+        broker.accepts = True
+        self.assertEqual([[[0, 1], [2, 3], [4, 5], [6]]], self.push(broker))
+        self.assertEqual([], self.waiting())
+        self.assertEqual([[]], self.push(broker))
+
+    def test_the_next_broker_takes_them(self):
+        """The first one is not known as dead yet, then it is"""
+        brokers = [Broker('broker-1'), Broker('broker-2')]
+        brokers[0].accepts = False
+        self.add_broks(0, 3)
+        self.assertEqual([[[0, 1, 2]], [[0, 1, 2]]], self.push(*brokers))
+        brokers[0].alive = False
+        self.add_broks(3, 4)
+        self.assertEqual([[], [[3]]], self.push(*brokers))
+        self.assertEqual([], self.waiting())
+
+    def test_slow_broker(self):
+        broker = Broker(broks_batch=1)
+        clock = [1000.0]
+
+        def slow():
+            clock[0] += 1
+            return True
+        broker.accepts = slow
+        self.add_broks(0, 10)
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.assertEqual([[[0], [1], [2]]], self.push(broker))
+            self.assertEqual([[[3], [4], [5]]], self.push(broker))
+
+    def test_stop_during_a_push(self):
+        broker = Broker(broks_batch=1)
+
+        def stop():
+            self.arbiter.interrupted = True
+            return True
+        broker.accepts = stop
+        self.add_broks(0, 10)
+        self.assertEqual([[[0]]], self.push(broker))
+
+    def test_backlog_is_bounded(self):
+        broker = Broker()
+        broker.alive = False
+        with mock.patch.object(Arbiter, 'MAX_WAITING_BROKS', 10), \
+                mock.patch('shinken.misc.common.logger') as log, \
+                mock.patch('shinken.misc.common._full_queues.last_times', {}):
+            self.add_broks(0, 10)
+            self.assertEqual([[]], self.push(broker))
+            log.warning.assert_not_called()
+            for nb in range(10, 15):
+                self.add_broks(nb, nb + 1)
+                self.push(broker)
+            self.assertEqual(list(range(5, 15)), self.waiting())
+            self.assertEqual(1, log.warning.call_count)
+
+    def test_no_broker_for_the_arbiter(self):
+        broker = Broker()
+        broker.manage_arbiters = False
+        self.add_broks(0, 10)
+        self.assertEqual([[]], self.push(broker))
+        self.assertEqual([], self.waiting())
+
+
+if __name__ == '__main__':
+    unittest.main()
