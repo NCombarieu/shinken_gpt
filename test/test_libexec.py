@@ -98,6 +98,25 @@ def test_discovery_runners_errors(run, tmp_path):
                                        "-s", tmp_path / "scan.xml", code=2)
 
 
+def test_nmap_command(run, tmp_path):
+    """The targets are arguments, never commands."""
+    (tmp_path / "bin").mkdir()
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.write_text(RECORDER % sys.executable)
+    sudo.chmod(0o755)
+    path = "%s:%s" % (tmp_path / "bin", os.environ["PATH"])
+    run("discovery/nmap_discovery_runner.py", "-t", "192.0.2.0/24 srv;touch canary",
+        "--min-rate", "10", "192.0.2.9", PATH=path, code=2)
+    command, = (tmp_path / "bin" / "commands").read_text().splitlines()
+    assert json.loads(command)[:-1] == [
+        "nmap", "192.0.2.0/24", "srv;touch", "canary", "192.0.2.9", "-sU", "-sS",
+        "--min-rate", "10", "--max-retries", "0", "-T4", "-O", "-oX"]
+    assert not (tmp_path / "canary").exists()
+    # Without sudo
+    assert "Error in launching command" in run(
+        "discovery/nmap_discovery_runner.py", "-t", "srv", PATH=str(tmp_path), code=2)
+
+
 # ----------------------------------------------------------------------
 # Passwords
 # ----------------------------------------------------------------------
