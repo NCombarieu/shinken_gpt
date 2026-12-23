@@ -770,10 +770,11 @@ class Satellite(BaseSatellite):
                     con.get('ping')
                     args = {
                         'do_checks': do_checks, 'do_actions': do_actions,
-                        'poller_tags': self.poller_tags,
-                        'reactionner_tags': self.reactionner_tags,
+                        # The lists travel as text in the URL
+                        'poller_tags': ','.join(self.poller_tags),
+                        'reactionner_tags': ','.join(self.reactionner_tags),
                         'worker_name': self.name,
-                        'module_types': self.q_by_mod.keys(),
+                        'module_types': ','.join(self.q_by_mod),
                     }
                     slots = self.get_available_slots()
                     if slots is not None:
