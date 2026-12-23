@@ -598,13 +598,13 @@ class Config(Item):
             BoolProp(default=False),
         # Empty: no authority, so the certificates are not verified
         'ca_cert':
-            StringProp(default='etc/certs/ca.pem'),
+            StringProp(default='/etc/shinken/certs/ca.pem'),
 
         'server_cert':
-            StringProp(default='etc/certs/server.cert'),
+            StringProp(default='/etc/shinken/certs/server.cert'),
 
         'server_key':
-            StringProp(default='etc/certs/server.key'),
+            StringProp(default='/etc/shinken/certs/server.key'),
 
         'hard_ssl_name_check':
             BoolProp(default=False),

@@ -28,7 +28,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `additional_freshness_latency` | entier | `15` | Secondes ajoutées à `freshness_threshold`. |
 | `aggressive_memory_management` | 0 ou 1 | `0` | 1 = rendre régulièrement la mémoire libre au système (`malloc_trim` de la glibc). |
 | `allow_add_simple_poller` | 0 ou 1 | `0` | 1 = accepter la commande externe `ADD_SIMPLE_POLLER`, qui ajoute un poller. Il reçoit les checks de son realm, mots de passe compris. |
-| `ca_cert` | texte | `etc/certs/ca.pem` | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
+| `ca_cert` | texte | `/etc/shinken/certs/ca.pem` | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
 | `cached_host_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un hôte maître pour qu'une dépendance s'en serve sans relancer son check. |
 | `cached_service_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un service maître pour qu'une dépendance s'en serve sans relancer son check. |
 | `check_external_commands` | 0 ou 1 | `1` | Seulement affiché par Livestatus. **0 n'empêche pas** Shinken d'exécuter les commandes externes : pour cela, retirer le module `named-pipe` et mettre `allow_commands 0` à Livestatus. |
@@ -92,8 +92,8 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `process_performance_data` | 0 ou 1 | `1` | 0 = ne garder, ni transmettre, aucune donnée de performance. |
 | `retention_update_interval` | entier | `60` | Minutes entre deux sauvegardes de l'état par le module de rétention. 0 = seulement à l'arrêt. |
 | `runners_timeout` | entier | `3600` | Durée maximale, en secondes, d'un script de découverte (`shinken-discovery`). |
-| `server_cert` | texte | `etc/certs/server.cert` | Certificat de l'arbiter. Donner un chemin complet. |
-| `server_key` | texte | `etc/certs/server.key` | Clé privée du certificat de l'arbiter. Donner un chemin complet. |
+| `server_cert` | texte | `/etc/shinken/certs/server.cert` | Certificat de l'arbiter. Donner un chemin complet. |
+| `server_key` | texte | `/etc/shinken/certs/server.key` | Clé privée du certificat de l'arbiter. Donner un chemin complet. |
 | `service_check_timeout` | entier | `60` | Durée maximale, en secondes, d'un check de service. |
 | `service_perfdata_command` | texte |   | Commande lancée par un reactionner après chaque check de service qui a des données de performance. |
 | `shared_secret_file` | texte |   | Fichier du secret partagé, pour l'arbiter. Vide = variable `SHINKEN_SHARED_SECRET_FILE`, puis `/etc/shinken/shared_secret`, puis `/var/lib/shinken/shared_secret`. |

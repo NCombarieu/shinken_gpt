@@ -58,14 +58,15 @@ configuration de chaque machine, puis redémarrez tout.
 - Dans `shinken.cfg` : `use_ssl=1`. Les trois chemins y sont déjà. Les daemons
   déclarés dans `arbiters/`, `schedulers/`, `pollers/`, etc. suivent, sauf si leur
   déclaration contient `use_ssl`.
-- Dans **chaque** `daemons/*.ini` : `use_ssl=1`, et **décommentez** les trois
-  chemins. Sans eux, le daemon s'arrête avec `the SSL certificate … is missing`.
+- Dans **chaque** `daemons/*.ini` : `use_ssl=1`. Les trois chemins en commentaire sont
+  les valeurs par défaut : ne les changez que si vos fichiers sont ailleurs.
 
 ```bash
-sed -i -E -e 's/^use_ssl=0/use_ssl=1/' \
-    -e 's/^#(ca_cert|server_cert|server_key)=/\1=/' etc/daemons/*.ini
-sed -i -E 's/^use_ssl=0/use_ssl=1/' etc/shinken.cfg
+sed -i 's/^use_ssl=0/use_ssl=1/' etc/daemons/*.ini etc/shinken.cfg
 ```
+
+Un daemon qui ne trouve pas un de ces fichiers s'arrête avec
+`the SSL certificate … is missing`.
 
 Le test de santé des conteneurs lit lui-même `use_ssl` : il n'y a rien à changer
 dans `compose.yaml` ni dans les quadlets.
