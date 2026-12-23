@@ -335,18 +335,23 @@ class Dispatcher:
                                 # to see if reactionner is in. If not, we remove he sched_id for it
                                 if satellite not in r.to_satellites_managed_by[kind][cfg_id]:
                                     id_to_delete.append(cfg_id)
+                    # It must not get them again with its next configuration
+                    for cfg_id in id_to_delete:
+                        satellite.cfg['schedulers'].pop(cfg_id, None)
                     # Maybe we removed all cfg_id of this reactionner
                     # We can put it idle, no active and wait_new_conf
                     if len(id_to_delete) == len(cfg_ids):
                         satellite.active = False
                         logger.info("I ask %s to wait a new conf", satellite.get_name())
-                        satellite.wait_new_conf()
+                        if satellite.wait_new_conf():
+                            satellite.managed_confs = {}
                     else:
                         # It is not fully idle, just less cfg
                         for id in id_to_delete:
                             logger.info("I ask to remove configuration N%d from %s",
                                         id, satellite.get_name())
-                            satellite.remove_from_conf(id)
+                            if satellite.remove_from_conf(id):
+                                satellite.managed_confs.pop(id, None)
 
 
     # Make an ORDERED list of schedulers so we can

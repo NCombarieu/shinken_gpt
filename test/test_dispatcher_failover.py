@@ -160,6 +160,19 @@ class TestDegradedCluster(FakeSatellitesTest):
         self.assertEqual(3, len(self.daemons['poller-1'].confs))
         self.assertEqual(1, len(self.get_log_match('had the configuration 0 but is dead')))
 
+    def test_no_scheduler_at_all(self):
+        self.kill('scheduler-master')
+        self.kill('scheduler-spare')
+        self.tick(70)
+        self.assertEqual(1, len(self.get_log_match('configuration 0 is unmanaged')))
+        self.clear_logs()
+        self.tick(300)
+        self.assertEqual([], self.get_log_match('(?i)dispatch|satellite|unmanaged|trying'))
+        self.start('scheduler-spare')
+        self.tick_until(lambda: self.link('scheduler-spare').alive, 61)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual(1, len(self.get_log_match('OK, all schedulers configurations')))
+
 
 if __name__ == '__main__':
     unittest.main()
