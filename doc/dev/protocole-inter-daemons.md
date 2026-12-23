@@ -73,7 +73,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 |---|---|---|---|
 | `/got_conf` | GET | scheduler, satellites | une configuration est-elle arrivée ? |
 | `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir ce scheduler |
-| `/push_broks` | POST | broker | broks de l'arbiter |
+| `/push_broks` | POST | broker | broks de l'arbiter. Chaque minute, et après un `/put_conf`, il y a l'état de tous les daemons, précédé de leurs noms (`daemon_names`) : un module oublie les autres. |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
 | `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |

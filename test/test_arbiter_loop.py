@@ -25,9 +25,13 @@ from shinken_test import time_hacker  # noqa: F401 (sets the paths)
 from shinken.brok import Brok
 from shinken.daemon import Daemon
 from shinken.daemons.arbiterdaemon import Arbiter
-from shinken.dispatcher import Dispatcher
 from shinken.log import logger
-from shinken.objects.brokerlink import BrokerLink
+from shinken.misc.regenerator import Regenerator
+from shinken.objects.brokerlink import BrokerLink, BrokerLinks
+from shinken.objects.pollerlink import PollerLinks
+from shinken.objects.reactionnerlink import ReactionnerLinks
+from shinken.objects.receiverlink import ReceiverLinks
+from shinken.objects.schedulerlink import SchedulerLink, SchedulerLinks
 
 
 class Broker(BrokerLink):
@@ -38,6 +42,7 @@ class Broker(BrokerLink):
         self.fill_default()
         self.accepts = True
         self.received = []
+        self.managed_confs = {0: 1}
 
     def push_broks(self, broks):
         self.received.append([brok.data for brok in broks])
@@ -68,13 +73,7 @@ class TestSecretProblem(unittest.TestCase):
     def test_secret_problem(self):
         broker = Broker()
         self.assertEqual('', self.arbiter.secret_problem())
-        self.arbiter.conf.brokers = [broker]
-        for table in ('arbiters', 'schedulers', 'pollers', 'reactionners', 'receivers'):
-            setattr(self.arbiter.conf, table, [])
-        self.arbiter.conf.max_plugins_output_length = 0
-        self.arbiter.conf.realms = []
-        self.arbiter.conf.confs = {}
-        self.arbiter.dispatcher = Dispatcher(self.arbiter.conf, None)
+        self.arbiter.dispatcher = mock.Mock(elements=[broker], arbiters=[])
         self.assertEqual('', self.arbiter.secret_problem())
         # The time to change the secret of each daemon, and to start under Podman
         early, late = self.refuse(broker, 299, 301)
@@ -133,6 +132,19 @@ class TestPushBroks(unittest.TestCase):
         self.assertEqual([[], [[3]]], self.push(*brokers))
         self.assertEqual([], self.waiting())
 
+    def test_spare_broker_that_waits(self):
+        """It has no configuration, so no module: it would lose them"""
+        spare, broker = Broker('broker-spare'), Broker('broker-1')
+        spare.managed_confs = {}
+        self.add_broks(0, 3)
+        self.assertEqual([[], [[0, 1, 2]]], self.push(spare, broker))
+        # For the first one that has a configuration
+        broker.managed_confs = {}
+        self.add_broks(3, 5)
+        self.assertEqual([[], []], self.push(spare, broker))
+        spare.managed_confs = {0: 2}
+        self.assertEqual([[[3, 4]], []], self.push(spare, broker))
+
     def test_slow_broker(self):
         broker = Broker(broks_batch=1)
         clock = [1000.0]
@@ -177,6 +189,74 @@ class TestPushBroks(unittest.TestCase):
         self.add_broks(0, 10)
         self.assertEqual([[]], self.push(broker))
         self.assertEqual([], self.waiting())
+
+
+class TestDaemonsOfBroker(unittest.TestCase):
+    """Livestatus shows the daemons that the arbiter gave to its broker."""
+
+    def setUp(self):
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.arbiter = Arbiter([''], False, False, False, False, None)
+        self.brokers = [Broker('broker-1'), Broker('broker-2')]
+        self.brokers[1].managed_confs = {}
+        conf = self.arbiter.conf
+        conf.brokers, conf.schedulers = BrokerLinks(self.brokers), SchedulerLinks([
+            SchedulerLink({'scheduler_name': 'scheduler-%d' % i}) for i in (1, 2)])
+        conf.pollers, conf.reactionners = PollerLinks([]), ReactionnerLinks([])
+        conf.receivers = ReceiverLinks([])
+        self.clock = [1000.0]
+        patcher = mock.patch('time.monotonic', lambda: self.clock[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sent(self):
+        self.arbiter.refresh_daemons_of_broker()
+        broks, self.arbiter.broks = self.arbiter.broks, []
+        return [brok.type for brok in broks]
+
+    DAEMONS = (['daemon_names'] + ['initial_broker_status'] * 2
+               + ['initial_scheduler_status'] * 2)
+
+    def test_one_broker(self):
+        self.assertEqual(self.DAEMONS, self.sent())
+        self.assertEqual([], self.sent())
+        # Maybe its livestatus module was restarted
+        self.clock[0] += 61
+        self.assertEqual(self.DAEMONS, self.sent())
+        self.assertEqual([], self.sent())
+
+    def test_broker_that_was_restarted(self):
+        self.sent()
+        with mock.patch('shinken.objects.satellitelink.HTTPClient'):
+            self.assertTrue(self.brokers[0].put_conf({}))
+        self.assertEqual(self.DAEMONS, self.sent())
+
+    def test_failover(self):
+        self.sent()
+        self.brokers[0].alive = False
+        self.assertEqual([], self.sent())
+        self.brokers[1].managed_confs = {0: 1}
+        self.assertEqual(self.DAEMONS, self.sent())
+
+    def test_livestatus_tables(self):
+        """What the regenerator has, after a restart of the arbiter without some daemons"""
+        regenerator = Regenerator()
+
+        def names():
+            self.arbiter.refresh_daemons_of_broker()
+            for brok in self.arbiter.broks:
+                brok.prepare()
+                regenerator.manage_brok(brok)
+            self.arbiter.broks = []
+            return [sorted(link.get_name() for link in links)
+                    for links in (regenerator.brokers, regenerator.schedulers,
+                                  regenerator.pollers)]
+        self.assertEqual([['broker-1', 'broker-2'], ['scheduler-1', 'scheduler-2'], []], names())
+        self.brokers[0].daemons_sent_at = None
+        self.arbiter.conf.brokers = BrokerLinks(self.brokers[:1])
+        self.arbiter.conf.schedulers = SchedulerLinks([
+            SchedulerLink({'scheduler_name': 'scheduler-%d' % i}) for i in (3, 2)])
+        self.assertEqual([['broker-1'], ['scheduler-2', 'scheduler-3'], []], names())
 
 
 class TestGetExternalCommands(unittest.TestCase):

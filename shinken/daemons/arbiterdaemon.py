@@ -189,6 +189,9 @@ class Arbiter(Daemon):
     # Seconds given to the brokers at each turn, if they are slow
     MAX_PUSH_TIME = 3
 
+    # Seconds between two times when we give the state of all the daemons to the broker
+    DAEMONS_INTERVAL = 60
+
     # Seconds before the health check tells that a daemon refuses our shared secret
     MAX_TIME_REFUSED = 300
 
@@ -260,15 +263,12 @@ class Arbiter(Daemon):
     # so we find the broker responsible for our broks,
     # and we send it to him. If it refuses them, they are for the next one, or
     # for the next turn: the main loop has other things to do
-    # TODO: better find the broker, here it can be dead?
-    # or not the good one?
     def push_broks_to_broker(self):
-        brokers = [b for b in self.conf.brokers if b.manage_arbiters]
-        if not brokers:
+        if not any(b.manage_arbiters for b in self.conf.brokers):
             # Nobody will ever take them
             del self.broks[:]
         end = time.monotonic() + self.MAX_PUSH_TIME
-        for brk in [b for b in brokers if b.is_available()]:
+        for brk in self.get_working_brokers():
             while self.broks and not self.interrupted and time.monotonic() < end:
                 count = len(self.broks)
                 if brk.broks_batch > 0:
@@ -279,6 +279,24 @@ class Arbiter(Daemon):
                 del self.broks[:count]
                 statsmgr.incr('core.arbiter.broks.out', count, 'queue')
         limit_queue(self.broks, self.MAX_WAITING_BROKS, 'broks for the broker')
+
+
+    # The brokers that can take our broks. Not a spare one that waits: its modules are not
+    # loaded
+    def get_working_brokers(self):
+        return [b for b in self.conf.brokers
+                if b.manage_arbiters and b.managed_confs and b.is_available()]
+
+
+    # Livestatus knows the daemons from their links only. The broker that takes our broks needs
+    # all of them if it was restarted, or if it replaces another one. We do not know if one of
+    # its modules was restarted alone, so give them again from time to time
+    def refresh_daemons_of_broker(self):
+        now = time.monotonic()
+        for brk in self.get_working_brokers()[:1]:
+            if brk.daemons_sent_at is None or now - brk.daemons_sent_at > self.DAEMONS_INTERVAL:
+                brk.daemons_sent_at = now
+                self.get_initial_broks_from_satellitelinks()
 
 
     # We must take external_commands from all satellites
@@ -316,6 +334,9 @@ class Arbiter(Daemon):
         tabs = [self.conf.brokers, self.conf.schedulers,
                 self.conf.pollers, self.conf.reactionners,
                 self.conf.receivers]
+        # Some daemons may no longer be in the configuration
+        self.add(Brok('daemon_names', {tab.inner_class.my_type + 's': [s.get_name() for s in tab]
+                                       for tab in tabs}))
         for tab in tabs:
             for s in tab:
                 b = s.get_initial_status_brok()
@@ -808,9 +829,6 @@ class Arbiter(Daemon):
         self.dispatcher.dispatch()
         self.dispatcher.push_host_names()
 
-        # Now we can get all initial broks for our satellites
-        self.get_initial_broks_from_satellitelinks()
-
         suppl_socks = None
 
         # Now create the external commander. It's just here to dispatch
@@ -882,6 +900,7 @@ class Arbiter(Daemon):
 
             # Maybe our satellites links raise new broks. Must reap them
             self.get_broks_from_satellitelinks()
+            self.refresh_daemons_of_broker()
 
             # One broker is responsible for our broks,
             # we must give him our broks

@@ -40,6 +40,7 @@ from shinken.eventhandler import EventHandler
 from shinken.http_client import HTTPException
 from shinken.log import logger
 from shinken.notification import Notification
+from shinken.satellite import IForArbiter
 
 # time may be replaced by the fake clock of shinken_test in the same process
 real_clock = time.monotonic
@@ -322,6 +323,15 @@ class TestSatelliteActions(unittest.TestCase):
         self.assertEqual([], self.scheduler['wait_homerun'])
         self.satellite.manage_action_return(new)
         self.assertEqual([new], self.scheduler['wait_homerun'])
+
+    def test_broks_of_the_arbiter_without_configuration(self):
+        """A spare broker does not read them"""
+        satellite = self.satellite
+        satellite.arbiter_broks, satellite.arbiter_broks_lock = [], threading.Lock()
+        with mock.patch.object(IForArbiter, 'MAX_ARBITER_BROKS', 5):
+            for first in range(0, 12, 3):
+                satellite.interface.push_broks(list(range(first, first + 3)))
+        self.assertEqual([7, 8, 9, 10, 11], satellite.arbiter_broks)
 
     def test_statistics_for_debug_are_not_computed_for_nothing(self):
         satellite = self.satellite

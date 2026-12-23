@@ -58,6 +58,7 @@ from shinken.daemon import Daemon, Interface
 from shinken.log import logger
 from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.stats import statsmgr
+from shinken.misc.common import limit_queue
 
 
 # An action that has not come back this many seconds after its timeout, while
@@ -99,6 +100,9 @@ def load_objects(answer):
 # Interface for Arbiter, our big MASTER
 # It gives us our conf
 class IForArbiter(Interface):
+
+    # Broks of the arbiter that wait in a broker
+    MAX_ARBITER_BROKS = 50000
 
     doc = 'Remove a scheduler connection (internal)'
     # Arbiter ask us to do not manage a scheduler_id anymore
@@ -142,6 +146,8 @@ class IForArbiter(Interface):
     def push_broks(self, broks):
         with self.app.arbiter_broks_lock:
             self.app.arbiter_broks.extend(broks)
+            # A broker without configuration does not read them
+            limit_queue(self.app.arbiter_broks, self.MAX_ARBITER_BROKS, 'broks of the arbiter')
     push_broks.method = 'post'
     # We are using a Lock just for NOT lock this call from the arbiter :)
     push_broks.need_lock = False
