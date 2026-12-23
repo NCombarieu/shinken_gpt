@@ -225,24 +225,16 @@ class MacroResolver(Borg):
                                     self._delete_unwanted_caracters(macros[macro]['val'])
                 if macros[macro]['type'] == 'CUSTOM':
                     cls_type = macros[macro]['class']
-                    # Beware : only cut the first _HOST value, so the macro name can have it on it..
-                    macro_name = re.split('_' + cls_type, macro, 1)[1].upper()
-                    # Ok, we've got the macro like MAC_ADDRESS for _HOSTMAC_ADDRESS
-                    # Now we get the element in data that have the type HOST
-                    # and we check if it got the custom value
+                    val = None
                     for elt in data:
                         if elt is not None and elt.__class__.my_type.upper() == cls_type:
-                            if '_' + macro_name in elt.customs:
-                                macros[macro]['val'] = elt.customs['_' + macro_name]
-                            # Then look on the macromodulations, in reserver order, so
-                            # the last to set, will be the firt to have. (yes, don't want to play
-                            # with break and such things sorry...)
-                            mms = getattr(elt, 'macromodulations', [])
-                            for mm in mms[::-1]:
-                                # Look if the modulation got the value,
-                                # but also if it's currently active
-                                if '_' + macro_name in mm.customs and mm.is_active():
-                                    macros[macro]['val'] = mm.customs['_' + macro_name]
+                            val = self._get_custom_value(elt, macro)
+                    if val is not None:
+                        macros[macro]['val'] = val
+                    elif ':' in macro:
+                        # $_HOSTFOO:srv-1$ is the custom variable FOO of the
+                        # host srv-1
+                        macros[macro]['type'] = 'ONDEMAND'
                 if macros[macro]['type'] == 'ONDEMAND':
                     macros[macro]['val'] = self._resolve_ondemand(macro, data)
 
@@ -320,53 +312,55 @@ class MacroResolver(Borg):
             except IndexError:
                 return ''
 
+    # Get the value of a custom macro like _HOSTMAC_ADDRESS from an element, or
+    # None if this element does not have it.
+    def _get_custom_value(self, elt, macro):
+        # Beware : only cut the first _HOST value, so the macro name can have it on it..
+        custom_name = '_' + macro[len('_' + elt.__class__.my_type):].upper()
+        # The first active macromodulation that has it wins over the element
+        for mm in getattr(elt, 'macromodulations', []):
+            if custom_name in mm.customs and mm.is_active():
+                return mm.customs[custom_name]
+        return elt.customs.get(custom_name)
+
+    # Get the value of a macro like HOSTSTATE or _HOSTMAC_ADDRESS from an
+    # element. A macro that this element does not know is void.
+    def _get_macro_value(self, elt, macro):
+        cls = elt.__class__
+        if self._is_custom_macro_of(cls, macro):
+            return self._get_custom_value(elt, macro) or ''
+        if macro not in cls.macros:
+            return ''
+        return self._get_value_from_element(elt, cls.macros[macro])
+
+    def _is_custom_macro_of(self, cls, macro):
+        return re.match(r'_%s\w' % cls.my_type.upper(), macro) is not None
+
     # Resolve on-demand macro, quite hard in fact
     def _resolve_ondemand(self, macro, data):
-        # print "\nResolving macro", macro
+        # Without init() we do not know the other elements
+        if not hasattr(self, 'conf'):
+            return ''
         elts = macro.split(':')
-        nb_parts = len(elts)
         macro_name = elts[0]
+        elt_name = elts[1]
+        # The name can be void, so it's the host in data that is important.
+        # We use our self.host_class to find the host in the data :)
+        if elt_name == '':
+            for elt in data:
+                if elt is not None and elt.__class__ == self.host_class:
+                    elt_name = elt.host_name
         # Len 3 == service, 2 = all others types...
-        if nb_parts == 3:
-            val = ''
-            # print "Got a Service on demand asking...", elts
-            (host_name, service_description) = (elts[1], elts[2])
-            # host_name can be void, so it's the host in data
-            # that is important. We use our self.host_class to
-            # find the host in the data :)
-            if host_name == '':
-                for elt in data:
-                    if elt is not None and elt.__class__ == self.host_class:
-                        host_name = elt.host_name
-            # Ok now we get service
-            s = self.services.find_srv_by_name_and_hostname(host_name, service_description)
-            if s is not None:
-                cls = s.__class__
-                prop = cls.macros[macro_name]
-                val = self._get_value_from_element(s, prop)
-                # print "Got val:", val
-                return val
-        # Ok, service was easy, now hard part
-        else:
-            val = ''
-            elt_name = elts[1]
-            # Special case: elt_name can be void
-            # so it's the host where it apply
-            if elt_name == '':
-                for elt in data:
-                    if elt is not None and elt.__class__ == self.host_class:
-                        elt_name = elt.host_name
-            for list in self.lists_on_demand:
-                cls = list.inner_class
-                # We search our type by looking at the macro
-                if macro_name in cls.macros:
-                    prop = cls.macros[macro_name]
-                    i = list.find_by_name(elt_name)
-                    if i is not None:
-                        val = self._get_value_from_element(i, prop)
-                        # Ok we got our value :)
-                        break
-            return val
+        if len(elts) == 3:
+            s = self.services.find_srv_by_name_and_hostname(elt_name, elts[2])
+            return self._get_macro_value(s, macro_name) if s is not None else ''
+        for items in self.lists_on_demand:
+            cls = items.inner_class
+            # We search our type by looking at the macro
+            if macro_name in cls.macros or self._is_custom_macro_of(cls, macro_name):
+                i = items.find_by_name(elt_name)
+                if i is not None:
+                    return self._get_macro_value(i, macro_name)
         return ''
 
 

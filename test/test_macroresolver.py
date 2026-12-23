@@ -226,6 +226,45 @@ class TestMacroResolver(ShinkenTest):
         self.assertIsInstance(value, str)
         self.assertRegex(value, r'\d{4}$')
 
+    # Resolve a string like a command argument, with the data of a check
+    def resolve(self, string, item=None):
+        if item is None:
+            item = self.get_hst_svc()[0]
+        cc = CommandCall(self.conf.commands, 'special_macro')
+        cc.args = [string]
+        com = self.get_mr().resolve_command(cc, item.get_data_for_checks())
+        self.assertTrue(com.startswith('plugins/nothing'), com)
+        return com[len('plugins/nothing '):]
+
+    def test_unknown_ondemand_macros_are_void(self):
+        for macro in ('$FOO:test_host_0:test_ok_0$', '$FOO:test_host_0$', '$FOO:$',
+                      '$HOSTSTATE:nohost$', '$SERVICESTATE:test_host_0:nosvc$',
+                      '$_HOSTFOO:nohost$', '$_HOSTNOTHING:test_host_0$',
+                      '$_HOSTOSTYPE:test_host_0:test_ok_0$', '$A:B:C:D$'):
+            self.assertEqual('[]', self.resolve('[%s]' % macro), macro)
+
+    def test_ondemand_custom_macros(self):
+        (svc, hst) = self.get_hst_svc()
+        router = self.sched.hosts.find_by_name('test_router_0')
+        other = self.sched.services.find_srv_by_name_and_hostname(
+            'test_host_0', 'test_another_service')
+        router.customs['_FOO'] = 'of the router'
+        hst.customs['_FOO'] = 'of the host'
+        other.customs['_FOO'] = 'of the other service'
+        contact = self.sched.contacts.find_by_name('test_contact')
+        contact.customs['_PHONE'] = '0123'
+        self.assertEqual('of the router', self.resolve('$_HOSTFOO:test_router_0$'))
+        self.assertEqual('of the host', self.resolve('$_HOSTFOO:$'))
+        self.assertEqual('of the other service',
+                         self.resolve('$_SERVICEFOO:test_host_0:test_another_service$'))
+        # Also from a host, that is no service at all
+        self.assertEqual('of the other service',
+                         self.resolve('$_SERVICEFOO::test_another_service$', hst))
+        self.assertEqual('0123', self.resolve('$_CONTACTPHONE:test_contact$'))
+        # A custom variable with a ":" in its name is still a custom variable
+        hst.customs['_FOO:TEST_ROUTER_0'] = 'strange name'
+        self.assertEqual('strange name', self.resolve('$_HOSTFOO:test_router_0$'))
+
 
 if __name__ == '__main__':
     unittest.main()
