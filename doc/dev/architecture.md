@@ -185,7 +185,7 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 |---|---|
 | `/ping` | le serveur HTTP répond, même si la boucle principale est bloquée |
 | `/main_loop_age` | secondes depuis le dernier tour de la boucle principale |
-| `/secret_problem` | pourquoi ce daemon et les autres se refusent à cause du secret |
+| `/secret_problem` | ce qui ne va pas avec le secret partagé de ce daemon |
 | `/get_stats_struct` | version, état des modules, métriques internes |
 | `shinken-healthcheck` | combine les trois premières ; utilisé par l'image |
 | `shinken/stats.py` | envoie les métriques internes à StatsD |

@@ -1,10 +1,12 @@
-"""Daemons without the same shared secret do nothing together: their health checks say it."""
+"""Daemons without the same shared secret do nothing together: the health check of the arbiter
+says it, and the one of a daemon without any secret, or with an old one."""
 
 import json
 import os
 import subprocess
 import sys
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 from http_test_server import SECRET, http_daemon_serving
@@ -16,9 +18,9 @@ from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.http_client import HTTPClient, HTTPException
-from shinken.http_daemon import HTTPDaemon
 from shinken.log import logger
 from shinken.misc import sharedsecret
+from shinken.objects.pollerlink import PollerLink
 
 HEALTHCHECK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "bin", "shinken-healthcheck")
@@ -56,9 +58,9 @@ def problem_seen_by_a_stranger(port):
         return json.loads(answer.read())
 
 
-def call(port, secret):
+def call(port, secret, page="have_conf"):
     try:
-        return HTTPClient("127.0.0.1", port, shared_secret=secret).get("have_conf")
+        return HTTPClient("127.0.0.1", port, shared_secret=secret).get(page)
     except HTTPException:
         return "refused"
 
@@ -70,7 +72,7 @@ def health(port, *options):
     return done.returncode, done.stdout
 
 
-@pytest.mark.parametrize("create", [
+DAEMONS = pytest.mark.parametrize("create", [
     lambda: Arbiter([""], False, False, False, None, None),
     lambda: Broker(None, False, False, False, None, None),
     lambda: Poller(None, False, False, False, None, None),
@@ -78,6 +80,9 @@ def health(port, *options):
     lambda: Receiver(None, False, False, False, None),
     lambda: Shinken(None, False, False, False, None, None),
 ], ids=["arbiter", "broker", "poller", "reactionner", "receiver", "scheduler"])
+
+
+@DAEMONS
 def test_daemon_without_secret(create, secret_file):
     daemon = create()
     with serving(daemon, shared_secret="") as port:
@@ -143,23 +148,42 @@ def test_migration_is_not_a_problem(poller, secret_file):
             assert problem_seen_by_a_stranger(port) == ""
 
 
-def test_daemons_with_different_secrets(poller, secret_file, monkeypatch):
-    """Two machines where each one created its own secret."""
-    with serving(poller) as port:
-        assert call(port, "secret of the other machine") == "refused"
-        assert problem_seen_by_a_stranger(port).startswith("it refuses a daemon that has another")
-        assert health(port)[0] == 1
-        # Repaired on the other machine
-        assert call(port, SECRET) is False
-        assert problem_seen_by_a_stranger(port) == ""
+@DAEMONS
+def test_wrong_secrets_received_change_nothing(create, secret_file):
+    """They come from a stranger, or from a machine that was removed and has the old secret.
 
-        # A stranger does not make a working daemon look ill
-        assert call(port, "guess") == "refused"
+    Compose and the quadlets wait for healthy daemons to start the arbiter, and nobody calls the
+    arbiter with the right secret.
+    """
+    secret_file.write_text(SECRET)
+    with serving(create()) as port:
+        for page in ("have_conf", "ping", "secret_problem"):
+            assert call(port, "old secret", page) == ("refused" if page == "have_conf" else
+                                                      "pong" if page == "ping" else "")
         assert problem_seen_by_a_stranger(port) == ""
-        # But the arbiter started again with another secret, and only it calls us
-        monkeypatch.setattr(HTTPDaemon, "MAX_TIME_WITHOUT_SECRET", 0)
-        assert call(port, "guess") == "refused"
-        assert problem_seen_by_a_stranger(port) != ""
+        assert health(port)[0] == 0
+
+
+def test_arbiter_tells_that_a_daemon_has_another_secret(poller, secret_file, monkeypatch):
+    """Two machines where each one created its own secret."""
+    link = PollerLink({"poller_name": "poller-1", "address": "127.0.0.1", "check_interval": "0"})
+    link.fill_default()
+    link.con = None
+    arbiter = Arbiter([""], False, False, False, None, None)
+    arbiter.dispatcher = SimpleNamespace(elements=[link], arbiters=[])
+    monkeypatch.setattr(Arbiter, "MAX_TIME_REFUSED", 0)
+    with serving(poller, shared_secret="secret of the other machine") as port:
+        link.set_arbiter_satellitemap({"port": port})
+        link.update_infos()
+        assert health(port)[0] == 0
+    with serving(arbiter) as port:
+        assert health(port) == (
+            1, "CRITICAL - poller: 1 daemon(s) refuse its shared secret, its log names them: copy "
+               "the same file to every machine, then restart the daemons\n")
+        with serving(poller) as poller_port:
+            link.set_arbiter_satellitemap({"port": poller_port})
+            link.update_infos()
+        assert health(port)[0] == 0
 
 
 def test_client_without_any_secret_changes_nothing(poller, secret_file):

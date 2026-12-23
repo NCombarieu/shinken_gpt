@@ -6,8 +6,8 @@ Two modes:
 * Daemon probe (``--daemon ROLE``, used by the container HEALTHCHECK):
   calls ``GET /ping`` on the HTTP port of the daemon and expects ``pong``,
   then ``GET /main_loop_age``: a daemon whose main loop is stuck still answers
-  to /ping, and ``GET /secret_problem``: a daemon and the others can refuse each
-  other because of their shared secrets. With ``--livestatus`` it also sends
+  to /ping, and ``GET /secret_problem``: a daemon that has no shared secret, or an
+  old one, does nothing with the others. With ``--livestatus`` it also sends
   ``GET status`` to Livestatus.
   Exit 0 when everything answers, 1 otherwise, with one line explaining what
   failed.

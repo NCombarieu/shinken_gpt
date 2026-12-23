@@ -131,7 +131,7 @@ class Interface(object):
     main_loop_age.need_lock = False
     main_loop_age.doc = doc
 
-    doc = 'Why the other daemons are refused, or nothing, for the health checks. No secret needed'
+    doc = 'Problem of its shared secret, or nothing, for the health checks. No secret needed'
     def secret_problem(self):
         return self.app.secret_problem()
     secret_problem.need_lock = False
@@ -1237,7 +1237,7 @@ class Daemon(object):
         return max(0, int(age))
 
 
-    # Why the daemons refuse each other because of the shared secret, '' if they do not
+    # What is wrong with our shared secret, '' if nothing is
     def secret_problem(self):
         if self.http_daemon is None:
             return ''
