@@ -34,6 +34,7 @@ import threading
 from shinken.action import Action
 from shinken.external_command import ExternalCommand
 from shinken.check import Check
+from shinken.commandcall import CommandCall
 from shinken.notification import Notification
 from shinken.eventhandler import EventHandler
 from shinken.brok import Brok
@@ -200,6 +201,9 @@ class Scheduler(object):
         self.instance_name = conf.instance_name
         # and push flavor
         self.push_flavor = conf.push_flavor
+
+        # To know, at each save, what the external commands changed
+        self.configured_program_state = self.get_program_state()
 
         # Now we can update our 'ticks' for special calls
         # like the retention one, etc
@@ -1005,8 +1009,11 @@ class Scheduler(object):
     # data
     def get_retention_data(self):
         # We create an all_data dict with list of useful retention data dicts
-        # of our hosts, services and contacts. The older versions ignore the contacts.
-        all_data = {'hosts': {}, 'services': {}, 'contacts': {}}
+        # of our hosts, services and contacts. The older versions ignore the contacts and the
+        # program.
+        all_data = {'hosts': {}, 'services': {}, 'contacts': {}, 'program': {
+            prop: value for prop, value in self.get_program_state().items()
+            if value != self.configured_program_state[prop]}}
         for h in self.hosts:
             all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
@@ -1015,6 +1022,51 @@ class Scheduler(object):
         for c in self.contacts:
             all_data['contacts'][c.contact_name] = self.get_object_retention_data(c)
         return all_data
+
+
+    # What the external commands can change in the whole program
+    program_switches = (
+        'enable_notifications', 'execute_host_checks', 'execute_service_checks',
+        'accept_passive_host_checks', 'accept_passive_service_checks', 'enable_event_handlers',
+        'enable_flap_detection', 'process_performance_data', 'obsess_over_hosts',
+        'obsess_over_services', 'check_host_freshness', 'check_service_freshness')
+    program_commands = ('global_host_event_handler', 'global_service_event_handler')
+
+    def get_program_state(self):
+        state = {prop: getattr(self.conf, prop) for prop in self.program_switches}
+        for prop in self.program_commands:
+            command = getattr(self.conf, prop, None)
+            state[prop] = command.call if command else ''
+        return state
+
+    def restore_program_state(self, data):
+        """Restore what the external commands changed in the whole program.
+
+        :param dict data: the changed values, by name of the option in ``shinken.cfg``
+        """
+        # An arbiter of an older version does not send this option
+        if not data or not getattr(self.conf, 'use_retained_program_state', True):
+            return
+        restored = []
+        for prop, value in sorted(data.items()):
+            if prop in self.program_commands:
+                command = CommandCall(self.commands, value) if value else None
+                if command and not command.is_valid():
+                    logger.warning("The %s '%s' that an external command gave does not exist any "
+                                   "more: using the one of the configuration", prop, value)
+                    continue
+                setattr(self.conf, prop, command)
+            elif prop in self.program_switches:
+                setattr(self.conf, prop, value)
+                value = int(value)
+            else:
+                continue
+            restored.append('%s=%s' % (prop, value))
+        if restored:
+            logger.warning("The retention keeps what the external commands changed for all the "
+                           "hosts and services: %s", ', '.join(restored))
+            self.conf.explode_global_conf()
+            self.get_and_register_update_program_status_brok()
 
 
     # The retention has a property of the configuration, like active_checks_enabled, only if an
@@ -1085,6 +1137,8 @@ class Scheduler(object):
             c = self.contacts.find_by_name(name)
             if c is not None:
                 self.restore_contact_retention_data(c, contact_data)
+
+        self.restore_program_state(data.get('program'))
 
         # Link again the downtimes with the ones they trigger. The host or service of a
         # triggered downtime may be gone from the configuration.

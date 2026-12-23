@@ -13,10 +13,11 @@ renotifiés.
 | Conservé | Perdu au redémarrage ou au rechargement |
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
-| acquittements, commentaires, downtimes des hôtes et services | réglages globaux changés par une commande externe (`DISABLE_NOTIFICATIONS`…) |
+| acquittements, commentaires, downtimes des hôtes et services | |
 | downtimes des contacts | |
 | historique de flapping, notifications en cours | |
 | réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
+| réglages globaux changés par une commande externe : `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS`… (voir ci-dessous) | |
 
 ### Un réglage changé depuis Thruk l'emporte sur la configuration
 
@@ -40,6 +41,23 @@ envoyez `CHANGE_HOST_MODATTR;<hôte>;0` ou
 `CHANGE_SVC_MODATTR;<hôte>;<service>;0` (voir
 [envoyer une commande](15-checks-passifs-commandes-externes.md)). Il n'y a pas
 d'équivalent pour un contact : refaites l'action inverse.
+
+### Une fonction coupée pour toute la supervision le reste
+
+`DISABLE_NOTIFICATIONS`, `DISABLE_EVENT_HANDLERS`, `STOP_EXECUTING_HOST_CHECKS`
+et les autres commandes globales restent en vigueur après un redémarrage ou un
+rechargement, comme avec Nagios. Le scheduler le rappelle à chaque
+démarrage :
+
+```
+The retention keeps what the external commands changed for all the hosts and services: enable_notifications=0
+```
+
+Refaites l'action inverse (`ENABLE_NOTIFICATIONS`…) à la fin de votre
+intervention. Pour revenir à la configuration à chaque redémarrage, mettez
+`use_retained_program_state=0` dans `shinken.cfg`.
+
+### Commandes et périodes supprimées
 
 Une commande ou une période est gardée par son nom. Si ce nom n'existe plus
 dans la configuration, Shinken reprend la valeur de `etc/` et écrit

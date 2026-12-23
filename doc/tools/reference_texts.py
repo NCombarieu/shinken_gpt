@@ -635,6 +635,9 @@ CONFIG_DESCRIPTIONS = {
     'additional_freshness_latency': "Secondes ajoutées à `freshness_threshold`.",
     'retention_update_interval': "Minutes entre deux sauvegardes de l'état par le module de "
                                  "rétention. 0 = seulement à l'arrêt.",
+    'use_retained_program_state': "1 = la rétention garde les réglages globaux changés par une "
+                                  "commande externe (`DISABLE_NOTIFICATIONS`…). 0 = la "
+                                  "configuration revient à chaque redémarrage ou rechargement.",
     'cleaning_queues_interval': "Secondes entre deux nettoyages des files du scheduler, quand "
                                 "un satellite ne vient plus les vider. 0 = jamais.",
 

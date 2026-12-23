@@ -95,7 +95,8 @@ Dans Thruk, page du service (*Check Command*, avec
 ### Comment désactiver toutes les notifications pendant une intervention globale ?
 
 Commande externe `DISABLE_NOTIFICATIONS` (puis `ENABLE_NOTIFICATIONS`), ou
-un downtime sur les hôtes concernés. Voir
+un downtime sur les hôtes concernés. Sans `ENABLE_NOTIFICATIONS`, elles restent
+coupées même après un redémarrage. Voir
 [commandes externes](admin/15-checks-passifs-commandes-externes.md).
 
 ### Comment exposer l'interface sur Internet ?
