@@ -329,6 +329,17 @@ def test_a_full_disk_stops_the_container(container):
     assert "shinken-arbiter" not in result.stdout
 
 
+def test_modules_dir_of_another_main_file(container):
+    for name in ("prod.cfg", "conf/paths.cfg", "poller-2.ini"):
+        container.write(name, "a=1\n modules_dir = /var/lib/shinken/modules\n")
+    container.write("notes.txt", "modules_dir=x\n")
+    assert container.run("arbiter", "-c", "/x.cfg").returncode == 0
+    for name in ("prod.cfg", "conf/paths.cfg", "poller-2.ini"):
+        assert (container.runtime / name).read_text() == (
+            "a=1\n modules_dir =/usr/local/lib/shinken/modules\n")
+    assert (container.runtime / "notes.txt").read_text() == "modules_dir=x\n"
+
+
 def test_shipped_configuration(container):
     shutil.copytree(ROOT / "etc", container.etc, dirs_exist_ok=True)
     result = container.run("true", SHINKEN_STATUS_WEBUI="1")

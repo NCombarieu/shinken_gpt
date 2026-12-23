@@ -20,9 +20,8 @@
 #     poller, ...), sinon le nom du daemon lui-même (poller_name poller-2 ->
 #     address poller-2 : nommez le service compose comme le daemon).
 #     Une adresse explicite (nom ou IP) n'est jamais touchée.
-#  2. modules_dir de shinken.cfg et des daemons/*.ini est forcé à
-#     SHINKEN_MODULES_DIR (/usr/local/lib/shinken/modules), où l'image installe
-#     les modules.
+#  2. modules_dir des fichiers *.cfg et *.ini est forcé à SHINKEN_MODULES_DIR
+#     (/usr/local/lib/shinken/modules), où l'image installe les modules.
 #  3. si SHINKEN_STATUS_WEBUI=1 : modules/status-webui.cfg est créé si ce
 #     module n'est pas défini (port 8080), et status-webui est ajouté
 #     aux « modules » des brokers à l'adresse locale, et de celui de
@@ -270,8 +269,8 @@ prepare_container_config() {
   # 2. modules_dir (caractères spéciaux de sed protégés)
   modules_dir=$(printf '%s' "${SHINKEN_MODULES_DIR:-/usr/local/lib/shinken/modules}" \
     | sed 's/[\\&#]/\\&/g')
-  for file in "$runtime_root/shinken.cfg" "$runtime_root"/daemons/*.ini; do
-    [ -f "$file" ] || continue
+  { grep -rlE --include='*.cfg' --include='*.ini' '^[[:space:]]*modules_dir[[:space:]]*=' \
+    "$runtime_root" || true; } | while IFS= read -r file; do
     sed -i -E "s#^([[:space:]]*modules_dir[[:space:]]*=).*#\1${modules_dir}#" "$file"
   done
 
