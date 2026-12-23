@@ -16,19 +16,16 @@ Shinken ChangeLog
 
         À LIRE AVANT UNE MISE À JOUR
 
+        La procédure complète et les cas particuliers sont dans
+        doc/exploitation/06-mise-a-jour-retour-arriere.md.
+
         À faire, dans cet ordre :
-        1. Mettez à jour tous les daemons ensemble, sur toutes les machines. Un
-             mélange de versions n'est pas essayé.
-        2. Créez le secret partagé (rien à faire avec un seul hôte de conteneurs ou
-             une seule machine installée par paquets : il est créé tout seul) :
-               shinken-secret create --group shinken
-             puis copiez le fichier affiché, à l'identique, sur chaque machine qui
-             porte un daemon. Sans lui, un daemon démarre mais refuse tout échange,
-             et l'écrit au niveau CRITICAL. S'il faut poser le secret machine par
-             machine : http_allow_unauthenticated=1 dans shinken.cfg et dans les
-             fichiers .ini, le temps de l'opération seulement.
-        3. Vérifiez votre configuration avec la nouvelle version, avant d'arrêter
-             l'ancienne : shinken-arbiter -v -c /etc/shinken/shinken.cfg
+        1. Sauvegardez la configuration.
+        2. Vérifiez votre configuration avec la nouvelle version, sans arrêter
+             l'ancienne. Avec les conteneurs, construisez d'abord la nouvelle image, puis :
+               SHINKEN_VERSION=<nouvelle> podman-compose run --rm --no-deps arbiter check
+             Sinon :
+               shinken-arbiter -v -c /etc/shinken/shinken.cfg
              Des erreurs autrefois tues bloquent maintenant le démarrage :
              - une valeur fausse dans un contact, un modèle utilisé, une escalade,
                un groupe, un royaume, une commande, shinken.cfg ou un fichier .ini ;
@@ -38,28 +35,54 @@ Shinken ChangeLog
                coupe en deux : 22:00-24:00 ce jour-là, 00:00-06:00 le lendemain ;
              - une règle métier ou une expression de groupes mal écrite, par exemple
                « & » et « | » mêlés sans parenthèses ;
-             - une plage de duplicate_foreach invalide.
-        4. Avec use_ssl=1 : ca_cert doit être la vraie autorité qui a signé les
-             certificats, elle est maintenant vérifiée (deploy/gen-certs.sh en crée
-             une). use_ssl de shinken.cfg vaut aussi pour les daemons déclarés :
-             écrivez use_ssl 0 dans ceux qui restent en HTTP.
-        5. Un daemon refuse de tourner en root : donnez user et group dans son
-             fichier .ini, ou idontcareaboutsecurity=1.
-        6. Un script qui appelle le port HTTP d'un daemon doit envoyer l'en-tête
-             X-Shinken-Token, sauf pour /ping et /main_loop_age.
-        7. Un client Livestatus qui envoie plusieurs requêtes sur une connexion doit
-             ajouter « KeepAlive: on ». Hors conteneur, si Thruk est sur une autre
-             machine, mettez host et allowed_hosts dans livestatus.cfg.
+             - une plage de duplicate_foreach invalide, un trigger en Python 2 ;
+             - un module sans module_type utilisé par un daemon ;
+             - un dossier de cfg_dir ou de triggers_dir que l'arbiter ne peut pas lire.
+        3. Corrigez ce qui change de sens sans donner d'erreur :
+             - check_external_commands=0 était sans effet. Il refuse maintenant toutes
+               les commandes, y compris les résultats passifs et les actions de Thruk ;
+             - un « define receiver » sans port est appelé sur 7773, et non plus 7772 ;
+             - avec use_ssl=1, ca_cert doit être la vraie autorité qui a signé les
+               certificats : elle est maintenant vérifiée (deploy/gen-certs.sh en crée
+               une). Un chemin absent vaut /etc/shinken/certs/ca.pem, server.cert ou
+               server.key. use_ssl de shinken.cfg vaut aussi pour les daemons
+               déclarés : écrivez use_ssl 0 dans ceux qui restent en HTTP ;
+             - un daemon refuse de tourner en root : donnez user et group dans son
+               fichier .ini, ou idontcareaboutsecurity=1 ;
+             - un script qui appelle le port HTTP d'un daemon doit envoyer l'en-tête
+               X-Shinken-Token, sauf pour /ping, /main_loop_age et /secret_problem ;
+             - un client Livestatus qui envoie plusieurs requêtes sur une connexion doit
+               ajouter « KeepAlive: on ». Hors conteneur, si Thruk est sur une autre
+               machine, mettez host et allowed_hosts dans livestatus.cfg.
+        4. Créez le secret partagé, avec la nouvelle version (rien à faire avec un seul
+             hôte de conteneurs ou une seule machine installée par paquets : il est créé
+             tout seul). L'ancienne version ignore ce fichier :
+               shinken-secret create --group shinken
+             puis copiez le fichier affiché, à l'identique, sur chaque machine qui
+             porte un daemon. Sans lui, un daemon démarre mais refuse tout échange,
+             et l'écrit au niveau CRITICAL.
+        5. Arrêtez tous les daemons, sur toutes les machines. Sauvegardez
+             /var/lib/shinken, puis mettez à jour toutes les machines. Un daemon récent
+             refuse les requêtes d'un daemon ancien.
+        6. Démarrez, puis contrôlez : shinken-healthcheck réussit pour chaque daemon,
+             et arbiterd.log ne contient ni « 401 » ni « shared secret ».
 
         Ce qui change dans une installation qui marche :
+        - Des problèmes qui restaient sans message sont notifiés : attendez-vous à plus
+             d'alertes, surtout le premier jour. Un problème bloqué (période fermée,
+             downtime, hôte DOWN...) est notifié quand le blocage est fini. Après un
+             downtime ou une panne de l'hôte, Shinken attend d'abord un nouveau résultat.
+        - DISABLE_NOTIFICATIONS et les autres réglages faits par une commande externe
+             survivent à un redémarrage et gagnent sur la configuration. Annulez-les
+             après usage, ou mettez use_retained_program_state=0 pour les réglages
+             globaux.
+        - Un réglage d'hôte changé dans la configuration remplace celui de la
+             rétention, sauf s'il avait été modifié par une commande externe.
         - Les caractères ` ~ \ $ & | ' " < > ; disparaissent des sorties de plugins
              placées dans une commande : les mails perdent leurs apostrophes. Voir
              illegal_macro_output_chars.
-        - Les journaux et les fichiers d'état ne sont plus lisibles par tous (0640) :
-             mettez un collecteur de journaux dans le groupe des daemons.
-        - Un réglage d'hôte changé dans la configuration remplace celui de la
-             rétention, sauf s'il avait été modifié par une commande externe.
-        - « !hôte » dans une règle métier donne maintenant l'inverse de l'état.
+        - « !hôte » dans une règle métier donne maintenant l'inverse de l'état. Une règle
+             à trois seuils peut devenir UNKNOWN là où elle restait OK.
         - Le 1er mai et le 1er novembre deviennent fériés pour la période workhours
              fournie. Un jour écrit dans une période remplace celui de son modèle au
              lieu de s'y ajouter, et exclude est hérité.
@@ -67,22 +90,28 @@ Shinken ChangeLog
              notifications qu'ils n'envoyaient pas.
         - Des commandes externes ignorées jusqu'ici agissent, comme
              SEND_CUSTOM_SVC_NOTIFICATION. ADD_SIMPLE_POLLER est refusée.
-        - Des hôtes changent de scheduler une fois. Un fichier de rétention propre à
-             chaque scheduler ne les suit pas.
+        - Avec plusieurs schedulers, des hôtes changent de scheduler une fois, surtout si
+             les weight sont différents. Un fichier de rétention propre à chaque
+             scheduler ne les suit pas : ils perdent acquittements et downtimes.
         - Livestatus : last_state et last_hard_state sont des nombres, une requête
              fausse reçoit une erreur 45x au lieu d'être ignorée, GET log contient
              plus de lignes, le socket Unix est en 0660.
         - Les conteneurs sont en lecture seule, limités à 4 Go et 1024 processus
-             (8192 pour le poller et le reactionner) : voir .env.example.
+             (8192 pour le poller et le reactionner) : voir .env.example. Ils repartent
+             tous au démarrage de la machine si podman-restart.service est activé.
         - Le test de santé échoue si un daemon est bloqué depuis 180 s
-             (SHINKEN_MAX_LOOP_AGE, 0 pour l'éviter).
+             (SHINKEN_MAX_LOOP_AGE, 0 pour l'éviter), s'il n'a pas de secret partagé, ou
+             si d'autres refusent celui de l'arbiter depuis 5 minutes.
+        - Les journaux et les fichiers d'état ne sont plus lisibles par tous (0640) :
+             mettez un collecteur de journaux dans le groupe des daemons.
         - Les journaux des pollers et des reactionners grossissent plus vite ; la
              console suit log_level (WARNING). Plusieurs textes de messages ont
              changé : vérifiez une surveillance fondée sur eux.
         - Un module tiers qui importe shinken.db*, shinken.memoized, shinken.webui ou
-             Pyro5 doit être adapté.
-        Le fichier de rétention se lit dans les deux sens avec la version précédente :
-        un retour en arrière reste possible.
+             Pyro5 doit être adapté. Des fonctions de shinken.util ont aussi disparu.
+        Un retour en arrière reste possible : le fichier de rétention se lit dans les
+        deux sens. Seules les valeurs données par les commandes CHANGE_* et les réglages
+        globaux faits par une commande externe sont alors perdus.
 
         PORTAGE PYTHON 3
         Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.14 (sans six).
@@ -103,14 +132,21 @@ Shinken ChangeLog
         Add: deploy/gen-certs.sh, qui crée l'autorité et les certificats des daemons.
         Enh: avec use_ssl=1, le certificat des autres daemons est vérifié avec ca_cert ;
              TLS 1.2 au minimum ; un ca_cert vide désactive la vérification.
+        Fix: use_ssl=1 suffit pour activer TLS : ca_cert, server_cert et server_key ont
+             une valeur par défaut, dans /etc/shinken/certs/.
+        Fix: un client sans le secret partagé ne peut ni bloquer un daemon par des
+             connexions muettes ou lentes, ni remplir sa mémoire ou son journal.
+        Fix: en TLS, une connexion muette (répartiteur, scan de ports) ne bloque plus le
+             daemon 10 secondes, et un client parti trop tôt ne fait plus échouer la
+             connexion suivante. Une rafale de connexions n'est plus retardée.
         Enh: les échanges ne suivent plus de redirection et ignorent http_proxy.
         Enh: get_objects_properties ne donne que six tables, sans mots de passe ni
              communautés SNMP ; moins de classes sont acceptées dans un pickle.
         Enh: configurations envoyées en pickle binaire : plus petites, plus rapides.
         Fix: idontcareaboutsecurity était inversé ; fichiers des daemons en 0640.
         Fix: erreurs des appels HTTP écrites dans le journal ; un argument illisible
-             répond 400 et non 500 ; un certificat illisible n'est plus signalé comme
-             « port is not free ».
+             répond 400 et non 500 ; un certificat inutilisable est expliqué en une ligne,
+             et non plus signalé comme « port is not free » ; un refus TLS donne sa raison.
         Fix: les fichiers de diagnostic (SIGUSR2) sont privés et complets.
         Del: appel HTTP get_config, qui ne pouvait pas fonctionner.
 
@@ -121,19 +157,58 @@ Shinken ChangeLog
              max_plugins_output_length) ; une commande vide ou mal écrite donne UNKNOWN.
         Fix: les accents des plugins qui n'écrivent pas en UTF-8 sont gardés.
         Fix: les actions d'un worker mort sont reprises : un check est relancé une fois ;
-             une notification n'est jamais envoyée deux fois.
+             une notification est signalée en échec, sans être relancée.
+        Fix: un poller sans descripteurs, processus ou mémoire attend et réessaie, au lieu
+             de donner CRITICAL pour des checks qu'il n'a pas lancés.
+        Fix: max_workers, processes_by_worker, max_plugins_output_length et use_timezone
+             s'appliquent dès le rechargement, aussi aux workers déjà lancés.
+        Fix: un worker ou un module ne reste plus bloqué à son démarrage à cause d'une ligne
+             de journal en cours d'écriture ou d'une connexion de son daemon.
         Fix: poller_tags, reactionner_tags et module_types sont comparés exactement.
         Fix: une réponse illisible, un scheduler en panne ou un module en erreur
              n'arrêtent plus un poller, un reactionner ou un broker.
         Fix: après un rechargement, le broker garde les broks des satellites et oublie un
              scheduler retiré.
         Fix: un daemon dont la boucle principale échoue se termine avec le code 1.
+        Fix: un daemon s'arrête en quelques secondes même si un autre ne répond pas ; un
+             poller donne d'abord ses derniers résultats.
+        Fix: quand l'heure du système change, les daemons, Livestatus et l'archive de
+             l'historique continuent de travailler et s'arrêtent normalement.
         Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;
              --replace ne tue plus le daemon qui démarre.
         Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
              décimales, et le receiver envoie ses files d'attente.
         Fix: --profile fonctionne dans les six daemons.
         Enh: lancer un check consomme environ 8 fois moins de processeur.
+
+        NOTIFICATIONS
+        Fix: un problème confirmé pendant un blocage (période fermée, contact hors de sa
+             période, downtime, hôte DOWN, acquittement, flapping, notifications
+             désactivées) est notifié quand le blocage est fini, même avec
+             notification_interval 0. Avant, il attendait le rappel suivant, ou n'était
+             jamais notifié.
+        Enh: après un downtime, un acquittement, un flapping ou une panne de l'hôte, Shinken
+             attend le résultat du check prévu, pour ne pas notifier un problème déjà fini.
+             Sans check prévu, il attend 30 minutes au plus.
+        Fix: avec notification_interval 0, le passage de WARNING à CRITICAL est notifié,
+             chaque échec d'un service volatile aussi, et un objet dont le retour à la
+             normale n'avait pas été annoncé n'est plus muet pour toujours.
+        Fix: la période d'un contact est comparée à l'heure de l'envoi, et non plus à celle
+             du dernier check.
+        Fix: un service encore en panne après le retour de l'hôte ou du service dont il
+             dépend est notifié ; ses rappels s'arrêtent pendant la panne du maître ;
+             dependency_period est respectée.
+        Fix: avec max_check_attempts 1, le tout premier échec est HARD et notifié.
+        Fix: les services d'un hôte sans check actif ni résultat sont notifiés ; un objet
+             passif jamais vérifié est périmé après freshness_threshold, et non plus
+             quelques secondes après sa création.
+        Fix: first_notification_delay n'est plus repoussé par chaque nouveau résultat : un
+             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il est
+             aussi respecté sans notification_period.
+        Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
+             pendant que l'objet est de nouveau en panne.
+        Fix: une notification_period changée s'applique aussi aux problèmes en attente.
+        Enh: l'option s de service_notification_options d'un contact est lue.
 
         PLANIFICATION ET COMMANDES EXTERNES
         Fix: annuler un downtime futur ne rend plus l'objet muet ; une valeur fausse déjà
@@ -147,10 +222,31 @@ Shinken ChangeLog
         Add: macros NOTIFICATIONAUTHOR, NOTIFICATIONAUTHORNAME, NOTIFICATIONAUTHORALIAS et
              NOTIFICATIONCOMMENT renseignées.
         Add: allow_add_simple_poller (0 par défaut) pour ADD_SIMPLE_POLLER.
-        Add: les downtimes des contacts et ce que les commandes externes ont changé sur
-             eux survivent au redémarrage du scheduler.
+        Add: CHANGE_HOST_NOTIFICATION_TIMEPERIOD.
+        Enh: ce que les commandes externes ont changé survit au redémarrage du scheduler :
+             valeurs des commandes CHANGE_*, réglages des contacts, downtimes des contacts,
+             réglages globaux comme DISABLE_NOTIFICATIONS. Le scheduler rappelle les
+             réglages globaux à chaque démarrage.
+        Fix: CHANGE_HOST_MODATTR agit ; la valeur 0 rend sa configuration à un hôte ou à un
+             service.
+        Fix: check_external_commands=0 refuse vraiment les commandes externes.
+        Fix: DISABLE_HOST_CHECK et PROCESS_HOST_OUTPUT ne remettent plus UP un hôte DOWN.
+        Fix: RELOAD_CONFIG et RESTART_PROGRAM ne bloquent plus l'arbiter pendant leur
+             commande.
+        Fix: un résultat passif daté dans le futur ne bloque plus les suivants ; les
+             résultats reçus juste avant un rechargement ou un arrêt ne sont plus perdus.
+        Fix: maintenance_check_command : une commande impossible à lancer ne met plus l'objet
+             en maintenance ; une commande absente n'arrête plus le scheduler ; la
+             maintenance se termine quand plus aucun check ne la confirme.
+        Fix: un downtime flexible démarre si l'objet est déjà en problème HARD ; un downtime
+             déclenché démarre si l'autre est déjà en cours.
+        Fix: ocsp_command et ochp_command qui dépassent leur délai n'arrêtent plus le
+             scheduler, et respectent reactionner_tag.
+        Enh: l'échec d'un event handler, d'un snapshot, ou d'une commande de performance ou
+             d'obsession est écrit dans schedulerd.log.
         Fix: receiver avec direct_routing : plus de commande perdue sur les contacts, les
-             groupes et les commandes globales.
+             groupes et les commandes globales, ni au redémarrage du receiver ou d'un
+             scheduler ; un scheduler lent n'exécute plus deux fois les mêmes.
         Fix: DELAY_*_NOTIFICATION décale la prochaine notification, pas toutes.
         Fix: START_OBSESSING_* sans commande ocsp ou ochp, files pleines, actions prises
              deux fois ou vues comme orphelines après une coupure, mauvais use_ssl d'un
@@ -172,36 +268,66 @@ Shinken ChangeLog
         Fix: les objets d'un même modèle ne partagent plus leurs listes (contacts,
              groupes) ; le chargement d'une grosse configuration est bien plus rapide.
         Fix: les boucles entre modèles, royaumes ou exclusions sont signalées.
-        Fix: les erreurs nomment l'objet, la directive et le fichier.
+        Fix: les erreurs nomment l'objet, la directive et le fichier, aussi pour un trigger
+             mal écrit, une commande inconnue ou null sur un nombre.
+        Fix: une commande facultative inconnue (ocsp_command, snapshot_command...) est
+             ignorée avec un avertissement, au lieu d'arrêter le scheduler.
+        Fix: un dossier de configuration illisible n'est plus ignoré sans rien dire : erreur
+             pour cfg_dir et triggers_dir, avertissement pour un sous-dossier.
+        Fix: un module sans module_type utilisé par un daemon est refusé par la vérification.
+        Enh: shinken-arbiter -v signale les options sans effet, les groupes non déclarés, les
+             tags sans poller ni reactionner et les listes duplicate_foreach douteuses.
+        Fix: servicedependency entre un groupe et un hôte : seuls les dépendants écrits sont
+             liés. Une virgule en trop dans un servicedependency est ignorée.
+        Fix: « + » est accepté dans un service attaché à un modèle d'hôte ; 3d_coords d'un
+             hostextinfo est transmis à l'hôte ; un receiver sans port vaut 7773.
         Fix: cfg_dir est lu dans l'ordre alphabétique ; les listes gardent l'ordre écrit.
-        Fix: duplicate_foreach développe toutes les plages ; null annule aussi l'héritage
-             des listes ; une valeur peut commencer par + ; plusieurs serviceextinfo d'un
-             hôte sont pris en compte ; les groupes sans alias prennent leur nom.
+        Fix: duplicate_foreach développe toutes les plages, et une liste mal écrite ne bloque
+             plus l'arbiter ; null annule aussi l'héritage des listes ; une valeur peut
+             commencer par + ; plusieurs serviceextinfo d'un hôte sont pris en compte ; les
+             groupes sans alias prennent leur nom.
         Add: conflict_policy (loose ou strict) et
              enable_problem_impacts_states_reprocessing.
         Add: shinken-arbiter --dump_conf FICHIER écrit la configuration résolue en JSON,
              avec les mots de passe : fichier lisible par son seul propriétaire.
-        Enh: les hôtes sont répartis entre schedulers selon leur charge et leur poids.
+        Enh: les hôtes sont répartis entre schedulers selon leur charge et leur poids. Avant,
+             les parts des poids étaient données dans l'ordre inverse.
         Fix: sécurité, les sorties des plugins, auteurs et commentaires sont filtrés dans
              les commandes, et une macro écrite dans une sortie n'est jamais résolue.
         Fix: un service avec checkmodulations ne plante plus le scheduler ; address0 à
              address31 arrivent aux schedulers.
-        Fix: règles métier : « !hôte », règle mal écrite, barre oblique inverse et
-             modulations de macros.
+        Fix: règles métier : « !hôte », règle mal écrite, barre oblique inverse, modulations
+             de macros ; « O,W,C of: » est UNKNOWN quand des éléments UNKNOWN l'empêchent
+             d'être OK.
         Fix: triggers, resultmodulation sans période, macros à la demande, macros des
-             groupes et compteurs, enable_environment_macros 0.
+             groupes, compteurs et dates du programme, enable_environment_macros 0.
+        Fix: detailled-host-by-email et detailled-service-by-email acceptent
+             _DETAILLEDDESC et _DETAILLEDESC.
         Fix: notify_by_email.py : -S hôte:port, en-têtes d'envoi automatique, mode sombre.
         Del: use_multiprocesses_serializer, qui arrêtait l'arbiter avec deux royaumes
              (ignorée si elle est présente), et l'option --migrate, qui plantait.
 
         ARBITER ET HAUTE DISPONIBILITÉ
         Fix: l'arbiter de secours charge la configuration du maître, prend et rend la
-             main, y compris une deuxième fois.
+             main, y compris une deuxième fois. Il la rend aussi quand seul le lien entre les
+             deux arbiters est coupé, et ne la prend pas s'il se réveille après un gel.
+        Fix: quand une machine entière ne répond plus, la seconde reprend tout le travail.
+        Enh: un daemon qui refuse le secret partagé de l'arbiter est déclaré mort, et son
+             secours prend sa place.
+        Fix: les commandes écrites dans le nagios.cmd d'un arbiter de secours en attente sont
+             supprimées avec un avertissement, et non plus exécutées à la bascule suivante.
+        Fix: un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne
+             d'un autre.
+        Fix: un poller ou un reactionner passif ne travaille plus pour un scheduler que
+             l'arbiter a remplacé.
+        Fix: fuite de mémoire de l'arbiter due au lien vers l'arbiter de secours.
         Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
              daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
              un scheduler.
         Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
-             envoyées à lui ou à son secours.
+             envoyées à lui ou à son secours. Un rechargement ou un arrêt ne perd plus les
+             dernières commandes de l'arbiter, du receiver et du broker, sauf si personne
+             ne les prend en 5 secondes : leur nombre est alors écrit dans le journal.
         Enh: un daemon revenu est vu en 5 secondes.
         Fix: SIGTERM est pris en compte pendant une requête ; à l'arrêt, rien n'est relancé.
 
@@ -210,9 +336,17 @@ Shinken ChangeLog
              log_level, et set_log_level prend effet.
         Add: log_backup_count, nombre de jours gardés (5 par défaut, 0 = tous).
         Fix: après minuit, tous les processus écrivent dans le nouveau journal.
-        Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG.
+        Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG. Pour
+             une notification, un event handler ou un snapshot, le journal et l'historique
+             donnent le nom de la commande sans ses arguments, comme Nagios.
+        Fix: la console ne contient que des lignes de journal, sans points. Le broker et le
+             receiver n'y écrivent plus chaque ligne deux fois, et suivent log_level.
         Add: shinken-healthcheck --max-loop-age et appel HTTP /main_loop_age : une boucle
              principale bloquée est vue par le test de santé.
+        Add: shinken-healthcheck signale un daemon sans secret partagé (appel HTTP
+             /secret_problem). L'arbiter signale ceux qui refusent le sien depuis 5 minutes.
+        Add: shinken-healthcheck --auth-user CONTACT : l'état des hôtes vu par un contact.
+        Del: la ligne « Using min workers ». min_workers est accepté, sans effet.
         Del: envoi vers shinken.io ; api_key, secret et http_proxy sont sans effet.
 
         MODULES ET DÉCOUVERTE
@@ -233,26 +367,52 @@ Shinken ChangeLog
              délais, attentes, cache, « Or », « Stats: avg » et « std », Filter et Limit
              sur toutes les tables ; AuthUser limite aussi commentaires, downtimes et
              historique.
+        Fix: Livestatus : après une panne, un scheduler sans secours est de nouveau suivi à
+             son retour ; en attendant, ses hôtes gardent leur dernier état. Après une
+             bascule, la table status n'a plus de ligne pour le scheduler mort.
+        Fix: Livestatus : après un redémarrage du module, tous les hôtes reviennent en
+             quelques secondes, sans mélange entre schedulers. Un hôte qui change de
+             scheduler reste visible pendant un rechargement.
+        Fix: Livestatus : les tables des daemons sont remplies après un redémarrage du broker
+             et oublient les daemons retirés ; les colonnes host_worst_service_state,
+             host_worst_service_hard_state et celles des downtimes ne sont plus vides ; un
+             service dont le nom contient « / » garde ses liens.
+        Fix: Livestatus montre tout de suite ce que changent les commandes CHANGE_*.
+        Fix: les alertes et les notifications levées pendant un arrêt du broker arrivent dans
+             l'historique à son retour (10 000 lignes par scheduler, ou 5 par hôte et
+             service si c'est plus).
+        Fix: une requête sur l'historique pendant l'archivage quotidien ne perd plus de
+             journée et ne double plus de ligne.
+        Enh: Livestatus : AuthUser beaucoup plus rapide sur un grand groupe, nombreux clients
+             en même temps, avertissement si le paquet Python regex manque.
+        Fix: un poller, un reactionner ou un receiver muet ne retarde plus Livestatus.
+        Enh: la page d'état oublie les hôtes d'un scheduler retiré et prévient quand un
+             scheduler est sans nouvelles depuis 60 secondes ; /api/status contient
+             schedulers et without_news ; /healthz ne compte que les schedulers.
         Fix: un fichier de rétention illisible n'est plus écrasé (.corrupt-<date>, .bak) ;
              une base d'historique endommagée est mise de côté.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
         Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
              le plus ancien se chargent à plusieurs.
-        Fix: shinken-discovery fonctionne de nouveau et filtre ce qu'il lit sur le réseau.
+        Fix: shinken-discovery fonctionne de nouveau et filtre ce qu'il lit sur le réseau. Il
+             écrit les parents trouvés par un scan nmap avec --traceroute.
         Enh: shinken install --local et update --local : dossier ou archive tar ou zip.
-        Add: --authfile (VMware), --password-file et SHINKEN_XEN_PASSWORD (Xen) : le mot de
-             passe n'apparaît plus dans la liste des processus.
+        Add: --authfile (VMware), --password-file et SHINKEN_XEN_PASSWORD (Xen),
+             --password-file et SHINKEN_SMB_PASSWORD (partages Windows) : le mot de passe
+             n'apparaît plus dans la liste des processus.
         Del: commandes shinken publish, search, doc-serve et doc-compile ; modules
              shinken.db*, pyro_wrapper, memoized, easter, webui et timeseries_adapter ;
-             dépendance Pyro5 ; extras sqlite, mysql et oracle.
+             dépendance Pyro5 ; extras sqlite, mysql et oracle ; paramètre debug_queries de
+             Livestatus, sans effet ; règles de découverte fs_*, aux modèles absents.
 
         DÉPLOIEMENT
         Add: image conteneur unique (Containerfile), compose.yaml, quadlets Podman
              (deploy/), point d'entrée avec rôle « check », shinken-healthcheck.
         Add: paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), unités systemd :
              packaging/README.md.
-        Add: shinken-reload vérifie la configuration avant de recharger. Une configuration
-             fausse n'arrête plus l'arbiter.
+        Add: shinken-reload vérifie la configuration et essaie le démarrage (secret partagé,
+             TLS, adresse, dossiers, compte) avant d'arrêter l'arbiter. Il affiche aussi les
+             avertissements.
         Add: requirements.lock et requirements-build.lock, dépendances vérifiées par
              sha256 ; image de base désignée par son empreinte.
         Add: variables SHINKEN_LIVESTATUS_HOST, SHINKEN_STATUS_WEBUI_HOST,
@@ -261,6 +421,15 @@ Shinken ChangeLog
         Add: dossier plugins-local/ pour les scripts de check de l'administrateur
              ($LOCALPLUGINSDIR$), relais SMTP paramétrable pour notify_by_email.py.
         Enh: conteneurs en lecture seule, 60 s pour s'arrêter proprement.
+        Fix: compose.yaml utilise restart: always. Avec unless-stopped,
+             podman-restart.service ne relançait rien après un redémarrage de la machine.
+        Fix: conteneurs : un fichier illisible dans etc/, un lien symbolique ou une
+             configuration en lecture seule n'arrête plus les six daemons ; modules_dir est
+             adapté dans tous les fichiers .cfg et .ini.
+        Fix: quadlets : un daemon arrêté est relancé après 5 secondes, et systemd n'abandonne
+             plus l'arbiter après cinq échecs rapides.
+        Fix: restauration à chaud : la page explique de supprimer l'ancien
+             livestatus.db-wal, qui abîmait la base restaurée.
         Fix: quadlets lus correctement à partir de Podman 5.0 ; shinken-healthcheck suit
              l'adresse, le port et le TLS du daemon.
         Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
@@ -272,6 +441,12 @@ Shinken ChangeLog
              en français corrigés, PKI de démonstration et données personnelles retirées.
         Add: commandes HTTP/TLS, DNS, SNMP, bases de données, SSH, check_dummy ;
              jours fériés français.
+        Add: check_https_verified et check_https_certificate_verified, qui refusent un
+             certificat autosigné, expiré ou au nom d'un autre site.
+        Fix: check_by_ssh n'est plus UNKNOWN au premier check d'un serveur, ni avec un
+             serveur qui affiche une bannière.
+        Del: notify-host-by-android-sms et notify-service-by-android-sms, qui ne pouvaient
+             pas fonctionner.
         Add: libexec/check_api_json.py (check d'API JSON : valeur attendue, seuils
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
@@ -285,7 +460,11 @@ Shinken ChangeLog
         Enh: suite complète sur Python 3.11 à 3.14, même résultat dans n'importe quel
              ordre ; un test ignoré sans raison connue est un échec.
         Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
-             (haute disponibilité, neuf daemons), integration/packages-lab.sh (paquets).
+             (haute disponibilité, neuf puis dix daemons, perte d'une machine),
+             integration/e2e_broker.py (Livestatus et page d'état), et
+             integration/packages-lab.sh (paquets).
+        Enh: la CI lance ces essais avec de vrais daemons, et impose que les tests parcourent
+             80 % de shinken/.
 
         LIMITES CONNUES
         - Modules tiers de Shinken 2.4 non portés : webui, graphite, mongodb,
@@ -295,12 +474,16 @@ Shinken ChangeLog
         - Le secret partagé ne chiffre rien : sans TLS, gardez les daemons sur un réseau
           privé.
         - Pas d'essai avec un vrai Thruk ou NagVis, ni de TLS ou de haute disponibilité
-          entre plusieurs machines. Les deux schedulers d'un secours doivent partager
-          leur fichier de rétention.
-        - Ce que des commandes externes ont changé sur un hôte ou un service (variables,
-          commande, intervalles, check_period) est perdu au redémarrage du scheduler.
-        - Une commande externe peut être exécutée deux fois si un scheduler meurt juste
-          après l'avoir exécutée.
+          entre plusieurs vraies machines. Les deux schedulers d'un secours doivent
+          partager leur fichier de rétention.
+        - Pendant une coupure du réseau entre deux machines, un problème est notifié deux
+          fois. Au retour, l'état d'un seul des deux schedulers est gardé. Voir
+          doc/exploitation/15-haute-disponibilite.md.
+        - Une notification peut partir deux fois si le reactionner disparaît, ou si le
+          scheduler redémarre pendant l'envoi. Une commande externe peut être exécutée
+          deux fois si un scheduler meurt juste après l'avoir exécutée.
+        - Un event handler que le reactionner n'a pas encore pris est perdu au
+          rechargement.
         - Images et paquets non signés ; rpm non essayé sur AlmaLinux 9.
 
 
