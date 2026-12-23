@@ -169,6 +169,8 @@ def test_level_changed_while_running(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(logger, "handlers", [ColorStreamHandler(sys.stdout)])
     monkeypatch.setattr(logger, "forced_level", "DEBUG")
     monkeypatch.setattr(logger, "log_set", True)
+    # The messages of the other tests
+    logger.pre_log_buffer.clear()
     broks = Broks()
     logger.load_obj(broks)
     path = tmp_path / "daemon.log"
