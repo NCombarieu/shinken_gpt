@@ -297,7 +297,7 @@ DESCRIPTIONS = {
     'contacts:hostescalation': "Contacts prévenus pendant l'escalade.",
     'contacts:serviceescalation': "Contacts prévenus pendant l'escalade.",
     'contact_groups': "Groupes de contacts, ajoutés à `contacts`.",
-    'notification_interval': "Minutes entre deux rappels. 0 = une seule notification.",
+    'notification_interval': "Minutes entre deux rappels. 0 = pas de rappel.",
     'notification_interval:escalation': "Minutes entre deux rappels pendant l'escalade. "
                                         "-1 = valeur de l'objet.",
     'notification_interval:hostescalation': "Minutes entre deux rappels pendant l'escalade.",

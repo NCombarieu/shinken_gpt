@@ -599,6 +599,10 @@ class Scheduler(object):
                         elif a.options & Notification.INCREMENT:
                             item.set_notification_number(a.notif_nb)
 
+                    # The problem is over, sent or not: the next one is for everybody
+                    if a.type == 'RECOVERY':
+                        item.notified_contacts.clear()
+
                     # A problem that nobody got is tried again, and with a notification_interval
                     # the others are repeated. Leave the master in the actions list, it will be
                     # found again later.

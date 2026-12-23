@@ -5,6 +5,7 @@ wait(). Only the poller and the reactionner are faked. A test looks at what the 
 receive, not at the queues.
 """
 
+import pickle
 import time
 from unittest import mock
 
@@ -90,11 +91,23 @@ class NotificationTest(ConfFromText):
         patch = mock.patch('shinken.objects.schedulingitem.random.uniform', return_value=0.5)
         patch.start()
         self.addCleanup(patch.stop)
+        self.objects = objects
         self.load(OBJECTS + objects)
         self.assert_correct()
         self.codes = {}  # result of the checks by object, OK by default
         self.sent = []  # (minute, contact, message)
         self.minute = 0
+
+    def restart(self, old='', new=''):
+        """Restart the scheduler with its retention, and maybe another configuration"""
+        data = pickle.dumps(self.sched.get_retention_data(), 2)
+        codes = {item.get_full_name(): code for (item, code) in self.codes.items()}
+        self.objects = self.objects.replace(old, new)
+        self.load(OBJECTS + self.objects)
+        self.assert_correct()
+        self.sched.restore_retention_data(pickle.loads(data))
+        self.codes = {item: codes.get(item.get_full_name(), OK)
+                      for item in list(self.sched.hosts) + list(self.sched.services)}
 
     def service(self, name, host='srv'):
         return self.sched.services.find_srv_by_name_and_hostname(host, name)
@@ -439,6 +452,217 @@ define service{
         self.assertEqual(['web CRITICAL'], self.messages())
         self.wait(24 * 60)
         self.assertEqual([], self.messages())
+
+
+class TestOneNotification(NotificationTest):
+    """notification_interval 0: one message by problem, but one for each problem."""
+
+    WEB = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    %s
+}
+"""
+
+    def start_problem(self, line='', at='09:00'):
+        self.start(self.WEB % line, at)
+        self.wait(6)
+        web = self.service('web')
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        return web
+
+    def check_second_problem(self, web):
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.assertEqual(1, web.current_notification_number)
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_recovery_in_a_downtime(self):
+        for name in ('web', 'srv'):
+            web = self.start_problem()
+            self.downtime(web if name == 'web' else web.host, 30)
+            self.codes[web] = OK
+            self.wait(40)
+            self.assertEqual([name + ' DOWNTIMESTART', name + ' DOWNTIMEEND'], self.messages())
+            self.check_second_problem(web)
+
+    def test_recovery_of_a_host_in_a_downtime(self):
+        self.start('')
+        self.wait(6)
+        srv = self.host()
+        self.codes[srv] = DOWN
+        self.wait(10)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.downtime(srv, 30)
+        self.codes[srv] = UP
+        self.wait(40)
+        self.messages()
+        self.codes[srv] = DOWN
+        self.wait(10)
+        self.assertEqual(['srv DOWN'], self.messages())
+
+    def test_recovery_with_the_notifications_disabled(self):
+        web = self.start_problem()
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[web] = OK
+        self.wait(10)
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(10)
+        self.assertEqual([], self.messages())
+        self.check_second_problem(web)
+
+    def test_recovery_out_of_the_period(self):
+        """It is told at the start of the period, like with an interval"""
+        web = self.start_problem('notification_period day', at='17:30')
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+        self.wait(20)
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual('HARD', web.state_type)
+        self.assertEqual([], self.messages())
+        self.codes[web] = OK
+        self.wait(16 * 60)
+        self.assertEqual([], self.messages())
+        self.check_second_problem(web)
+
+    def test_recovery_told_the_next_day(self):
+        web = self.start_problem('notification_period day', at='17:40')
+        self.wait(10)
+        self.codes[web] = OK
+        self.wait(14 * 60)
+        self.assertEqual([], self.messages())
+        self.wait(2 * 60)
+        self.assertEqual(['web OK'], self.messages())
+        self.check_second_problem(web)
+
+    def test_new_problem_before_the_recovery_is_told(self):
+        """The recovery is then for all those who were told one of the problems"""
+        web = self.start_problem('notification_period day', at='17:40')
+        self.wait(10)
+        self.codes[web] = OK
+        self.wait(20)
+        self.codes[web] = CRITICAL
+        self.wait(20)
+        self.assertEqual([], self.messages())
+        self.codes[web] = OK
+        self.wait(16 * 60)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_retention_of_an_older_version(self):
+        """The contacts were not forgotten at a recovery that was not notified"""
+        self.start(self.WEB % '')
+        self.wait(6)
+        self.service('web').notified_contacts.add(self.sched.contacts.find_by_name('admin'))
+        self.restart()
+        self.check_second_problem(self.service('web'))
+
+    def test_warning_then_critical(self):
+        self.start(self.WEB % '')
+        self.wait(6)
+        web = self.service('web')
+        for code in (WARNING, CRITICAL, WARNING):
+            self.codes[web] = code
+            self.wait(60)
+        self.assertEqual(['web WARNING', 'web CRITICAL', 'web WARNING'], self.messages())
+        self.codes[web] = OK
+        self.wait(60)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_unknown_is_not_another_problem(self):
+        web = self.start_problem()
+        for code in (UNKNOWN, CRITICAL):
+            self.codes[web] = code
+            self.wait(30)
+        self.assertEqual([], self.messages())
+
+    def test_acknowledged_warning_then_critical(self):
+        """The acknowledgement goes away with the change of state, unless it is sticky"""
+        for sticky in (1, 2):
+            self.start(self.WEB % '')
+            self.wait(6)
+            web = self.service('web')
+            self.codes[web] = WARNING
+            self.wait(10)
+            self.command('ACKNOWLEDGE_SVC_PROBLEM;srv;web;%d;0;0;admin;seen' % sticky)
+            self.codes[web] = CRITICAL
+            self.wait(60)
+            self.assertEqual(['web WARNING', 'web CRITICAL'][:3 - sticky], self.messages())
+
+    def test_volatile(self):
+        """Each problem of a volatile service is a new one, like in Nagios"""
+        self.start(self.WEB % 'is_volatile 1')
+        self.wait(6)
+        web = self.service('web')
+        self.codes[web] = CRITICAL
+        self.wait(22)
+        messages = self.messages()
+        self.assertEqual({'web CRITICAL'}, set(messages))
+        self.assertIn(len(messages), (4, 5))
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_downtime_after_the_notification(self):
+        web = self.start_problem()
+        self.downtime(web, 30)
+        self.wait(120)
+        self.assertEqual(['web DOWNTIMESTART', 'web DOWNTIMEEND'], self.messages())
+
+    def test_restart(self):
+        self.start_problem()
+        self.restart()
+        self.wait(120)
+        self.assertEqual([], self.messages())
+        self.codes[self.service('web')] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_restart_before_the_notification(self):
+        self.start(self.WEB % 'notification_period day', at='20:00')
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(30)
+        self.restart()
+        self.wait(14 * 60)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.restart()
+        self.wait(60)
+        self.assertEqual([], self.messages())
+
+    def test_no_more_interval(self):
+        """The interval was 30 when the notification left"""
+        self.start_problem('notification_interval 30')
+        self.restart('notification_interval 30', '')
+        self.wait(120)
+        self.assertEqual([], self.messages())
+
+    def test_time_based_escalation(self):
+        """The only message is for the contacts of the service, whenever it leaves"""
+        self.start("""
+define escalation{
+    escalation_name         manager
+    first_notification_time 60
+    last_notification_time  0
+    contacts                day-worker
+}
+""" + self.WEB % 'escalations manager')
+        self.wait(6)
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(120)
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(10)
+        self.assertEqual([], self.messages('day-worker', clear=False))
+        self.assertEqual(['web CRITICAL'], self.messages())
 
 
 if __name__ == '__main__':

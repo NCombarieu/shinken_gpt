@@ -1282,10 +1282,12 @@ class SchedulingItem(Item):
                         if not no_action:
                             self.create_notifications('PROBLEM')
 
-                elif self.in_scheduled_downtime_during_last_check is True:
+                elif self.in_scheduled_downtime_during_last_check is True and \
+                        self.notification_interval != 0:
                     # during the last check i was in a downtime. but now
                     # the status is still critical and notifications
                     # are possible again. send an alert immediately
+                    # Without interval, only if nobody got it: see just below
                     self.remove_in_progress_notifications()
                     if not no_action:
                         self.create_notifications('PROBLEM')
@@ -1429,13 +1431,16 @@ class SchedulingItem(Item):
         if cls.enable_environment_macros or n.enable_environment_macros:
             n.env = m.get_env_macros(data)
 
+    # Since when we notify, for the escalations that are based on time. With notification_interval
+    # 0 there is no escalation: the only message, even late, is for the normal contacts.
+    def get_time_in_notification(self, n):
+        return time.time() - n.creation_time if self.notification_interval else 0
+
     # See if an escalation is eligible at t and notif nb=n
     def is_escalable(self, n):
         cls = self.__class__
 
-        # We search since when we are in notification for escalations
-        # that are based on time
-        in_notif_time = time.time() - n.creation_time
+        in_notif_time = self.get_time_in_notification(n)
 
         # Check is an escalation match the current_notification_number
         for es in self.escalations:
@@ -1502,7 +1507,7 @@ class SchedulingItem(Item):
         :param Notification n: the "master" notification
         :param float now: the current time
         """
-        if not self.is_in_notification_period(now):
+        if not self.is_in_notification_period(now) or self.is_last_notification(n):
             return False
         if self.notification_is_blocked_by_item(n.type, now):
             n.blocked_at = now
@@ -1514,6 +1519,11 @@ class SchedulingItem(Item):
 
     def is_in_notification_period(self, t):
         return self.notification_period is None or self.notification_period.is_time_valid(t)
+
+    # One message is enough with notification_interval 0. The interval may be another one since
+    # this message: the notifications in progress are in the retention.
+    def is_last_notification(self, n):
+        return self.notification_interval == 0 and n.contacts_notified
 
     # A new result confirms the problem: its notification has not to wait any more
     def retry_blocked_notification(self):
@@ -1538,9 +1548,11 @@ class SchedulingItem(Item):
         if sent:
             # notif_nb of the master notification was already current_notification_number+1
             self.current_notification_number = n.notif_nb
+            n.contacts_notified = len(sent)
             n.blocked_at = 0
-            if self.notification_interval == 0:
-                return False
+        if self.is_last_notification(n):
+            return False
+        if sent:
             n.t_to_go = self.get_next_notification_time(n)
         elif not self.is_in_notification_period(now):
             n.t_to_go = self.notification_period.get_next_valid_time_from_t(now)
@@ -1557,9 +1569,7 @@ class SchedulingItem(Item):
     def get_escalable_contacts(self, n):
         cls = self.__class__
 
-        # We search since when we are in notification for escalations
-        # that are based on this time
-        in_notif_time = time.time() - n.creation_time
+        in_notif_time = self.get_time_in_notification(n)
 
         contacts = set()
         for es in self.escalations:
@@ -1598,13 +1608,14 @@ class SchedulingItem(Item):
             # We follow our order
             t = t_wished
 
-        if type != 'PROBLEM' and not options & Notification.FORCED and \
+        if type not in ('PROBLEM', 'RECOVERY') and not options & Notification.FORCED and \
                 self.notification_is_blocked_by_item(type, t_wished) and \
                 self.first_notification_delay == 0 and self.notification_interval == 0:
             # If notifications are blocked on the host/service level somehow
             # and repeated notifications are not configured,
             # we can silently drop this one. But not a problem: it may still
-            # be there when it is possible to notify it.
+            # be there when it is possible to notify it. And a recovery ends
+            # the problem for the contacts, even if they are not told.
             return
         if type == 'PROBLEM':
             # Create the notification with an incremented notification_number.
@@ -1670,7 +1681,6 @@ class SchedulingItem(Item):
                 # The old way. Only send recover notifications to those contacts
                 # who also got problem notifications
                 contacts = list(self.notified_contacts)
-            self.notified_contacts.clear()
         else:
             if n.options & Notification.BROADCAST:
                 contacts = list(self.contacts)
@@ -1685,14 +1695,6 @@ class SchedulingItem(Item):
                 contacts = self.contacts
 
         for contact in contacts:
-            # We do not want to notify again a contact with
-            # notification interval == 0 that has been already
-            # notified. Can happen when a service exit a dowtime
-            # and still in crit/warn (and not ack)
-            if n.type == "PROBLEM" and \
-                    self.notification_interval == 0 \
-                    and contact in self.notified_contacts:
-                continue
             # Get the property name for notif commands, like
             # service_notification_commands for service
             notif_commands = contact.get_notification_commands(cls.my_type)
