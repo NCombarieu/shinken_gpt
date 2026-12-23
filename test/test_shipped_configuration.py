@@ -1,26 +1,58 @@
 """Exercise the real cfg_dir tree shipped to users and the container lab."""
+import re
 from pathlib import Path
 
+import pytest
+
+from shinken.macroresolver import MacroResolver
+from shinken.notification import Notification
 from shinken.objects.config import Config
+from shinken.objects.contact import Contact
+from shinken.objects.host import Host
+from shinken.objects.service import Service
+
+ROOT = Path(__file__).resolve().parents[1]
+ETC = ROOT / "etc"
 
 
-def test_shipped_configuration_parses_without_phantom_brokers():
-    root = Path(__file__).resolve().parents[1]
+@pytest.fixture
+def config():
     config = Config()
     config.read_config_silent = 1
-    objects = config.read_config_buf(config.read_config([str(root / "etc/shinken.cfg")]))
+    return config
+
+
+@pytest.fixture
+def objects(config):
+    return config.read_config_buf(config.read_config([str(ETC / "shinken.cfg")]))
+
+
+def test_shipped_configuration_parses_without_phantom_brokers(config, objects):
     assert config.conf_is_correct
     assert [broker["broker_name"] for broker in objects["broker"]] == [["broker-master"]]
     assert all("broker_timeseries" not in module.get("module_type", [])
                for module in objects["module"])
 
 
-def test_shipped_illegal_macro_output_chars_are_the_default_ones():
-    root = Path(__file__).resolve().parents[1]
-    config = Config()
-    config.read_config_silent = 1
-    config.read_config_buf(config.read_config([str(root / "etc/shinken.cfg")]))
+def test_shipped_illegal_macro_output_chars_are_the_default_ones(config, objects):
     # The ";" must be escaped in the file, or it starts a comment
     default = Config.properties["illegal_macro_output_chars"].default
     assert set(config.illegal_macro_output_chars) == set(default)
     assert ";" in config.illegal_macro_output_chars
+
+
+def test_shipped_commands_can_run(config, objects):
+    known = set(MacroResolver.macros)
+    for cls in (Host, Service, Contact, Notification, Config):
+        known.update(cls.macros)
+    # $PLUGINSDIR$, $SMTP_HOST$...: the files of resource.d
+    known.update(config.resource_macros_names)
+    custom = re.compile(r"ARG\d+|_(HOST|SERVICE|CONTACT)\w+")
+    commands = {command["command_name"][0]: command for command in objects["command"]}
+    assert "check_ping" in commands
+    unknown = {(name, macro) for name, command in commands.items()
+               for macro in re.findall(r"\$(\w+)\$", command["command_line"][0])
+               if macro not in known and not custom.fullmatch(macro)}
+    assert unknown == set()
+    # No other worker is shipped for the pollers and the reactionners
+    assert {name for name, command in commands.items() if "module_type" in command} == set()

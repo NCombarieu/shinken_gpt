@@ -227,7 +227,5 @@ Les caractères dangereux en sont déjà retirés (voir
 journal du scheduler. Il s'exécute dans le conteneur reactionner : l'URL du
 webhook doit y être joignable.
 
-Les commandes `notify-*-by-android-sms` d'`etc/commands/` demandent un module
-de reactionner `android_sms` qui n'est pas fourni : elles ne fonctionnent pas
-telles quelles. Les commandes `notify-*-by-xmpp` demandent le paquet Python
+Les commandes `notify-*-by-xmpp` d'`etc/commands/` demandent le paquet Python
 `xmpppy`, absent de l'image.
