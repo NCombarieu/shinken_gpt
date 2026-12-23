@@ -75,7 +75,7 @@ def set_value(obj_ref, output=None, perfdata=None, return_code=None):
     output = output or obj.output
     perfdata = perfdata or obj.perf_data
     if return_code is None:
-        return_code = obj.state_id
+        return_code = obj.get_current_exit_status()
     logger.debug("[trigger] Setting %s %s %s for object %s", output, perfdata, return_code, obj.get_full_name())
     if perfdata:
         output = output + ' | ' + perfdata

@@ -773,17 +773,32 @@ class SchedulingItem(Item):
 
 
     # For disabling active checks, we need to set active_checks_enabled
-    # to false, but also make a dummy current checks attempts so the
-    # effect is immediate.
+    # to false, but also forget the checks that are planned or running, so the
+    # effect is immediate. They get no result: nothing was checked, so neither
+    # the state nor the attempt may change (Nagios does the same).
     def disable_active_checks(self):
         self.active_checks_enabled = False
-        for c in self.checks_in_progress:
-            c.status = 'waitconsume'
-            c.exit_status = self.state_id
-            c.output = self.output
-            c.check_time = time.time()
-            c.execution_time = 0
-            c.perf_data = self.perf_data
+        for c in list(self.checks_in_progress):
+            # The result of this one is already there, and it can be a passive one
+            if c.status == 'waitconsume':
+                continue
+            # The checks that wait for this one must not wait any more
+            c.status = 'havetoresolvedep' if c.depend_on_me else 'zombie'
+            self.remove_in_progress_check(c)
+
+
+    def get_current_exit_status(self):
+        """Return the exit status of a check that would give the current state again."""
+        state_id = self.state_id
+        # The state of an impact is not the one of its last check
+        if self.__class__.enable_problem_impacts_states_change and self.is_impact and \
+                not self.state_changed_since_impact:
+            state_id = self.state_id_before_impact
+        # A host is DOWN with 2. With 1, that is its state_id, it can be UP: see
+        # consume_state_result()
+        if self.my_type == 'host' and state_id != 0:
+            return 2
+        return state_id
 
 
     def remove_in_progress_check(self, c):

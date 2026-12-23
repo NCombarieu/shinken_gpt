@@ -1221,10 +1221,10 @@ COMMANDS = [
                           "[checks passifs](../15-checks-passifs-commandes-externes.md).", {
         'PROCESS_HOST_CHECK_RESULT': "Donne un résultat à l'hôte.",
         'PROCESS_SERVICE_CHECK_RESULT': "Donne un résultat au service.",
-        'PROCESS_HOST_OUTPUT': "Change la sortie de l'hôte. **Ne pas l'utiliser sur un hôte "
-                               "DOWN** : il repasse UP, sauf avec "
-                               "`use_aggressive_host_checking=1`.",
-        'PROCESS_SERVICE_OUTPUT': "Change la sortie du service, sans changer son état.",
+        'PROCESS_HOST_OUTPUT': "Change la sortie de l'hôte, sans changer son état. En état "
+                               "SOFT, compte pour une tentative.",
+        'PROCESS_SERVICE_OUTPUT': "Change la sortie du service, sans changer son état. En état "
+                                  "SOFT, compte pour une tentative.",
     }),
     ('Lancer un check', '', {
         'SCHEDULE_HOST_CHECK': "Avance ou retarde le prochain check de l'hôte à `<heure>`. Sans "

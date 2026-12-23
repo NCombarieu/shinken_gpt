@@ -77,8 +77,8 @@ Un résultat est ignoré si l'objet refuse les résultats passifs, ou si l'horod
 |---|---|---|
 | `PROCESS_HOST_CHECK_RESULT` | `<hôte>;<code>;<sortie>` | Donne un résultat à l'hôte. |
 | `PROCESS_SERVICE_CHECK_RESULT` | `<hôte>;<service>;<code>;<sortie>` | Donne un résultat au service. |
-| `PROCESS_HOST_OUTPUT` | `<hôte>;<sortie>` | Change la sortie de l'hôte. **Ne pas l'utiliser sur un hôte DOWN** : il repasse UP, sauf avec `use_aggressive_host_checking=1`. |
-| `PROCESS_SERVICE_OUTPUT` | `<hôte>;<service>;<sortie>` | Change la sortie du service, sans changer son état. |
+| `PROCESS_HOST_OUTPUT` | `<hôte>;<sortie>` | Change la sortie de l'hôte, sans changer son état. En état SOFT, compte pour une tentative. |
+| `PROCESS_SERVICE_OUTPUT` | `<hôte>;<service>;<sortie>` | Change la sortie du service, sans changer son état. En état SOFT, compte pour une tentative. |
 
 ## Lancer un check
 
