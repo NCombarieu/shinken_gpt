@@ -53,6 +53,10 @@ on_time_change_update = (
     'last_maintenance_state_change'
 )
 
+# In minutes (interval_length), for a problem that no contact got yet
+NOTIFICATION_RETRY = 5
+NOTIFICATION_WAIT_RESULT = 30
+
 
 class SchedulingItem(Item):
 
@@ -1286,6 +1290,9 @@ class SchedulingItem(Item):
                     if not no_action:
                         self.create_notifications('PROBLEM')
 
+                # What blocked the notification may be over: try again
+                self.retry_blocked_notification()
+
                 # PROBLEM/IMPACT
                 # Forces problem/impact registration even if no state change
                 # was detected as we may have a non OK state restored from
@@ -1484,6 +1491,68 @@ class SchedulingItem(Item):
         # And we take the minimum of this result. Can be standard or escalation asked
         return res
 
+    def can_notify_now(self, n, now):
+        """Say if this "master" notification can be given to the contacts now.
+
+        What blocked a problem is often its cause: the host is down, a maintenance is in
+        progress. When it ends, the last result says nothing any more, so the next one
+        decides. Nagios does the same, but waits for ever: a passive service may have no
+        other result, so its problem is notified after a while.
+
+        :param Notification n: the "master" notification
+        :param float now: the current time
+        """
+        if not self.is_in_notification_period(now):
+            return False
+        if self.notification_is_blocked_by_item(n.type, now):
+            n.blocked_at = now
+            return False
+        delay = NOTIFICATION_WAIT_RESULT
+        if self.notification_interval:
+            delay = min(delay, self.notification_interval)
+        return not n.blocked_at <= now < n.blocked_at + delay * self.__class__.interval_length
+
+    def is_in_notification_period(self, t):
+        return self.notification_period is None or self.notification_period.is_time_valid(t)
+
+    # A new result confirms the problem: its notification has not to wait any more
+    def retry_blocked_notification(self):
+        for n in self.notifications_in_progress.values():
+            if n.type == 'PROBLEM' and not n.contact and n.blocked_at:
+                n.blocked_at = 0
+                n.t_to_go = int(time.time())
+
+    def plan_next_notification(self, n, now, sent):
+        """Plan the next try of the "master" notification of a problem.
+
+        It is over when a contact got it and it must not be repeated. As long as nobody got
+        it, whatever the reason is, it is tried again, like in Nagios: at the start of the
+        notification period, at each result of the check (see retry_blocked_notification())
+        and every few minutes.
+
+        :param Notification n: the "master" notification
+        :param float now: the current time
+        :param sent: what was just sent to the contacts, empty if nobody got it
+        :return: False if this notification is over
+        """
+        if sent:
+            # notif_nb of the master notification was already current_notification_number+1
+            self.current_notification_number = n.notif_nb
+            n.blocked_at = 0
+            if self.notification_interval == 0:
+                return False
+            n.t_to_go = self.get_next_notification_time(n)
+        elif not self.is_in_notification_period(now):
+            n.t_to_go = self.notification_period.get_next_valid_time_from_t(now)
+        else:
+            delay = NOTIFICATION_RETRY
+            if self.notification_interval:
+                delay = min(delay, self.notification_interval)
+            n.t_to_go = now + delay * self.__class__.interval_length
+        n.notif_nb = self.current_notification_number + 1
+        # None: the period has no future valid time
+        return n.t_to_go is not None
+
     # Get all contacts (uniq) from eligible escalations
     def get_escalable_contacts(self, n):
         cls = self.__class__
@@ -1529,12 +1598,13 @@ class SchedulingItem(Item):
             # We follow our order
             t = t_wished
 
-        if not options & Notification.FORCED and \
+        if type != 'PROBLEM' and not options & Notification.FORCED and \
                 self.notification_is_blocked_by_item(type, t_wished) and \
                 self.first_notification_delay == 0 and self.notification_interval == 0:
             # If notifications are blocked on the host/service level somehow
             # and repeated notifications are not configured,
-            # we can silently drop this one
+            # we can silently drop this one. But not a problem: it may still
+            # be there when it is possible to notify it.
             return
         if type == 'PROBLEM':
             # Create the notification with an incremented notification_number.

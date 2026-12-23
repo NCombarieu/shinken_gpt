@@ -103,15 +103,25 @@ Pour un contact, la lettre `s` n'est lue que dans
 `host_notification_options` : elle y décide aussi des downtimes de services.
 
 Un service n'est pas notifié tant que son **hôte** est DOWN ou en downtime.
-Cela peut retarder l'alerte d'un service resté en panne après le retour de
-l'hôte : voir [dépendances](13-dependances-escalades.md#dépendance-de-service-simple).
+Le retour à la normale n'est annoncé qu'aux contacts qui ont reçu le problème.
 
-Hors de la `notification_period` de l'objet, la notification attend le début de
-la plage suivante. Le retour à la normale n'est annoncé qu'aux contacts qui ont
-reçu le problème.
+### Quand une notification est bloquée
 
-> **Attention** — Hors de la période du **contact**, la notification est perdue
-> pour lui : il ne recevra que le rappel suivant, s'il tombe dans sa période.
+Tant que **personne** n'a reçu un problème, Shinken essaie de nouveau. Un
+blocage retarde l'alerte, il ne la fait pas perdre, même avec
+`notification_interval 0`. Un rappel bloqué suit la même règle.
+
+| Ce qui bloque | Quand la notification part, si le problème est toujours là |
+|---|---|
+| hors de la `notification_period` de l'objet | au début de la plage suivante |
+| aucun contact ne peut la recevoir (hors de sa période, désactivé, en downtime) | quand l'un d'eux le peut, à 5 minutes près |
+| hôte DOWN, downtime, acquittement, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Sans nouveau résultat (check passif), 30 minutes après |
+
+Ces délais ne dépassent jamais `notification_interval`, s'il n'est pas à 0.
+
+> **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
+> 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre
+> **contact**. Celui-ci n'aura que le rappel suivant, s'il tombe dans sa période.
 > Avec un rappel toutes les 24 heures, une panne de 20 h n'est **jamais**
 > signalée à un contact limité à `workhours`. Limitez plutôt la
 > `notification_period` de l'objet, ou réduisez son `notification_interval`.
