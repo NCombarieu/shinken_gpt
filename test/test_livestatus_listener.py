@@ -405,6 +405,8 @@ class TestStop(ListenerTest):
         client = self.client(broker)
         self.assert_answers(client)
         store.close.reset_mock()
+        # The thread may answer before the listening thread has noted it
+        self.assertTrue(lib.wait_until(lambda: broker.client_connections))
         server_thread, = broker.client_connections.values()
         with self.assertNoLogs('Shinken', 'WARNING'):
             broker.interrupted = True
