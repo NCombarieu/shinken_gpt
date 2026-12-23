@@ -257,7 +257,7 @@ def test_last_commands_with_direct_routing(monkeypatch, caplog):
     schedulers["dead"].post.side_effect = HTTPNobodyThere("refused")
     for sched_id, name in enumerate(schedulers):
         receiver.schedulers[sched_id] = {"name": name, "con": schedulers[name], "active": True,
-                                         "external_commands": [],
+                                         "external_commands": [], "push_flavor": 1,
                                          "commands_retry_at": time.monotonic() + 5}
         receiver.push_host_names(sched_id, [name])
         stopped.receive("[1] DISABLE_HOST_CHECK;" + name)

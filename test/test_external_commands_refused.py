@@ -71,7 +71,8 @@ class TestExternalCommandsRefused(ConfFromText):
         receiver = Receiver(None, False, False, False, None)
         self.start(0)
         receiver.direct_routing = True
-        receiver.schedulers[0] = {'external_commands': [], 'con': None, 'active': True}
+        receiver.schedulers[0] = {'external_commands': [], 'con': None, 'active': True,
+                                  'push_flavor': 1}
         receiver.push_host_names(0, ['h'])
         for line in self.lines()[:-1]:
             receiver.external_command.resolve_command(ExternalCommand(line))

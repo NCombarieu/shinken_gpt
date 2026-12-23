@@ -107,15 +107,16 @@ class Receiver(Satellite):
         self.external_commands = []
         # and the unprocessed one, a buffer
         self.unprocessed_external_commands = []
-        # With direct_routing, by scheduler id: the ones that we did not send yet, and the
-        # batch (its name, its commands) whose answer did not come. Not in self.schedulers,
+        # With direct_routing, by scheduler id and flavor: the ones that we did not send yet, and
+        # the batch (its name, its commands) whose answer did not come. Not in self.schedulers,
         # which forgets everything when another scheduler takes a configuration
         self.waiting_commands = {}
         self.commands_batches = {}
 
-        # Host name -> id of its scheduler, and the ids of the ones that gave theirs
+        # Host name -> id of its scheduler, and for each id the flavor of the configuration that
+        # these names describe. After a reload, the same id can hold other hosts
         self.host_assoc = {}
-        self.known_scheds = set()
+        self.known_flavors = {}
         self.direct_routing = False
         self.accept_passive_unknown_check_results = False
 
@@ -150,19 +151,26 @@ class Receiver(Satellite):
         host_assoc = {h: i for h, i in self.host_assoc.items() if i != sched_id}
         host_assoc.update((h, sched_id) for h in hnames)
         self.host_assoc = host_assoc
-        self.known_scheds.add(sched_id)
+        # Maybe the main loop did not load their configuration yet
+        self.known_flavors[sched_id] = self.what_i_managed().get(sched_id)
 
 
-    # After a restart, the arbiter gives them just after the configuration, but the modules do
-    # not wait for them
+    # The arbiter gives the names just after the configuration, but the modules do not wait for
+    # them. Until then, the ones that we have are of the previous configuration, or missing
+    def knows_hosts_of(self, sched_id):
+        return self.known_flavors.get(sched_id) == self.schedulers[sched_id]['push_flavor']
+
+
     def knows_all_hosts(self):
-        return self.known_scheds.issuperset(self.schedulers)
+        return all(self.knows_hosts_of(sched_id) for sched_id in self.schedulers)
 
 
+    # None if we do not know: the arbiter does
     def get_sched_from_hname(self, hname):
         i = self.host_assoc.get(hname, None)
-        e = self.schedulers.get(i, None)
-        return e
+        if i not in self.schedulers or not self.knows_hosts_of(i):
+            return None
+        return self.schedulers[i]
 
 
     # Get a brok. Our role is to put it in the modules
@@ -332,12 +340,13 @@ class Receiver(Satellite):
                 self.external_command.resolve_command(ext_cmd)
 
         for sched_id, sched in list(self.schedulers.items()):
-            self.waiting_commands.setdefault(sched_id, []).extend(sched['external_commands'])
+            target = (sched_id, sched['push_flavor'])
+            self.waiting_commands.setdefault(target, []).extend(sched['external_commands'])
             sched['external_commands'] = []
-        for sched_id in list(self.waiting_commands):
-            if not self.send_waiting_commands(sched_id):
-                _, commands = self.commands_batches.pop(sched_id, (None, []))
-                commands = commands + self.waiting_commands.pop(sched_id)
+        for target in list(self.waiting_commands):
+            if not self.send_waiting_commands(target):
+                _, commands = self.commands_batches.pop(target, (None, []))
+                commands = commands + self.waiting_commands.pop(target)
                 with self.external_commands_lock:
                     self.external_commands.extend(commands)
 
@@ -352,20 +361,21 @@ class Receiver(Satellite):
         # The arbiter does the rest. If a scheduler only did not answer in time, it runs them
         # twice: a passive result must not be lost
         with self.external_commands_lock:
-            for sched_id in list(self.waiting_commands):
-                _, commands = self.commands_batches.pop(sched_id, (None, []))
-                self.external_commands.extend(commands + self.waiting_commands.pop(sched_id))
+            for target in list(self.waiting_commands):
+                _, commands = self.commands_batches.pop(target, (None, []))
+                self.external_commands.extend(commands + self.waiting_commands.pop(target))
 
 
     # Return False if the arbiter must send the commands of this scheduler: it did not get them,
-    # and maybe another one has its configuration now. If we only miss its answer, it may
+    # or the hosts are given in another way since then. If we only miss its answer, it may
     # have run them: we send the same batch again, that it runs only once
-    def send_waiting_commands(self, sched_id):
+    def send_waiting_commands(self, target):
+        sched_id, push_flavor = target
         sched = self.schedulers.get(sched_id)
-        if sched is None:
+        if sched is None or sched['push_flavor'] != push_flavor:
             return False
-        waiting = self.waiting_commands[sched_id]
-        batch = self.commands_batches.get(sched_id)
+        waiting = self.waiting_commands[target]
+        batch = self.commands_batches.get(target)
         if batch is None and not waiting:
             return True
         limit_queue(waiting, self.MAX_WAITING_COMMANDS, 'external commands for the schedulers')
@@ -379,14 +389,17 @@ class Receiver(Satellite):
             return batch is not None
 
         if batch is None:
-            batch = self.commands_batches[sched_id] = (uuid.uuid4().hex, waiting)
-            self.waiting_commands[sched_id] = []
+            batch = self.commands_batches[target] = (uuid.uuid4().hex, waiting)
+            self.waiting_commands[target] = []
         batch_id, commands = batch
         name = sched.get('name', sched_id)
         logger.debug("Sending %d commands to scheduler %s", len(commands), name)
         try:
+            # The arbiter gives the new configurations to the schedulers first: the flavor tells
+            # for which one we chose this scheduler
             sched['con'].post('run_external_commands', {
-                'cmds': [extcmd.cmd_line for extcmd in commands], 'batch_id': batch_id})
+                'cmds': [extcmd.cmd_line for extcmd in commands], 'batch_id': batch_id,
+                'push_flavor': push_flavor})
         except (HTTPNobodyThere, HTTPNotReady, HTTPSecretRefused) as exp:
             logger.warning("Cannot send %d external commands to the scheduler %s, "
                            "the arbiter will do it: %s", len(commands), name, exp)
@@ -400,7 +413,7 @@ class Receiver(Satellite):
         except Exception as exp:
             logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
             return False
-        del self.commands_batches[sched_id]
+        del self.commands_batches[target]
         return True
 
 
