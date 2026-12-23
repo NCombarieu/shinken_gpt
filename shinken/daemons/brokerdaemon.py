@@ -57,8 +57,8 @@ class IForArbiter(SatelliteIForArbiter):
         except (KeyError, ValueError):
             logger.warning("The arbiter told me that the unknown scheduler %r is down", sched_id)
             return
-        logger.warning("The scheduler %s is down, and there is no spare one: the modules keep the "
-                       "last state of its objects", link['name'])
+        logger.warning("The scheduler %s is down and no other one replaces it: the modules keep "
+                       "the last state of its objects", link['name'])
         link['active'] = False
         link['con'] = None
         # The arbiter sees with it that we know

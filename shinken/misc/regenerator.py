@@ -619,7 +619,7 @@ class Regenerator(object):
     def forget_objects(self, inst_id):
         self.reset_in_progress(inst_id)
         self.all_done_linking(inst_id)
-        del self.reload_dates[inst_id]
+        self.reload_dates.pop(inst_id, None)
 
 
     def reset_in_progress(self, inst_id):
