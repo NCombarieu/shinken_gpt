@@ -14,6 +14,7 @@ From test_livestatus_trigger.py, test_wait_query.py and
 test_livestatus_allowedhosts.py of mod-livestatus.
 """
 
+import errno
 import json
 import queue
 import shutil
@@ -150,8 +151,8 @@ class TestNotAllowedHost(ListeningTest):
     def test_query(self):
         try:
             self.assertEqual('', self.ask_socket('GET hosts\nColumns: name\n\n'))
-        except ConnectionError:
-            pass  # closed before the request was sent
+        except OSError as exp:  # closed before the end of the request
+            self.assertIn(exp.errno, (errno.ECONNRESET, errno.EPIPE, errno.ENOTCONN))
 
 
 if __name__ == '__main__':
