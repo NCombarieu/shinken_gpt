@@ -53,7 +53,6 @@ class LivestatusTest(ShinkenTest):
     config = 'etc/shinken_1r_1h_1s.cfg'
     module_params = {}
     query_cache = False
-    runTest = None  # the base classes hold no test
 
     def setUp(self):
         # Each scheduler loop moves the clock of the tests, not the one of the

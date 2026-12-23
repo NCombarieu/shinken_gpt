@@ -158,11 +158,6 @@ class ShinkenTest(unittest.TestCase):
     # set this to False.
     pickle_conf = True
 
-    def runTest(self):
-        # unittest2 on Python 3.13 expects a default test method
-        # even when explicit test_* methods are provided.
-        return None
-
     def setUp(self):
         self.setup_with_file('etc/shinken_1r_1h_1s.cfg')
     
