@@ -1218,7 +1218,8 @@ COMMANDS = [
         'DEL_ALL_SVC_COMMENTS': "Retire tous les commentaires du service.",
     }),
     ('Résultats passifs', "Un résultat est ignoré si l'objet refuse les résultats passifs, ou si "
-                          "l'horodatage de la commande est plus ancien que le dernier check. Voir "
+                          "l'horodatage de la commande est plus ancien que le dernier check. Un "
+                          "horodatage dans le futur est remplacé par l'heure actuelle. Voir "
                           "[checks passifs](../15-checks-passifs-commandes-externes.md).", {
         'PROCESS_HOST_CHECK_RESULT': "Donne un résultat à l'hôte.",
         'PROCESS_SERVICE_CHECK_RESULT': "Donne un résultat au service.",

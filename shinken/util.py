@@ -244,6 +244,11 @@ def format_t_into_dhms_format(t):
     return '%sd %sh %sm %ss' % (d, h, m, s)
 
 
+# A date for the logs, in local time: 2027-01-04 14:05:09
+def format_date(t):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t))
+
+
 # ################################ Pythonization ###########################
 # first change to float so manage for example 25.0 to 25
 def to_int(val):

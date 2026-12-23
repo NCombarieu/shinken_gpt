@@ -71,7 +71,7 @@ Un acquittement n'est accepté que si l'objet a un problème.
 
 ## Résultats passifs
 
-Un résultat est ignoré si l'objet refuse les résultats passifs, ou si l'horodatage de la commande est plus ancien que le dernier check. Voir [checks passifs](../15-checks-passifs-commandes-externes.md).
+Un résultat est ignoré si l'objet refuse les résultats passifs, ou si l'horodatage de la commande est plus ancien que le dernier check. Un horodatage dans le futur est remplacé par l'heure actuelle. Voir [checks passifs](../15-checks-passifs-commandes-externes.md).
 
 | Commande | Arguments | Effet |
 |---|---|---|

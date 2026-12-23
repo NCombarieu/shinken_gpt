@@ -174,8 +174,13 @@ Pour un hôte : `PROCESS_HOST_CHECK_RESULT;<hôte>;<code>;<sortie>` ; le code
 est interprété comme celui d'un plugin de check d'hôte : 0 = UP, 2 ou 3 =
 DOWN (1 est traité comme UP).
 
-Un résultat dont l'horodatage est plus ancien que le dernier résultat connu est
-ignoré : gardez les horloges à l'heure (NTP).
+Gardez les horloges à l'heure (NTP), car l'horodatage compte :
+
+- plus ancien que le dernier résultat connu : le résultat est ignoré ;
+- dans le futur : il est remplacé par l'heure actuelle.
+
+Le journal du scheduler contient `A passive result of … is ignored` ou `A
+passive result of … comes from the future`, une fois par heure et par objet.
 
 ### 3. Soumettre depuis une autre machine
 

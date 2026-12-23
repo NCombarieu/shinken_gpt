@@ -57,7 +57,7 @@ PY3 = sys.version_info >= (3,)
 if PY3:
     long = int
 
-from shinken.util import to_int, to_bool, split_semicolon, bytes_to_unicode
+from shinken.util import to_int, to_bool, split_semicolon, bytes_to_unicode, format_date
 from shinken.downtime import Downtime
 from shinken.contactdowntime import ContactDowntime
 from shinken.comment import Comment
@@ -68,7 +68,7 @@ from shinken.objects.pollerlink import PollerLink
 from shinken.eventhandler import EventHandler
 from shinken.notification import Notification
 from shinken.brok import Brok
-from shinken.misc.common import DICT_MODATTR
+from shinken.misc.common import DICT_MODATTR, RateLimiter
 
 # Limits of the integers accepted in a command. A date after the year 9999 breaks the time
 # functions, later and far from here, in the main loop of the scheduler. The ids of the
@@ -497,6 +497,8 @@ class ExternalCommandManager:
         # Will change for each command read, so if a command need it,
         # it can get it
         self.current_timestamp = 0
+        # A sender with a wrong clock gives results all the time: one line per hour and object
+        self.passive_warnings = RateLimiter(period=3600)
 
     def load_scheduler(self, scheduler):
         self.sched = scheduler
@@ -1765,6 +1767,55 @@ class ExternalCommandManager:
             service.notifications_enabled = True
             self.sched.get_and_register_status_brok(service)
 
+    def get_passive_check_time(self, item):
+        """Return the date of a passive result of ``item``, None if it is too old to be used."""
+        now = int(time.time())
+        date = self.current_timestamp
+        if date > now:
+            # With this date, all the next results would be too old until then. A few seconds
+            # between two clocks are normal
+            if date > now + 60 and self.passive_warnings.allows((item.my_type, item.id, 'new')):
+                logger.warning("A passive result of the %s '%s' comes from the future (%s): its "
+                               "date is replaced by the current one. Look at the clock of its "
+                               "sender", item.my_type, item.get_full_name(), format_date(date))
+            return now
+        # A last check in the future comes from a wrong clock too: nothing to compare with
+        if date < item.last_chk <= now:
+            if self.passive_warnings.allows((item.my_type, item.id, 'old')):
+                logger.warning("A passive result of the %s '%s' is ignored: its date (%s) is "
+                               "before the last check (%s)", item.my_type, item.get_full_name(),
+                               format_date(date), format_date(item.last_chk))
+            return None
+        return date
+
+    def process_passive_result(self, item, exit_status, plugin_output):
+        # If globally disable OR locally, do not launch
+        if not (item.__class__.accept_passive_checks and item.passive_checks_enabled):
+            return
+        check_time = self.get_passive_check_time(item)
+        if check_time is None:
+            return
+
+        i = item.launch_check(time.time(), force=True)
+        c = None
+        for chk in item.checks_in_progress:
+            if chk.id == i:
+                c = chk
+        # Should not be possible to not find the check, but if so, don't crash
+        if not c:
+            logger.error('Passive %s check failed. Cannot find the check id %s', item.my_type, i)
+            return
+        # Now we 'transform the check into a result'
+        # So exit_status, output and status is eaten by the host or the service
+        c.exit_status = exit_status
+        c.get_outputs(plugin_output, item.max_plugins_output_length)
+        c.status = 'waitconsume'
+        c.check_time = check_time  # we are using the external command timestamps
+        # Set the corresponding check_type to passive=1
+        c.set_type_passive()
+        self.sched.nb_check_received += 1
+        # Ok now this result will be read by scheduler the next loop
+
     # TODO: say that check is PASSIVE
     # PROCESS_HOST_CHECK_RESULT;<host_name>;<status_code>;<plugin_output>
     def PROCESS_HOST_CHECK_RESULT(self, host, status_code, plugin_output):
@@ -1775,33 +1826,7 @@ class ExternalCommandManager:
                 % (bytes_to_unicode(host.get_name()),
                    status_code, bytes_to_unicode(plugin_output))
             )
-        now = time.time()
-        cls = host.__class__
-        # If globally disable OR locally, do not launch
-        if cls.accept_passive_checks and host.passive_checks_enabled:
-            # Maybe the check is just too old, if so, bail out!
-            if self.current_timestamp < host.last_chk:
-                return
-
-            i = host.launch_check(now, force=True)
-            c = None
-            for chk in host.checks_in_progress:
-                if chk.id == i:
-                    c = chk
-            # Should not be possible to not find the check, but if so, don't crash
-            if not c:
-                logger.error('Passive host check failed. Cannot find the check id %s', i)
-                return
-            # Now we 'transform the check into a result'
-            # So exit_status, output and status is eaten by the host
-            c.exit_status = status_code
-            c.get_outputs(plugin_output, host.max_plugins_output_length)
-            c.status = 'waitconsume'
-            c.check_time = self.current_timestamp  # we are using the external command timestamps
-            # Set the corresponding host's check_type to passive=1
-            c.set_type_passive()
-            self.sched.nb_check_received += 1
-            # Ok now this result will be read by scheduler the next loop
+        self.process_passive_result(host, status_code, plugin_output)
 
     # PROCESS_HOST_OUTPUT;<host_name>;<plugin_output>
     def PROCESS_HOST_OUTPUT(self, host, plugin_output):
@@ -1815,34 +1840,7 @@ class ExternalCommandManager:
                           % (bytes_to_unicode(service.host.get_name()),
                              bytes_to_unicode(service.get_name()),
                              return_code, bytes_to_unicode(plugin_output)))
-        now = time.time()
-        cls = service.__class__
-        # If globally disable OR locally, do not launch
-        if cls.accept_passive_checks and service.passive_checks_enabled:
-            # Maybe the check is just too old, if so, bail out!
-            if self.current_timestamp < service.last_chk:
-                return
-
-            c = None
-            i = service.launch_check(now, force=True)
-            for chk in service.checks_in_progress:
-                if chk.id == i:
-                    c = chk
-            # Should not be possible to not find the check, but if so, don't crash
-            if not c:
-                logger.error('Passive service check failed. Cannot find the check id %s', i)
-                return
-            # Now we 'transform the check into a result'
-            # So exit_status, output and status is eaten by the service
-            c.exit_status = return_code
-            c.get_outputs(plugin_output, service.max_plugins_output_length)
-            c.status = 'waitconsume'
-            c.check_time = self.current_timestamp  # we are using the external command timestamps
-            # Set the corresponding service's check_type to passive=1
-            c.set_type_passive()
-            self.sched.nb_check_received += 1
-            # Ok now this result will be reap by scheduler the next loop
-
+        self.process_passive_result(service, return_code, plugin_output)
 
     # PROCESS_SERVICE_CHECK_RESULT;<host_name>;<service_description>;<plugin_output>
     def PROCESS_SERVICE_OUTPUT(self, service, plugin_output):

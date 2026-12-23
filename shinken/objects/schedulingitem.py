@@ -44,6 +44,7 @@ from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.dependencynode import DependencyNodeFactory
 from shinken.log import logger
+from shinken.util import format_date
 
 # on system time change just reevaluate the following attributes:
 on_time_change_update = (
@@ -1413,9 +1414,9 @@ class SchedulingItem(Item):
         if not self.maintenance_checks_enabled:
             reason = "its maintenance checks are disabled"
         elif now > self.get_maintenance_deadline(program_start):
+            since = self.maintenance_confirmed_at
             reason = "no maintenance check confirmed the maintenance since %s" % (
-                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.maintenance_confirmed_at))
-                if self.maintenance_confirmed_at else "the start of the scheduler")
+                format_date(since) if since else "the start of the scheduler")
         else:
             return
         logger.warning("[%s] back to production: %s", self.get_full_name(), reason)
