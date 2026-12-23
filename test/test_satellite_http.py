@@ -31,6 +31,7 @@ from shinken.daemons.schedulerdaemon import IChecks
 from shinken.eventhandler import EventHandler
 from shinken.http_client import HTTPClient, HTTPException
 from shinken.http_daemon import HTTPDaemon
+from shinken.satellite import IForArbiter
 from shinken.scheduler import Scheduler
 
 
@@ -107,6 +108,15 @@ class TestSatelliteHTTP(unittest.TestCase):
         self.assertEqual(['a-None'], self.get_actions(reactionner, client, ['None'], ['fork']))
         self.assertEqual(['a-None', 'a-dmz'],
                          self.get_actions(reactionner, client, ['None', 'dmz'], ['fork']))
+
+    def test_remove_a_scheduler(self):
+        app = types.SimpleNamespace(schedulers={3: {}, 13: {}}, cur_conf={})
+        client = self.serve(IForArbiter(app))
+        client.get('remove_from_conf', {'sched_id': 3})
+        self.assertEqual([13], list(app.schedulers))
+        for unknown in (3, 'x', ''):
+            client.get('remove_from_conf', {'sched_id': unknown})
+        self.assertEqual([13], list(app.schedulers))
 
 
 if __name__ == '__main__':

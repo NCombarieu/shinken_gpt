@@ -98,9 +98,10 @@ class IForArbiter(Interface):
     # I do it and don't ask why
     def remove_from_conf(self, sched_id):
         try:
-            del self.app.schedulers[sched_id]
-        except KeyError:
-            pass
+            # The id comes from the URL, so it is a text
+            del self.app.schedulers[int(sched_id)]
+        except (KeyError, ValueError):
+            logger.warning("The arbiter asked me to remove the unknown scheduler %r", sched_id)
     remove_from_conf.doc = doc
 
 
