@@ -118,10 +118,6 @@ class Contact(Item):
         'CONTACTGROUPNAMES': 'get_groupnames'
     }
 
-    # The custom variables that an external command changed, for the retention. Never change this
-    # dict, give another one to the contact
-    modified_customs = {}
-
     # For debugging purpose only (nice name)
     def get_name(self):
         try:
@@ -193,11 +189,6 @@ class Contact(Item):
         self.notificationways = [copy.copy(nw) for nw in self.notificationways]
         for nw in self.notificationways:
             setattr(nw, prop, timeperiod)
-
-    def set_custom(self, name, value):
-        """Change a custom variable, for an external command."""
-        self.customs[name] = value
-        self.modified_customs = dict(self.modified_customs, **{name: value})
 
     # Check is required prop are set:
     # contacts OR contactgroups is need

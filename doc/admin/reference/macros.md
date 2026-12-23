@@ -24,8 +24,8 @@ Les caractères de `illegal_macro_output_chars` ([shinken.cfg](directives-shinke
 | `$DATE$` | Date : `04-01-2027`. |
 | `$TIME$` | Heure : `14:05:09`. |
 | `$TIMET$` | Horodatage Unix, en secondes. |
-| `$PROCESSSTARTTIME$` | Toujours `0` : non calculée. |
-| `$EVENTSTARTTIME$` | Toujours `0` : non calculée. |
+| `$PROCESSSTARTTIME$` | Heure où le scheduler a chargé sa configuration (démarrage ou rechargement), en horodatage Unix. |
+| `$EVENTSTARTTIME$` | Identique à `$PROCESSSTARTTIME$`. |
 | `$TOTALHOSTSUP$` | Nombre d'hôtes UP. |
 | `$TOTALHOSTSDOWN$` | Nombre d'hôtes DOWN. |
 | `$TOTALHOSTSUNREACHABLE$` | Nombre d'hôtes UNREACHABLE. |
@@ -57,8 +57,8 @@ Elles n'existent que dans une commande de notification.
 | `$NOTIFICATIONRECIPIENTS$` | Nom du contact prévenu. |
 | `$NOTIFICATIONISESCALATED$` | `True` si une escalade s'applique, sinon `False`. |
 | `$NOTIFICATIONAUTHOR$` | Auteur de l'acquittement ou de la notification manuelle. |
-| `$NOTIFICATIONAUTHORNAME$` | Toujours vide : utiliser `$NOTIFICATIONAUTHOR$`. |
-| `$NOTIFICATIONAUTHORALIAS$` | Toujours vide : utiliser `$NOTIFICATIONAUTHOR$`. |
+| `$NOTIFICATIONAUTHORNAME$` | `contact_name` de l'auteur. Vide si `$NOTIFICATIONAUTHOR$` n'est ni le nom ni l'alias d'un contact. |
+| `$NOTIFICATIONAUTHORALIAS$` | `alias` de l'auteur, dans le même cas. |
 | `$NOTIFICATIONCOMMENT$` | Commentaire de l'acquittement ou de la notification manuelle. |
 | `$HOSTNOTIFICATIONNUMBER$` | Numéro de la notification pour ce problème d'hôte. |
 | `$HOSTNOTIFICATIONID$` | Identifiant unique de la notification. |

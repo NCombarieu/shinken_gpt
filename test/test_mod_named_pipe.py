@@ -12,6 +12,7 @@
 
 import os
 import queue
+import select
 import shutil
 import stat
 import sys
@@ -156,6 +157,48 @@ class TestNamedPipe(unittest.TestCase):
         with mock.patch.object(pipe_mod, 'LINE_TIMEOUT', 0):
             self.assertEqual(1, self.module.do_loop_turn(timeout=0))
         self.assertEqual(['[1] ENABLE_NOTIFICATIONS'], [c.cmd_line for c in self.received()])
+
+    def turn_after(self, seconds):
+        with mock.patch.object(pipe_mod.time, 'monotonic') as now:
+            now.return_value = self.module.buffer.last_data + seconds
+            self.module.do_loop_turn(timeout=0)
+        return [c.cmd_line for c in self.received()]
+
+    def test_slow_writer(self):
+        """(printf '[1] PROCESS_X;a'; sleep 3; echo ';b') > nagios.cmd"""
+        self.module.open()
+        fd = os.open(self.path, os.O_WRONLY)
+        os.write(fd, b'[1] PROCESS_X;a')
+        self.assertEqual([], self.turn_after(0))
+        self.assertEqual([], self.turn_after(3))
+        self.assertEqual([], self.turn_after(20))
+        os.write(fd, b';b\n[2] PROCESS_X;c')
+        self.assertEqual(['[1] PROCESS_X;a;b'], self.turn_after(0))
+        os.close(fd)
+        self.assertEqual([], self.turn_after(1))
+        self.assertEqual(['[2] PROCESS_X;c'], self.turn_after(3))
+        # Our own writer end is back: no end of file, that would make a busy loop
+        self.assertEqual([], select.select([self.module.fifo], [], [], 0)[0])
+
+    def test_writer_that_never_ends_its_line(self):
+        self.module.open()
+        fd = os.open(self.path, os.O_WRONLY)
+        self.addCleanup(os.close, fd)
+        os.write(fd, b'[1] PROCESS_X;a')
+        self.assertEqual([], self.turn_after(0))
+        self.assertEqual([], self.turn_after(29))
+        self.assertEqual(['[1] PROCESS_X;a'], self.turn_after(30))
+
+    def test_fifo_replaced_during_a_line(self):
+        for replace in (lambda: None, lambda: os.mkfifo(self.path)):
+            self.module.open()
+            self.write(b'[1] PROCESS_X;a')
+            self.assertEqual([], self.turn_after(0))
+            os.unlink(self.path)
+            replace()
+            self.assertEqual(['[1] PROCESS_X;a'], self.turn_after(3))
+            self.write(b'[2] NEW\n')
+            self.assertEqual(['[2] NEW'], self.turn_after(0))
 
     def test_removed_fifo(self):
         """A script, or a cleanup, removes the FIFO: it is created again."""

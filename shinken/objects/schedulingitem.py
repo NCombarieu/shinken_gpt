@@ -44,13 +44,16 @@ from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.dependencynode import DependencyNodeFactory
 from shinken.log import logger
+from shinken.misc.common import DICT_MODATTR
+from shinken.util import format_date
 
 # on system time change just reevaluate the following attributes:
 on_time_change_update = (
     'last_notification',
     'last_state_change',
     'last_hard_state_change',
-    'last_maintenance_state_change'
+    'last_maintenance_state_change',
+    'maintenance_confirmed_at',
 )
 
 
@@ -231,18 +234,17 @@ class SchedulingItem(Item):
         if not self.is_in_checking():
             if cls.global_check_freshness:
                 if self.check_freshness and self.freshness_threshold != 0:
-                    if self.last_state_update < now - (
-                            self.freshness_threshold + cls.additional_freshness_latency
-                    ):
+                    threshold = self.freshness_threshold + cls.additional_freshness_latency
+                    if self.last_state_update < now - threshold:
                         # Fred: Do not raise a check for passive
                         # only checked hosts when not in check period ...
                         if self.passive_checks_enabled and not self.active_checks_enabled:
                             if self.check_period is None or self.check_period.is_time_valid(now):
-                                # Raise a log
-                                self.raise_freshness_log_entry(
-                                    int(now - self.last_state_update),
-                                    int(now - self.freshness_threshold)
-                                )
+                                # Raise a log. 0 = there was never a result
+                                stale_by = None
+                                if self.last_state_update:
+                                    stale_by = int(now - self.last_state_update - threshold)
+                                self.raise_freshness_log_entry(stale_by, int(threshold))
                                 # And a new check
                                 return self.launch_check(now)
                             else:
@@ -666,16 +668,13 @@ class SchedulingItem(Item):
             return None
 
 
-        # Defines the check interval depending on the current state
-        check_interval = getattr(self, "%s_check_interval" % check_variant)
-        retr_interval = getattr(self, "%s_retry_interval" % check_variant)
-        state_id = getattr(self, "%s_state_id" % check_variant)
-        check_period = getattr(self, "%s_check_period" % check_variant)
+        # Nothing to launch: is_correct() gave a warning for it
+        command = getattr(self, "%s_check_command" % check_variant)
+        if not command or not command.is_valid():
+            return None
 
-        if state_id == 0 or retr_interval == 0:
-            interval = check_interval * cls.interval_length
-        else:
-            interval = retr_interval * cls.interval_length
+        check_period = getattr(self, "%s_check_period" % check_variant)
+        interval = self.get_standard_check_interval(check_variant)
 
         # Defines next check timestamp
         nchk_attr = "next_%s_chk" % check_variant
@@ -691,6 +690,15 @@ class SchedulingItem(Item):
 
         # Get the command to launch, and put it in queue
         self.launch_check(next_check, force=force, check_variant=check_variant)
+
+    def get_standard_check_interval(self, check_variant):
+        """Return the seconds between two checks of a variant, in its current state."""
+        interval = getattr(self, "%s_check_interval" % check_variant)
+        retry_interval = getattr(self, "%s_retry_interval" % check_variant)
+        if getattr(self, "%s_state_id" % check_variant) != 0 and retry_interval != 0:
+            interval = retry_interval
+        # Without an interval, the command would be launched again as soon as it ends
+        return interval * self.__class__.interval_length if interval > 0 else 300
 
     def get_next_check_time(self, interval, next_chk, chk_period=None,
                             force=False, force_time=None):
@@ -772,18 +780,65 @@ class SchedulingItem(Item):
             setattr(self, p, val)
 
 
+    # What the configuration says for the properties that an external command changed. Never
+    # change this dict, give another one to the item
+    configuration_values = {}
+
+    def get_modattr_property(self, modattr):
+        """Return the name of the property for a key of DICT_MODATTR."""
+        prop = DICT_MODATTR[modattr].attribute
+        if prop.startswith('obsess_over_'):
+            return 'obsess_over_%s' % self.my_type
+        return prop
+
+    def set_modified(self, modattr):
+        """Set a bit of ``modified_attributes``, just before the change of its property."""
+        prop = self.get_modattr_property(modattr)
+        if prop not in self.configuration_values:
+            value = getattr(self, prop, None)
+            self.configuration_values = dict(self.configuration_values, **{
+                prop: dict(value) if prop == 'customs' else value})
+        self.modified_attributes |= DICT_MODATTR[modattr].value
+
+    def reset_modified(self, modattr):
+        """Remove a bit of ``modified_attributes``: the configuration is used again."""
+        prop = self.get_modattr_property(modattr)
+        if prop in self.configuration_values:
+            values = dict(self.configuration_values)
+            setattr(self, prop, values.pop(prop))
+            self.configuration_values = values
+        if prop == 'customs':
+            self.modified_customs = {}
+        self.modified_attributes &= ~DICT_MODATTR[modattr].value
+
+
     # For disabling active checks, we need to set active_checks_enabled
-    # to false, but also make a dummy current checks attempts so the
-    # effect is immediate.
+    # to false, but also forget the checks that are planned or running, so the
+    # effect is immediate. They get no result: nothing was checked, so neither
+    # the state nor the attempt may change (Nagios does the same).
     def disable_active_checks(self):
         self.active_checks_enabled = False
-        for c in self.checks_in_progress:
-            c.status = 'waitconsume'
-            c.exit_status = self.state_id
-            c.output = self.output
-            c.check_time = time.time()
-            c.execution_time = 0
-            c.perf_data = self.perf_data
+        for c in list(self.checks_in_progress):
+            # The result of this one is already there, and it can be a passive one
+            if c.status == 'waitconsume':
+                continue
+            # The checks that wait for this one must not wait any more
+            c.status = 'havetoresolvedep' if c.depend_on_me else 'zombie'
+            self.remove_in_progress_check(c)
+
+
+    def get_current_exit_status(self):
+        """Return the exit status of a check that would give the current state again."""
+        state_id = self.state_id
+        # The state of an impact is not the one of its last check
+        if self.__class__.enable_problem_impacts_states_change and self.is_impact and \
+                not self.state_changed_since_impact:
+            state_id = self.state_id_before_impact
+        # A host is DOWN with 2. With 1, that is its state_id, it can be UP: see
+        # consume_state_result()
+        if self.my_type == 'host' and state_id != 0:
+            return 2
+        return state_id
 
 
     def remove_in_progress_check(self, c):
@@ -961,18 +1016,12 @@ class SchedulingItem(Item):
     # Whenever a non-ok hard state is reached, we must check whether this
     # host/service has a flexible downtime waiting to be activated
     def check_for_flexible_downtime(self):
-        status_updated = False
         for dt in self.downtimes:
             # activate flexible downtimes (do not activate triggered downtimes)
             if dt.fixed is False and dt.is_in_effect is False and \
                     dt.start_time <= self.last_chk and \
                     self.state_id != 0 and dt.trigger_id == 0:
-                n = dt.enter()  # returns downtimestart notifications
-                if n is not None:
-                    self.actions.append(n)
-                status_updated = True
-        if status_updated is True:
-            self.broks.append(self.get_update_status_brok())
+                dt.enter()
 
     # UNKNOWN during a HARD state are not so important, and they should
     # not raise notif about it
@@ -1339,35 +1388,79 @@ class SchedulingItem(Item):
         self.last_maintenance_chk = int(c.check_time)
         self.maintenance_check_output = c.output
 
-        # Item is in production
+        # Only the code 2 means maintenance: without a clear answer, the item is in
+        # production and its problems are notified
         if c.in_timeout is True:
             logger.warning(
                 "[%s] maintenance check went in timeout, result ignored" %
                 self.get_full_name())
         elif c.exit_status == 0:
-            self.maintenance_state = "PRODUCTION"
-            self.maintenance_state_id = 0
+            self.set_maintenance_state(False)
         elif c.exit_status == 2:
-            self.maintenance_state = "MAINTENANCE"
-            self.maintenance_state_id = 1
+            self.maintenance_confirmed_at = int(time.time())
+            self.set_maintenance_state(True)
         else:
             logger.error(
                 "[%s] got an invalid return code (%s) from maintenance check "
-                "command %s, defaulting to production state" % (
-                    self.get_full_name(), c.exit_status,
-                    self.maintenance_last_check_command))
-            self.maintenance_state = "PRODUCTION"
-            self.maintenance_state_id = 0
-
-        if self.maintenance_state_id != self.last_maintenance_state_id:
-            self.last_maintenance_state_change = time.time()
-            self.raise_alert_log_entry("maintenance")
-
-        self.last_maintenance_state = self.maintenance_state
-        self.last_maintenance_state_id = self.maintenance_state_id
+                "command %s, defaulting to production state. Its output: %s",
+                self.get_full_name(), c.exit_status,
+                self.maintenance_last_check_command, c.output)
+            self.set_maintenance_state(False)
 
         if c.status == 'waitconsume':
             c.status = 'zombie'
+
+    def set_maintenance_state(self, in_maintenance):
+        self.maintenance_state = "MAINTENANCE" if in_maintenance else "PRODUCTION"
+        self.maintenance_state_id = 1 if in_maintenance else 0
+        if self.maintenance_state_id != self.last_maintenance_state_id:
+            self.last_maintenance_state_change = time.time()
+            self.raise_alert_log_entry("maintenance")
+        self.last_maintenance_state = self.maintenance_state
+        self.last_maintenance_state_id = self.maintenance_state_id
+
+    def get_maintenance_deadline(self, program_start):
+        """Return when the maintenance ends if no maintenance check confirms it before.
+
+        The next check can wait for the start of maintenance_check_period. After it, the
+        results of two checks can be lost. After a restart, the checks have the same time.
+        """
+        interval = max(self.maintenance_check_interval, self.maintenance_retry_interval)
+        interval = interval * self.__class__.interval_length if interval > 0 else 300
+        next_check = max(self.maintenance_confirmed_at, program_start) + interval
+        if self.maintenance_check_period:
+            period = self.maintenance_check_period
+            next_check = period.get_next_valid_time_from_t(next_check) or next_check
+        return next_check + 2 * interval
+
+    def check_maintenance_deadline(self, now, program_start):
+        """Go back to production when nothing says any more that the item is in maintenance."""
+        if self.maintenance_state_id != 1:
+            return
+        if not self.maintenance_checks_enabled:
+            reason = "its maintenance checks are disabled"
+        elif now > self.get_maintenance_deadline(program_start):
+            since = self.maintenance_confirmed_at
+            reason = "no maintenance check confirmed the maintenance since %s" % (
+                format_date(since) if since else "the start of the scheduler")
+        else:
+            return
+        logger.warning("[%s] back to production: %s", self.get_full_name(), reason)
+        self.set_maintenance_state(False)
+
+    def warn_maintenance_check_problems(self):
+        """Say, when the configuration is checked, what is missing for the maintenance checks."""
+        if not self.maintenance_checks_enabled:
+            return
+        command = self.maintenance_check_command
+        if not command or not command.is_valid():
+            logger.warning("[%s::%s] maintenance_checks_enabled is set without a valid "
+                           "maintenance_check_command: there is no maintenance check",
+                           self.my_type, self.get_full_name())
+        elif self.maintenance_check_interval <= 0:
+            logger.warning("[%s::%s] maintenance_check_interval is not set: "
+                           "the maintenance check is launched every 5 minutes",
+                           self.my_type, self.get_full_name())
 
     def update_event_and_problem_id(self):
         OK_UP = self.__class__.ok_up  # OK for service, UP for host
@@ -1794,6 +1887,7 @@ class SchedulingItem(Item):
             reactionner_tag = cls.perfdata_command.reactionner_tag
             e = EventHandler(cmd, timeout=cls.perfdata_timeout,
                              ref=self, reactionner_tag=reactionner_tag)
+            e.type = 'perfdata_command'
 
             # ok we can put it in our temp action queue
             self.actions.append(e)
@@ -1959,6 +2053,9 @@ class SchedulingItem(Item):
             state = self.state
             c.execution_time = 0
             c.output = self.output
+        else:
+            state = 3
+            c.output = "Unknown internal command: %s" % c.command
         c.long_output = c.output
         c.check_time = time.time()
         c.exit_status = state

@@ -40,7 +40,7 @@ from shinken.autoslots import AutoSlots
 from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
-    is_complex_expr, split_key_values
+    to_command_call, is_complex_expr, split_key_values
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
     CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
@@ -82,31 +82,34 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'is_volatile':
             BoolProp(default=False, fill_brok=['full_status']),
         'check_command':
-            StringProp(fill_brok=['full_status']),
+            StringProp(fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_service':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
@@ -130,7 +133,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['w', 'u', 'c', 'r', 'f', 's'],
                      fill_brok=['full_status'], split_on_coma=True),
@@ -501,6 +505,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'last_maintenance_state_change':
             FloatProp(default=0.0, fill_brok=['full_status', 'check_result'], retention=True),
+        # The date of the last maintenance check that said "in maintenance"
+        'maintenance_confirmed_at':
+            IntegerProp(default=0, retention=True),
     })
 
     # Mapping between Macros and properties (can be prop or a function)
@@ -757,6 +764,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         elif self.host is None:
             logger.error("The service '%s' got an unknown host_name '%s'.", desc, self.host_name)
             state = False
+
+        self.warn_maintenance_check_problems()
 
         if not hasattr(self, 'check_period'):
             self.check_period = None
@@ -1096,7 +1105,14 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     # Add a log entry with a Freshness alert like:
     # Warning: The results of host 'Server' are stale by 0d 0h 0m 58s (threshold=0d 1h 0m 0s).
     # I'm forcing an immediate check of the host.
+    # t_stale_by: seconds after the threshold, None if the service never had a result
     def raise_freshness_log_entry(self, t_stale_by, t_threshold):
+        if t_stale_by is None:
+            logger.warning("The service '%s' on host '%s' has no result yet (threshold=%s).  I'm "
+                           "forcing an immediate check of the service.",
+                           self.get_name(), self.host.get_name(),
+                           format_t_into_dhms_format(t_threshold))
+            return
         logger.warning("The results of service '%s' on host '%s' are stale "
                        "by %s (threshold=%s).  I'm forcing an immediate check "
                        "of the service.",
@@ -1347,7 +1363,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         m = MacroResolver()
         data = self.get_data_for_event_handler()
         cmd = m.resolve_command(cls.ocsp_command, data)
-        e = EventHandler(cmd, timeout=cls.ocsp_timeout)
+        e = EventHandler(cmd, timeout=cls.ocsp_timeout, ref=self,
+                         reactionner_tag=cls.ocsp_command.reactionner_tag)
+        e.type = 'ocsp_command'
 
         # ok we can put it in our temp action queue
         self.actions.append(e)

@@ -13,23 +13,56 @@ renotifiés.
 | Conservé | Perdu au redémarrage ou au rechargement |
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
-| acquittements, commentaires, downtimes des hôtes et services | réglages globaux changés par une commande externe (`DISABLE_NOTIFICATIONS`…) |
-| downtimes des contacts | commande de check, event handler, intervalles, périodes et macros personnalisées d'un **hôte ou service** changés par une commande externe |
+| acquittements, commentaires, downtimes des hôtes et services | |
+| downtimes des contacts | |
 | historique de flapping, notifications en cours | |
-| activations changées par une commande externe (voir ci-dessous) | |
-| périodes de notification et macros personnalisées d'un **contact** changées par une commande externe | |
+| réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
+| réglages globaux changés par une commande externe : `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS`… (voir ci-dessous) | |
 
-### Une activation changée depuis Thruk l'emporte sur la configuration
+### Un réglage changé depuis Thruk l'emporte sur la configuration
 
-Une commande externe (Thruk, `nagios.cmd`) peut activer ou désactiver, pour un
-hôte ou un service : checks actifs, checks passifs, notifications, event
-handler, détection du flapping, données de performance, commande d'obsession.
-Pour un contact : ses notifications d'hôtes et de services.
+Une commande externe (Thruk, `nagios.cmd`) peut changer :
+
+- pour un hôte ou un service, l'**activation** des checks actifs, des checks
+  passifs, des notifications, de l'event handler, de la détection du flapping,
+  des données de performance, de la commande d'obsession ;
+- pour un hôte ou un service, les **valeurs** suivantes : commande de check,
+  event handler, `check_interval`, `retry_interval`, `max_check_attempts`,
+  `check_period`, `notification_period`, macros personnalisées ;
+- pour un contact : ses notifications d'hôtes et de services, leurs périodes,
+  ses macros personnalisées.
 
 La rétention garde ce choix. Tant qu'il existe, changer la même directive dans
-`etc/` n'a **aucun effet**. Pour revenir à la configuration, refaites l'action
-inverse dans Thruk. Une activation qu'aucune commande n'a changée suit
+`etc/` n'a **aucun effet**. Un réglage qu'aucune commande n'a changé suit
 toujours la configuration.
+
+Pour annuler tous les changements d'un objet et revenir à la configuration,
+envoyez `CHANGE_HOST_MODATTR;<hôte>;0` ou
+`CHANGE_SVC_MODATTR;<hôte>;<service>;0` (voir
+[envoyer une commande](15-checks-passifs-commandes-externes.md)). Il n'y a pas
+d'équivalent pour un contact : refaites l'action inverse.
+
+### Une fonction coupée pour toute la supervision le reste
+
+`DISABLE_NOTIFICATIONS`, `DISABLE_EVENT_HANDLERS`, `STOP_EXECUTING_HOST_CHECKS`
+et les autres commandes globales restent en vigueur après un redémarrage ou un
+rechargement, comme avec Nagios. Le scheduler le rappelle à chaque
+démarrage :
+
+```
+The retention keeps what the external commands changed for all the hosts and services: enable_notifications=0
+```
+
+Refaites l'action inverse (`ENABLE_NOTIFICATIONS`…) à la fin de votre
+intervention. Pour revenir à la configuration à chaque redémarrage, mettez
+`use_retained_program_state=0` dans `shinken.cfg`.
+
+### Commandes et périodes supprimées
+
+Une commande ou une période est gardée par son nom. Si ce nom n'existe plus
+dans la configuration, Shinken reprend la valeur de `etc/` et écrit
+`… that an external command gave to … does not exist any more` dans le journal
+du scheduler.
 
 ## Le module `retention-pickle`
 

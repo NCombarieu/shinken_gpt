@@ -39,7 +39,8 @@ from shinken.objects.schedulingitem import SchedulingItem
 from shinken.autoslots import AutoSlots
 from shinken.util import (format_t_into_dhms_format, to_hostnames_list, get_obj_name,
                           to_svc_hst_distinct_lists, to_list_string_of_names, to_list_of_names,
-                          to_name_if_possible, strip_and_uniq, get_exclude_match_expr)
+                          to_name_if_possible, to_command_call, strip_and_uniq,
+                          get_exclude_match_expr)
 from shinken.property import BoolProp, IntegerProp, FloatProp, CharProp, StringProp, ListProp
 from shinken.graph import Graph
 from shinken.macroresolver import MacroResolver
@@ -84,31 +85,34 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             ListProp(brok_transformation=to_list_string_of_names, default=[],
                      fill_brok=['full_status'], merging='join', split_on_coma=True),
         'check_command':
-            StringProp(default='_internal_host_up', fill_brok=['full_status']),
+            StringProp(default='_internal_host_up', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_host':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
@@ -139,7 +143,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['d', 'u', 'r', 'f'], fill_brok=['full_status'],
                      merging='join', split_on_coma=True),
@@ -590,6 +595,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'last_maintenance_state_change':
             FloatProp(default=0.0, fill_brok=['full_status', 'check_result'], retention=True),
+        # The date of the last maintenance check that said "in maintenance"
+        'maintenance_confirmed_at':
+            IntegerProp(default=0, retention=True),
     })
 
     # Hosts macros and prop that give the information
@@ -775,6 +783,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             logger.error("%s: I've got no notification_interval but "
                          "I've got notifications enabled", self.get_name())
             state = False
+
+        self.warn_maintenance_check_problems()
 
         # if no check_period, means 24x7, like for services
         if not hasattr(self, 'check_period'):
@@ -1126,7 +1136,13 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # Add a log entry with a Freshness alert like:
     # Warning: The results of host 'Server' are stale by 0d 0h 0m 58s (threshold=0d 1h 0m 0s).
     # I'm forcing an immediate check of the host.
+    # t_stale_by: seconds after the threshold, None if the host never had a result
     def raise_freshness_log_entry(self, t_stale_by, t_threshold):
+        if t_stale_by is None:
+            logger.warning("The host '%s' has no result yet (threshold=%s).  I'm forcing an "
+                           "immediate check of the host.",
+                           self.get_name(), format_t_into_dhms_format(t_threshold))
+            return
         logger.warning("The results of host '%s' are stale by %s "
                        "(threshold=%s).  I'm forcing an immediate check "
                        "of the host.",
@@ -1401,7 +1417,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         m = MacroResolver()
         data = self.get_data_for_event_handler()
         cmd = m.resolve_command(cls.ochp_command, data)
-        e = EventHandler(cmd, timeout=cls.ochp_timeout)
+        e = EventHandler(cmd, timeout=cls.ochp_timeout, ref=self,
+                         reactionner_tag=cls.ochp_command.reactionner_tag)
+        e.type = 'ochp_command'
 
         # ok we can put it in our temp action queue
         self.actions.append(e)

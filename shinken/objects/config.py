@@ -227,7 +227,7 @@ class Config(Item):
             IntegerProp(default=60),
 
         'use_retained_program_state':
-            UnusedProp(text=not_interresting_txt),
+            BoolProp(default=True),
 
         'use_retained_scheduling_info':
             UnusedProp(text=not_interresting_txt),

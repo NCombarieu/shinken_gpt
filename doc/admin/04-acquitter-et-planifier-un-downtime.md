@@ -117,15 +117,17 @@ Format : `SCHEDULE_SVC_DOWNTIME;<hôte>;<service>;<début>;<fin>;<fixe 1|0>;<id 
 
 La liste complète est dans la [référence des commandes externes](reference/commandes-externes.md).
 
-### Downtime flexible ou déclenché : les pièges
+### Downtime flexible ou déclenché
 
-- Un downtime **flexible** ne démarre que si l'objet **passe** en problème
-  HARD pendant la fenêtre. Un problème déjà HARD au moment où vous le posez ne
-  le démarre pas : utilisez un downtime fixe.
+- Un downtime **flexible** démarre quand l'objet est en problème **HARD**
+  pendant la fenêtre, et dure `<durée>`. Si le problème est déjà là, il démarre
+  dès le début de la fenêtre. Sans problème, il disparaît à la fin de la
+  fenêtre.
 - Un downtime **déclenché** (`<id déclencheur>` différent de 0) démarre en
-  même temps que le downtime indiqué et dure `<durée>`. Posez-le **avant** le
-  début du downtime déclencheur : ensuite, il ne démarre plus. Les deux objets
-  doivent être gérés par le même scheduler.
+  même temps que le downtime indiqué et dure `<durée>`. Si l'autre est déjà en
+  cours, il démarre tout de suite. Les deux objets doivent être gérés par le
+  même scheduler. Sinon, il ne démarre jamais, et le journal du scheduler
+  contient `The downtime of … will never start`.
 - Supprimer le downtime déclencheur supprime aussi ceux qu'il déclenche.
 
 ### Plusieurs downtimes en même temps
@@ -183,13 +185,14 @@ define service {
 | Directive | Rôle |
 |---|---|
 | `maintenance_checks_enabled` | `1` pour activer (défaut : `0`). |
-| `maintenance_check_command` | commande à lancer, exécutée par un poller comme un check normal. |
-| `maintenance_check_period` | période où la commande est lancée. **Obligatoire** : sans elle, aucun downtime n'est posé. |
-| `maintenance_check_interval` | minutes entre deux vérifications. **Obligatoire** : à 0 (défaut), la commande est relancée en permanence. |
+| `maintenance_check_command` | commande à lancer, exécutée par un poller comme un check normal. **Obligatoire** : sans elle, il n'y a pas de check de maintenance. |
+| `maintenance_check_period` | période où la commande est lancée. Absente = toujours. |
+| `maintenance_check_interval` | minutes entre deux vérifications ; 0 (défaut) = 5 minutes. |
 | `maintenance_retry_interval` | minutes entre deux vérifications pendant la maintenance ; 0 (défaut) = `maintenance_check_interval`. |
 
-L'arbiter ne vérifie pas ces deux directives obligatoires : relisez-les. Les
-checks actifs de l'objet doivent rester activés (`active_checks_enabled 1`).
+L'arbiter écrit un avertissement si la commande est absente ou inconnue, ou si
+l'intervalle manque. Les checks actifs de l'objet doivent rester activés
+(`active_checks_enabled 1`).
 
 Le code retour de la commande décide :
 
@@ -197,20 +200,29 @@ Le code retour de la commande décide :
 |---|---|
 | 0 | en production : le downtime automatique prend fin |
 | 2 | en maintenance : un downtime est posé, puis prolongé |
-| 1, 3 ou autre | erreur écrite dans le journal du scheduler, l'objet est considéré en production |
-| délai dépassé | résultat ignoré, l'objet reste comme il était |
+| 1, 3, autre, ou programme impossible à lancer | erreur écrite dans le journal du scheduler, avec la sortie de la commande ; l'objet est considéré en production |
+| délai dépassé | résultat ignoré : l'objet reste comme il était, mais la maintenance n'est pas prolongée |
 
-La maintenance dure tant que le **dernier résultat reçu** vaut 2, même si la
-commande n'est plus exécutée ensuite. Pour abandonner le check de maintenance,
-retirez toutes les directives `maintenance_check_*`, pas seulement
-`maintenance_checks_enabled` : sans `maintenance_check_period`, le downtime en
-cours expire après trois fois l'ancien intervalle.
+La maintenance doit être **confirmée** : après trois intervalles sans nouveau
+code 2 (commande plus lancée, poller arrêté, délai toujours dépassé), l'objet
+revient en production et le journal du scheduler contient `back to production:
+no maintenance check confirmed the maintenance`. Hors de
+`maintenance_check_period`, Shinken attend le début de la prochaine plage.
+Après un redémarrage du scheduler, la commande a de nouveau trois intervalles
+pour répondre.
 
-> **Attention** — Un programme **introuvable ou non exécutable** donne le code
-> 2, donc une maintenance permanente : plus aucune alerte ne part. Testez la
-> commande dans le conteneur du poller avant de l'activer, et surveillez la
-> ligne `SERVICE MAINTENANCE ALERT` (ou `HOST MAINTENANCE ALERT`) du journal
-> du scheduler.
+Pour abandonner le check de maintenance, mettez `maintenance_checks_enabled 0` :
+le downtime automatique prend fin au rechargement de la configuration.
+
+Un programme introuvable ou non exécutable ne met donc jamais l'objet en
+maintenance. Mettez le script lui-même dans `command_line`, pas son
+interpréteur.
+
+> **Attention** — `python3 /chemin/script.py` rend le code 2 si le script
+> n'existe pas : pour Shinken, c'est une maintenance, et plus aucune alerte ne
+> part. Testez la commande dans le conteneur du poller avant de l'activer, et
+> surveillez la ligne `SERVICE MAINTENANCE ALERT` (ou `HOST MAINTENANCE ALERT`)
+> du journal du scheduler.
 
 ### Reconnaître un downtime automatique
 

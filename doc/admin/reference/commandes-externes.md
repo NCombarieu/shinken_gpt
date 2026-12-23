@@ -18,7 +18,7 @@ Une commande refusée est écrite dans le journal du daemon qui la lit : « Unkn
 | `<début>`, `<fin>`, `<heure>` | Horodatage Unix, en secondes : `date +%s`, `date -d '18:00' +%s`. Pour une commande `*_EXPIRE`, `<fin>` à `0` = sans fin. |
 | `<fixed>` | `1` = le downtime dure de `<début>` à `<fin>`. `0` = flexible : il commence au premier problème entre `<début>` et `<fin>`, et dure `<durée>`. |
 | `<durée>` | En secondes. Sert seulement avec `<fixed>` à `0` ; mettre `0` sinon. |
-| `<trigger_id>` | Numéro d'un autre downtime : celui-ci commence en même temps que lui. `0` = aucun. |
+| `<trigger_id>` | Numéro d'un autre downtime : celui-ci commence en même temps que lui, ou tout de suite si l'autre est déjà en cours. `0` = aucun. |
 | `<options>` | Somme de `1` (prévenir aussi les contacts des escalades), `2` (envoyer même si les notifications sont désactivées ou hors période) et `4` (compter la notification). |
 | `<code>` | Code retour de plugin. Service : `0` OK, `1` WARNING, `2` CRITICAL, `3` UNKNOWN. Hôte : `0` ou `1` UP, `2` ou `3` DOWN (`1` = DOWN avec `use_aggressive_host_checking=1`). |
 | `<sortie>` | Texte du résultat, puis `\|` et les données de performance. |
@@ -71,14 +71,14 @@ Un acquittement n'est accepté que si l'objet a un problème.
 
 ## Résultats passifs
 
-Un résultat est ignoré si l'objet refuse les résultats passifs, ou si l'horodatage de la commande est plus ancien que le dernier check. Voir [checks passifs](../15-checks-passifs-commandes-externes.md).
+Un résultat est ignoré si l'objet refuse les résultats passifs, ou si l'horodatage de la commande est plus ancien que le dernier check. Un horodatage dans le futur est remplacé par l'heure actuelle. Voir [checks passifs](../15-checks-passifs-commandes-externes.md).
 
 | Commande | Arguments | Effet |
 |---|---|---|
 | `PROCESS_HOST_CHECK_RESULT` | `<hôte>;<code>;<sortie>` | Donne un résultat à l'hôte. |
 | `PROCESS_SERVICE_CHECK_RESULT` | `<hôte>;<service>;<code>;<sortie>` | Donne un résultat au service. |
-| `PROCESS_HOST_OUTPUT` | `<hôte>;<sortie>` | Change la sortie de l'hôte. **Ne pas l'utiliser sur un hôte DOWN** : il repasse UP, sauf avec `use_aggressive_host_checking=1`. |
-| `PROCESS_SERVICE_OUTPUT` | `<hôte>;<service>;<sortie>` | Change la sortie du service, sans changer son état. |
+| `PROCESS_HOST_OUTPUT` | `<hôte>;<sortie>` | Change la sortie de l'hôte, sans changer son état. En état SOFT, compte pour une tentative. |
+| `PROCESS_SERVICE_OUTPUT` | `<hôte>;<service>;<sortie>` | Change la sortie du service, sans changer son état. En état SOFT, compte pour une tentative. |
 
 ## Lancer un check
 
@@ -229,8 +229,8 @@ Le changement dure jusqu'au prochain rechargement de la configuration, et au-del
 | `CHANGE_CUSTOM_HOST_VAR` | `<hôte>;<macro>;<valeur>` | Change une macro personnalisée de l'hôte. |
 | `CHANGE_CUSTOM_SVC_VAR` | `<hôte>;<service>;<macro>;<valeur>` | Change une macro personnalisée du service. |
 | `CHANGE_CUSTOM_CONTACT_VAR` | `<contact>;<macro>;<valeur>` | Change une macro personnalisée du contact. |
-| `CHANGE_SVC_MODATTR` | `<hôte>;<service>;<valeur>` | Inverse les réglages dont le bit change dans `<valeur>` : `1` notifications, `2` checks actifs, `4` résultats passifs, `8` event handler, `16` flapping, `64` données de performance, `128` `obsess_over_service`, `8192` fraîcheur. |
-| `CHANGE_HOST_MODATTR` | `<hôte>;<valeur>` | Change seulement la valeur affichée par Livestatus (`modified_attributes`). Aucun réglage de l'hôte ne change. |
+| `CHANGE_SVC_MODATTR` | `<hôte>;<service>;<valeur>` | Change `modified_attributes`. `0` annule tout ce que les commandes externes ont changé : le service retrouve sa configuration. Plus finement, un bit remis à 0 rend au réglage sa valeur de la configuration, un bit mis à 1 inverse le réglage : `1` notifications, `2` checks actifs, `4` résultats passifs, `8` event handler, `16` flapping, `64` données de performance, `128` `obsess_over_service`, `8192` fraîcheur. |
+| `CHANGE_HOST_MODATTR` | `<hôte>;<valeur>` | De même pour l'hôte (`128` : `obsess_over_host`). |
 | `CHANGE_CONTACT_MODATTR` | `<contact>;<valeur>` | Change seulement la valeur enregistrée. Aucun réglage du contact ne change. |
 | `CHANGE_CONTACT_MODHATTR` | `<contact>;<valeur>` | Change seulement la valeur enregistrée. Aucun réglage du contact ne change. |
 | `CHANGE_CONTACT_MODSATTR` | `<contact>;<valeur>` | Change seulement la valeur enregistrée. Aucun réglage du contact ne change. |

@@ -327,13 +327,14 @@ DESCRIPTIONS = {
     'maintenance_check_command': "Commande qui dit si l'objet est en maintenance. Code retour "
                                  "0 = en production, 2 = en maintenance : un downtime est posé. "
                                  "Un autre code est signalé dans le journal.",
-    'maintenance_check_interval': "Minutes entre deux `maintenance_check_command`. Le downtime "
-                                  "posé dure 3 fois cet intervalle, sauf s'il est renouvelé.",
+    'maintenance_check_interval': "Minutes entre deux `maintenance_check_command`. 0 = 5 minutes. "
+                                  "Le downtime posé dure 3 fois cet intervalle, sauf s'il est "
+                                  "renouvelé.",
     'maintenance_retry_interval': "Minutes entre deux `maintenance_check_command` quand le "
                                   "dernier a dit « en maintenance ». 0 = comme "
                                   "`maintenance_check_interval`.",
     'maintenance_check_period': "Période pendant laquelle `maintenance_check_command` est "
-                                "lancée.",
+                                "lancée. Vide = toujours.",
     'maintenance_checks_enabled': "1 = lancer `maintenance_check_command`. Il faut aussi que les "
                                   "checks actifs de l'objet soient activés.",
     'poller_tag': "Tag des pollers qui exécutent les checks. Il passe avant celui de la "
@@ -632,6 +633,9 @@ CONFIG_DESCRIPTIONS = {
     'additional_freshness_latency': "Secondes ajoutées à `freshness_threshold`.",
     'retention_update_interval': "Minutes entre deux sauvegardes de l'état par le module de "
                                  "rétention. 0 = seulement à l'arrêt.",
+    'use_retained_program_state': "1 = la rétention garde les réglages globaux changés par une "
+                                  "commande externe (`DISABLE_NOTIFICATIONS`…). 0 = la "
+                                  "configuration revient à chaque redémarrage ou rechargement.",
     'cleaning_queues_interval': "Secondes entre deux nettoyages des files du scheduler, quand "
                                 "un satellite ne vient plus les vider. 0 = jamais.",
 
@@ -703,9 +707,8 @@ CONFIG_DESCRIPTIONS = {
                            "Les autres daemons gardent un horodatage Unix.",
 
     # external commands
-    'check_external_commands': "Seulement affiché par Livestatus. **0 n'empêche pas** Shinken "
-                               "d'exécuter les commandes externes : pour cela, retirer le module "
-                               "`named-pipe` et mettre `allow_commands 0` à Livestatus.",
+    'check_external_commands': "0 = refuser toutes les commandes externes : Livestatus (donc "
+                               "Thruk), tube, receiver. Les résultats passifs en font partie.",
     'command_file': "Tube nommé des commandes externes. Si aucun module `named_pipe` n'est "
                     "déclaré, l'arbiter en ajoute un avec ce chemin.",
     'allow_add_simple_poller': "1 = accepter la commande externe `ADD_SIMPLE_POLLER`, qui ajoute "
@@ -1085,8 +1088,8 @@ ARGUMENT_LEGEND = [
     ('<fixed>', "`1` = le downtime dure de `<début>` à `<fin>`. `0` = flexible : il commence au "
                 "premier problème entre `<début>` et `<fin>`, et dure `<durée>`."),
     ('<durée>', "En secondes. Sert seulement avec `<fixed>` à `0` ; mettre `0` sinon."),
-    ('<trigger_id>', "Numéro d'un autre downtime : celui-ci commence en même temps que lui. "
-                     "`0` = aucun."),
+    ('<trigger_id>', "Numéro d'un autre downtime : celui-ci commence en même temps que lui, "
+                     "ou tout de suite si l'autre est déjà en cours. `0` = aucun."),
     ('<options>', "Somme de `1` (prévenir aussi les contacts des escalades), `2` (envoyer même "
                   "si les notifications sont désactivées ou hors période) et `4` (compter la "
                   "notification)."),
@@ -1217,14 +1220,15 @@ COMMANDS = [
         'DEL_ALL_SVC_COMMENTS': "Retire tous les commentaires du service.",
     }),
     ('Résultats passifs', "Un résultat est ignoré si l'objet refuse les résultats passifs, ou si "
-                          "l'horodatage de la commande est plus ancien que le dernier check. Voir "
+                          "l'horodatage de la commande est plus ancien que le dernier check. Un "
+                          "horodatage dans le futur est remplacé par l'heure actuelle. Voir "
                           "[checks passifs](../15-checks-passifs-commandes-externes.md).", {
         'PROCESS_HOST_CHECK_RESULT': "Donne un résultat à l'hôte.",
         'PROCESS_SERVICE_CHECK_RESULT': "Donne un résultat au service.",
-        'PROCESS_HOST_OUTPUT': "Change la sortie de l'hôte. **Ne pas l'utiliser sur un hôte "
-                               "DOWN** : il repasse UP, sauf avec "
-                               "`use_aggressive_host_checking=1`.",
-        'PROCESS_SERVICE_OUTPUT': "Change la sortie du service, sans changer son état.",
+        'PROCESS_HOST_OUTPUT': "Change la sortie de l'hôte, sans changer son état. En état "
+                               "SOFT, compte pour une tentative.",
+        'PROCESS_SERVICE_OUTPUT': "Change la sortie du service, sans changer son état. En état "
+                                  "SOFT, compte pour une tentative.",
     }),
     ('Lancer un check', '', {
         'SCHEDULE_HOST_CHECK': "Avance ou retarde le prochain check de l'hôte à `<heure>`. Sans "
@@ -1283,12 +1287,14 @@ COMMANDS = [
         'CHANGE_CUSTOM_HOST_VAR': "Change une macro personnalisée de l'hôte.",
         'CHANGE_CUSTOM_SVC_VAR': "Change une macro personnalisée du service.",
         'CHANGE_CUSTOM_CONTACT_VAR': "Change une macro personnalisée du contact.",
-        'CHANGE_SVC_MODATTR': "Inverse les réglages dont le bit change dans `<valeur>` : `1` "
+        'CHANGE_SVC_MODATTR': "Change `modified_attributes`. `0` annule tout ce que les commandes "
+                              "externes ont changé : le service retrouve sa configuration. Plus "
+                              "finement, un bit remis à 0 rend au réglage sa valeur de la "
+                              "configuration, un bit mis à 1 inverse le réglage : `1` "
                               "notifications, `2` checks actifs, `4` résultats passifs, `8` event "
                               "handler, `16` flapping, `64` données de performance, `128` "
                               "`obsess_over_service`, `8192` fraîcheur.",
-        'CHANGE_HOST_MODATTR': "Change seulement la valeur affichée par Livestatus "
-                               "(`modified_attributes`). Aucun réglage de l'hôte ne change.",
+        'CHANGE_HOST_MODATTR': "De même pour l'hôte (`128` : `obsess_over_host`).",
         'CHANGE_CONTACT_MODATTR': "Change seulement la valeur enregistrée. Aucun réglage du "
                                   "contact ne change.",
         'CHANGE_CONTACT_MODHATTR': "Change seulement la valeur enregistrée. Aucun réglage du "
@@ -1321,8 +1327,9 @@ GLOBAL_MACROS = {
     'DATE': "Date : `04-01-2027`.",
     'TIME': "Heure : `14:05:09`.",
     'TIMET': "Horodatage Unix, en secondes.",
-    'PROCESSSTARTTIME': "Toujours `0` : non calculée.",
-    'EVENTSTARTTIME': "Toujours `0` : non calculée.",
+    'PROCESSSTARTTIME': "Heure où le scheduler a chargé sa configuration (démarrage ou "
+                        "rechargement), en horodatage Unix.",
+    'EVENTSTARTTIME': "Identique à `$PROCESSSTARTTIME$`.",
     'TOTALHOSTSUP': "Nombre d'hôtes UP.",
     'TOTALHOSTSDOWN': "Nombre d'hôtes DOWN.",
     'TOTALHOSTSUNREACHABLE': "Nombre d'hôtes UNREACHABLE.",
@@ -1352,8 +1359,9 @@ NOTIFICATION_MACROS = {
     'NOTIFICATIONRECIPIENTS': "Nom du contact prévenu.",
     'NOTIFICATIONISESCALATED': "`True` si une escalade s'applique, sinon `False`.",
     'NOTIFICATIONAUTHOR': "Auteur de l'acquittement ou de la notification manuelle.",
-    'NOTIFICATIONAUTHORNAME': "Toujours vide : utiliser `$NOTIFICATIONAUTHOR$`.",
-    'NOTIFICATIONAUTHORALIAS': "Toujours vide : utiliser `$NOTIFICATIONAUTHOR$`.",
+    'NOTIFICATIONAUTHORNAME': "`contact_name` de l'auteur. Vide si `$NOTIFICATIONAUTHOR$` n'est ni "
+                              "le nom ni l'alias d'un contact.",
+    'NOTIFICATIONAUTHORALIAS': "`alias` de l'auteur, dans le même cas.",
     'NOTIFICATIONCOMMENT': "Commentaire de l'acquittement ou de la notification manuelle.",
     'HOSTNOTIFICATIONNUMBER': "Numéro de la notification pour ce problème d'hôte.",
     'HOSTNOTIFICATIONID': "Identifiant unique de la notification.",

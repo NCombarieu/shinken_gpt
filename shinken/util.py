@@ -226,6 +226,11 @@ def format_t_into_dhms_format(t):
     return '%sd %sh %sm %ss' % (d, h, m, s)
 
 
+# A date for the logs, in local time: 2027-01-04 14:05:09
+def format_date(t):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t))
+
+
 # ################################ Pythonization ###########################
 # first change to float so manage for example 25.0 to 25
 def to_int(val):
@@ -298,6 +303,13 @@ def to_list_of_names(ref, tab):
 def to_name_if_possible(ref, value):
     if value:
         return value.get_name()
+    return ''
+
+
+# Give what the configuration has for a command: its name and its arguments
+def to_command_call(ref, value):
+    if value:
+        return value.call
     return ''
 
 

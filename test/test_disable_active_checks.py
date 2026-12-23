@@ -57,17 +57,18 @@ class TestDisableActiveChecks(ShinkenTest):
         last_output = host.output
 
         host.schedule()
+        last_chk = host.last_chk
+        time.sleep(10)
         self.sched.external_command.DISABLE_HOST_CHECK(host)
 
-        c = host.get_checks_in_progress().pop()
-        print(c.__dict__)
-        print(c.status)
-        self.assertEqual('waitconsume', c.status)
+        # The planned check is forgotten: it gives no result
+        self.assertEqual([], host.get_checks_in_progress())
         self.scheduler_loop(2, [])
 
         print(host.state)
         print(host.output)
         self.assertEqual(last_output, host.output)
+        self.assertEqual(('UP', 'HARD', last_chk), (host.state, host.state_type, host.last_chk))
 
         print(len(host.get_checks_in_progress()))
         print(host.is_in_checking())

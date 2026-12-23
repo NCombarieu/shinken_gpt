@@ -74,6 +74,7 @@ podman-compose exec scheduler tail /var/log/shinken/schedulerd.log
 | Message | Cause |
 |---|---|
 | rien dans le journal de l'arbiter | commande refusée par Livestatus (`allow_commands 0`), broker non relié à l'arbiter, ou ligne vide finale oubliée |
+| `The external commands are refused: check_external_commands is 0…` | toutes les commandes sont interdites (voir [plus bas](#interdire-toutes-les-commandes)) |
 | `Malformed external command '…'` | horodatage absent, nombre attendu, date invalide |
 | `Unknown external command '…'` | nom mal écrit |
 | `… but the host could not be found!` / `… but the service could not be found!` | nom d'hôte ou de service inconnu |
@@ -100,15 +101,25 @@ Deux autres particularités :
 - `CHANGE_HOST_CHECK_COMMAND`, `CHANGE_SVC_CHECK_COMMAND` et les
   `CHANGE_*_EVENT_HANDLER` prennent le **nom** d'une commande déclarée, sans
   arguments : `check_tcp` est accepté, `check_tcp!22` est refusé. Ces
-  changements, comme ceux des intervalles et des périodes d'un hôte ou d'un
-  service, sont perdus au redémarrage (voir [rétention](25-retention.md)).
+  changements sont conservés au redémarrage (voir
+  [rétention](25-retention.md)).
 - `ADD_SIMPLE_POLLER` est refusée, sauf avec `allow_add_simple_poller=1` dans
   `shinken.cfg` : elle désigne une machine à laquelle Shinken enverra des
   commandes à exécuter, mots de passe compris.
 
-La directive `check_external_commands=0` de Nagios n'arrête **pas** les
-commandes externes. Pour les interdire, mettez `allow_commands 0` dans le
-module `livestatus` et ne créez pas le tube.
+### Interdire toutes les commandes
+
+Mettez `check_external_commands=0` dans `shinken.cfg`. L'arbiter et les
+schedulers refusent alors **toutes** les commandes externes, d'où qu'elles
+viennent (Livestatus, tube, receiver, module), **résultats passifs compris**.
+Thruk ne peut plus ni acquitter, ni poser un downtime, ni forcer un check, et ne
+reçoit pas d'erreur. Le journal contient une seule fois :
+
+```
+The external commands are refused: check_external_commands is 0 in the configuration.
+```
+
+Pour ne bloquer que Livestatus, mettez `allow_commands 0` dans son module.
 
 ### Sécurité
 
@@ -149,7 +160,9 @@ define service {
   passe CRITICAL avec un message explicite. Sans cela, un script de
   sauvegarde qui ne tourne plus du tout passerait inaperçu. La fraîcheur ne
   concerne que les objets sans checks actifs, et ne joue que pendant leur
-  `check_period`.
+  `check_period`. Le journal du scheduler contient alors `The results of … are
+  stale by <retard après le seuil> (threshold=<seuil>)`, ou `… has no result
+  yet`.
 
 > **Attention** — Un service qui n'a encore **jamais** reçu de résultat est
 > considéré comme périmé : quelques secondes après le chargement de la
@@ -174,8 +187,13 @@ Pour un hôte : `PROCESS_HOST_CHECK_RESULT;<hôte>;<code>;<sortie>` ; le code
 est interprété comme celui d'un plugin de check d'hôte : 0 = UP, 2 ou 3 =
 DOWN (1 est traité comme UP).
 
-Un résultat dont l'horodatage est plus ancien que le dernier résultat connu est
-ignoré : gardez les horloges à l'heure (NTP).
+Gardez les horloges à l'heure (NTP), car l'horodatage compte :
+
+- plus ancien que le dernier résultat connu : le résultat est ignoré ;
+- dans le futur : il est remplacé par l'heure actuelle.
+
+Le journal du scheduler contient `A passive result of … is ignored` ou `A
+passive result of … comes from the future`, une fois par heure et par objet.
 
 ### 3. Soumettre depuis une autre machine
 

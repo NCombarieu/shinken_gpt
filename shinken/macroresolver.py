@@ -74,8 +74,8 @@ class MacroResolver(Borg):
         'DATE':                 '_get_date',
         'TIME':                 '_get_time',
         'TIMET':                '_get_timet',
-        'PROCESSSTARTTIME':     '_get_process_start_time',
-        'EVENTSTARTTIME':       '_get_events_start_time',
+        'PROCESSSTARTTIME':     '_get_start_time',
+        'EVENTSTARTTIME':       '_get_start_time',
     }
 
     # These macros are written by a plugin or a user, not by the administrator:
@@ -108,6 +108,9 @@ class MacroResolver(Borg):
     env_macros = ['LONGDATETIME', 'SHORTDATETIME', 'DATE', 'TIME', 'TIMET',
                   'PROCESSSTARTTIME', 'EVENTSTARTTIME']
 
+    # When the daemon took its configuration
+    start_time = 0
+
     # Default value of the configuration, also used without init()
     illegal_macro_output_chars = '`~\\$&|\'"<>;'
 
@@ -122,6 +125,7 @@ class MacroResolver(Borg):
         # For searching class and elements for ondemand
         # we need link to types
         self.conf = conf
+        self.start_time = int(time.time())
         self.lists_on_demand = []
         self.hosts = conf.hosts
         # For special void host_name handling...
@@ -527,8 +531,7 @@ class MacroResolver(Borg):
     def _get_total_service_problems_unhandled(self):
         return self._get_total_problems_unhandled(self.services)
 
-    def _get_process_start_time(self):
-        return 0
-
-    def _get_events_start_time(self):
-        return 0
+    # Nagios starts again at each reload. The scheduler daemon goes on, and only its
+    # configuration is new: like program_start in Livestatus.
+    def _get_start_time(self):
+        return self.start_time

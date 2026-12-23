@@ -34,6 +34,7 @@ import threading
 from shinken.action import Action
 from shinken.external_command import ExternalCommand
 from shinken.check import Check
+from shinken.commandcall import CommandCall
 from shinken.notification import Notification
 from shinken.eventhandler import EventHandler
 from shinken.brok import Brok
@@ -46,7 +47,7 @@ from shinken.util import nighty_five_percent, get_memory
 from shinken.load import Load
 from shinken.http_client import HTTPClient, HTTPExceptions
 from shinken.stats import statsmgr
-from shinken.misc.common import DICT_MODATTR
+from shinken.misc.common import DICT_MODATTR, RateLimiter
 
 class Scheduler(object):
     """Please Add a Docstring to describe the class here"""
@@ -111,6 +112,9 @@ class Scheduler(object):
         self.nb_actions_send = 0
         self.nb_broks_send = 0
         self.nb_check_received = 0
+
+        # For the failures of the commands that run after each check
+        self.repeated_failures = RateLimiter(period=3600)
 
         # Log init
         logger.load_obj(self)
@@ -200,6 +204,9 @@ class Scheduler(object):
         self.instance_name = conf.instance_name
         # and push flavor
         self.push_flavor = conf.push_flavor
+
+        # To know, at each save, what the external commands changed
+        self.configured_program_state = self.get_program_state()
 
         # Now we can update our 'ticks' for special calls
         # like the retention one, etc
@@ -764,15 +771,7 @@ class Scheduler(object):
                 old_action.status = 'zombie'
             except KeyError:  # cannot find old action
                 return
-            if c.status == 'timeout':
-                _type = 'event handler'
-                if c.is_snapshot:
-                    _type = 'snapshot'
-                logger.warning("%s %s command '%s ' timed out after %d seconds" %
-                               (self.actions[c.id].ref.__class__.my_type.capitalize(),
-                                _type,
-                                self.actions[c.id].command,
-                                int(c.execution_time)))
+            self.log_failure_of_event_handler(old_action, c)
 
             # If it's a snapshot we should get the output an export it
             if c.is_snapshot:
@@ -781,6 +780,27 @@ class Scheduler(object):
                 self.add(b)
         else:
             logger.error("The received result type in unknown! %s", str(c.is_a))
+
+
+    def log_failure_of_event_handler(self, action, result):
+        """The reactionner only runs the commands: nobody else can tell that one failed."""
+        kind = action.type or 'event handler'
+        if action.is_snapshot:
+            kind = 'snapshot'
+        item = action.ref
+        if result.status == 'timeout':
+            failure = "timed out after %d seconds" % int(result.execution_time)
+        elif result.exit_status != 0:
+            failure = "raised an error (exit code=%d): '%s'" % (result.exit_status, result.output)
+        else:
+            return
+        # These ones run after each check
+        if action.type and not self.repeated_failures.allows((item.my_type, action.type)):
+            return
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("%s %s of '%s' %s", item.my_type.capitalize(), kind,
+                       item.get_full_name(), failure)
+        logger.debug("The command that failed is: %s", action.command)
 
 
     # Get the good tabs for links regarding to the kind. If unknown, return None
@@ -1005,8 +1025,11 @@ class Scheduler(object):
     # data
     def get_retention_data(self):
         # We create an all_data dict with list of useful retention data dicts
-        # of our hosts, services and contacts. The older versions ignore the contacts.
-        all_data = {'hosts': {}, 'services': {}, 'contacts': {}}
+        # of our hosts, services and contacts. The older versions ignore the contacts and the
+        # program.
+        all_data = {'hosts': {}, 'services': {}, 'contacts': {}, 'program': {
+            prop: value for prop, value in self.get_program_state().items()
+            if value != self.configured_program_state[prop]}}
         for h in self.hosts:
             all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
@@ -1014,9 +1037,52 @@ class Scheduler(object):
                 self.get_object_retention_data(s)
         for c in self.contacts:
             all_data['contacts'][c.contact_name] = self.get_object_retention_data(c)
-            if c.modified_attributes & DICT_MODATTR['custom_variable'].value:
-                all_data['contacts'][c.contact_name]['modified_customs'] = c.modified_customs
         return all_data
+
+
+    # What the external commands can change in the whole program
+    program_switches = (
+        'enable_notifications', 'execute_host_checks', 'execute_service_checks',
+        'accept_passive_host_checks', 'accept_passive_service_checks', 'enable_event_handlers',
+        'enable_flap_detection', 'process_performance_data', 'obsess_over_hosts',
+        'obsess_over_services', 'check_host_freshness', 'check_service_freshness')
+    program_commands = ('global_host_event_handler', 'global_service_event_handler')
+
+    def get_program_state(self):
+        state = {prop: getattr(self.conf, prop) for prop in self.program_switches}
+        for prop in self.program_commands:
+            command = getattr(self.conf, prop, None)
+            state[prop] = command.call if command else ''
+        return state
+
+    def restore_program_state(self, data):
+        """Restore what the external commands changed in the whole program.
+
+        :param dict data: the changed values, by name of the option in ``shinken.cfg``
+        """
+        # An arbiter of an older version does not send this option
+        if not data or not getattr(self.conf, 'use_retained_program_state', True):
+            return
+        restored = []
+        for prop, value in sorted(data.items()):
+            if prop in self.program_commands:
+                command = CommandCall(self.commands, value) if value else None
+                if command and not command.is_valid():
+                    logger.warning("The %s '%s' that an external command gave does not exist any "
+                                   "more: using the one of the configuration", prop, value)
+                    continue
+                setattr(self.conf, prop, command)
+            elif prop in self.program_switches:
+                setattr(self.conf, prop, value)
+                value = int(value)
+            else:
+                continue
+            restored.append('%s=%s' % (prop, value))
+        if restored:
+            logger.warning("The retention keeps what the external commands changed for all the "
+                           "hosts and services: %s", ', '.join(restored))
+            self.conf.explode_global_conf()
+            self.get_and_register_update_program_status_brok()
 
 
     # The retention has a property of the configuration, like active_checks_enabled, only if an
@@ -1047,6 +1113,8 @@ class Scheduler(object):
                 if f:
                     v = f(o, v)
                 d[prop] = v
+        if o.modified_attributes & DICT_MODATTR['custom_variable'].value:
+            d['modified_customs'] = o.modified_customs
         return d
 
 
@@ -1086,6 +1154,8 @@ class Scheduler(object):
             if c is not None:
                 self.restore_contact_retention_data(c, contact_data)
 
+        self.restore_program_state(data.get('program'))
+
         # Link again the downtimes with the ones they trigger. The host or service of a
         # triggered downtime may be gone from the configuration.
         for dt in self.downtimes.values():
@@ -1109,7 +1179,7 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        self.restore_retention_properties(o, data)
+        self.restore_retention_properties(o, self.relink_modified_properties(o, data))
 
         # Re-link the objects loaded from the previous run
         for a in o.notifications_in_progress.values():
@@ -1158,7 +1228,63 @@ class Scheduler(object):
         # The older versions saved these ones for each host, even if they were not modified
         for prop, entry in o.__class__.properties.items():
             if entry.retention and prop in data and self.is_modified_property(o, prop):
+                if o.my_type != 'contact':
+                    o.set_modified(prop)
                 setattr(o, prop, data[prop])
+        if 'modified_customs' in data and o.my_type != 'contact':
+            o.set_modified('custom_variable')
+        for (name, value) in data.get('modified_customs', {}).items():
+            o.set_custom(name, value)
+
+
+    def relink_modified_properties(self, o, data):
+        """Prepare what the external commands changed in a host or a service.
+
+        Only the names of the periods and of the commands are saved. If a name does not exist
+        any more, or if an older version did not save the value, the configuration is used:
+        the bit of this property is removed from ``modified_attributes``.
+
+        :param o: the host or service to restore
+        :param dict data: the retention data of this object
+        :return: a copy of the data, with periods and commands instead of names
+        """
+        data = dict(data)
+        missing = []
+        for prop in ('check_period', 'notification_period', 'check_command', 'event_handler',
+                     'check_interval', 'retry_interval', 'max_check_attempts',
+                     'check_freshness', 'modified_customs'):
+            bit = DICT_MODATTR['custom_variable' if prop == 'modified_customs' else prop].value
+            if not data.get('modified_attributes', 0) & bit:
+                continue
+            if prop not in data:
+                missing.append(prop)
+                data['modified_attributes'] &= ~bit
+            elif prop in ('check_period', 'notification_period', 'check_command',
+                          'event_handler'):
+                name = data[prop]
+                data[prop] = self.find_period_or_command(o, prop, name)
+                if name and data[prop] is None:
+                    logger.warning("The %s '%s' that an external command gave to the %s '%s' "
+                                   "does not exist any more: using the one of the configuration",
+                                   prop, name, o.my_type, o.get_full_name())
+                    del data[prop]
+                    data['modified_attributes'] &= ~bit
+        if missing:
+            logger.warning("What the external commands changed in the %s '%s' is not in the "
+                           "retention, written by an older version: using the configuration "
+                           "for %s", o.my_type, o.get_full_name(), ', '.join(missing))
+        return data
+
+
+    def find_period_or_command(self, o, prop, name):
+        """Return the period or the command of a host or a service, None if it is unknown."""
+        if not name:
+            return None
+        if prop.endswith('_period'):
+            return self.timeperiods.find_by_name(name)
+        items = self.hosts if o.my_type == 'host' else self.services
+        command = items.create_commandcall(o, self.commands, name)
+        return command if command.is_valid() else None
 
 
     def restore_contact_retention_data(self, c, data):
@@ -1182,8 +1308,6 @@ class Scheduler(object):
         for prop in period_props:
             if prop in data:
                 c.set_notification_period(prop, self.timeperiods.find_by_name(data[prop]))
-        for (name, value) in data.get('modified_customs', {}).items():
-            c.set_custom(name, value)
         for dt in c.downtimes:
             dt.ref = c
             self.add(dt)
@@ -1358,14 +1482,15 @@ class Scheduler(object):
             end_time = period.get_next_invalid_time_from_t(start_time + 1) - 1
         elif elt.maintenance_state_id == 1:
             start_time = now
-            duration = elt.maintenance_check_interval * elt.interval_length
-            end_time = now + duration * 3
+            end_time = elt.get_maintenance_deadline(self.program_start)
         return start_time, end_time
 
     def update_maintenance_downtimes(self, now):
         # Check maintenance periods
         for elt in self.iter_hosts_and_services():
-            if elt.maintenance_period is None and elt.maintenance_check_period is None:
+            elt.check_maintenance_deadline(now, self.program_start)
+            if elt.maintenance_period is None and elt.maintenance_state_id == 0 and \
+                    elt.in_maintenance is None:
                 continue
 
             if elt.in_maintenance is None:
@@ -1393,8 +1518,8 @@ class Scheduler(object):
                     )
                     elt.in_maintenance = None
                     continue
-                # If detected as under maintenance by check command, extend
-                # the current downtime length, otehwise invalidate it.
+                # If detected as under maintenance by check command, the downtime goes
+                # on until its deadline, otherwise invalidate it.
                 if elt.maintenance_state_id == 1 or \
                         (elt.maintenance_period is not None and
                          elt.maintenance_period.is_time_valid(now)):
@@ -1437,12 +1562,14 @@ class Scheduler(object):
         for dt in self.downtimes.values():
             if dt.real_end_time < now:
                 # this one has expired
-                broks.extend(dt.exit())  # returns downtimestop notifications
-            elif now >= dt.start_time and dt.fixed is True and \
-                    dt.is_in_effect is False and dt.can_be_deleted is False:
-                # this one has to start now
-                broks.extend(dt.enter())  # returns downtimestart notifications
-                broks.append(dt.ref.get_update_status_brok())
+                dt.exit()
+            elif now >= dt.start_time and not dt.is_in_effect and not dt.can_be_deleted:
+                # A flexible one starts with the problem. For a problem that is already here
+                # when its period begins, or when the user adds it, it is now. Not for the
+                # state that an impact has from the problem of another object
+                if dt.fixed or (dt.trigger_id == 0 and dt.ref.state_type == 'HARD' and
+                                dt.ref.get_current_exit_status() != 0):
+                    dt.enter()
 
         # A loop where those downtimes are removed
         # which were marked for deletion (mostly by dt.exit())

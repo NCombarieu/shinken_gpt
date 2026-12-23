@@ -51,8 +51,8 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 | `low_flap_threshold` | entier | `25` | Pourcentage de changements d'état sous lequel le flapping cesse. -1 = seuil global de shinken.cfg. |
 | `macromodulations` | liste |   | Objets [macromodulation](objet-macromodulation.md) : autres macros selon la période. |
 | `maintenance_check_command` | texte |   | Commande qui dit si l'objet est en maintenance. Code retour 0 = en production, 2 = en maintenance : un downtime est posé. Un autre code est signalé dans le journal. |
-| `maintenance_check_interval` | entier | `0` | Minutes entre deux `maintenance_check_command`. Le downtime posé dure 3 fois cet intervalle, sauf s'il est renouvelé. |
-| `maintenance_check_period` | texte |   | Période pendant laquelle `maintenance_check_command` est lancée. |
+| `maintenance_check_interval` | entier | `0` | Minutes entre deux `maintenance_check_command`. 0 = 5 minutes. Le downtime posé dure 3 fois cet intervalle, sauf s'il est renouvelé. |
+| `maintenance_check_period` | texte |   | Période pendant laquelle `maintenance_check_command` est lancée. Vide = toujours. |
 | `maintenance_checks_enabled` | 0 ou 1 | `0` | 1 = lancer `maintenance_check_command`. Il faut aussi que les checks actifs de l'objet soient activés. |
 | `maintenance_period` | texte |   | Période de maintenance régulière : Shinken pose un downtime pendant chaque plage. |
 | `maintenance_retry_interval` | entier | `0` | Minutes entre deux `maintenance_check_command` quand le dernier a dit « en maintenance ». 0 = comme `maintenance_check_interval`. |

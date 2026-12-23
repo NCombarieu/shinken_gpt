@@ -31,7 +31,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `ca_cert` | texte | `/etc/shinken/certs/ca.pem` | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
 | `cached_host_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un hôte maître pour qu'une dépendance s'en serve sans relancer son check. |
 | `cached_service_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un service maître pour qu'une dépendance s'en serve sans relancer son check. |
-| `check_external_commands` | 0 ou 1 | `1` | Seulement affiché par Livestatus. **0 n'empêche pas** Shinken d'exécuter les commandes externes : pour cela, retirer le module `named-pipe` et mettre `allow_commands 0` à Livestatus. |
+| `check_external_commands` | 0 ou 1 | `1` | 0 = refuser toutes les commandes externes : Livestatus (donc Thruk), tube, receiver. Les résultats passifs en font partie. |
 | `check_for_orphaned_hosts` | 0 ou 1 | `1` | 0 = ne pas relancer les checks d'hôtes dont le résultat ne revient pas : voir `time_to_orphanage`. |
 | `check_for_orphaned_services` | 0 ou 1 | `1` | 0 = ne pas relancer les checks de services dont le résultat ne revient pas : voir `time_to_orphanage`. |
 | `check_host_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des hôtes. |
@@ -111,6 +111,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `use_aggressive_host_checking` | 0 ou 1 | `0` | 0 = le code retour 1 d'un check d'hôte veut dire UP. 1 = il veut dire DOWN. |
 | `use_local_log` | 0 ou 1 | `1` | 0 = l'arbiter n'écrit pas de fichier journal. |
 | `use_regexp_matching` | 0 ou 1 | `0` | 1 = la configuration est refusée : cette fonction de Nagios n'existe pas dans Shinken. |
+| `use_retained_program_state` | 0 ou 1 | `1` | 1 = la rétention garde les réglages globaux changés par une commande externe (`DISABLE_NOTIFICATIONS`…). 0 = la configuration revient à chaque redémarrage ou rechargement. |
 | `use_ssl` | 0 ou 1 | `0` | 1 = l'arbiter écoute en HTTPS. Vaut aussi pour les daemons déclarés sans `use_ssl`. Voir [sécurité](../../exploitation/09-securite.md). |
 | `use_timezone` | texte |   | Fuseau horaire (`Europe/Paris`) de l'arbiter, et des autres daemons qui n'ont pas le leur. En conteneur, préférer la variable `TZ`. |
 | `workdir` | texte | `/var/run/shinken/` | Dossier de travail de l'arbiter. Créé s'il n'existe pas. |
@@ -175,6 +176,6 @@ Chacune ajoute aux brokers, ou aux schedulers pour `state_retention_file`, un mo
 
 Shinken les ignore et écrit « The parameter … is useless and can be removed from the configuration », sauf avec `disable_old_nagios_parameters_whining=1`.
 
-`admin_email`, `admin_pager`, `api_key`, `bare_update_checks`, `check_for_updates`, `check_result_path`, `check_result_reaper_frequency`, `child_processes_fork_twice`, `command_check_interval`, `debug_file`, `debug_level`, `debug_verbosity`, `event_broker_options`, `external_command_buffer_slots`, `free_child_process_memory`, `host_inter_check_delay_method`, `http_proxy`, `log_file`, `max_check_result_file_age`, `max_check_result_reaper_time`, `max_concurrent_checks`, `max_debug_file_size`, `object_cache_file`, `precached_object_file`, `retain_state_information`, `retained_contact_host_attribute_mask`, `retained_contact_service_attribute_mask`, `retained_host_attribute_mask`, `retained_process_host_attribute_mask`, `retained_process_service_attribute_mask`, `retained_service_attribute_mask`, `secret`, `service_inter_check_delay_method`, `service_interleave_factor`, `sleep_time`, `status_file`, `status_update_interval`, `temp_file`, `use_large_installation_tweaks`, `use_multiprocesses_serializer`, `use_retained_program_state`, `use_retained_scheduling_info`.
+`admin_email`, `admin_pager`, `api_key`, `bare_update_checks`, `check_for_updates`, `check_result_path`, `check_result_reaper_frequency`, `child_processes_fork_twice`, `command_check_interval`, `debug_file`, `debug_level`, `debug_verbosity`, `event_broker_options`, `external_command_buffer_slots`, `free_child_process_memory`, `host_inter_check_delay_method`, `http_proxy`, `log_file`, `max_check_result_file_age`, `max_check_result_reaper_time`, `max_concurrent_checks`, `max_debug_file_size`, `object_cache_file`, `precached_object_file`, `retain_state_information`, `retained_contact_host_attribute_mask`, `retained_contact_service_attribute_mask`, `retained_host_attribute_mask`, `retained_process_host_attribute_mask`, `retained_process_service_attribute_mask`, `retained_service_attribute_mask`, `secret`, `service_inter_check_delay_method`, `service_interleave_factor`, `sleep_time`, `status_file`, `status_update_interval`, `temp_file`, `use_large_installation_tweaks`, `use_multiprocesses_serializer`, `use_retained_scheduling_info`.
 
 Retour à l'[index de la référence](README.md).

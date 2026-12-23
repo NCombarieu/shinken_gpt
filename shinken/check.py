@@ -109,11 +109,10 @@ class Check(Action):
         self.env = env
         # we keep the reference of the poller that will take us
         self.worker = 'none'
-        # If it's a business rule, manage it as a special check
-        if ref and ref.got_business_rule or command.startswith('_internal'):
-            self.internal = True
-        else:
-            self.internal = False
+        # The scheduler manages these ones itself. The object of a business rule can also have
+        # a real command: a maintenance check, a check modulation, CHANGE_HOST_CHECK_COMMAND...
+        self.internal = command.startswith('_internal') or bool(
+            ref and ref.got_business_rule and command.startswith('bp_'))
         self.from_trigger = from_trigger
         self.dependency_check = dependency_check
         self.check_variant = check_variant
@@ -126,7 +125,8 @@ class Check(Action):
         """
 
         # We create a dummy check with nothing in it, just defaults values
-        return self.copy_shell__(Check('', '', '', '', '', id=self.id))
+        return self.copy_shell__(Check('', '', '', '', '', id=self.id,
+                                       check_variant=self.check_variant))
 
     def get_return_from(self, c):
         self.exit_status = c.exit_status

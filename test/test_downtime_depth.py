@@ -62,6 +62,12 @@ class TestDowntimeDepth(ShinkenTest):
         self.assertEqual(depth, item.scheduled_downtime_depth)
         self.assertEqual(depth > 0, item.in_scheduled_downtime)
 
+    def _last_update(self, item, broks):
+        """What Livestatus gets"""
+        brok = [b for b in broks if b.type == 'update_%s_status' % item.my_type][-1]
+        brok.prepare()
+        return brok.data
+
     def test_future_then_active_downtime_cancelled(self):
         for item in (self.svc, self.host):
             self._delete(self._schedule(item, 3600))
@@ -130,15 +136,100 @@ class TestDowntimeDepth(ShinkenTest):
         self._assert_depth(self.host, 0)
 
     def test_untriggered_flexible_downtime_ends_silently(self):
-        self.svc.notification_interval = 0
-        self.scheduler_loop(3, [[self.host, 0, 'UP'], [self.svc, 2, 'CRITICAL']])
-        self.assert_any_log_match('SERVICE NOTIFICATION.*;CRITICAL;')
-        # Will only begin at the next problem
+        self.scheduler_loop(3, [[self.host, 0, 'UP'], [self.svc, 0, 'OK']])
         self._schedule(self.svc, 0, fixed=0)
         time.sleep(601)
         self._loop()
         self.assertEqual([], self.svc.downtimes)
         self.assertFalse(self.svc.in_scheduled_downtime_during_last_check)
+        self.assert_no_log_match('DOWNTIME ALERT')
+
+    def test_flexible_downtime_of_a_known_problem(self):
+        """The problem is older than the downtime, or than its first possible date"""
+        self.scheduler_loop(3, [[self.host, 2, 'DOWN'], [self.svc, 2, 'CRITICAL']])
+        for start in (0, 300):
+            for item in (self.host, self.svc):
+                self.assertEqual('HARD', item.state_type)
+                self.clear_logs()
+                dt = self._schedule(item, start, fixed=0)
+                self._loop()
+                self._assert_depth(item, 1 if start == 0 else 0)
+                time.sleep(start)
+                self._loop()
+                self._assert_depth(item, 1)
+                self.assert_any_log_match('DOWNTIME ALERT.*;STARTED')
+                self.assertEqual(int(time.time()) + dt.duration, int(dt.real_end_time))
+                time.sleep(dt.duration + 1)
+                self._loop()
+                self._assert_depth(item, 0)
+                self.assertEqual([], item.downtimes)
+
+    def test_flexible_downtime_of_a_soft_problem(self):
+        """It starts with the HARD state, like the notifications"""
+        self.svc.max_check_attempts = 3
+        self.scheduler_loop(1, [[self.host, 0, 'UP'], [self.svc, 2, 'CRITICAL']])
+        self.assertEqual('SOFT', self.svc.state_type)
+        self._schedule(self.svc, 0, fixed=0)
+        self._loop()
+        self._assert_depth(self.svc, 0)
+        self.scheduler_loop(2, [[self.svc, 2, 'CRITICAL']])
+        self._assert_depth(self.svc, 1)
+        self.assert_no_log_match('SERVICE NOTIFICATION.*;CRITICAL;')
+
+    def test_flexible_downtime_of_an_impact(self):
+        """Only the host has a problem: its service shows UNKNOWN, but its last check was good"""
+        self.svc.act_depend_of = [(self.host, ['d', 'u', 's', 'f'], 'logic_dep', None, True)]
+        self.scheduler_loop(1, [[self.host, 0, 'UP'], [self.svc, 0, 'OK']])
+        self.scheduler_loop(3, [[self.host, 2, 'DOWN']])
+        self.assertEqual(('UNKNOWN', 'HARD', True),
+                         (self.svc.state, self.svc.state_type, self.svc.is_impact))
+        self._schedule(self.svc, 0, fixed=0)
+        self._loop()
+        self._assert_depth(self.svc, 0)
+
+    def test_downtime_added_after_the_start_of_its_trigger(self):
+        trigger = self._schedule(self.router, 0)
+        self._loop()
+        for item in (self.host, self.svc):
+            del self.sched.broks[:], item.broks[:]
+            dt = self._schedule(item, 0, duration=300, trigger_id=trigger.id, fixed=0)
+            self._assert_depth(item, 1)
+            self.assertEqual(int(time.time()) + 300, int(dt.real_end_time))
+            self.assertTrue(self._last_update(item, self.sched.broks)['in_scheduled_downtime'])
+        # The whole period of this one is over: it does not start
+        self._schedule(self.router, -100, duration=50, trigger_id=trigger.id, fixed=0)
+        self._loop()
+        self._assert_depth(self.router, 1)
+        self.assertEqual([trigger], self.router.downtimes)
+
+    def test_livestatus_sees_the_triggered_downtime(self):
+        trigger = self._schedule(self.router, 100)
+        for item in (self.host, self.svc):
+            self._schedule(item, 100, trigger_id=trigger.id)
+        time.sleep(100)
+        for item in (self.host, self.svc):
+            del item.broks[:]
+        self._loop()
+        for item in (self.host, self.svc):
+            self._assert_depth(item, 1)
+            self.assertTrue(self._last_update(item, item.broks)['in_scheduled_downtime'])
+
+    def test_brok_of_a_downtime(self):
+        dt = self._schedule(self.host, 100)
+        brok = dt.get_initial_status_brok()
+        brok.prepare()
+        self.assertEqual('downtime_raise', brok.type)
+        self.assertEqual(
+            {'id': dt.id, 'entry_time': dt.entry_time, 'fixed': True, 'duration': 600,
+             'start_time': dt.start_time, 'end_time': dt.end_time, 'author': 'admin'}, brok.data)
+
+    def test_unknown_trigger(self):
+        self._schedule(self.host, 0, trigger_id=42)
+        self.assert_any_log_match(
+            "The downtime of host 'test_host_0' by admin will never start: the downtime 42 that "
+            "should trigger it does not exist here")
+        self._loop()
+        self._assert_depth(self.host, 0)
 
     def test_random_sequences(self):
         """Whatever the order, the depth is the number of downtimes in effect"""
