@@ -68,7 +68,8 @@ from shinken.cli_compat import optparse
 
 from shinken.bin import VERSION
 from shinken.daemons.arbiterdaemon import Arbiter
-from shinken.bin_utils import add_logging_options, daemon_kwargs, setup_logging_from_options
+from shinken.bin_utils import (add_logging_options, daemon_kwargs, run_daemon,
+                               setup_logging_from_options)
 
 
 def main():
@@ -92,7 +93,7 @@ def main():
                       help="Verify config file and exit")
     parser.add_option("-p", "--profile",
                       dest="profile",
-                      help="Dump a profile file. Need the python cProfile librairy")
+                      help="Write where the time was spent in this file, at the end (cProfile)")
     parser.add_option("-a", "--analyse",
                       dest="analyse",
                       help="Dump an analyse statistics file, for support")
@@ -117,12 +118,7 @@ def main():
 
     # Protect for windows multiprocessing that will RELAUNCH all
     daemon = Arbiter(debug=opts.debug_file is not None, **daemon_kwargs(opts))
-    if not opts.profile:
-        daemon.main()
-    else:
-        # For perf tuning:
-        import cProfile
-        cProfile.run('''daemon.main()''', opts.profile)
+    run_daemon(daemon, opts.profile)
 
 
 if __name__ == '__main__':

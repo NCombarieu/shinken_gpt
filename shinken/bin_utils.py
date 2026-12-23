@@ -8,7 +8,9 @@ Provides:
 """
 
 from shinken.cli_compat import optparse
+import cProfile
 import logging
+import os
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -39,6 +41,26 @@ def daemon_kwargs(options: optparse.Values) -> dict:
     """
     return {key: value for key, value in vars(options).items()
             if key not in LOGGING_OPTION_DESTS}
+
+
+def run_daemon(daemon, profile_file: Optional[str] = None) -> None:
+    """Run a daemon until its end, and tell where its main thread spent its time.
+
+    Args:
+        daemon: The daemon, not started
+        profile_file: File to write for the ``pstats`` module, None for no profile
+    """
+    if not profile_file:
+        daemon.main()
+        return
+    # The daemon will change its directory
+    profile_file = os.path.abspath(profile_file)
+    profile = cProfile.Profile()
+    try:
+        profile.runcall(daemon.main)
+    finally:
+        # Also when the daemon ends with sys.exit()
+        profile.dump_stats(profile_file)
 
 
 def setup_logging_from_options(
