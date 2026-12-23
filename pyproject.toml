@@ -71,6 +71,10 @@ pythonpath = ["test"]
 addopts = "-ra --strict-config --strict-markers --import-mode=importlib"
 filterwarnings = [
   "default::DeprecationWarning",
+  # The modules named shinken* and livestatus* do not use what Python will remove
+  "error::DeprecationWarning:(shinken|livestatus)",
+  # Its successor needs a pycurl more recent than the one of the distributions
+  "ignore:HTTPPOST is deprecated:DeprecationWarning",
 ]
 
 [tool.ruff]
