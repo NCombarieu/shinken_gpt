@@ -97,6 +97,10 @@ REDIRECT_TO = getattr(os, "devnull", "/dev/null")
 
 # Octal: the files of a daemon are 0640 and its directories 0750
 UMASK = 0o27
+
+# Time allowed to load a configuration, on top of what the health checks accept for an
+# ordinary turn of the main loop
+LOADING_TIME = 900
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""
@@ -122,6 +126,13 @@ class Interface(object):
         return "pong"
     ping.need_lock = False
     ping.doc = doc
+
+    doc = 'Seconds since the last turn of the main loop, for the health checks. No secret needed'
+    def main_loop_age(self):
+        return self.app.main_loop_age()
+    # The main loop may never give the lock back: this is the point
+    main_loop_age.need_lock = False
+    main_loop_age.doc = doc
 
     doc = 'Profiling data'
     def profiling_data(self):
@@ -295,6 +306,10 @@ class Daemon(object):
 
         # Flag to dump objects or not
         self.need_objects_dump = False
+
+        # Last turn of the main loop. The start counts as the loading of a configuration
+        self.last_turn = time.monotonic()
+        self.loading = True
 
         # Keep a trace of the local_log file desc if needed
         self.local_log_fd = None
@@ -1182,6 +1197,10 @@ class Daemon(object):
         # Ok now get back the global lock!
         if self.http_daemon:
             self.http_daemon.lock.acquire()
+        self.last_turn = time.monotonic()
+        # The caller loads the configuration received while we were waiting, then the modules
+        # and the retention: it will be back in some minutes if there are many hosts
+        self.loading = bool(self.new_conf)
         tcdiff = self.check_for_system_time_change()
         before += tcdiff
         # Increase our sleep time for the time go in select
@@ -1197,6 +1216,15 @@ class Daemon(object):
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?
             elapsed = 0.01  # but we absolutely need to return!= 0 to indicate that we got activity
         return elapsed, ins, tcdiff
+
+
+    # Seconds since the last turn of the main loop, with some indulgence for the loadings.
+    # The HTTP server is another thread: it answers to /ping even if the main loop is stuck
+    def main_loop_age(self):
+        age = time.monotonic() - self.last_turn
+        if self.loading:
+            age -= LOADING_TIME
+        return max(0, int(age))
 
 
     # Check for a possible system time change and act correspondingly.

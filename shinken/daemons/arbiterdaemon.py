@@ -723,6 +723,8 @@ class Arbiter(Daemon):
         if self.conf.human_timestamp_log:
             logger.set_human_format()
         logger.info("Begin to dispatch configurations to satellites")
+        # A spare which takes the lead too: it can wait for each dead satellite
+        self.loading = True
         self.dispatcher = Dispatcher(self.conf, self.me)
         self.dispatcher.check_alive()
         self.dispatcher.check_dispatch()
