@@ -1242,10 +1242,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        # A custom notification does not come from a check, that can be old
-        t = n.t_to_go if n.type == 'CUSTOM' else self.last_chk
-        return not contact.want_service_notification(t, self.state, n.type, self.business_impact,
-                                                     n.command_call)
+        # The period is about now: the last check can be old, or older than a reminder
+        return not contact.want_service_notification(time.time(), self.state, n.type,
+                                                     self.business_impact, n.command_call)
 
     def get_duration_sec(self):
         return str(int(self.duration_sec))
@@ -1331,6 +1330,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.state_type == 'SOFT' and type == 'PROBLEM':
             return True
 
+        # Block if another object explains the problem
+        if type == 'PROBLEM' and self.is_no_action_dependent():
+            return True
+
         # Block if the problem has already been acknowledged
         if self.problem_has_been_acknowledged and type != 'ACKNOWLEDGEMENT':
             return True
@@ -1339,8 +1342,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.is_flapping and type not in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return True
 
-        # Block if host is down
-        if self.host.state != self.host.ok_up:
+        # Block if host is down. If nothing says it because it is only passive, and never got a
+        # result, it is not: Nagios starts with hosts that are UP. Wait for an active check.
+        if self.host.state != self.host.ok_up and \
+                (self.host.state != 'PENDING' or self.host.active_checks_enabled):
             return True
 
         # Block if business rule smart notifications is enabled and all its

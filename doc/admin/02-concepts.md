@@ -102,8 +102,9 @@ vérifié en permanence mais ne prévient qu'aux heures ouvrées. Syntaxe :
 ## Notifications
 
 Une notification part lorsqu'un hôte ou un service entre en état **HARD**
-problématique, puis à chaque rappel (`notification_interval`, en minutes ;
-`0` = une seule notification), et au rétablissement. Il faut pour cela :
+problématique ou change de gravité (WARNING vers CRITICAL), puis à chaque rappel
+(`notification_interval`, en minutes ; `0` = pas de rappel), et au
+rétablissement. Il faut pour cela :
 
 1. que `notifications_enabled` soit à 1 et que l'on soit dans la
    `notification_period` ;
@@ -112,8 +113,8 @@ problématique, puis à chaque rappel (`notification_interval`, en minutes ;
    flapping, downtime / down, unreachable…) ;
 3. que l'objet ait des **contacts** (`contacts`, `contact_groups`) ;
 4. que le problème ne soit ni **acquitté** ni en **downtime** ;
-5. pour un service, que son **hôte** soit UP et hors downtime : quand la
-   machine est arrêtée, seule la panne de l'hôte est notifiée.
+5. pour un service, que son **hôte** ne soit ni en panne ni en downtime : quand
+   la machine est arrêtée, seule la panne de l'hôte est notifiée.
 
 Le contact reçoit alors le message selon ses **modes de notification**
 (`notificationways`, par défaut l'e-mail). Détails :

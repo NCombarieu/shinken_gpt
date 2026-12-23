@@ -61,7 +61,7 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 | `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |
 | `notes` | texte |   | Texte libre, affiché dans les interfaces. |
 | `notes_url` | texte |   | Adresse d'une documentation, affichée dans les interfaces. |
-| `notification_interval` | entier | `60` | Minutes entre deux rappels. 0 = une seule notification. |
+| `notification_interval` | entier | `60` | Minutes entre deux rappels. 0 = pas de rappel. |
 | `notification_options` | liste | `w,u,c,r,f,s` | Événements notifiés. Hôte : `d` (DOWN), `u` (UNREACHABLE), `r` (retour), `f` (flapping), `s` (downtime), `n` (aucun). Service : `w`, `u`, `c`, `r`, `f`, `s`, `n`. |
 | `notification_period` | texte | toujours | Période pendant laquelle les notifications partent. |
 | `notifications_enabled` | 0 ou 1 | `1` | 1 = envoyer les notifications. |

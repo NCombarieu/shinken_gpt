@@ -1,0 +1,1155 @@
+"""When is a HARD problem notified?
+
+The real loop of the scheduler runs, minute by minute, on a clock that only moves with
+wait(). Only the poller and the reactionner are faked. A test looks at what the contacts
+receive, not at the queues.
+"""
+
+import pickle
+import time
+from unittest import mock
+
+from conf_from_text import ConfFromText
+from shinken_test import time_hacker, unittest
+
+OK, WARNING, CRITICAL, UNKNOWN = range(4)
+UP, DOWN = 0, 2
+
+OBJECTS = """
+define timeperiod{
+    timeperiod_name day
+    alias           from 9 to 18
+    monday          09:00-18:00
+    tuesday         09:00-18:00
+    wednesday       09:00-18:00
+    thursday        09:00-18:00
+    friday          09:00-18:00
+}
+define contact{
+    contact_name                    admin
+    host_notification_period        24x7
+    service_notification_period     24x7
+    host_notification_options       d,u,r,f,s
+    service_notification_options    w,u,c,r,f,s
+    host_notification_commands      check
+    service_notification_commands   check
+}
+define contact{
+    contact_name                    day-worker
+    host_notification_period        day
+    service_notification_period     day
+    host_notification_options       d,u,r
+    service_notification_options    w,u,c,r
+    host_notification_commands      check
+    service_notification_commands   check
+}
+define host{
+    use                     gen-host
+    name                    a-host
+    register                0
+    notification_options    d,u,r,f,s
+    check_interval          5
+    retry_interval          1
+    max_check_attempts      2
+    notification_interval   0
+    flap_detection_enabled  0
+    contacts                admin
+}
+define service{
+    use                     gen-service
+    name                    a-service
+    register                0
+    notification_interval   0
+    flap_detection_enabled  0
+    contacts                admin
+}
+define service{
+    use                     a-service
+    name                    passive-service
+    register                0
+    active_checks_enabled   0
+    passive_checks_enabled  1
+    max_check_attempts      1
+}
+define host{
+    use                     a-host
+    host_name               srv
+}
+"""
+
+
+class NotificationTest(ConfFromText):
+
+    def start(self, objects, at='09:00'):
+        """Start a scheduler with these objects, on a Monday, at this local time."""
+        offset = time_hacker.my_offset
+        self.addCleanup(setattr, time_hacker, 'my_offset', offset)
+        hour, minute = at.split(':')
+        monday = time.mktime((2030, 1, 7, int(hour), int(minute), 0, 0, 0, -1))
+        time_hacker.time_warp(monday - time.time())
+        # The first checks are at a random time
+        patch = mock.patch('shinken.objects.schedulingitem.random.uniform', return_value=0.5)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.objects = objects
+        self.load(OBJECTS + objects)
+        self.assert_correct()
+        self.codes = {}  # result of the checks by object, OK by default
+        self.sent = []  # (minute, contact, message)
+        self.minute = 0
+
+    def restart(self, old='', new=''):
+        """Restart the scheduler with its retention, and maybe another configuration"""
+        data = pickle.dumps(self.sched.get_retention_data(), 2)
+        codes = {item.get_full_name(): code for (item, code) in self.codes.items()}
+        self.objects = self.objects.replace(old, new)
+        self.load(OBJECTS + self.objects)
+        self.assert_correct()
+        self.sched.restore_retention_data(pickle.loads(data))
+        self.codes = {item: codes.get(item.get_full_name(), OK)
+                      for item in list(self.sched.hosts) + list(self.sched.services)}
+
+    def service(self, name, host='srv'):
+        return self.sched.services.find_srv_by_name_and_hostname(host, name)
+
+    def host(self, name='srv'):
+        return self.sched.hosts.find_by_name(name)
+
+    def command(self, line):
+        self.sched.run_external_command('[%d] %s' % (time.time(), line))
+
+    def passive(self, item, code):
+        self.command('PROCESS_SERVICE_CHECK_RESULT;%s;%s;%d;passive'
+                     % (item.host.get_name(), item.get_name(), code))
+
+    def downtime(self, item, minutes):
+        kind, name = 'HOST', item.get_name()
+        if item.my_type == 'service':
+            kind, name = 'SVC', '%s;%s' % (item.host.get_name(), name)
+        now = time.time()
+        self.command('SCHEDULE_%s_DOWNTIME;%s;%d;%d;1;0;0;admin;work'
+                     % (kind, name, now, now + minutes * 60))
+
+    def wait(self, minutes):
+        for _ in range(minutes):
+            time.sleep(60)
+            self.minute += 1
+            self.one_loop()
+
+    def recurrent_works(self):
+        for (name, function, _) in self.sched.recurrent_works.values():
+            if name not in ('update_retention_file', 'send_broks_to_modules'):
+                function()
+
+    def one_loop(self):
+        self.recurrent_works()
+        for check in self.sched.get_to_run_checks(True, False, worker_name='poller'):
+            item = self.sched.checks[check.id].ref
+            check.check_time = time.time()
+            check.exit_status = self.codes.get(item, OK)
+            check.get_outputs('output', 9000)
+            check.status = 'done'
+            self.sched.waiting_results.append(check)
+        self.recurrent_works()
+        for action in self.sched.get_to_run_checks(False, True, worker_name='reactionner'):
+            action.check_time = time.time()
+            action.exit_status = 0
+            action.status = 'done'
+            notification = self.sched.actions[action.id]
+            if notification.is_a == 'notification':
+                item = notification.ref
+                message = notification.type
+                if message in ('PROBLEM', 'RECOVERY'):
+                    message = item.state
+                self.sent.append((self.minute, notification.contact.get_name(),
+                                  '%s %s' % (item.get_name(), message)))
+            self.sched.waiting_results.append(action)
+
+    def messages(self, contact='admin', clear=True):
+        """What this contact received since the last call."""
+        res = [message for (_, name, message) in self.sent if name == contact]
+        if clear:
+            self.sent = []
+        return res
+
+    def minutes(self, contact='admin'):
+        return [minute for (minute, name, _) in self.sent if name == contact]
+
+
+class TestPeriodOfTheContact(NotificationTest):
+    """The period of a contact is looked at when the message leaves, not when the check ran."""
+
+    PASSIVE = """
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     backup
+    notification_interval   30
+    contacts                day-worker
+}
+"""
+
+    def test_night_failure_of_a_passive_service(self):
+        self.start(self.PASSIVE, at='19:50')
+        backup = self.service('backup')
+        self.passive(backup, OK)
+        self.wait(10)
+        self.passive(backup, CRITICAL)
+        self.wait(12 * 60)  # 8:00
+        self.assertEqual([], self.messages('day-worker'))
+        self.wait(2 * 60)  # 10:00
+        self.assertEqual(['backup CRITICAL'], self.messages('day-worker')[:1])
+
+    def test_day_failure_does_not_wake_up_the_contact(self):
+        self.start(self.PASSIVE, at='16:50')
+        backup = self.service('backup')
+        self.passive(backup, OK)
+        self.wait(10)
+        self.passive(backup, CRITICAL)
+        self.wait(15 * 60)  # 8:00
+        minutes = self.minutes('day-worker')
+        self.assertTrue(minutes)
+        self.assertLessEqual(max(minutes), 71)  # 18:00
+
+    def test_night_failure_of_a_host(self):
+        self.start("""
+define host{
+    use                     a-host
+    host_name               passive
+    active_checks_enabled   0
+    max_check_attempts      1
+    notification_interval   30
+    contacts                day-worker
+}
+""", at='19:50')
+        host = self.host('passive')
+        self.command('PROCESS_HOST_CHECK_RESULT;passive;0;passive')
+        self.wait(10)
+        self.command('PROCESS_HOST_CHECK_RESULT;passive;2;passive')
+        self.wait(12 * 60)
+        self.assertEqual(('DOWN', 'HARD'), (host.state, host.state_type))
+        self.assertEqual([], self.messages('day-worker'))
+        self.wait(2 * 60)
+        self.assertEqual(['passive DOWN'], self.messages('day-worker')[:1])
+
+
+class TestOptionsOfTheContact(NotificationTest):
+
+    def test_downtime_of_a_service(self):
+        """The option s is read for the services too, and the one of the hosts is enough"""
+        contact = """
+define contact{
+    contact_name                    %s
+    host_notification_period        24x7
+    service_notification_period     24x7
+    host_notification_options       %s
+    service_notification_options    %s
+    host_notification_commands      check
+    service_notification_commands   check
+}
+"""
+        self.start(contact % ('for-service', 'd,r', 'c,r,s') +
+                   contact % ('for-host', 'd,r,s', 'c,r') +
+                   contact % ('nothing', 'd,r', 'c,r') + """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    contacts                for-service,for-host,nothing
+}
+""")
+        self.wait(6)
+        self.downtime(self.service('web'), 10)
+        self.wait(20)
+        events = ['web DOWNTIMESTART', 'web DOWNTIMEEND']
+        for name, messages in (('for-service', events), ('for-host', events), ('nothing', [])):
+            self.assertEqual(messages, self.messages(name, clear=False), name)
+
+
+class TestBlockedProblem(NotificationTest):
+    """A problem that nobody got is tried again, until a contact gets it."""
+
+    WEB = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    %s
+}
+"""
+
+    def start_web(self, line='', at='09:00'):
+        self.start(self.WEB % line, at)
+        self.wait(6)
+        return self.service('web')
+
+    def test_problem_out_of_the_period_of_the_service(self):
+        web = self.start_web('notification_period day', at='20:00')
+        self.codes[web] = CRITICAL
+        self.wait(12 * 60)  # 8:06
+        self.assertEqual(('CRITICAL', 'HARD'), (web.state, web.state_type))
+        self.assertEqual([], self.messages())
+        self.wait(24 * 60)
+        self.assertEqual([13 * 60], self.minutes())  # 9:00
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_problem_out_of_the_period_of_the_contact(self):
+        web = self.start_web('contacts day-worker', at='20:00')
+        self.codes[web] = CRITICAL
+        self.wait(12 * 60)
+        self.assertEqual([], self.messages('day-worker'))
+        self.wait(60)
+        self.assertEqual(['web CRITICAL'], self.messages('day-worker'))
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages('day-worker'))
+
+    def test_one_contact_is_enough(self):
+        web = self.start_web('contacts admin,day-worker', at='20:00')
+        self.codes[web] = CRITICAL
+        self.wait(24 * 60)
+        self.assertEqual(['web CRITICAL'], self.messages('admin', clear=False))
+        self.assertEqual([], self.messages('day-worker'))
+
+    def check_switch(self, line, off, on):
+        web = self.start_web(line)
+        self.command(off)
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual([], self.messages())
+        self.command(on)
+        self.wait(6)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.assertEqual(1, web.current_notification_number)
+        return web
+
+    def test_notifications_disabled_everywhere(self):
+        self.check_switch('', 'DISABLE_NOTIFICATIONS', 'ENABLE_NOTIFICATIONS')
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_notifications_disabled_for_the_service(self):
+        self.check_switch('', 'DISABLE_SVC_NOTIFICATIONS;srv;web',
+                          'ENABLE_SVC_NOTIFICATIONS;srv;web')
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_notifications_disabled_for_the_contact(self):
+        self.check_switch('', 'DISABLE_CONTACT_SVC_NOTIFICATIONS;admin',
+                          'ENABLE_CONTACT_SVC_NOTIFICATIONS;admin')
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_long_interval(self):
+        """No need to wait for the next reminder, and the reminders come at their pace"""
+        self.check_switch('notification_interval 1440', 'DISABLE_NOTIFICATIONS',
+                          'ENABLE_NOTIFICATIONS')
+        self.wait(23 * 60 + 50)
+        self.assertEqual([], self.messages())
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_results_do_not_repeat_the_notification(self):
+        web = self.start_web('notification_interval 60')
+        self.codes[web] = CRITICAL
+        self.wait(200)
+        self.assertEqual(['web CRITICAL'] * 4, self.messages('admin', clear=False))
+        minutes = self.minutes()
+        self.assertEqual([60, 60, 60], [b - a for (a, b) in zip(minutes, minutes[1:])])
+
+    def test_downtime_of_the_host(self):
+        web = self.start_web()
+        self.downtime(self.host(), 60)
+        self.codes[web] = CRITICAL
+        self.wait(60)
+        self.assertEqual(['srv DOWNTIMESTART'], self.messages())
+        self.wait(10)
+        self.assertEqual(['srv DOWNTIMEEND', 'web CRITICAL'], self.messages())
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_problem_that_ends_with_the_downtime_of_the_host(self):
+        """The last result was during the downtime: the next one decides"""
+        web = self.start_web()
+        self.downtime(self.host(), 60)
+        self.codes[web] = CRITICAL
+        self.wait(59)
+        self.codes[web] = OK
+        self.wait(60)
+        self.assertEqual(['srv DOWNTIMESTART', 'srv DOWNTIMEEND'], self.messages())
+
+    def check_host_down(self, line):
+        web = self.start_web(line)
+        self.codes[self.host()] = DOWN
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.assertEqual(('CRITICAL', 'HARD'), (web.state, web.state_type))
+        self.codes[self.host()] = UP
+        self.wait(12)
+        self.assertEqual(['srv UP', 'web CRITICAL'], self.messages())
+        self.wait(12 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_host_down_with_one_notification(self):
+        self.check_host_down('')
+
+    def test_host_down_with_a_long_interval(self):
+        self.check_host_down('notification_interval 1440')
+
+    def test_service_that_comes_back_with_its_host(self):
+        web = self.start_web('notification_interval 10')
+        self.codes[self.host()] = DOWN
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.codes[self.host()] = UP
+        self.codes[web] = OK
+        self.wait(60)
+        self.assertEqual(['srv DOWN', 'srv UP'], self.messages())
+
+    def check_passive_service_after_the_host(self, line):
+        """No result comes after the end of the block: do not wait for ever"""
+        self.start("""
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     backup
+    %s
+}
+""" % line)
+        backup = self.service('backup')
+        self.passive(backup, OK)
+        self.wait(6)
+        self.codes[self.host()] = DOWN
+        self.wait(10)
+        self.passive(backup, CRITICAL)
+        self.wait(20)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.codes[self.host()] = UP
+        self.wait(20)
+        self.assertEqual(['srv UP'], self.messages())
+        self.wait(20)
+        self.assertEqual(['backup CRITICAL'], self.messages())
+        self.passive(backup, CRITICAL)
+        self.wait(20 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_passive_service_after_the_host(self):
+        self.check_passive_service_after_the_host('')
+
+    def test_passive_service_after_the_host_with_a_long_interval(self):
+        self.check_passive_service_after_the_host('notification_interval 1440')
+
+    def test_service_in_flexible_downtime(self):
+        web = self.start_web()
+        now = time.time()
+        self.command('SCHEDULE_SVC_DOWNTIME;srv;web;%d;%d;0;0;3600;admin;work' % (now, now + 7200))
+        self.codes[web] = CRITICAL
+        self.wait(60)
+        self.assertEqual(['web DOWNTIMESTART'], self.messages())
+        self.wait(20)
+        self.assertEqual(['web DOWNTIMEEND', 'web CRITICAL'], self.messages())
+
+    def test_expired_acknowledgement(self):
+        """Acknowledged before anybody got it"""
+        web = self.start_web()
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[web] = CRITICAL
+        self.wait(20)
+        self.command('ACKNOWLEDGE_SVC_PROBLEM_EXPIRE;srv;web;2;0;0;%d;admin;seen'
+                     % (time.time() + 3600))
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(55)
+        self.assertEqual([], self.messages())
+        self.wait(12)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_delayed_notification(self):
+        """DELAY_SVC_NOTIFICATION is stronger than a new result"""
+        web = self.start_web()
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[web] = CRITICAL
+        self.wait(20)
+        self.command('DELAY_SVC_NOTIFICATION;srv;web;%d' % (time.time() + 3600))
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(55)
+        self.assertEqual([], self.messages())
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_first_notification_delay(self):
+        web = self.start_web('first_notification_delay 30')
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual([], self.messages())
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.wait(24 * 60)
+        self.assertEqual([], self.messages())
+
+    def test_custom_notification_before_the_problem(self):
+        """Its number (option 4) is not the one of a problem that comes later"""
+        for attempts in (1, 2):
+            web = self.start_web('first_notification_delay 30\n max_check_attempts %d' % attempts)
+            self.command('SEND_CUSTOM_SVC_NOTIFICATION;srv;web;4;admin;hello')
+            self.wait(1)
+            self.assertEqual(['web CUSTOM'], self.messages())
+            self.assertEqual(1, web.current_notification_number)
+            self.codes[web] = CRITICAL
+            self.wait(20)
+            self.assertEqual([], self.messages())
+            self.command('SEND_CUSTOM_SVC_NOTIFICATION;srv;web;4;admin;hello')
+            self.wait(20)
+            self.assertEqual(['web CUSTOM', 'web CRITICAL'], self.messages())
+            self.assertEqual(2, web.current_notification_number)
+
+    def test_first_notification_delay_without_period(self):
+        self.start("""
+define host{
+    use                         a-host
+    host_name                   web
+    notification_period         null
+    first_notification_delay    30
+}
+""")
+        web = self.host('web')
+        self.assertIsNone(web.notification_period)
+        self.wait(6)
+        self.codes[web] = DOWN
+        self.wait(20)
+        self.assertEqual('HARD', web.state_type)
+        self.assertEqual([], self.messages())
+        self.wait(20)
+        self.assertEqual(['web DOWN'], self.messages())
+
+
+class TestOneNotification(NotificationTest):
+    """notification_interval 0: one message by problem, but one for each problem."""
+
+    WEB = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    %s
+}
+"""
+
+    def start_problem(self, line='', at='09:00'):
+        self.start(self.WEB % line, at)
+        self.wait(6)
+        web = self.service('web')
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        return web
+
+    def check_second_problem(self, web):
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.assertEqual(1, web.current_notification_number)
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_recovery_in_a_downtime(self):
+        for name in ('web', 'srv'):
+            web = self.start_problem()
+            self.downtime(web if name == 'web' else web.host, 30)
+            self.codes[web] = OK
+            self.wait(40)
+            self.assertEqual([name + ' DOWNTIMESTART', name + ' DOWNTIMEEND'], self.messages())
+            self.check_second_problem(web)
+
+    def test_recovery_of_a_host_in_a_downtime(self):
+        self.start('')
+        self.wait(6)
+        srv = self.host()
+        self.codes[srv] = DOWN
+        self.wait(10)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.downtime(srv, 30)
+        self.codes[srv] = UP
+        self.wait(40)
+        self.messages()
+        self.codes[srv] = DOWN
+        self.wait(10)
+        self.assertEqual(['srv DOWN'], self.messages())
+
+    def test_recovery_with_the_notifications_disabled(self):
+        web = self.start_problem()
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[web] = OK
+        self.wait(10)
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(10)
+        self.assertEqual([], self.messages())
+        self.check_second_problem(web)
+
+    def test_recovery_out_of_the_period(self):
+        """It is told at the start of the period, like with an interval"""
+        web = self.start_problem('notification_period day', at='17:30')
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+        self.wait(20)
+        self.codes[web] = CRITICAL
+        self.wait(10)
+        self.assertEqual('HARD', web.state_type)
+        self.assertEqual([], self.messages())
+        self.codes[web] = OK
+        self.wait(16 * 60)
+        self.assertEqual([], self.messages())
+        self.check_second_problem(web)
+
+    def test_recovery_told_the_next_day(self):
+        web = self.start_problem('notification_period day', at='17:40')
+        self.wait(10)
+        self.codes[web] = OK
+        self.wait(14 * 60)
+        self.assertEqual([], self.messages())
+        self.wait(2 * 60)
+        self.assertEqual(['web OK'], self.messages())
+        self.check_second_problem(web)
+
+    def test_new_problem_before_the_recovery_is_told(self):
+        """The recovery is then for all those who were told one of the problems"""
+        web = self.start_problem('notification_period day', at='17:40')
+        self.wait(10)
+        self.codes[web] = OK
+        self.wait(20)
+        self.codes[web] = CRITICAL
+        self.wait(20)
+        self.assertEqual([], self.messages())
+        self.codes[web] = OK
+        self.wait(16 * 60)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_retention_of_an_older_version(self):
+        """The contacts were not forgotten at a recovery that was not notified"""
+        self.start(self.WEB % '')
+        self.wait(6)
+        self.service('web').notified_contacts.add(self.sched.contacts.find_by_name('admin'))
+        self.restart()
+        self.check_second_problem(self.service('web'))
+
+    def test_warning_then_critical(self):
+        self.start(self.WEB % '')
+        self.wait(6)
+        web = self.service('web')
+        for code in (WARNING, CRITICAL, WARNING):
+            self.codes[web] = code
+            self.wait(60)
+        self.assertEqual(['web WARNING', 'web CRITICAL', 'web WARNING'], self.messages())
+        self.codes[web] = OK
+        self.wait(60)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_unknown_is_not_another_problem(self):
+        web = self.start_problem()
+        for code in (UNKNOWN, CRITICAL):
+            self.codes[web] = code
+            self.wait(30)
+        self.assertEqual([], self.messages())
+
+    def test_acknowledged_warning_then_critical(self):
+        """The acknowledgement goes away with the change of state, unless it is sticky"""
+        for sticky in (1, 2):
+            self.start(self.WEB % '')
+            self.wait(6)
+            web = self.service('web')
+            self.codes[web] = WARNING
+            self.wait(10)
+            self.command('ACKNOWLEDGE_SVC_PROBLEM;srv;web;%d;0;0;admin;seen' % sticky)
+            self.codes[web] = CRITICAL
+            self.wait(60)
+            self.assertEqual(['web WARNING', 'web CRITICAL'][:3 - sticky], self.messages())
+
+    def test_volatile(self):
+        """Each problem of a volatile service is a new one, like in Nagios"""
+        self.start(self.WEB % 'is_volatile 1')
+        self.wait(6)
+        web = self.service('web')
+        self.codes[web] = CRITICAL
+        self.wait(22)
+        messages = self.messages()
+        self.assertEqual({'web CRITICAL'}, set(messages))
+        self.assertIn(len(messages), (4, 5))
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_downtime_after_the_notification(self):
+        web = self.start_problem()
+        self.downtime(web, 30)
+        self.wait(120)
+        self.assertEqual(['web DOWNTIMESTART', 'web DOWNTIMEEND'], self.messages())
+
+    def test_restart(self):
+        self.start_problem()
+        self.restart()
+        self.wait(120)
+        self.assertEqual([], self.messages())
+        self.codes[self.service('web')] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
+
+    def test_restart_before_the_notification(self):
+        self.start(self.WEB % 'notification_period day', at='20:00')
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(30)
+        self.restart()
+        self.wait(14 * 60)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.restart()
+        self.wait(60)
+        self.assertEqual([], self.messages())
+
+    def test_no_more_interval(self):
+        """The interval was 30 when the notification left"""
+        self.start_problem('notification_interval 30')
+        self.restart('notification_interval 30', '')
+        self.wait(120)
+        self.assertEqual([], self.messages())
+
+    def test_new_interval(self):
+        """The interval was 0 when the notification left"""
+        self.start_problem()
+        self.restart('a-service', 'a-service\n notification_interval 30')
+        self.wait(35)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.wait(60)
+        self.assertEqual(['web CRITICAL'] * 2, self.messages())
+
+    def test_time_based_escalation(self):
+        """The only message is for the contacts of the service, whenever it leaves"""
+        self.start("""
+define escalation{
+    escalation_name         manager
+    first_notification_time 60
+    last_notification_time  0
+    contacts                day-worker
+}
+""" + self.WEB % 'escalations manager')
+        self.wait(6)
+        self.command('DISABLE_NOTIFICATIONS')
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(120)
+        self.command('ENABLE_NOTIFICATIONS')
+        self.wait(10)
+        self.assertEqual([], self.messages('day-worker', clear=False))
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+
+class TestFirstResult(NotificationTest):
+    """The first result of an object counts like the other ones"""
+
+    OBJECTS = """
+define service{
+    use                     %s
+    host_name               srv
+    service_description     backup
+    max_check_attempts      %d
+    %s
+}
+"""
+
+    def start_backup(self, attempts, use='passive-service', line=''):
+        self.start(self.OBJECTS % (use, attempts, line))
+        return self.service('backup')
+
+    def check_state(self, item, attempt, state_type):
+        self.assertEqual(('CRITICAL', state_type, attempt),
+                         (item.state, item.state_type, item.attempt))
+
+    def test_passive_service(self):
+        backup = self.start_backup(1)
+        self.wait(6)
+        self.passive(backup, CRITICAL)
+        self.wait(24 * 60)
+        self.check_state(backup, 1, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_two_attempts(self):
+        backup = self.start_backup(2)
+        self.wait(6)
+        self.passive(backup, CRITICAL)
+        self.wait(60)
+        self.check_state(backup, 1, 'SOFT')
+        self.assertEqual([], self.messages())
+        self.passive(backup, CRITICAL)
+        self.wait(1)
+        self.check_state(backup, 2, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_active_service(self):
+        backup = self.start_backup(1, 'a-service')
+        self.codes[backup] = CRITICAL
+        while backup.state == 'PENDING':
+            self.assertEqual([], self.messages())
+            self.wait(1)
+        self.check_state(backup, 1, 'HARD')
+        self.wait(1)
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_passive_host(self):
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+    active_checks_enabled   0
+    max_check_attempts      1
+}
+""")
+        remote = self.host('remote')
+        self.wait(6)
+        self.command('PROCESS_HOST_CHECK_RESULT;remote;%d;passive' % DOWN)
+        self.wait(60)
+        self.assertEqual(('DOWN', 'HARD', 1), (remote.state, remote.state_type, remote.attempt))
+        self.assertEqual(['remote DOWN'], self.messages())
+
+    def test_flexible_downtime(self):
+        backup = self.start_backup(1)
+        self.wait(6)
+        now = time.time()
+        self.command('SCHEDULE_SVC_DOWNTIME;srv;backup;%d;%d;0;0;600;admin;work'
+                     % (now, now + 7200))
+        self.passive(backup, CRITICAL)
+        self.wait(8)
+        self.assertEqual(['backup DOWNTIMESTART'], self.messages())
+
+    def test_nothing_received(self):
+        """A new passive object is late after freshness_threshold, not at once"""
+        backup = self.start_backup(1, line='check_freshness 1\n freshness_threshold 7200')
+        self.codes[backup] = CRITICAL  # what check_command says
+        self.wait(60)
+        self.assertEqual('PENDING', backup.state)
+        self.restart()
+        self.wait(55)
+        backup = self.service('backup')
+        self.assertEqual('PENDING', backup.state)
+        self.assertEqual([], self.messages())
+        self.wait(10)
+        self.check_state(backup, 1, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_host_without_any_result(self):
+        """Nothing says that it is down"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+    active_checks_enabled   0
+}
+define service{
+    use                     a-service
+    host_name               remote
+    service_description     web
+}
+""")
+        web = self.service('web', 'remote')
+        self.wait(6)
+        self.codes[web] = CRITICAL
+        self.wait(12)
+        self.assertEqual('PENDING', web.host.state)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_host_down_from_the_start(self):
+        """Its first check comes after the one of its service"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+}
+define service{
+    use                     a-service
+    host_name               remote
+    service_description     web
+    max_check_attempts      1
+}
+""")
+        web = self.service('web', 'remote')
+        self.codes[web], self.codes[web.host] = CRITICAL, DOWN
+        web.launch_check(time.time())
+        self.wait(1)
+        self.assertEqual(('HARD', 'PENDING'), (web.state_type, web.host.state))
+        self.wait(30)
+        self.assertEqual(['remote DOWN'], self.messages())
+        self.codes[web.host] = UP
+        self.wait(12)
+        self.assertCountEqual(['remote UP', 'web CRITICAL'], self.messages())
+
+
+class TestLostNotification(NotificationTest):
+    """A HARD problem without notification in progress"""
+
+    OBJECTS = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    notification_interval   %d
+}
+"""
+
+    def start_problem(self, interval):
+        self.start(self.OBJECTS % interval)
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+
+    def test_problem_that_an_older_version_did_not_notify(self):
+        """It removed the notification that something blocked"""
+        for interval in (0, 60):
+            self.start_problem(interval)
+            self.command('DISABLE_NOTIFICATIONS')
+            self.wait(20)
+            self.service('web').remove_in_progress_notifications()
+            self.restart()
+            self.command('ENABLE_NOTIFICATIONS')
+            self.wait(10)
+            self.assertEqual(['web CRITICAL'], self.messages())
+            self.wait(45)
+            self.assertEqual([], self.messages())
+
+    def test_queue_too_long(self):
+        """The reminders go on, at their pace"""
+        for interval in (0, 60):
+            self.start_problem(interval)
+            self.wait(20)
+            minute = self.minutes()[0]
+            web = self.service('web')
+            for n in list(web.notifications_in_progress.values()):
+                web.remove_in_progress_notification(n)
+                del self.sched.actions[n.id]
+            self.wait(60)
+            minutes = self.minutes()
+            if interval:
+                self.assertEqual(2, len(minutes))
+                self.assertIn(minutes[1] - minute, range(60, 67))
+            else:
+                self.assertEqual([minute], minutes)
+
+
+class TestDependencies(NotificationTest):
+    """A problem explained by another one is notified if it stays after it."""
+
+    OBJECTS = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     database
+}
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     application
+    %s
+}
+"""
+    DEPENDENCY = """
+define servicedependency{
+    host_name                       srv
+    service_description             database
+    dependent_service_description   application
+    notification_failure_criteria   w,u,c
+    dependency_period               day
+}
+"""
+
+    def start_failure(self, line='service_dependencies srv,database', objects='', at='09:00'):
+        """The database fails, then the application"""
+        self.start(self.OBJECTS % line + objects, at)
+        self.wait(6)
+        database, application = self.service('database'), self.service('application')
+        self.codes[database] = CRITICAL
+        self.wait(10)
+        self.assertEqual(['database CRITICAL'], self.messages())
+        self.codes[application] = CRITICAL
+        self.wait(30)
+        self.assertEqual('HARD', application.state_type)
+        return database, application
+
+    def test_problem_that_stays_after_the_master(self):
+        for interval in (0, 1440):
+            database, application = self.start_failure(
+                'service_dependencies srv,database\n notification_interval %d' % interval)
+            self.assertEqual([], self.messages())
+            self.codes[database] = OK
+            self.wait(12)
+            self.assertCountEqual(['database OK', 'application CRITICAL'], self.messages())
+            self.wait(12 * 60)
+            self.assertEqual([], self.messages())
+
+    def test_problem_that_ends_with_the_master(self):
+        database, application = self.start_failure()
+        self.codes[database] = self.codes[application] = OK
+        self.wait(60)
+        self.assertEqual(['database OK'], self.messages())
+
+    def test_reminders(self):
+        """They stop when the master fails too"""
+        self.start(self.OBJECTS % 'service_dependencies srv,database\n notification_interval 30')
+        self.wait(6)
+        database, application = self.service('database'), self.service('application')
+        self.codes[application] = CRITICAL
+        self.wait(50)
+        self.assertEqual(['application CRITICAL'] * 2, self.messages())
+        self.codes[database] = CRITICAL
+        self.wait(120)
+        self.assertEqual(['database CRITICAL'], self.messages())
+        self.codes[database] = OK
+        self.wait(20)
+        self.assertCountEqual(['database OK', 'application CRITICAL'], self.messages())
+        # The contacts were told
+        self.codes[database] = CRITICAL
+        self.wait(12)
+        self.codes[application] = OK
+        self.wait(12)
+        self.assertEqual(['database CRITICAL', 'application OK'], self.messages())
+
+    def test_period_of_the_dependency(self):
+        self.start_failure('', self.DEPENDENCY)
+        self.assertEqual([], self.messages())
+        self.start_failure('', self.DEPENDENCY, at='19:00')
+        self.assertEqual(['application CRITICAL'], self.messages())
+
+    def test_end_of_the_period_of_the_dependency(self):
+        self.start_failure('', self.DEPENDENCY, at='17:00')
+        self.assertEqual([], self.messages())
+        self.wait(30)
+        self.assertEqual(['application CRITICAL'], self.messages())
+
+    def test_host_down_without_the_unknown_option(self):
+        self.start(self.OBJECTS % 'notification_options w,c,r')
+        self.wait(6)
+        srv, application = self.host(), self.service('application')
+        self.codes[srv] = DOWN
+        self.codes[application] = CRITICAL
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.codes[srv] = UP
+        self.wait(12)
+        self.assertEqual(['srv UP', 'application CRITICAL'], self.messages())
+
+    def test_unreachable_host(self):
+        """Without the option u, it is notified when a parent is back"""
+        self.start("""
+define host{
+    use                     a-host
+    host_name               web
+    parents                 srv
+    notification_options    d,r
+}
+""")
+        self.wait(6)
+        srv, web = self.host(), self.host('web')
+        self.codes[srv] = self.codes[web] = DOWN
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        self.assertEqual(('UNREACHABLE', 'HARD'), (web.state, web.state_type))
+        self.codes[srv] = UP
+        self.wait(12)
+        self.assertEqual(['srv UP', 'web DOWN'], self.messages())
+
+
+class TestFlapping(NotificationTest):
+
+    LINK = """
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     link
+    flap_detection_enabled  1
+    low_flap_threshold      20
+    high_flap_threshold     30
+    %s
+}
+"""
+
+    def start_flapping(self, line='max_check_attempts 1', objects=''):
+        self.start(self.LINK % line + objects)
+        link = self.service('link')
+        for _ in range(20):
+            self.result(link, OK)
+        self.assertEqual([], self.messages())
+        while not link.is_flapping:
+            for code in (CRITICAL, CRITICAL, OK, OK):
+                self.result(link, code)
+        return link
+
+    def result(self, item, code):
+        self.passive(item, code)
+        self.wait(5)
+
+    def test_problem_that_stays_after_the_flapping(self):
+        for interval in (0, 60):
+            for attempts in (1, 2):
+                link = self.start_flapping('max_check_attempts %d\n notification_interval %d'
+                                           % (attempts, interval))
+                messages = self.messages()
+                self.assertEqual(1, messages.count('link FLAPPINGSTART'))
+                while link.is_flapping:
+                    self.assertEqual([], self.messages())
+                    self.result(link, CRITICAL)
+                self.wait(5)
+                self.assertCountEqual(['link FLAPPINGSTOP', 'link CRITICAL'], self.messages())
+                self.wait(8 * 60)
+                self.assertEqual(['link CRITICAL'] * (8 if interval else 0), self.messages())
+
+    def test_problem_known_before_the_flapping(self):
+        """Flapping between WARNING and CRITICAL: the reminders go on after it"""
+        self.start(self.LINK % 'notification_interval 60')
+        link = self.service('link')
+        for code in [OK] * 20 + [CRITICAL] * 2:
+            self.result(link, code)
+        self.assertEqual(['link CRITICAL'], self.messages())
+        while not link.is_flapping:
+            for code in (WARNING, CRITICAL):
+                self.result(link, code)
+        self.messages()
+        while link.is_flapping:
+            self.result(link, CRITICAL)
+        self.wait(5)
+        self.assertCountEqual(['link FLAPPINGSTOP', 'link CRITICAL'], self.messages())
+        self.result(link, OK)
+        self.assertEqual(['link OK'], self.messages())
+
+    def test_contact_without_the_option(self):
+        link = self.start_flapping('contacts day-worker')
+        self.assertNotIn('link FLAPPINGSTART', self.messages('day-worker'))
+        while link.is_flapping:
+            self.result(link, CRITICAL)
+        self.wait(5)
+        self.assertEqual(['link CRITICAL'], self.messages('day-worker'))
+
+    def test_recovery_during_the_flapping(self):
+        link = self.start_flapping()
+        self.messages()
+        while link.is_flapping:
+            self.result(link, OK)
+        self.wait(60)
+        self.assertEqual(['link FLAPPINGSTOP'], self.messages())
+
+    def test_flapping_that_starts_with_a_change_of_state(self):
+        """With max_check_attempts 1 it always does"""
+        self.start_flapping()
+        self.assertIn('link FLAPPINGSTART', self.messages())
+
+    def test_event_of_the_same_moment(self):
+        """A recovery does not remove the notification of a downtime that starts"""
+        link = self.start_flapping()
+        link.is_flapping = False
+        link.flapping_changes = []
+        self.result(link, CRITICAL)
+        self.messages()
+        self.command('SCHEDULE_SVC_DOWNTIME;srv;link;%d;%d;1;0;0;admin;work'
+                     % (time.time(), time.time() + 3600))
+        self.sched.update_downtimes_and_comments()
+        self.passive(link, OK)
+        self.wait(5)
+        self.assertEqual(['link DOWNTIMESTART'], self.messages())
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -15,7 +15,7 @@ Directives d'un bloc `define hostdependency { ... }`. La colonne « Défaut » d
 | `execution_failure_criteria` | liste | `n` | États du maître qui suspendent les checks du dépendant : `o`, `d`, `u`, `p` (en attente), `n` (aucun). |
 | `host_name` | texte | **obligatoire**, ou `hostgroup_name` | Hôtes maîtres. |
 | `hostgroup_name` | texte |   | Groupes d'hôtes maîtres. |
-| `inherits_parent` | 0 ou 1 | `0` | 1 = le dépendant suit aussi les dépendances du maître. |
+| `inherits_parent` | 0 ou 1 | `0` | 1 = le dépendant suit aussi les dépendances du maître, pour ses checks seulement. |
 | `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |
 | `notification_failure_criteria` | liste | `n` | États du maître qui suspendent les notifications du dépendant. Mêmes lettres que `execution_failure_criteria`. |
 | `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |

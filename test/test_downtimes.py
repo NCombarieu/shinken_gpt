@@ -473,10 +473,11 @@ class TestDowntime(ShinkenTest):
         self.sched.run_external_command(cmd)
         self.assertFalse(svc.in_scheduled_downtime)
         # bad check -> the notification of the problem, that is still here
-        for _ in range(2):
-            self.assertEqual([
-                'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;CRITICAL;notify-service;BAD',
-            ], logs_after((svc, 2, 'BAD')))
+        cancelled, problem = (
+            'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;%s;notify-service;BAD' % state
+            for state in ('DOWNTIMECANCELLED (CRITICAL)', 'CRITICAL'))
+        self.assertEqual([cancelled, problem], logs_after((svc, 2, 'BAD')))
+        self.assertEqual([problem], logs_after((svc, 2, 'BAD')))
 
 
 if __name__ == '__main__':

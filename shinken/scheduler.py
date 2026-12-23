@@ -589,8 +589,7 @@ class Scheduler(object):
                     item = a.ref
                     childnotifications = []
                     self.set_author_contact(a)
-                    if a.options & Notification.FORCED or \
-                            not item.notification_is_blocked_by_item(a.type, now):
+                    if a.options & Notification.FORCED or item.can_notify_now(a, now):
                         # If it is possible to send notifications
                         # of this type at the current time, then create
                         # a single notification for each contact of this item.
@@ -607,37 +606,19 @@ class Scheduler(object):
                         elif a.options & Notification.INCREMENT:
                             item.set_notification_number(a.notif_nb)
 
-                    # If we have notification_interval then schedule
-                    # the next notification (problems only)
-                    if a.type == 'PROBLEM':
-                        # Update the ref notif number after raise the one of the notification
-                        if len(childnotifications) != 0:
-                            # notif_nb of the master notification
-                            # was already current_notification_number+1.
-                            # If notifications were sent,
-                            # then host/service-counter will also be incremented
-                            item.current_notification_number = a.notif_nb
+                    # The problem is over, sent or not: the next one is for everybody
+                    if a.type == 'RECOVERY':
+                        item.notified_contacts.clear()
 
-                        if item.notification_interval != 0 and a.t_to_go is not None:
-                            # We must continue to send notifications.
-                            # Just leave it in the actions list and set it to "scheduled"
-                            # and it will be found again later
-                            # Ask the service/host to compute the next notif time. It can be just
-                            # a.t_to_go + item.notification_interval*item.__class__.interval_length
-                            # or maybe before because we have an
-                            # escalation that need to raise up before
-                            a.t_to_go = item.get_next_notification_time(a)
-
-                            a.notif_nb = item.current_notification_number + 1
-                            a.status = 'scheduled'
-                        else:
-                            # Wipe out this master notification. One problem notification is enough.
-                            item.remove_in_progress_notification(a)
-                            self.actions[a.id].status = 'zombie'
-
+                    # A problem that nobody got is tried again, and with a notification_interval
+                    # the others are repeated. Leave the master in the actions list, it will be
+                    # found again later.
+                    if a.type == 'PROBLEM' and \
+                            item.plan_next_notification(a, now, childnotifications):
+                        a.status = 'scheduled'
                     else:
-                        # Wipe out this master notification.
-                        # We don't repeat recover/downtime/flap/etc...
+                        # Wipe out this master notification: one problem notification is enough,
+                        # and we don't repeat recover/downtime/flap/etc...
                         item.remove_in_progress_notification(a)
                         self.actions[a.id].status = 'zombie'
 
@@ -1633,7 +1614,13 @@ class Scheduler(object):
     # Raises checks for no fresh states for services and hosts
     def check_freshness(self):
         # print "********** Check freshness******"
+        now = time.time()
         for elt in self.iter_hosts_and_services():
+            # Nothing was ever received: it is not late now, but freshness_threshold after the
+            # first time that we saw it, like in Nagios. The retention keeps this date.
+            if elt.check_freshness and not elt.active_checks_enabled and \
+                    not elt.last_state_update:
+                elt.last_state_update = now
             c = elt.do_check_freshness()
             if c is not None:
                 self.add(c)

@@ -99,19 +99,30 @@ Options d'états :
 | `s` | début et fin de downtime | idem |
 | `n` | aucune notification | idem |
 
-Pour un contact, la lettre `s` n'est lue que dans
-`host_notification_options` : elle y décide aussi des downtimes de services.
+Pour un contact, `s` dans `host_notification_options` vaut aussi pour les
+downtimes de services. Dans `service_notification_options`, elle ne vaut que
+pour ceux-ci.
 
 Un service n'est pas notifié tant que son **hôte** est DOWN ou en downtime.
-Cela peut retarder l'alerte d'un service resté en panne après le retour de
-l'hôte : voir [dépendances](13-dependances-escalades.md#dépendance-de-service-simple).
+Le retour à la normale n'est annoncé qu'aux contacts qui ont reçu le problème.
 
-Hors de la `notification_period` de l'objet, la notification attend le début de
-la plage suivante. Le retour à la normale n'est annoncé qu'aux contacts qui ont
-reçu le problème.
+### Quand une notification est bloquée
 
-> **Attention** — Hors de la période du **contact**, la notification est perdue
-> pour lui : il ne recevra que le rappel suivant, s'il tombe dans sa période.
+Tant que **personne** n'a reçu un problème, Shinken essaie de nouveau. Un
+blocage retarde l'alerte, il ne la fait pas perdre, même avec
+`notification_interval 0`. Un rappel bloqué suit la même règle.
+
+| Ce qui bloque | Quand la notification part, si le problème est toujours là |
+|---|---|
+| hors de la `notification_period` de l'objet | au début de la plage suivante |
+| aucun contact ne peut la recevoir (hors de sa période, désactivé, en downtime) | quand l'un d'eux le peut, à 5 minutes près |
+| hôte DOWN, [dépendance](13-dependances-escalades.md), downtime, acquittement, flapping, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Sans nouveau résultat (check passif), 30 minutes après |
+
+Ces délais ne dépassent jamais `notification_interval`, s'il n'est pas à 0.
+
+> **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
+> 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre
+> **contact**. Celui-ci n'aura que le rappel suivant, s'il tombe dans sa période.
 > Avec un rappel toutes les 24 heures, une panne de 20 h n'est **jamais**
 > signalée à un contact limité à `workhours`. Limitez plutôt la
 > `notification_period` de l'objet, ou réduisez son `notification_interval`.
@@ -160,9 +171,12 @@ Il ne concerne que les objets dont `business_impact` vaut au moins 1
 
 | Directive (hôte ou service) | Effet |
 |---|---|
-| `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = un seul message, sans escalade) |
+| `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = ni rappel, ni escalade) |
 | `first_notification_delay` | minutes d'attente avant le premier message (laisse le temps à une auto-réparation) |
 | `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
+
+Un problème qui change de gravité (WARNING vers CRITICAL, ou l'inverse) est
+notifié de nouveau, même avec `notification_interval 0`.
 
 ## Tester l'envoi
 

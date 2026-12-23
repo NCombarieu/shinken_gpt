@@ -84,6 +84,9 @@ class Notification(Action, metaclass=AutoSlots):
         'comment':             StringProp(default=''),
         # Options of a custom notification, see below
         'options':             IntegerProp(default=0),
+        # "Master" notification of a problem: when something blocked it for the last time.
+        # 0 if nothing did, or if a result confirmed the problem since.
+        'blocked_at':          IntegerProp(default=0),
     }
 
     # Bits of the options of a custom notification
@@ -173,6 +176,7 @@ class Notification(Action, metaclass=AutoSlots):
         self.author_alias = ''
         self.comment = comment
         self.options = options
+        self.blocked_at = 0
 
     # return a copy of the check but just what is important for execution
     # So we remove the ref and all
@@ -275,3 +279,5 @@ class Notification(Action, metaclass=AutoSlots):
                 setattr(self, prop, '')
         if not hasattr(self, 'options'):
             self.options = 0
+        if not hasattr(self, 'blocked_at'):
+            self.blocked_at = 0

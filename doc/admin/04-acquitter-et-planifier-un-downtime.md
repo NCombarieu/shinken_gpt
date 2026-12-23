@@ -52,7 +52,7 @@ Lever un acquittement : `REMOVE_SVC_ACKNOWLEDGEMENT;<hôte>;<service>` ou
 Pour un acquittement qui se lève tout seul à une date donnée, utilisez
 `ACKNOWLEDGE_SVC_PROBLEM_EXPIRE;<hôte>;<service>;<sticky>;<notifier>;<persistant>;<date de fin>;<auteur>;<commentaire>`
 (ou `ACKNOWLEDGE_HOST_PROBLEM_EXPIRE`, sans le service). Si le problème dure
-encore à cette date, les rappels reprennent.
+encore à cette date, les rappels reprennent au résultat de check suivant.
 
 > **Note** — Livestatus ne répond rien à une commande acceptée ou ignorée. Si
 > rien ne change, voyez
@@ -72,7 +72,8 @@ n'est envoyée pendant la période.
   pendant un downtime (`no_event_handlers_during_downtimes=1` dans le
   `shinken.cfg` fourni).
 - Si le problème existe encore à la fin du downtime, il est notifié au
-  résultat de check suivant.
+  résultat de check suivant. Avec un downtime de l'hôte, un problème de service
+  que les contacts ont déjà reçu garde le rythme de ses rappels.
 
 ### Depuis Thruk
 
