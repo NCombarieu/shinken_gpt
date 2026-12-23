@@ -26,6 +26,7 @@ from __future__ import print_function
 from __future__ import absolute_import
 import re
 from shinken_test import *
+from shinken.dependencynode import DependencyNodeFactory
 
 
 class TestBusinesscorrel(ShinkenTest):
@@ -1503,8 +1504,35 @@ class TestBusinesscorrel(ShinkenTest):
         state = bp_rule.get_state()
         self.assertEqual(0, state)
 
+    # "!" inverts OK and CRITICAL, for a host like for a service. A host is
+    # CRITICAL when it is DOWN or UNREACHABLE.
+    def test_not_truth_table(self):
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "db1")
+        ok = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "db2")
+        ok.last_hard_state_id = 0
 
+        def get_state(rule):
+            fact = DependencyNodeFactory(host)
+            return fact.eval_cor_pattern(rule, self.sched.hosts, self.sched.services).get_state()
 
+        # state of the element -> value in a rule, value of the NOT
+        for (item, name, states) in (
+                (host, 'test_host_0', {0: (0, 2), 1: (2, 0), 2: (2, 0)}),
+                (svc, 'test_host_0,db1', {0: (0, 2), 1: (1, 1), 2: (2, 0), 3: (3, 3)})):
+            for (state, (value, reverse)) in states.items():
+                item.last_hard_state_id = state
+                for (rule, expected) in (
+                        ('%s', value), ('!%s', reverse), ('! %s', reverse),
+                        ('(%s)', value), ('!(%s)', reverse), ('(!%s)', reverse),
+                        ('!(!%s)', value), ('!(!(!%s))', reverse),
+                        ('!%s & test_host_0,db2', reverse),
+                        ('test_host_0,db2 & !%s', reverse),
+                        ('!%s | !test_host_0,db2', min(reverse, 2)),
+                        ('!%s | test_host_0,db2', 0),
+                        ('!%s & !%s', reverse)):
+                    rule = rule.replace('%s', name)
+                    self.assertEqual(expected, get_state(rule), (rule, state))
 
 
 class TestConfigBroken(ShinkenTest):

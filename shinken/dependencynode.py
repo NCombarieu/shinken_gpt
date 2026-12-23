@@ -94,17 +94,7 @@ class DependencyNode(object):
             state = 2
         # Maybe we are a NOT node, so manage this
         if self.not_value:
-            # We inverse our states
-            if self.operand == 'host' and state == 1:
-                return 0
-            if self.operand == 'host' and state == 0:
-                return 1
-            # Critical -> OK
-            if self.operand == 'service' and state == 2:
-                return 0
-            # OK -> CRITICAL (warning is untouched)
-            if self.operand == 'service' and state == 0:
-                return 2
+            return self.get_reverse_state(state)
         return state
 
 
@@ -362,7 +352,8 @@ class DependencyNodeFactory(object):
                     o = self.eval_cor_pattern(tmp, hosts, services, running)
                     # Maybe our son was notted
                     if son_is_not:
-                        o.not_value = True
+                        # It can already be a NOT: !(!A) is A
+                        o.not_value = not o.not_value
                         son_is_not = False
                     node.sons.append(o)
                     in_par = False
