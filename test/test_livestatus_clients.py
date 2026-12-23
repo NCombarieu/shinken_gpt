@@ -285,7 +285,7 @@ class TestThrukLogs(ClientsTest):
                          'current_host_groups current_service_groups\nFilter: time >= %d\n'
                          'Filter: current_host_name = test_host_0\n'
                          'Filter: current_service_description = test_ok_0\nAnd: 2\n'
-                         % (now - 3600))
+                         'Filter: type = SERVICE ALERT\n' % (now - 3600))
         self.assertEqual(1, len(rows))
         self.assertEqual(['test_host_0', 'test_ok_0'], rows[0][:2])
         self.assertEqual(['allhosts', 'hostgroup_01', 'up'], sorted(rows[0][2]))

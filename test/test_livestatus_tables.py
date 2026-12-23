@@ -11,6 +11,7 @@
 """Livestatus tables and queries (from test_livestatus.py of mod-livestatus)."""
 
 import copy
+import socket
 import time
 
 from shinken_modules import LivestatusTest, independent_checks, livestatus_mod
@@ -48,9 +49,17 @@ class SmallConfigTest(LivestatusTest):
 class TestLivestatusQueries(SmallConfigTest):
 
     def test_get_request_encoding(self):
-        thread = livestatus_mod.LiveStatusClientThread(None, None, self.livestatus_broker)
-        thread.buffer_list = ['testééé\n\n'.encode()]
-        self.assertEqual('testééé\n\n'.encode(), thread.get_request())
+        server_side, client_side = socket.socketpair()
+        with server_side, client_side:
+            thread = livestatus_mod.LiveStatusClientThread(
+                server_side, ('192.0.2.1', 50000), self.livestatus_broker)
+            client_side.settimeout(20)
+            client_side.sendall('GET testééé\nResponseHeader: fixed16\n\n'.encode())
+            client_side.shutdown(socket.SHUT_WR)
+            thread.start()
+            with client_side.makefile(encoding='utf-8') as answer:
+                self.assertIn("'testééé'", answer.read())
+            thread.join(20)
 
     def test_check_type(self):
         request = ('GET services\nColumns: host_name service_description state check_type\n'
