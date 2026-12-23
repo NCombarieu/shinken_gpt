@@ -89,6 +89,11 @@ def test_run_test_is_refused(tmp_path):
     assert "test_phantom.py::TestPhantom::runTest" in output, output
 
 
+def test_there_is_only_one_fake_clock():
+    copies = [name for name in sys.modules if name.split('.')[-1] == 'shinken_test']
+    assert copies == ['shinken_test']
+
+
 class TestFakeClock(ShinkenTest):
     """Whatever the order of these two tests is, each one starts with the date of the day"""
 

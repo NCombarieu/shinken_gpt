@@ -29,6 +29,10 @@ def _assert_regexp_matches(self, text, expected_regexp, msg=None):
 unittest.TestCase.assertRegexpMatches = _assert_regexp_matches
 
 
+# Its name looks like the one of a test file. Pytest would import it a second time
+# under another name, with a second fake clock on top of the first one.
+collect_ignore = ["shinken_test.py"]
+
 # What a machine may not have. A test skipped for another reason is a failure, so
 # that nobody forgets a test that was only disabled for some time.
 ACCEPTED_SKIPS = re.compile(
