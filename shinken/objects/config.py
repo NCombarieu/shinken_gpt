@@ -88,6 +88,10 @@ no_longer_used_txt = ('This parameter is not longer take from the main file, but
                       'if there are no present and use this parameter in it, so no worry.')
 not_interresting_txt = 'We do not think such an option is interesting to manage.'
 
+# For the configurations sent to the other daemons: binary, so smaller and faster than the
+# protocol 0, and a fixed one because they may not run the same version of Python
+CONF_PICKLE_PROTOCOL = 4
+
 
 class Config(Item):
     cache_path = "objects.cache"
@@ -1413,13 +1417,13 @@ class Config(Item):
                 conf.hostgroups.prepare_for_sending()
                 logger.debug('[%s] Serializing the configuration %d', r.get_name(), i)
                 t0 = time.time()
-                r.serialized_confs[i] = pickle.dumps(conf, 0)  # pickle.HIGHEST_PROTOCOL)
+                r.serialized_confs[i] = pickle.dumps(conf, CONF_PICKLE_PROTOCOL)
                 logger.debug("[config] time to serialize the conf %s:%s is %s (size:%s)",
                              r.get_name(), i, time.time() - t0, len(r.serialized_confs[i]))
                 logger.debug("PICKLE LEN : %d", len(r.serialized_confs[i]))
         # Now pickle the whole conf, for easy and quick spare send
         t0 = time.time()
-        whole_conf_pack = pickle.dumps(self, pickle.HIGHEST_PROTOCOL)
+        whole_conf_pack = pickle.dumps(self, CONF_PICKLE_PROTOCOL)
         logger.debug("[config] time to serialize the global conf : %s (size:%s)",
                      time.time() - t0, len(whole_conf_pack))
         self.whole_conf_pack = whole_conf_pack
