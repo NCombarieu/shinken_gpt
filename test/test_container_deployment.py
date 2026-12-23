@@ -57,6 +57,29 @@ def test_podman_restart_service_starts_the_containers_of_compose():
     assert set(re.findall(r"(?m)^ +restart: *(.*)$", compose)) == set(policy)
 
 
+def test_the_page_of_the_configuration_has_every_variable():
+    page = (ROOT / "doc" / "exploitation" / "02-configuration.md").read_text(encoding="utf-8")
+    deployment, container = page.split("## Ce que fait le conteneur au démarrage")
+
+    def documented(text):
+        rows = re.findall(r"(?m)^\| (`[A-Z].*?`) \|", text)
+        return {name for row in rows for name in re.findall(r"`([A-Z_]+)\*?`", row)}
+
+    env = set(re.findall(r"(?m)^([A-Z_]+)=",
+                         (ROOT / ".env.example").read_text(encoding="utf-8")))
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    assert set(re.findall(r"\$\{([A-Z_]+)", compose)) == env
+    # The ones of the experimental services share two rows
+    assert {re.sub(r"^(GRAFANA_|INFLUXDB_).*", r"\1", name) for name in env} == \
+        documented(deployment)
+
+    entrypoint = (ROOT / "containers" / "entrypoint.sh").read_text(encoding="utf-8")
+    read = set(re.findall(r"\$\{(SHINKEN_[A-Z_]+):[-=]", entrypoint))
+    assert "SHINKEN_CONFIG" in read
+    given = set(re.findall(r"(?m)^    (SHINKEN_[A-Z_]+|TZ):", compose))
+    assert read | given <= documented(container.split("\n## ")[0])
+
+
 def test_shared_mounts_have_a_shared_selinux_label():
     # Z gives the directory to one container: on an enforcing host the others lose it
     lab = (ROOT / "integration" / "podman-lab.sh").read_text(encoding="utf-8")
