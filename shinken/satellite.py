@@ -707,9 +707,11 @@ class Satellite(BaseSatellite):
     # again after some minutes. A mail that is being sent would come late, or twice
     def finish_last_actions(self):
         end = time.monotonic() + LAST_ACTIONS_TIME
-        while any(w.is_alive() and self.has_actions(w) for w in list(self.workers.values())):
+        # The schedulers of a passive reactionner come to take the results
+        while any(w.is_alive() and self.has_actions(w) for w in list(self.workers.values())) or \
+                self.passive and any(s['wait_homerun'] for s in list(self.schedulers.values())):
             if time.monotonic() > end:
-                logger.warning("[%s] Some commands do not end, I do not wait for them any more: "
+                logger.warning("[%s] I stop without waiting for the result of some commands: "
                                "their scheduler will launch them again", self.name)
                 break
             self.handleRequests(0.1)
@@ -720,10 +722,10 @@ class Satellite(BaseSatellite):
     # request. Nobody will have them after us: the schedulers would wait for some minutes
     # before they launch these checks again
     def give_last_results(self):
-        if self.passive:
-            return
         if self.do_actions:
             self.finish_last_actions()
+        if self.passive:
+            return
         # Its own time: a frozen scheduler may have used the one of the other requests
         self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
         self.get_workers_results()

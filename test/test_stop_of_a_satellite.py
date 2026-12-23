@@ -228,14 +228,39 @@ def test_reactionner_finishes_its_mails(tmp_path, monkeypatch, caplog):
     assert stopped.stop_while_it_sends(["sleep 0.5", "true"]) < 4
     assert stopped.sent.read_text() == "1\n2\n"
     assert stopped.scheduler.results == [1, 2]
-    assert "Some commands do not end" not in caplog.text
+    assert "without waiting" not in caplog.text
+
+
+@pytest.mark.parametrize("is_scheduler_dead", [False, True])
+def test_passive_reactionner_finishes_its_mails(tmp_path, monkeypatch, caplog, is_scheduler_dead):
+    """The scheduler takes the results: it asks for them all the time"""
+    stopped = LastMails(tmp_path, monkeypatch)
+    stopped.daemon.passive = True
+    taken = []
+
+    def scheduler():
+        while not stopped.daemon.unlink.called:
+            time.sleep(0.05)
+        for _ in range(20):
+            taken.extend(mail.id for mail in stopped.daemon.get_return_for_passive(0))
+            time.sleep(0.1)
+
+    thread = threading.Thread(target=scheduler)
+    if not is_scheduler_dead:
+        thread.start()
+    assert stopped.stop_while_it_sends(["sleep 0.5", "true"]) < 5
+    if not is_scheduler_dead:
+        thread.join()
+    assert stopped.sent.read_text() == "1\n2\n"
+    assert taken == ([] if is_scheduler_dead else [1, 2])
+    assert ("without waiting" in caplog.text) == is_scheduler_dead
 
 
 def test_reactionner_does_not_wait_for_a_frozen_mail(tmp_path, monkeypatch, caplog):
     stopped = LastMails(tmp_path, monkeypatch)
     assert stopped.stop_while_it_sends(["true", "sleep 6"]) < 6
     assert stopped.scheduler.results == [1]
-    assert "Some commands do not end" in caplog.text
+    assert "without waiting" in caplog.text
 
 
 def test_reactionner_does_not_wait_for_a_dead_worker(tmp_path, monkeypatch):
