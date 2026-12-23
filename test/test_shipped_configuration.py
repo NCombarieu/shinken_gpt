@@ -71,3 +71,11 @@ def test_https_commands(config, objects):
         "check_https_verified": ("check_curl", True),
         "check_https_certificate_verified": ("check_curl", True),
     }
+
+
+def test_check_by_ssh_is_not_disturbed_by_the_warnings_of_ssh(config, objects):
+    # The plugin is UNKNOWN as soon as ssh writes something: the new key of the host at
+    # the first check, or the banner of the server at each one
+    line, = [command["command_line"][0] for command in objects["command"]
+             if command["command_name"][0] == "check_by_ssh"]
+    assert " -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR " in line
