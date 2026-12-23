@@ -4,6 +4,7 @@ keep its threads busy."""
 import contextlib
 import functools
 import http.client
+import logging
 import os
 import re
 import socket
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import trustme
+from cheroot.errors import FatalSSLAlert
 from http_test_server import SECRET, http_daemon_serving
 
 from shinken import http_server
@@ -441,7 +443,42 @@ def test_refused_tls_connection_is_logged_once(tls_port, caplog):
         "TLS connection from 127.0.0.1 refused: HTTP_REQUEST"]
 
 
+@pytest.mark.parametrize("level, lines", [("INFO", 0), ("DEBUG", 3)])
+def test_client_that_left_before_the_handshake(tls_port, monkeypatch, capfd, caplog, level, lines):
+    """Cheroot writes it on stderr: not in JSON, and one line for each TCP probe."""
+    def wrap(adapter, sock):
+        sock.close()
+        raise FatalSSLAlert(104, "Connection reset by peer")
+
+    caplog.set_level(level, "Shinken")
+    with monkeypatch.context() as patch:
+        patch.setattr(http_server.LazySSLAdapter, "wrap", wrap)
+        for _ in range(3):
+            with connected(tls_port) as sock:
+                read_all(sock)
+        time.sleep(0.2)
+    assert capfd.readouterr().err == ""
+    assert len([m for m in caplog.messages if "Connection reset by peer" in m]) == lines
+    assert_answers(tls_port, use_ssl=True)
+
+
 # -------------------------------------------------------------------------- log
+
+def test_errors_of_cheroot_are_in_the_log(caplog, capfd):
+    server = http_server.Server(("127.0.0.1", 0), None)
+    for _ in range(3):
+        try:
+            raise OSError("Too many open files")
+        except OSError:
+            server.error_log("Error in HTTPServer.serve", level=logging.ERROR, traceback=True)
+    record, = caplog.records
+    assert record.levelname == "ERROR"
+    assert record.getMessage().startswith("HTTP server: Error in HTTPServer.serve\nTraceback")
+    assert "Too many open files" in record.getMessage()
+    server.error_log("SystemExit raised: shutting down")
+    assert len(caplog.records) == 1
+    assert capfd.readouterr().err == ""
+
 
 def test_address_of_a_too_large_request_cannot_forge_a_line(port, caplog):
     for address in (b"/x%0A[1700000000]%20SERVICE%20ALERT:%20srv1%1B[2J", b"/x" * 10000):

@@ -35,11 +35,13 @@ shown the shared secret cannot make a thread wait, nor fill the memory:
 """
 
 import contextlib
+import logging
 import operator
 import re
 import socket
 import ssl
 import time
+from traceback import format_exc
 
 from cheroot.errors import FatalSSLAlert
 from cheroot.makefile import StreamReader, StreamWriter
@@ -256,6 +258,7 @@ class Server(CherootWSGIServer):
         super().__init__(*args, **kwargs)
         self.gateway = Gateway
         self.refused_handshakes = RateLimiter()
+        self.errors = RateLimiter()
 
     def process_conn(self, conn):
         """Give a connection to a thread, once the client has sent something."""
@@ -281,6 +284,18 @@ class Server(CherootWSGIServer):
                 # The selector sees it, and a thread closes it as if the client had left.
                 # Without the method of SSLSocket, which would forget the TLS connection.
                 socket.socket.shutdown(oldest.socket, socket.SHUT_RDWR)
+
+    def error_log(self, msg='', level=logging.INFO, traceback=False):
+        """Write in the log of the daemon what Cheroot would write on stderr.
+
+        Below a warning, it is only a client that left, like a TCP probe: any number of them can
+        come.
+        """
+        if level < logging.WARNING:
+            logger.debug("HTTP server: %s", msg)
+        elif self.errors.allows(msg):
+            logger.log(level, "HTTP server: %s%s", msg,
+                       '\n' + format_exc() if traceback else '')
 
     def log_refused_handshake(self, client, reason):
         if self.refused_handshakes.allows((client, reason)):
