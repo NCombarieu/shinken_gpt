@@ -95,7 +95,7 @@ class FakeReceiver:
     def get_sched_from_hname(self, hname):
         return self.sched if hname == 'test_host_0' else None
 
-    def knows_all_hosts(self):
+    def is_unknown_host(self, hname):
         return True
 
     def add(self, elt):

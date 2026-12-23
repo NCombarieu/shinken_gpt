@@ -146,6 +146,17 @@ class TestReceiverDirectRouting(ShinkenTest):
             self.assertEqual([line], self.cons[0].sent)
             self.cons[0].sent = []
 
+    def test_host_of_a_dead_scheduler(self):
+        """No other one can replace it. The arbiter keeps its commands"""
+        self.receiver.accept_passive_unknown_check_results = True
+        self.receiver.interface.remove_from_conf(0)
+        lines = ['[1234567890] PROCESS_HOST_CHECK_RESULT;%s;0;OK' % name
+                 for name in ('host-0', 'unknown', 'host-1')]
+        self._push(*lines)
+        self.assertEqual(lines[:1], self._for_arbiter())
+        self.assertEqual(['unknown_host_check_result'], self._broks())
+        self.assertEqual(lines[2:], self.cons[1].sent)
+
     def test_hosts_of_a_new_configuration(self):
         self.receiver.push_host_names(0, ['host-1', 'host-2'])
         self.assertEqual({'host-1': 0, 'host-2': 0}, self.receiver.host_assoc)

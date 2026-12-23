@@ -248,6 +248,9 @@ Shinken ChangeLog
              groupes et les commandes globales, ni au redémarrage du receiver ou d'un
              scheduler, ni quand un rechargement change les hôtes des schedulers ; un
              scheduler lent n'exécute plus deux fois les mêmes.
+        Fix: receiver avec direct_routing et accept_passive_unknown_check_results : les
+             résultats passifs d'un hôte dont le scheduler est mort attendent dans
+             l'arbiter, au lieu d'être perdus comme ceux d'un hôte inconnu.
         Fix: DELAY_*_NOTIFICATION décale la prochaine notification, pas toutes.
         Fix: START_OBSESSING_* sans commande ocsp ou ochp, files pleines, actions prises
              deux fois ou vues comme orphelines après une coupure, mauvais use_ssl d'un

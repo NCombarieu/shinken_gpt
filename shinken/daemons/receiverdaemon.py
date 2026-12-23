@@ -161,8 +161,9 @@ class Receiver(Satellite):
         return self.known_flavors.get(sched_id) == self.schedulers[sched_id]['push_flavor']
 
 
-    def knows_all_hosts(self):
-        return all(self.knows_hosts_of(sched_id) for sched_id in self.schedulers)
+    # The arbiter took away the schedulers that are dead, but not their hosts
+    def is_unknown_host(self, hname):
+        return hname not in self.host_assoc and all(map(self.knows_hosts_of, self.schedulers))
 
 
     # None if we do not know: the arbiter does
