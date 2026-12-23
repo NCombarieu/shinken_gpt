@@ -95,7 +95,8 @@ class ModulesManager(object):
 
     @classmethod
     def try_very_bad_load(cls, mod_dir):
-        prev_module = sys.modules.get('module')  # cache locally any previously imported 'module' ..
+        # put aside any previously imported 'module', or it would be imported again
+        prev_module = sys.modules.pop('module', None)
         logger.warning(
             "Trying to load %r as an (very-)old-style shinken \"module\" : "
             "by adding its path to sys.path. This can be (very) bad in case "

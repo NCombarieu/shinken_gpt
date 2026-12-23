@@ -1,5 +1,6 @@
-
 from shinken.basemodule import BaseModule
+
+from .helpers import X as helpers_X
 
 properties = {
     'daemons': ['broker', 'scheduler'],
@@ -12,10 +13,9 @@ properties = {
 def get_instance(plugin):
     return ThisModule(plugin)
 
+
 class ThisModule(BaseModule):
     pass
 
-import helpers
 
 expected_helpers_X = 'B'
-

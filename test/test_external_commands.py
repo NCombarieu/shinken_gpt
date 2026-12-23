@@ -187,14 +187,14 @@ class TestConfig(ShinkenTest):
         self.sched.run_external_command(excmd)
         self.scheduler_loop(2, [])
         self.assert_any_log_match('RESTART')
-        self.assert_any_log_match('I awoke after sleeping 3 seconds')
+        self.assert_any_log_match('I awoke after sleeping 0.3 seconds')
 
         # RELOAD_CONFIG
         excmd = '[%d] RELOAD_CONFIG' % int(time.time())
         self.sched.run_external_command(excmd)
         self.scheduler_loop(2, [])
         self.assert_any_log_match('RELOAD')
-        self.assert_any_log_match('I awoke after sleeping 2 seconds')
+        self.assert_any_log_match('I awoke after sleeping 0.2 seconds')
 
         # Show recent logs
         self.show_logs()

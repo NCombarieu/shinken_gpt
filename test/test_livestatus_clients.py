@@ -215,11 +215,8 @@ class TestThrukLogs(ClientsTest):
         'SERVICE DOWNTIME ALERT', 'HOST DOWNTIME ALERT')) + 'Or: 6\n'
 
     def history(self, warning='WARNING', comment='blablub'):
-        """Some alerts and a downtime. Returns the time filters around them.
-
-        The hour of margin is for Python 3.13, where the logger dates the lines
-        with the real clock, which time_hacker does not move.
-        """
+        """Some alerts and a downtime. Returns the time filters around them."""
+        start = time.time()
         self.run_checks(3, 0, 0, 1, warning)
         self.fixed_downtime(comment)
         self.run_checks(1, 0, 0, 0)
@@ -229,8 +226,7 @@ class TestThrukLogs(ClientsTest):
         self.run_checks(3, 2, 0, 0)
         time.sleep(1)
         self.run_checks(3, 0, 0, 0)
-        now = time.time()
-        return 'Filter: time >= %d\nFilter: time <= %d\n' % (now - 3600, now + 3600)
+        return 'Filter: time >= %d\nFilter: time <= %d\n' % (start, time.time())
 
     def test_service_history(self):
         period = self.history()

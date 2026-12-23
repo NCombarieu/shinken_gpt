@@ -68,7 +68,7 @@ class Collector:
 
 class NoSetup:
     def setUp(self):
-        pass
+        self.addCleanup(setattr, sys, 'stdout', sys.stdout)
 
 
 
@@ -182,10 +182,6 @@ class LogCollectMixin:
             f = open(self.logfile_name)
             filelogs = list(f.readlines())
             f.close()
-            try:
-                os.remove(self.logfile_name)
-            except Exception: # On windows, the file is still lock. But should be close!?!
-                pass
         else:
             filelogs = None
         return broklogs, stdoutlogs, filelogs
@@ -452,13 +448,16 @@ class TestColorConsoleLogger(NoSetup, ShinkenTest, LogCollectMixin):
 
 class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
 
+    def _new_logfile(self):
+        with NamedTemporaryFile("w", delete=False) as logfile:
+            self.addCleanup(os.unlink, logfile.name)
+        return logfile.name
+
     def _prepare_logging(self):
         logger = super(TestWithLocalLogging, self)._prepare_logging()
         # set up a temporary file for logging
-        logfile = NamedTemporaryFile("w", delete=False)
-        logfile.close()
-        self.logfile_name = logfile.name
-        logger.register_local_log(logfile.name, purge_buffer=False)
+        self.logfile_name = self._new_logfile()
+        logger.register_local_log(self.logfile_name, purge_buffer=False)
         return logger
 
     def test_register_local_log_keeps_level(self):
@@ -473,9 +472,7 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
                 self.assertEqual(handler.level, NOTSET)
             else:
                 self.assertEqual(handler.level, ERROR)
-        logfile = NamedTemporaryFile("w", delete=False)
-        logfile.close()
-        logfile_name = logfile.name
+        logfile_name = self._new_logfile()
         logger.register_local_log(logfile_name, purge_buffer=False)
         self.assertEqual(logger.level, min(ERROR, INFO))
 
@@ -489,10 +486,8 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
         shinken_logger.addHandler(sh)
         shinken_logger.load_obj(self._collector)
         shinken_logger.log_set = True
-        logfile = NamedTemporaryFile("w", delete=False)
-        logfile.close()
-        self.logfile_name = logfile.name
-        shinken_logger.register_local_log(logfile.name, purge_buffer=False)
+        self.logfile_name = self._new_logfile()
+        shinken_logger.register_local_log(self.logfile_name, purge_buffer=False)
         shinken_logger.setLevel(DEBUG)
         self.generic_tst(lambda x: naglog_result('info', x), 'Some log-message',
                          [1, 1, 1], ['', r'^\[\d+\] Some log-message$', r'^\[\d+\] Some log-message$'])

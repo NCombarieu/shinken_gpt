@@ -25,7 +25,6 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
-sys.setcheckinterval(10000)
 
 
 class TestConfig(ShinkenTest):

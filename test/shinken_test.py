@@ -108,12 +108,18 @@ class TimeHacker(object):
         self.my_starttime = time.time()
         self.my_oldtime = time.time
         self.original_time_time = time.time
+        self.original_time_time_ns = time.time_ns
         self.original_time_sleep = time.sleep
         self.in_real_time = True
     
     
     def my_time_time(self):
         return self.my_oldtime() + self.my_offset
+    
+    
+    # The logger of Python 3.13 dates its lines with it
+    def my_time_time_ns(self):
+        return self.original_time_time_ns() + int(self.my_offset * 10**9)
     
     
     def my_time_sleep(self, delay):
@@ -127,6 +133,7 @@ class TimeHacker(object):
     def set_my_time(self):
         if self.in_real_time:
             time.time = self.my_time_time
+            time.time_ns = self.my_time_time_ns
             time.sleep = self.my_time_sleep
             self.in_real_time = False
     
@@ -137,6 +144,7 @@ class TimeHacker(object):
     def set_real_time(self):
         if not self.in_real_time:
             time.time = self.original_time_time
+            time.time_ns = self.original_time_time_ns
             time.sleep = self.original_time_sleep
             self.in_real_time = True
 
@@ -157,11 +165,6 @@ class ShinkenTest(unittest.TestCase):
     # that uses the configuration without an arbiter, like the discovery, should
     # set this to False.
     pickle_conf = True
-
-    def runTest(self):
-        # unittest2 on Python 3.13 expects a default test method
-        # even when explicit test_* methods are provided.
-        return None
 
     def setUp(self):
         self.setup_with_file('etc/shinken_1r_1h_1s.cfg')
@@ -235,7 +238,6 @@ class ShinkenTest(unittest.TestCase):
         self.conf.is_correct()
         if not self.conf.conf_is_correct:
             print("The conf is not correct, I stop here")
-            self.conf.dump()
             return
         self.conf.clean()
         
@@ -474,6 +476,8 @@ class ShinkenTest(unittest.TestCase):
                 if index == lognum:
                     print((brok.data['log']))
                     if re.search(regex, brok.data['log']):
+                        self.assertFalse(no_match, "The log line %s matches %r:\n%s" % (
+                            index, pattern, brok.data['log']))
                         return
                 lognum += 1
         

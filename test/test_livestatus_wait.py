@@ -14,6 +14,7 @@ From test_livestatus_trigger.py, test_wait_query.py and
 test_livestatus_allowedhosts.py of mod-livestatus.
 """
 
+import errno
 import json
 import queue
 import shutil
@@ -86,6 +87,7 @@ class ListeningTest(LivestatusTest):
         super(ListeningTest, self).setUp()
         time_hacker.set_real_time()
         self.thread = threading.Thread(target=self.livestatus_broker.main_thread_run)
+        self.addCleanup(self.stop)  # even if it does not listen: Python waits for its threads
         self.thread.start()
         limit = time.time() + 10
         while not self.livestatus_broker.listeners and time.time() < limit:
@@ -93,7 +95,9 @@ class ListeningTest(LivestatusTest):
         self.assertTrue(self.livestatus_broker.listeners)
 
     def tearDown(self):
-        # The thread opened the log database: it closes it too.
+        pass  # The thread opened the log database: it closes it too.
+
+    def stop(self):
         self.livestatus_broker.interrupted = True
         self.thread.join(20)
         time_hacker.set_my_time()
@@ -147,8 +151,8 @@ class TestNotAllowedHost(ListeningTest):
     def test_query(self):
         try:
             self.assertEqual('', self.ask_socket('GET hosts\nColumns: name\n\n'))
-        except ConnectionError:
-            pass  # closed before the request was sent
+        except OSError as exp:  # closed before the end of the request
+            self.assertIn(exp.errno, (errno.ECONNRESET, errno.EPIPE, errno.ENOTCONN))
 
 
 if __name__ == '__main__':
