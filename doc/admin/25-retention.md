@@ -157,7 +157,7 @@ premier : ce que celui-ci sait de lui est dépassé.
 |---|---|
 | Que remplace un scheduler quand il enregistre ? | l'état de **ses** hôtes et de leurs services. Il garde ceux des autres. |
 | Deux schedulers enregistrent en même temps ? | l'un attend l'autre, avec le verrou `retention.dat.lock` |
-| Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre |
+| Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre : son dernier enregistrement date de moins de `retention_update_interval` plus un quart |
 | Un hôte est supprimé de la configuration ? | son état disparaît à l'enregistrement suivant |
 | Un scheduler est arrêté longtemps ? | l'état de ses hôtes reste 30 jours dans le fichier. Ce délai ne court pas quand tout est arrêté. |
 | Un scheduler ajouté est mort avant son premier enregistrement ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |

@@ -310,12 +310,20 @@ class PickleRetentionFile(BaseModule):
         _, _, name, part, _ = saver
         return name == conf.instance_name or part == conf.instance_id
 
+    @staticmethod
+    def is_recent(saver, conf):
+        """The scheduler that saved this has had no reason to save again since.
+
+        A turn of its main loop, that should last a second, is often a bit longer.
+        """
+        return abs(time.time() - saver[1]) < conf.retention_update_interval * 60 * 1.25 + 60
+
     def merge(self, data, conf, since):
         """Return ``data`` with the states that the file has for the hosts of other schedulers.
 
         A scheduler replaces all that is about its own hosts. But maybe another one received
         them after it, while it was frozen or cut from the arbiter: this one is right, and its
-        states stay. If it does not save again until the next time, it is not there any more.
+        states stay. If it should have saved again since, it is not there any more.
 
         A host that is not in the configuration any more is forgotten, like with a single
         scheduler. Not if it was saved after we received our configuration, because this one is
@@ -347,7 +355,9 @@ class PickleRetentionFile(BaseModule):
                 if self.is_mine(saver, conf) and not newer_conf:
                     saver = (received, saved, *owner, True)
             else:
-                keep = received > self.since and saver != self.savers.get(name)
+                # The date alone is not enough: the main loop may have been blocked for long
+                keep = received > self.since and (saver != self.savers.get(name) or
+                                                  self.is_recent(saver, conf))
                 newer += keep
             if keep:
                 kept[name] = saver

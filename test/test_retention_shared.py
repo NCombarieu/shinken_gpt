@@ -456,10 +456,37 @@ class TestSharedRetentionFile(unittest.TestCase):
             with self.subTest(schedulers=schedulers):
                 master, spare = self.replace(schedulers)
                 spare.save()
-                master.save()
+                for hours, expected in (0.9, 'spare'), (1.1, 'spare'), (1.9, 'master'):
+                    with self.days_ago(-hours / 24):
+                        master.save()
+                        self.assert_saved('by the ' + expected)
+
+    def test_first_scheduler_that_stops_while_the_spare_works(self):
+        """An administrator chose the work of the spare one, and stops the scheduler that was cut
+        from the arbiter. It saw the last save of the spare one, that is killed before the next"""
+        for schedulers in 1, 2:
+            with self.subTest(schedulers=schedulers):
+                master, spare = self.replace(schedulers)
+                for minutes, sched in enumerate((spare, master, spare, master)):
+                    with self.days_ago(-30 * minutes / 1440):
+                        sched.save()
+                        self.assert_saved('by the spare')
+                master.must_run = False
+                with self.days_ago(-1.75 / 24):
+                    master.save()
                 self.assert_saved('by the spare')
-                master.save()
-                self.assert_saved('by the master')
+
+    def test_spare_with_a_wrong_clock(self):
+        """It saved its states a year ahead, then it was killed"""
+        master, _ = self.replace(1)
+        with self.days_ago(-365):
+            spare = FakeScheduler(self.path, ['a', 'b'], 1, 1, name='spare')
+            spare.change('by the spare')
+            spare.save()
+        master.save()
+        self.assertEqual({'by the spare'}, set(self.states().values()))
+        master.save()
+        self.assert_saved('by the master')
 
     def test_host_that_left_a_scheduler(self):
         """Its last save comes late: the other one already saved what it did with this host"""
