@@ -579,47 +579,21 @@ class DiscoveryManager:
 
     # Write all configuration we've got
     def write_config(self):
-        # Store host to del in a separate array to remove them after look over items
-        items_to_del = []
-        still_duplicate_items = True
-        managed_element = True
-        while still_duplicate_items:
-            # If we didn't work in the last loop, bail out
-            if not managed_element:
-                still_duplicate_items = False
-            print("LOOP")
-            managed_element = False
-            for name in self.disco_data:
-                if name in items_to_del:
-                    continue
-                managed_element = True
-                print('Search same host to merge.')
-                dha = self.disco_data[name]
-                # Searching same host and update host macros
-                for oname in self.disco_data:
-                    dhb = self.disco_data[oname]
-                    # When same host but different properties are detected
-                    if dha.name == dhb.name and dha.properties != dhb.properties:
-                        for (k, v) in dhb.properties.items():
-                            # Merge host macros if their properties are different
-                            if k.startswith('_') and \
-                                    k in dha.properties and dha.properties[k] != dhb.properties[k]:
-                                dha.data[k] = dha.properties[k] + ',' + v
-                                print('Merged host macro:', k, dha.properties[k])
-                                items_to_del.append(oname)
+        # With merge, several entries can have the same final name: only keep the
+        # first one, with the macros of the others
+        hosts = {}
+        for dh in self.disco_data.values():
+            first = hosts.setdefault(dh.name, dh)
+            if first is dh:
+                continue
+            print('Search same host to merge: %s' % dh.name)
+            for (k, v) in dh.properties.items():
+                if k.startswith('_') and first.properties.get(k) != v:
+                    first.data[k] = ','.join(filter(None, (first.properties.get(k), v)))
+                    print('Merged host macro:', k, first.data[k])
+            first.update_properties()
+        self.disco_data = hosts
 
-                        print('Merged ' + oname + ' in ' + name)
-                        dha.update_properties()
-                    else:
-                        still_duplicate_items = False
-
-        # Removing merged element
-        for item in items_to_del:
-            print('Deleting ' + item)
-            del self.disco_data[item]
-
-        # New loop to reflect changes in self.disco_data since it isn't possible
-        # to modify a dict object when reading it.
         for name in self.disco_data:
             print("Writing", name, "configuration")
             self.write_host_config(name)
@@ -653,11 +627,11 @@ class DiscoveryManager:
         print("Want to create host path", p)
         try:
             os.mkdir(p)
+        except FileExistsError:
+            pass
         except OSError as exp:
-            # If directory already exist, it's not a problem
-            if not exp.errno != '17':
-                print("Cannot create the directory '%s' : '%s'" % (p, exp))
-                return
+            print("Cannot create the directory '%s' : '%s'" % (p, exp))
+            return
         cfg_p = os.path.join(p, get_file_name(host) + '.cfg')
         if os.path.exists(cfg_p) and not self.overwrite:
             print("The file '%s' already exists" % cfg_p)
@@ -667,9 +641,8 @@ class DiscoveryManager:
 
         # Ok, we create it so (or overwrite)
         try:
-            fd = open(cfg_p, 'w')
-            fd.write(buf)
-            fd.close()
+            with open(cfg_p, 'w', encoding='utf-8') as fd:
+                fd.write(buf)
         except OSError as exp:
             print("Cannot create the file '%s' : '%s'" % (cfg_p, exp))
             return
@@ -720,9 +693,8 @@ class DiscoveryManager:
 
         # Ok, we create it so (or overwrite)
         try:
-            fd = open(cfg_p, 'w')
-            fd.write(buf)
-            fd.close()
+            with open(cfg_p, 'w', encoding='utf-8') as fd:
+                fd.write(buf)
         except OSError as exp:
             print("Cannot create the file '%s' : '%s'" % (cfg_p, exp))
             return

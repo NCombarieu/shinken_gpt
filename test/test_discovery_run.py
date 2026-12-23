@@ -177,6 +177,59 @@ class TestRules(DiscoveryTest):
                          self.properties(files['srv-1/Http.cfg']))
 
 
+class TestOutput(DiscoveryTest):
+
+    def test_existing_files(self):
+        config = (self.runner('scan', SCAN) + rule('up', isup='1', use='generic-host') +
+                  rule('ssh', 'service', openports='^22$', service_description='Ssh /22',
+                       check_command='check_ssh'))
+        first = self.discover(config)
+        self.assertIn('srv-1/Ssh _22.cfg', first)
+        path = os.path.join(self.output, 'srv-1', 'srv-1.cfg')
+        with open(path, 'w') as handle:
+            handle.write('mine')
+        self.assertEqual('mine', self.discover(config)['srv-1/srv-1.cfg'])
+        self.assertIn('already exists', self.log)
+        self.assertEqual(first, self.discover(config, '-w'))
+
+    def test_directory_that_can_not_be_created(self):
+        with open(os.path.join(self.output, 'srv-1'), 'w'):
+            pass  # a file has the name of the directory
+        files = self.discover(self.runner('scan', SCAN + 'srv-3::isup=1\n') +
+                              rule('up', isup='1', use='generic-host'))
+        self.assertIn('srv-3/srv-3.cfg', files)
+        self.assertIn('Cannot create the file', self.log)
+
+    def test_no_output_directory(self):
+        os.rmdir(self.output)
+        self.discover(self.runner('scan', SCAN), code=2)
+        self.assertIn('%s does not exist' % self.output, self.log)
+        self.assertEqual([], self.launches('scan'))
+
+    def test_merge(self):
+        """Two addresses of one device: the name that it gives wins."""
+        scan = ''.join('192.0.2.%d::isup=1\n192.0.2.%d::ip=192.0.2.%d\n' % (i, i, i)
+                       for i in (1, 2, 3))
+        names = {'1': 'switch', '2': 'switch', '3': 'router'}
+        config = self.runner('scan', scan) + rule('up', isup='1', use='generic-host')
+        config += rule('snmp', 'service', sysname='.', service_description='Snmp',
+                       check_command='check_snmp')
+        for number, name in names.items():
+            config += self.runner(
+                'name' + number, '%(name)s::sysname=%(name)s\n%(name)s::_PORT=%(nb)s\n'
+                '%(name)s::_SLOT=%(nb)s0\n%(name)s::_ONLY%(nb)s=x\n%(name)s::_SAME=y\n' %
+                {'name': name, 'nb': number}, ip='^192.0.2.%s$' % number)
+        files = self.discover(config, '--merge')
+        self.assertEqual({'switch/switch.cfg', 'switch/Snmp.cfg', 'router/router.cfg',
+                          'router/Snmp.cfg'}, set(files))
+        self.assertEqual({'host_name': 'switch', 'address': '192.0.2.1', 'use': 'generic-host',
+                          '_PORT': '1,2', '_SLOT': '10,20', '_ONLY1': 'x', '_ONLY2': 'x',
+                          '_SAME': 'y'}, self.properties(files['switch/switch.cfg']))
+        self.assertEqual({'host_name': 'switch', 'service_description': 'Snmp',
+                          'check_command': 'check_snmp'},
+                         self.properties(files['switch/Snmp.cfg']))
+
+
 class TestSecondLevel(DiscoveryTest):
     """A runner with a filter is launched for each host that it matches."""
 
