@@ -592,6 +592,7 @@ class Config(Item):
         # global boolean for know if we use ssl or not, see inherit_use_ssl()
         'use_ssl':
             BoolProp(default=False),
+        # Empty: no authority, so the certificates are not verified
         'ca_cert':
             StringProp(default='etc/certs/ca.pem'),
 
@@ -848,7 +849,7 @@ class Config(Item):
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no = sign)%s", elts[0],
                              self.params_sources.get(elt, ''))
-            elif elts[1] == '' and elts[0] != 'illegal_macro_output_chars':
+            elif elts[1] == '' and elts[0] not in ('illegal_macro_output_chars', 'ca_cert'):
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no value after =)%s",
                              elts[0], self.params_sources.get(elt, ''))

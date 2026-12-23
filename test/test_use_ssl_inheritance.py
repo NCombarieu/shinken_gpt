@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-# use_ssl of the main configuration file, for the connections of
+# use_ssl and ca_cert of the main configuration file, for the connections of
 # the arbiter to the other daemons.
 
 from conf_from_text import ConfFromText, unittest
@@ -50,6 +50,17 @@ class TestUseSslInheritance(ConfFromText):
         for kind in ('scheduler', 'poller', 'reactionner', 'broker', 'arbiter'):
             (link,) = getattr(self.conf, kind + 's')
             self.assertIs(True, link.use_ssl, kind)
+
+    def test_empty_ca_cert(self):
+        """No authority, like in the ini file of the other daemons."""
+        self.load('', 'ca_cert=\n')
+        self.assert_correct()
+        self.assertEqual('', self.conf.ca_cert)
+        self.load('', 'ca_cert=/etc/shinken/certs/ca.pem\n')
+        self.assertEqual('/etc/shinken/certs/ca.pem', self.conf.ca_cert)
+        # The other ones still need a value
+        self.load('', 'server_cert=\n')
+        self.assert_refused('the parameter server_cert is malformed! (no value after =)')
 
 
 if __name__ == '__main__':
