@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from http_test_server import unused_local_port
 from shinken.daemons.pollerdaemon import Poller
 
 SLEEP = "import time; print('ready', flush=True); time.sleep(60)"
@@ -132,11 +133,12 @@ def test_two_daemons_with_the_same_pidfile(tmp_path):
     pidfile = tmp_path / "pollerd.pid"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    def launch(port):
-        config = tmp_path / ("%s.ini" % port)
+    def launch(number):
+        config = tmp_path / ("%d.ini" % number)
         config.write_text("[daemon]\nworkdir=%s\nmodules_dir=%s\npidfile=%s\nport=%d\nhost=127.0.0.1"
-                          "\nuse_local_log=0\n" % (tmp_path, tmp_path / "modules", pidfile, port))
-        with open(tmp_path / ("%s.log" % port), "w") as log:
+                          "\nuse_local_log=0\n" % (tmp_path, tmp_path / "modules", pidfile,
+                                                   unused_local_port()))
+        with open(tmp_path / ("%d.log" % number), "w") as log:
             return subprocess.Popen([sys.executable, os.path.join(root, "bin", "shinken-poller"),
                                      "-c", str(config)], stdout=log, stderr=subprocess.STDOUT)
 
@@ -146,17 +148,17 @@ def test_two_daemons_with_the_same_pidfile(tmp_path):
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.05)
 
-    first = launch(17771)
+    first = launch(1)
     processes = [first]
     try:
         wait_for_pid(first)
-        second = launch(17772)
+        second = launch(2)
         processes.append(second)
         assert second.wait(30) == 1
-        assert "valid pidfile exists (pid=%d)" % first.pid in (tmp_path / "17772.log").read_text()
+        assert "valid pidfile exists (pid=%d)" % first.pid in (tmp_path / "2.log").read_text()
         first.kill()
         first.wait()
-        third = launch(17773)
+        third = launch(3)
         processes.append(third)
         wait_for_pid(third)
     finally:
