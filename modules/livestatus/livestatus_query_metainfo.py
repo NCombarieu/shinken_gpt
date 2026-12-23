@@ -126,7 +126,7 @@ class LiveStatusQueryMetainfo(object):
     def __init__(self, data):
         self.data = data
         self.cache_category = CACHE_IMPOSSIBLE
-        self.query_hints = {
+        self.query_hints: dict = {
             'target': HINT_NONE,
         }
         self.table = 'TABLE_IS_NOT_SET'

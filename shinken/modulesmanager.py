@@ -88,10 +88,7 @@ class ModulesManager(object):
             return
         # if the module have a 'properties' and a 'get_instance'
         # then we are happy and we'll use that:
-        try:
-            mod.properties
-            mod.get_instance
-        except AttributeError:
+        if not hasattr(mod, 'properties') or not hasattr(mod, 'get_instance'):
             return
         return mod
 

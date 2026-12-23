@@ -231,6 +231,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
     # We load every useful parameter so no need to access global conf later
     # Must be called after a change in a global conf parameter
+    @classmethod
     def load_global_conf(cls, conf):
         """ Used to put global values in the sub Class like
         hosts or services """
@@ -250,9 +251,6 @@ Like temporary attributes such as "imported_from", etc.. """
                             setattr(cls, prop, value)
                         else:
                             setattr(cls, change_name, value)
-
-    # Make this method a classmethod
-    load_global_conf = classmethod(load_global_conf)
 
 
     def get_templates(self):
@@ -388,7 +386,7 @@ Like temporary attributes such as "imported_from", etc.. """
         # the least defined template wins (if property is set).
         for i in self.templates:
             tpl_cv = i.get_customs_properties_by_inheritance(deep_level + 1)
-            if tpl_cv is not {}:
+            if tpl_cv:
                 for prop in tpl_cv:
                     if prop not in self.customs:
                         value = tpl_cv[prop]

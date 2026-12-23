@@ -101,12 +101,13 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install lint tooling
-        run: python -m pip install ruff
-      - name: Lint fatal errors
-        run: ruff check shinken bin cli modules libexec integration test --select E9,F7,F82
+        run: python -m pip install ruff==0.16.9 mypy==2.3.1 uv==0.11.32
+      - name: Lint the whole tree with the rules of pyproject.toml
+        run: ruff check
+      - name: Find the calls that Python 3 refuses
+        run: mypy
       - name: Lock files match the dependencies of pyproject.toml
         run: |
-          python -m pip install uv==0.11.32
           containers/lock-requirements.sh
           git diff --exit-code -- requirements.lock requirements-build.lock
       - name: Inventory modernization debt (fails on files that do not parse)
