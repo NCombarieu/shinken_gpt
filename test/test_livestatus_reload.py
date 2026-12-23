@@ -15,6 +15,7 @@ must see the old configuration, then the new one, and nothing in between.
 """
 
 import copy
+import queue
 import threading
 
 from shinken_modules import BigLivestatusTest
@@ -217,6 +218,24 @@ class TestReload(ReloadTest):
         self.assertEqual([[[['test_host_000', 'Disk /']]]] * 3, self.rows(
             'GET services\nColumns: source_problems\nFilter: host_name = test_host_000\n'
             'Filter: source_problems != \n'))
+
+    def test_ask_all_the_data_after_a_restart(self):
+        asked = queue.Queue()
+        self.rg.load_external_queue(asked)
+        self.addCleanup(self.rg.load_external_queue, None)
+        self.addCleanup(self.rg.__dict__.update, asked_data={})
+
+        def ask():
+            for instance in (0, 5, 6):  # we have the first one
+                brok = Brok('update_program_status', {'instance_id': instance})
+                brok.prepare()
+                self.play([brok])
+            return [asked.get_nowait().get_data()['full_instance_id'] for _ in range(asked.qsize())]
+
+        self.assertEqual([5, 6], ask())
+        self.assertEqual([], ask())
+        self.rg.asked_data[5] -= 61
+        self.assertEqual([5], ask())
 
 
 class TestReloadOfOneInstance(ReloadTest):

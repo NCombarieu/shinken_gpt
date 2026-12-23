@@ -99,8 +99,8 @@ class Regenerator(object):
         # reload yet. So we give them ids of our own
         self.new_ids = itertools.count(1)
 
-        # Do not ask for full data resent too much
-        self.last_need_data_send = time.time()
+        # Do not ask for full data resent too much: when we asked, for each instance
+        self.asked_data = {}
 
         # Flag to say if our data came from the scheduler or not
         # (so if we skip *initial* broks)
@@ -896,13 +896,16 @@ class Regenerator(object):
         # If we got an update about an unknown instance, cry and ask for a full
         # version!
         if c_id not in self.configs.keys():
-            # Do not ask data too quickly, very dangerous
-            # one a minute
-            if time.time() - self.last_need_data_send > 60 and self.from_q is not None:
+            # Do not ask data too quickly, very dangerous: one a minute for each
+            # instance. But the first time at once: our module was restarted, the
+            # clients see nothing
+            now = time.monotonic()
+            last = self.asked_data.get(c_id)
+            if self.from_q is not None and (last is None or now - last > 60):
                 logger.debug("I ask the broker for instance id data: %s" % c_id)
                 msg = Message(id=0, type='NeedData', data={'full_instance_id': c_id})
                 self.from_q.put(msg)
-                self.last_need_data_send = time.time()
+                self.asked_data[c_id] = now
             return
 
         # Ok, good conf, we can update it

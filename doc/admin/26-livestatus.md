@@ -203,6 +203,8 @@ lui, une seule expression mal choisie peut bloquer le module.
   `WaitTimeout: <millisecondes>`.
 - `next_check` vaut 0 quand aucun check n'est prévu (checks actifs désactivés,
   période sans heure valide).
+- Si le module s'arrête par erreur, le broker le relance. Il redemande ses données aux
+  schedulers : pendant une quinzaine de secondes, les tables sont vides, sans erreur.
 
 ### Erreurs
 
