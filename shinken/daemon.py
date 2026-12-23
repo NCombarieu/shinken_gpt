@@ -542,6 +542,8 @@ class Daemon(object):
                 logger.error("Opening the log file '%s' failed with '%s'", self.local_log, exp)
                 sys.exit(2)
             logger.info("Using the local log file '%s'", self.local_log)
+        else:
+            logger.flush_pre_log_buffer()
 
 
     # Only on linux: Check for /dev/shm write access

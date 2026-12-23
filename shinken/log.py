@@ -27,6 +27,7 @@ import logging
 import sys
 import os
 import stat
+from collections import deque
 from logging import Handler, Formatter, StreamHandler, NOTSET, FileHandler
 from logging.handlers import TimedRotatingFileHandler
 
@@ -125,7 +126,8 @@ class Log(logging.Logger):
     def __init__(self, name="Shinken", level=NOTSET, log_set=False):
         logging.Logger.__init__(self, name, level)
         self.requested_level = level
-        self.pre_log_buffer = []
+        # Bounded: no memory leak please
+        self.pre_log_buffer = deque(maxlen=500)
         self.log_set = log_set
 
 
@@ -200,7 +202,7 @@ class Log(logging.Logger):
 
         # Ok now unstack all previous logs
         if purge_buffer:
-            self._destack()
+            self.flush_pre_log_buffer(handler)
 
         # Todo : Do we need this now we use logging?
         return handler.stream.fileno()
@@ -228,58 +230,40 @@ class Log(logging.Logger):
                 handler.setFormatter(human_timestamp_log and humanFormatter or defaultFormatter)
 
 
-    # Stack logs if we don't open a log file so we will be able to flush them
-    # Stack max 500 logs (no memory leak please...)
-    def _stack(self, level, args, kwargs):
-        if self.log_set:
-            return
-        self.pre_log_buffer.append((level, args, kwargs))
-        if len(self.pre_log_buffer) > 500:
-            self.pre_log_buffer = self.pre_log_buffer[2:]
+    # The messages logged before the log file is known are kept for it, with the ones
+    # refused because log_level was not read yet
+    def isEnabledFor(self, level):
+        return not self.log_set or logging.Logger.isEnabledFor(self, level)
 
 
-    # Ok, we are opening a log file, flush all the logs now
-    def _destack(self):
-        for (level, args, kwargs) in self.pre_log_buffer:
-            f = getattr(logging.Logger, level, None)
-            if f is None:
-                self.warning('Missing level for a log? %s', level)
+    def handle(self, record):
+        if not self.log_set:
+            enabled = logging.Logger.isEnabledFor(self, record.levelno)
+            self.pre_log_buffer.append((record, enabled))
+            if not enabled:
+                return
+        logging.Logger.handle(self, record)
+
+
+    def flush_pre_log_buffer(self, new_handler=None):
+        """ The level is known, and the log file if there is one: log the messages kept
+        until now. The ones already logged only go to the new handler """
+        self.log_set = True
+        while self.pre_log_buffer:
+            record, already_logged = self.pre_log_buffer.popleft()
+            if not self.isEnabledFor(record.levelno):
                 continue
-            f(self, *args, **kwargs)
-
-
-    def debug(self, *args, **kwargs):
-        self._stack('debug', args, kwargs)
-        logging.Logger.debug(self, *args, **kwargs)
-
-
-    def info(self, *args, **kwargs):
-        self._stack('info', args, kwargs)
-        # super(logging.Logger, self).info(*args, **kwargs)
-        logging.Logger.info(self, *args, **kwargs)
-
-
-
-    def warning(self, *args, **kwargs):
-        self._stack('warning', args, kwargs)
-        logging.Logger.warning(self, *args, **kwargs)
-
-
-    def error(self, *args, **kwargs):
-        self._stack('error', args, kwargs)
-        logging.Logger.error(self, *args, **kwargs)
-
-
-    def critical(self, *args, **kwargs):
-        self._stack('critical', args, kwargs)
-        logging.Logger.critical(self, *args, **kwargs)
-
-
+            if not already_logged:
+                self.handle(record)
+            elif new_handler is not None and record.levelno >= new_handler.level:
+                new_handler.handle(record)
 
 
 # --- create the main logger ---
 logging.setLoggerClass(Log)
 logger = logging.getLogger('Shinken')
+# The loggers of the libraries stay ordinary ones: nothing kept for a log file, own level
+logging.setLoggerClass(logging.Logger)
 if hasattr(sys.stdout, 'isatty'):
     csh = ColorStreamHandler(sys.stdout)
     if logger.name is not None:
@@ -304,7 +288,8 @@ def naglog_result(level, result, *args):
     log_fun = getattr(logger, level)
 
     if log_fun:
-        log_fun(result)
+        # The caller of this function is the one worth a mention
+        log_fun(result, stacklevel=2)
 
     for index, handler in enumerate(logger.handlers):
         handler.setFormatter(prev_formatters[index])
