@@ -448,7 +448,8 @@ class TestTimeperiods(ShinkenTest):
         print("T next", t_next)
         #    print "T now", now
         #    self.assertEqual(now, t_next)
-        self.assertEqual("Wed Jul 14 00:00:01 2010", t_next)
+        # Tuesday is excluded until 23:59:59
+        self.assertEqual("Wed Jul 14 00:00:00 2010", t_next)
     
     
     # short test to check the invalid function of timeranges
@@ -465,9 +466,12 @@ class TestTimeperiods(ShinkenTest):
         t.exclude = []
         
         t_next_invalid = t.get_next_invalid_time_from_t(july_the_13)
+        # The first second of Wednesday is already invalid
+        self.assertFalse(t.is_time_valid(t_next_invalid))
+        self.assertTrue(t.is_time_valid(t_next_invalid - 1))
         t_next_invalid = time.asctime(time.localtime(t_next_invalid))
         print("T next invalid", t_next_invalid)
-        self.assertEqual("Wed Jul 14 00:00:01 2010", t_next_invalid)
+        self.assertEqual("Wed Jul 14 00:00:00 2010", t_next_invalid)
     
     
     def test_issue_1385(self):

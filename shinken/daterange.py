@@ -26,8 +26,12 @@ import time
 import calendar
 import re
 
-from shinken.util import get_sec_from_morning, get_day, get_start_of_day, get_end_of_day
+from shinken.util import get_sec_from_morning, get_day, get_next_day, get_start_of_day
 from shinken.log import logger
+
+# A search goes from day to day, and gives up after one year
+MAX_SEARCH_DAYS = 366
+
 
 # Get the day number (like 27 in July Tuesday 27 2010 for call:
 # 2010, July, Tuesday, -1 (last Tuesday of July 2010)
@@ -75,6 +79,26 @@ def find_day_by_offset(year, month, offset):
         return max(1, days_in_month + offset + 1)
 
 
+# Split the day of t in parts during which the clock runs without any jump: a list of (first
+# second, last second, seconds from the morning on the clock at the first second).
+# There is only one part, except the days when the daylight saving time starts or ends.
+def get_day_parts(t):
+    first = get_day(t)
+    last = get_next_day(t) - 1
+    if last - first == 86399:
+        return [(first, last, 0)]
+    # Look for the last second before the change
+    before, after = first, last
+    while after - before > 1:
+        middle = (before + after) // 2
+        if time.localtime(middle).tm_gmtoff == time.localtime(first).tm_gmtoff:
+            before = middle
+        else:
+            after = middle
+    return [(first, before, get_sec_from_morning(first)),
+            (after, last, get_sec_from_morning(after))]
+
+
 class Timerange(object):
 
     # entry is like 00:00-24:00
@@ -90,6 +114,9 @@ class Timerange(object):
 
     def get_sec_from_morning(self):
         return self.hstart * 3600 + self.mstart * 60
+
+    def get_end_sec_from_morning(self):
+        return self.hend * 3600 + self.mend * 60
 
     def get_first_sec_out_from_morning(self):
         # If start at 0:0, the min out is the end
@@ -169,9 +196,22 @@ class Daterange(object):
     def get_weekday_by_id(cls, weekday_id):
         return Daterange.rev_weekdays[weekday_id]
 
-    def get_start_and_end_time(self, ref=None):
-        logger.warning("Calling function get_start_and_end_time which is not implemented")
+    def get_days(self, now):
+        """First and last day of the range, as (year, month, day) couples.
+
+        If the range comes back, it is the one which contains the day of ``now`` (a struct_time)
+        or, without it, the next one. None if there is no such day in the next months.
+        """
         raise NotImplementedError()
+
+    def get_start_and_end_time(self, ref=None):
+        """First and last second of the days given by :meth:`get_days`, or (None, None)"""
+        days = self.get_days(time.localtime(ref))
+        if days is None:
+            return (None, None)
+        (syear, smon, smday), (eyear, emon, emday) = days
+        return (int(get_start_of_day(syear, smon, smday)),
+                int(get_start_of_day(eyear, emon, emday + 1)) - 1)
 
     def is_time_valid(self, t):
         # print "****Look for time valid for", time.asctime(time.localtime(t))
@@ -204,65 +244,31 @@ class Daterange(object):
         return t_day_epoch + tr_mins
 
     def is_time_day_valid(self, t):
-        # The end is the last second of a day, valid until its last fraction
-        t = int(t)
-        (start_time, end_time) = self.get_start_and_end_time(t)
-        return start_time is not None and start_time <= t <= end_time
+        now = time.localtime(t)
+        days = self.get_days(now)
+        return days is not None and days[0] <= now[:3] <= days[1]
 
-    def is_time_day_invalid(self, t):
-        return not self.is_time_day_valid(t)
-
-    def get_next_future_timerange_valid(self, t):
-        # print "Look for get_next_future_timerange_valid for t", t, time.asctime(time.localtime(t))
-        sec_from_morning = get_sec_from_morning(t)
-        starts = []
-        for tr in self.timeranges:
-            tr_start = tr.hstart * 3600 + tr.mstart * 60
-            if tr_start >= sec_from_morning:
-                starts.append(tr_start)
-        if starts != []:
-            return min(starts)
-        else:
-            return None
-
-    def get_next_future_timerange_invalid(self, t):
-        # print 'Call for get_next_future_timerange_invalid from ', time.asctime(time.localtime(t))
-        sec_from_morning = get_sec_from_morning(t)
-        # print 'sec from morning', sec_from_morning
-        ends = []
-        for tr in self.timeranges:
-            tr_start = tr.hstart * 3600 + tr.mstart * 60
-            if tr_start >= sec_from_morning:
-                ends.append(tr_start)
-            tr_end = tr.hend * 3600 + tr.mend * 60
-            if tr_end >= sec_from_morning:
-                ends.append(tr_end)
-        # print "Ends:", ends
-        # Remove the last second of the day for 00->24h"
-        if 86400 in ends:
-            ends.remove(86400)
-        if ends != []:
-            return min(ends)
-        else:
-            return None
+    def get_valid_times(self, t):
+        """The (first second, last second) couples valid in the day of ``t``, in order"""
+        if not self.is_time_day_valid(t):
+            return []
+        res = []
+        for first, last, sec_from_morning in get_day_parts(t):
+            # From the seconds on the clock to the timestamps
+            offset = first - sec_from_morning
+            for tr in self.timeranges:
+                start = max(first, offset + tr.get_sec_from_morning())
+                end = min(last, offset + tr.get_end_sec_from_morning())
+                if start <= end:
+                    res.append((start, end))
+        return sorted(res)
 
     def get_next_valid_day(self, t):
-        if self.get_next_future_timerange_valid(t) is None:
-            # this day is finish, we check for next period
-            (start_time, end_time) = self.get_start_and_end_time(get_day(t) + 86400)
-        else:
-            (start_time, end_time) = self.get_start_and_end_time(t)
-
-        # No such day in the next months
-        if start_time is None:
+        """Start of the first day of the range from the day of ``t``, None if it is over"""
+        (start_time, end_time) = self.get_start_and_end_time(t)
+        if start_time is None or t > end_time:
             return None
-
-        if t <= start_time:
-            return get_day(start_time)
-
-        if self.is_time_day_valid(t):
-            return get_day(t)
-        return None
+        return max(start_time, get_day(t))
 
     def get_next_valid_time_from_t(self, t):
         """Return the first timestamp >= ``t`` inside this daterange.
@@ -272,144 +278,55 @@ class Daterange(object):
             has no valid time left after ``t`` (e.g. a fixed calendar date
             in the past)
         """
+        t = int(t)
         if self.is_time_valid(t):
             return t
 
-        # print "DR Get next valid from:", time.asctime(time.localtime(t))
-        # First we search fot the day of t
-        t_day = self.get_next_valid_day(t)
-
-        # print "DR: T next valid day", time.asctime(time.localtime(t_day))
-
-        # We search for the min of all tr.start > sec_from_morning
-        # if it's the next day, use a start of the day search for timerange.
-        # t_day is None when there is no valid day left: Python 2 evaluated
-        # "t < None" as False, keep that behaviour explicitly.
-        if t_day is not None and t < t_day:
-            sec_from_morning = self.get_next_future_timerange_valid(t_day)
-        else:  # t is in this day, so look from t (can be in the evening or so)
-            sec_from_morning = self.get_next_future_timerange_valid(t)
-        # print "DR: sec from morning", sec_from_morning
-
-        if sec_from_morning is not None:
-            if t_day is not None and sec_from_morning is not None:
-                return t_day + sec_from_morning
-
-        # Then we search for the next day of t
-        # The sec will be the min of the day
-        t = get_day(t) + 86400
-        t_day2 = self.get_next_valid_day(t)
-        if t_day2 is None:
-            return None
-        sec_from_morning = self.get_next_future_timerange_valid(t_day2)
-        if t_day2 is not None and sec_from_morning is not None:
-            return t_day2 + sec_from_morning
-        else:
-            # I'm not find any valid time
-            return None
-
-    def get_next_invalid_day(self, t):
-        # print "Look in", self.__dict__
-        # print 'DR: get_next_invalid_day for', time.asctime(time.localtime(t))
-        if self.is_time_day_invalid(t):
-            # print "EARLY RETURN"
-            return t
-
-        next_future_timerange_invalid = self.get_next_future_timerange_invalid(t)
-        # print "next_future_timerange_invalid:", next_future_timerange_invalid
-
-        # If today there is no more unavailable timerange, search the next day
-        if next_future_timerange_invalid is None:
-            # print 'DR: get_next_future_timerange_invalid is None'
-            # this day is finish, we check for next period
-            (start_time, end_time) = self.get_start_and_end_time(get_day(t))
-        else:
-            # print 'DR: get_next_future_timerange_invalid is',
-            # print time.asctime(time.localtime(next_future_timerange_invalid))
-            (start_time, end_time) = self.get_start_and_end_time(t)
-
-        # (start_time, end_time) = self.get_start_and_end_time(t)
-
-        # print "START", time.asctime(time.localtime(start_time)),
-        # print "END", time.asctime(time.localtime(end_time))
-        # The next invalid day can be t day if there a possible
-        # invalid time range (timerange is not 00->24
-        if next_future_timerange_invalid is not None:
-            if start_time <= t <= end_time:
-                # print "Early Return next invalid day:", time.asctime(time.localtime(get_day(t)))
-                return get_day(t)
-            if start_time >= t:
-                # print "start_time >= t:", time.asctime(time.localtime(get_day(start_time)))
-                return get_day(start_time)
-        else:
-            # Else, there is no possibility than in our start_time<->end_time we got
-            # any invalid time (full period out). So it's end_time+1 sec (tomorrow of end_time)
-            return get_day(end_time + 1)
-
+        for _ in range(MAX_SEARCH_DAYS):
+            t_day = self.get_next_valid_day(t)
+            if t_day is None:
+                return None
+            t = max(t, t_day)
+            for start, end in self.get_valid_times(t):
+                if t <= end:
+                    return max(t, start)
+            # This day is finished, look at the next one
+            t = get_next_day(t)
         return None
 
     def get_next_invalid_time_from_t(self, t):
         """Return the first timestamp >= ``t`` outside this daterange.
 
         :param int t: reference timestamp
-        :return: the next invalid timestamp, or ``None`` if none was found
+        :return: the next invalid timestamp. If there is none, a timestamp
+            more than one year after ``t``.
         """
-        if not self.is_time_valid(t):
-            return t
+        t = int(t)
+        for _ in range(MAX_SEARCH_DAYS):
+            if not self.is_time_valid(t):
+                return t
+            if self.is_full_day():
+                # Nothing invalid before the end of the last day
+                t = self.get_start_and_end_time(t)[1] + 1
+            else:
+                for start, end in self.get_valid_times(t):
+                    if start <= t <= end:
+                        t = end + 1
+        return t
 
-        # First we search fot the day of t
-        t_day = self.get_next_invalid_day(t)
-        # print "FUCK NEXT DAY", time.asctime(time.localtime(t_day))
-
-        # We search for the min of all tr.start > sec_from_morning
-        # if it's the next day, use a start of the day search for timerange
-        # t_day may be None (no invalid day found): Python 2 evaluated
-        # "t < None" as False, keep that behaviour explicitly.
-        if t_day is not None and t < t_day:
-            sec_from_morning = self.get_next_future_timerange_invalid(t_day)
-        else:  # t is in this day, so look from t (can be in the evening or so)
-            sec_from_morning = self.get_next_future_timerange_invalid(t)
-        # print "DR: sec from morning", sec_from_morning
-
-        # tr can't be valid, or it will be return at the beginning
-        # sec_from_morning = self.get_next_future_timerange_invalid(t)
-
-        # Ok we've got a next invalid day and a invalid possibility in
-        # timerange, so the next invalid is this day+sec_from_morning
-        # print "T_day", t_day, "Sec from morning", sec_from_morning
-        if t_day is not None and sec_from_morning is not None:
-            return t_day + sec_from_morning + 1
-
-        # We've got a day but no sec_from_morning: the timerange is full (0->24h)
-        # so the next invalid is this day at the day_start
-        if t_day is not None and sec_from_morning is None:
-            return t_day
-
-        # Then we search for the next day of t
-        # The sec will be the min of the day
-        t = get_day(t) + 86400
-        t_day2 = self.get_next_invalid_day(t)
-        if t_day2 is None:
-            return None
-        sec_from_morning = self.get_next_future_timerange_invalid(t_day2)
-        if t_day2 is not None and sec_from_morning is not None:
-            return t_day2 + sec_from_morning + 1
-
-        if t_day2 is not None and sec_from_morning is None:
-            return t_day2
-        else:
-            # I'm not find any valid time
-            return None
-
-
+    def is_full_day(self):
+        return any(tr.get_sec_from_morning() == 0 and tr.get_end_sec_from_morning() == 86400
+                   for tr in self.timeranges)
 
 
 """ TODO: Add some comment about this class for the doc"""
 class CalendarDaterange(Daterange):
-    def get_start_and_end_time(self, ref=None):
-        start_time = get_start_of_day(self.syear, int(self.smon), self.smday)
-        end_time = get_end_of_day(self.eyear, int(self.emon), self.emday)
-        return (start_time, end_time)
+    def get_days(self, now):
+        smon, emon = int(self.smon), int(self.emon)
+        # Like for the other ranges, June 31st is the last day of June
+        smday = find_day_by_offset(self.syear, Daterange.get_month_by_id(smon), self.smday)
+        emday = find_day_by_offset(self.eyear, Daterange.get_month_by_id(emon), self.emday)
+        return ((self.syear, smon, smday), (self.eyear, emon, emday))
 
 
 
@@ -432,18 +349,11 @@ class StandardDaterange(Daterange):
         b &= Daterange.is_correct(self)
         return b
 
-    def get_start_and_end_time(self, ref=None):
-        now = time.localtime(ref)
-        self.syear = now.tm_year
-        self.month = now.tm_mon
-        # month_start_id = now.tm_mon
-        # month_start = Daterange.get_month_by_id(month_start_id)
-        self.wday = now.tm_wday
-        day_id = Daterange.get_weekday_id(self.day)
-        today_morning = get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday)
-        tonight = get_end_of_day(now.tm_year, now.tm_mon, now.tm_mday)
-        day_diff = (day_id - now.tm_wday) % 7
-        return (today_morning + day_diff * 86400, tonight + day_diff * 86400)
+    def get_days(self, now):
+        # The day can be after the end of the month, like January 33rd: mktime() accepts it
+        days_to_wait = (Daterange.get_weekday_id(self.day) - now.tm_wday) % 7
+        day = (now.tm_year, now.tm_mon, now.tm_mday + days_to_wait)
+        return (day, day)
 
 
 class RecurringDaterange(Daterange):
@@ -480,8 +390,6 @@ class RecurringDaterange(Daterange):
         return (year, month, day) if day else None
 
     def get_days(self, now):
-        """First and last day of the occurrence which contains the day of ``now`` (a struct_time)
-        or, without it, of the next one. None if there is no such day in the next months."""
         for start_month, end_month, next_end_month in self.get_months(now.tm_year, now.tm_mon):
             start = self.get_start_day(*start_month)
             end = self.get_end_day(*end_month)
@@ -490,12 +398,6 @@ class RecurringDaterange(Daterange):
             if start and end and end >= now[:3]:
                 return (start, end)
         return None
-
-    def get_start_and_end_time(self, ref=None):
-        days = self.get_days(time.localtime(ref))
-        if days is None:
-            return (None, None)
-        return (get_start_of_day(*days[0]), get_end_of_day(*days[1]))
 
 
 class YearlyDaterange(RecurringDaterange):

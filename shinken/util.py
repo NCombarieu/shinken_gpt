@@ -198,7 +198,14 @@ def print_date(t):
 
 # @memoized
 def get_day(t):
-    return int(t - get_sec_from_morning(t))
+    now = time.localtime(t)
+    return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday))
+
+
+# Start of the day after the one of t. The days do not all last 86400 seconds.
+def get_next_day(t):
+    now = time.localtime(t)
+    return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday + 1))
 
 
 # Same but for week day
