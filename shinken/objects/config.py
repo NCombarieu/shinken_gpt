@@ -1906,6 +1906,36 @@ class Config(Item):
         return r
 
 
+    def check_modules_type(self):
+        """Report the modules without module_type: a daemon cannot load them.
+
+        It is only a warning when no daemon uses the module.
+
+        :return: False if a daemon uses one of them
+        """
+        r = True
+        used = set()
+        to_see = [mod for links in (self.arbiters, self.schedulers, self.pollers,
+                                    self.reactionners, self.brokers, self.receivers)
+                  for link in links for mod in link.modules]
+        while to_see:
+            mod = to_see.pop()
+            if mod.id not in used:
+                used.add(mod.id)
+                to_see.extend(mod.modules)
+        for mod in self.modules:
+            if getattr(mod, 'module_type', ''):
+                continue
+            mesg = "the module '%s'%s has no module_type" % (mod.get_name(),
+                                                             self.modules.get_source(mod))
+            if mod.id in used:
+                r = False
+                logger.error("[config] %s", mesg)
+            else:
+                logger.warning("[config] %s. No daemon uses it", mesg)
+        return r
+
+
     # check if elements are correct or not (fill with defaults, etc)
     # Warning: this function call be called from a Arbiter AND
     # from and scheduler. The first one got everything, the second
@@ -1937,6 +1967,8 @@ class Config(Item):
                 logger.error("[config] %s", err)
         for warning in self.modules.configuration_warnings:
             logger.warning("[config] %s", warning)
+        if not self.check_modules_type():
+            r = False
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',

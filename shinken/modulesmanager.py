@@ -47,8 +47,7 @@ class ModulesManager(object):
     def __init__(self, modules_type, modules_path, modules):
         self.modules_path = modules_path
         self.modules_type = modules_type
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(plug.module_type) for plug in modules]
+        self.set_modules(modules)
         self.imported_modules = []
         self.modules_assoc = []
         self.instances = []
@@ -63,8 +62,13 @@ class ModulesManager(object):
 
     # Set the modules requested for this manager
     def set_modules(self, modules):
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(mod.module_type) for mod in modules]
+        self.modules = []
+        for mod in modules:
+            if getattr(mod, 'module_type', ''):
+                self.modules.append(mod)
+            else:
+                logger.error("The module %s has no module_type, I cannot load it", mod.get_name())
+        self.allowed_types = [uniform_module_type(mod.module_type) for mod in self.modules]
 
 
     def set_max_queue_size(self, max_queue_size):

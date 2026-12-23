@@ -4,6 +4,7 @@
 # the errors, never with a traceback.
 
 import os
+import socket
 import subprocess
 import sys
 
@@ -64,6 +65,26 @@ class TestArbiterVerify(ConfFromText):
             SERVICE % ('h1', 'son', 'service_dependencies nope,father'),
             "The service 'father' got an unknown host_name 'nope'",
             "The realm B has hosts but no scheduler!")
+
+    def test_module_without_type(self):
+        module = "define module{\n module_name %s\n %s\n}\n"
+        good = module % ('good', 'module_type named_pipe')
+        bad = module % ('bad', 'modul_type named_pipe')
+        parent = module % ('parent', 'module_type livestatus\n modules bad')
+        daemon = ("define %s{\n %s_name mine\n address localhost\n spare 0\n port 7777\n"
+                  " modules good,%s\n %s\n}\n")
+        for my_type in ('arbiter', 'scheduler', 'poller', 'reactionner', 'broker', 'receiver'):
+            host_name = 'host_name %s' % socket.gethostname() if my_type == 'arbiter' else ''
+            for used in ('bad', 'parent'):
+                with self.subTest(my_type=my_type, used=used):
+                    self.assert_verify_refuses(
+                        HOST % '' + good + bad + parent +
+                        daemon % (my_type, my_type, used, host_name),
+                        "the module 'bad' in ", "test.cfg:10 has no module_type")
+        code, output = self.verify_objects(HOST % '' + good + bad +
+                                           daemon % ('broker', 'broker', '', ''))
+        self.assertEqual(0, code, output)
+        self.assertIn("test.cfg:10 has no module_type. No daemon uses it", output)
 
 
 if __name__ == '__main__':
