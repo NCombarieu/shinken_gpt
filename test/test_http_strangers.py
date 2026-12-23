@@ -4,6 +4,7 @@ keep its threads busy."""
 import contextlib
 import functools
 import http.client
+import logging
 import os
 import re
 import socket
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import trustme
+from cheroot.errors import FatalSSLAlert
 from http_test_server import SECRET, http_daemon_serving
 
 from shinken import http_server
@@ -31,12 +33,14 @@ class API:
 
     def __init__(self):
         self.received = []
+        self.nb_calls = 0
 
     def ping(self):
         return "pong"
     ping.need_lock = False
 
     def get_running_id(self):
+        self.nb_calls += 1
         return "42"
     get_running_id.need_lock = False
 
@@ -226,6 +230,34 @@ def test_client_that_does_not_read_the_answers(port):
         assert_answers(port)
 
 
+TWO_REQUESTS = (b"GET /ping" + HEAD + b"\r\n") * 2
+
+
+@pytest.mark.parametrize("data", [
+    TWO_REQUESTS,
+    b"POST /put_conf" + HEAD + b"Content-Length: 90000\r\n\r\n\r\n\r\n",
+    b"GET /ping" + HEAD + b"X-Header: " + b"A" * 200000,
+    b"GET /ping" + HEAD + TRUSTED + b"Connection: close\r\n\r\n" + TWO_REQUESTS,
+], ids=["two requests", "empty line in a refused body", "too large", "after ours"])
+def test_input_that_nobody_reads(port, tls_port, certificates, monkeypatch, data):
+    """The connection was given to a thread again and again, for ten seconds."""
+    calls = []
+    communicate = http_server.Connection.communicate
+
+    def counted(connection):
+        calls.append(connection)
+        return communicate(connection)
+
+    monkeypatch.setattr(http_server.Connection, "communicate", counted)
+    for number, tls in ((port, None), (tls_port, certificates["ca_cert"])):
+        del calls[:]
+        with connected(number, data, tls=tls) as sock:
+            time.sleep(0.5)
+            assert len(calls) < 50
+            assert sock.recv(4096).startswith(b"HTTP/1.1 ")
+        assert_answers(number, use_ssl=bool(tls))
+
+
 @pytest.fixture
 def one_second(monkeypatch):
     """A server that gives one second to its clients, instead of ten."""
@@ -280,7 +312,8 @@ def test_only_our_clients_keep_their_connection(port):
 
 
 @pytest.mark.parametrize("silent_clients", [0, 30])
-def test_connections_of_the_daemons_are_kept(port, silent_clients):
+def test_connections_of_the_daemons_are_kept(port, silent_clients, monkeypatch):
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 20)
     client = HTTPClient("127.0.0.1", port)
     with contextlib.ExitStack() as clients:
         for _ in range(silent_clients):
@@ -291,6 +324,36 @@ def test_connections_of_the_daemons_are_kept(port, silent_clients):
             assert client.get("get_running_id") == "42"
             ports.add(client.get_con.getinfo(client.get_con.LOCAL_PORT))
     assert len(ports) == 1
+
+
+def test_many_connections_of_the_daemons(port, monkeypatch):
+    """More than the strangers can have. Each one is the oldest in its turn."""
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 5)
+    clients = [HTTPClient("127.0.0.1", port) for _ in range(20)]
+    ports = [set() for _ in clients]
+    for _ in range(3):
+        for client, seen in zip(clients, ports):
+            assert client.get("ping") == "pong"
+            seen.add(client.get_con.getinfo(client.get_con.LOCAL_PORT))
+    assert [len(seen) for seen in ports] == [1] * len(clients)
+
+
+def test_request_that_comes_when_its_connection_is_closed(port, api, monkeypatch):
+    """The answer would be lost, and most of them are given only once."""
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 1)
+    make_room = http_server.Server.make_room
+    with connected(port) as ours:
+        def make_room_too_late(server):
+            ours.sendall(b"GET /get_running_id" + HEAD + TRUSTED + b"\r\n")
+            time.sleep(0.1)
+            make_room(server)
+
+        time.sleep(0.1)
+        monkeypatch.setattr(http_server.Server, "make_room", make_room_too_late)
+        with connected(port):
+            assert read_all(ours) == b""
+            time.sleep(0.1)
+            assert api.nb_calls == 0
 
 
 def test_head_in_several_parts(port, tls_port, certificates):
@@ -380,7 +443,42 @@ def test_refused_tls_connection_is_logged_once(tls_port, caplog):
         "TLS connection from 127.0.0.1 refused: HTTP_REQUEST"]
 
 
+@pytest.mark.parametrize("level, lines", [("INFO", 0), ("DEBUG", 3)])
+def test_client_that_left_before_the_handshake(tls_port, monkeypatch, capfd, caplog, level, lines):
+    """Cheroot writes it on stderr: not in JSON, and one line for each TCP probe."""
+    def wrap(adapter, sock):
+        sock.close()
+        raise FatalSSLAlert(104, "Connection reset by peer")
+
+    caplog.set_level(level, "Shinken")
+    with monkeypatch.context() as patch:
+        patch.setattr(http_server.LazySSLAdapter, "wrap", wrap)
+        for _ in range(3):
+            with connected(tls_port) as sock:
+                read_all(sock)
+        time.sleep(0.2)
+    assert capfd.readouterr().err == ""
+    assert len([m for m in caplog.messages if "Connection reset by peer" in m]) == lines
+    assert_answers(tls_port, use_ssl=True)
+
+
 # -------------------------------------------------------------------------- log
+
+def test_errors_of_cheroot_are_in_the_log(caplog, capfd):
+    server = http_server.Server(("127.0.0.1", 0), None)
+    for _ in range(3):
+        try:
+            raise OSError("Too many open files")
+        except OSError:
+            server.error_log("Error in HTTPServer.serve", level=logging.ERROR, traceback=True)
+    record, = caplog.records
+    assert record.levelname == "ERROR"
+    assert record.getMessage().startswith("HTTP server: Error in HTTPServer.serve\nTraceback")
+    assert "Too many open files" in record.getMessage()
+    server.error_log("SystemExit raised: shutting down")
+    assert len(caplog.records) == 1
+    assert capfd.readouterr().err == ""
+
 
 def test_address_of_a_too_large_request_cannot_forge_a_line(port, caplog):
     for address in (b"/x%0A[1700000000]%20SERVICE%20ALERT:%20srv1%1B[2J", b"/x" * 10000):

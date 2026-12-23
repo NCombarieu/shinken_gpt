@@ -10,10 +10,12 @@
 
 """External commands received through Livestatus (COMMAND requests)."""
 
+import copy
 import socket
 import unittest
 
 import livestatus_testlib as lib
+from shinken_test import time_hacker
 
 from livestatus.livestatus_command_query import describe_command
 
@@ -59,6 +61,76 @@ class TestCommandLines(lib.LivestatusTest):
                          'COMMAND [2] ENABLE_NOTIFICATIONS\r\n\r\n')
         self.assertEqual(['[1] DISABLE_NOTIFICATIONS', '[2] ENABLE_NOTIFICATIONS'],
                          self.commands(broker))
+
+
+class TestChangesSeen(lib.LivestatusTest):
+    """The clients see at once what the CHANGE_* commands changed, not after the next reload."""
+
+    ITEM = ('check_command check_period in_check_period notification_period event_handler '
+            'custom_variables modified_attributes_list')
+    CONTACT = ('name host_notification_period service_notification_period '
+               'in_host_notification_period in_service_notification_period '
+               'host_notifications_enabled service_notifications_enabled '
+               'modified_attributes_list')
+
+    def setUp(self):
+        super().setUp()
+        self.setup_with_file('etc/shinken_regenerator.cfg')
+        time_hacker.set_real_time()
+        # It shares the notification way of the first one
+        contact = copy.copy(self.sched.contacts.find_by_name('test_contact'))
+        contact.id, contact.contact_name = 99999, 'other'
+        self.sched.contacts.add_item(contact)
+
+    def look(self, broker):
+        return ''.join(self.ask(broker, 'GET %s\nColumns: %s\n%s\n' % query) for query in (
+            ('hosts', self.ITEM, 'Filter: name = test_host_0\n'),
+            ('services', self.ITEM, 'Filter: description = test_ok_0\n'),
+            ('contacts', self.CONTACT, '')))
+
+    def test_changes(self):
+        broker = self.make_broker()
+        before = self.look(broker)
+        for command in (
+                'CHANGE_HOST_CHECK_COMMAND;test_host_0;check_service',
+                'CHANGE_HOST_CHECK_TIMEPERIOD;test_host_0;none',
+                'CHANGE_HOST_EVENT_HANDLER;test_host_0;special_macro',
+                'CHANGE_CUSTOM_HOST_VAR;test_host_0;_RACK;12',
+                'CHANGE_SVC_CHECK_COMMAND;test_host_0;test_ok_0;check-host-alive',
+                'CHANGE_SVC_CHECK_TIMEPERIOD;test_host_0;test_ok_0;none',
+                'CHANGE_SVC_NOTIFICATION_TIMEPERIOD;test_host_0;test_ok_0;none',
+                'CHANGE_SVC_EVENT_HANDLER;test_host_0;test_ok_0;special_macro',
+                'CHANGE_CUSTOM_SVC_VAR;test_host_0;test_ok_0;_RACK;13',
+                'CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD;test_contact;none',
+                'CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD;other;none',
+                'DISABLE_CONTACT_SVC_NOTIFICATIONS;other',
+                'CHANGE_CUSTOM_CONTACT_VAR;test_contact;_RACK;14'):
+            self.sched.run_external_command('[1] ' + command)
+        for brok in self.sched.brokers['Default-Broker']['broks']:
+            brok.prepare()
+            broker.rg.manage_brok(brok)
+
+        host, service, *contacts = self.look(broker).splitlines()
+        self.assertRegex(host, r'^check_service;none;0;24x7;special_macro;.*\bRACK\|12\b')
+        self.assertRegex(service, r'^check-host-alive;none;0;none;special_macro;.*\bRACK\|13\b')
+        self.assertEqual(['other;24x7;none;1;0;1;0;notifications_enabled',
+                          'test_contact;none;24x7;0;1;1;1;customs'], sorted(contacts))
+        self.assertNotEqual(before, self.look(broker))
+        # Same thing for a broker that starts now
+        self.assertEqual(self.look(self.make_broker()), self.look(broker))
+
+    def test_unknown_names(self):
+        """A brok of the previous configuration, during a reload"""
+        broker = self.make_broker()
+        before = self.look(broker)
+        host = self.sched.hosts.find_by_name('test_host_0')
+        brok = host.get_update_status_brok()
+        brok.prepare()
+        for prop in ('check_period', 'notification_period'):
+            brok.data[prop] = 'unknown'
+        brok.data['check_command'].command = 'unknown'
+        broker.rg.manage_brok(brok)
+        self.assertEqual(before, self.look(broker))
 
 
 class TestCommandAccess(lib.LivestatusTest):

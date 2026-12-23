@@ -120,8 +120,12 @@ Broker ──► modules : manage_brok(brok)  (livestatus, status_webui, …)
 ```
 
 Le broker tire les broks des autres daemons ; l'arbiter lui pousse les
-siens. Chaque module du broker reçoit chaque brok (`BaseModule.manage_brok`
-appelle `manage_<type>_brok`).
+siens. À chaque tour de boucle il demande d'abord aux schedulers, puis aux pollers, aux
+reactionners et aux receivers, pendant une seconde au plus. Un daemon muet lui coûte
+3 secondes : un seul par tour, et de moins en moins souvent (de 10 secondes à 1 minute).
+
+Chaque module du broker reçoit chaque brok (`BaseModule.manage_brok` appelle
+`manage_<type>_brok`).
 
 ## Flux des commandes externes
 
@@ -185,7 +189,7 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 |---|---|
 | `/ping` | le serveur HTTP répond, même si la boucle principale est bloquée |
 | `/main_loop_age` | secondes depuis le dernier tour de la boucle principale |
-| `/secret_problem` | pourquoi ce daemon et les autres se refusent à cause du secret |
+| `/secret_problem` | ce qui ne va pas avec le secret partagé de ce daemon |
 | `/get_stats_struct` | version, état des modules, métriques internes |
 | `shinken-healthcheck` | combine les trois premières ; utilisé par l'image |
 | `shinken/stats.py` | envoie les métriques internes à StatsD |

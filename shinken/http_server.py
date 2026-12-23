@@ -27,7 +27,7 @@ shown the shared secret cannot make a thread wait, nor fill the memory:
 
 - the TLS handshake and the head of the request (first line and headers) are taken as they
   come. In the meantime the connection is in the selector of Cheroot, without a thread;
-- the head has a maximum size, and so has the number of the connections that wait;
+- the head has a maximum size, and so has the number of the strangers that wait;
 - only the code that checked the secret reads the body. When nobody read it, the answer is
   sent, the connection closed, and what still comes is dropped;
 - a connection gets a second request only if the first one was trusted, and the answers to
@@ -35,11 +35,13 @@ shown the shared secret cannot make a thread wait, nor fill the memory:
 """
 
 import contextlib
+import logging
 import operator
 import re
 import socket
 import ssl
 import time
+from traceback import format_exc
 
 from cheroot.errors import FatalSSLAlert
 from cheroot.makefile import StreamReader, StreamWriter
@@ -54,8 +56,8 @@ from shinken.misc.common import RateLimiter
 # First line and headers of a request. Ours have some hundred bytes
 MAX_HEAD_SIZE = 65536
 
-# Connections that wait for their client. Above, the oldest ones are closed: our clients
-# send their request at once
+# Connections that wait for a client that has not shown the shared secret. Above, the oldest
+# ones are closed: our clients send their request at once
 MAX_WAITING_CONNECTIONS = 200
 
 # Key of the WSGI environment: function to call when the client is one of ours
@@ -76,6 +78,10 @@ class RequestReader(StreamReader):
 
     def add(self, data):
         self._read_buf = self._read_buf[self._read_pos:] + data
+        self._read_pos = 0
+
+    def clear(self):
+        self._read_buf = b''
         self._read_pos = 0
 
     def has_data(self):
@@ -125,7 +131,7 @@ class Gateway(Gateway_10):
         return environ
 
     def trust_client(self):
-        self.req.trusted = True
+        self.req.trusted = self.req.conn.trusted = True
 
 
 class Connection(HTTPConnection):
@@ -141,12 +147,18 @@ class Connection(HTTPConnection):
         super().__init__(server, sock, make_file)
         self.need_handshake = server.ssl_adapter is not None
         self.answered = False
+        # Its client has shown the secret at least once
+        self.trusted = False
         # Closed by Server.make_room()
         self.ended = False
         # When to give up on the head of the current request, then on the end of the connection
         self.deadline = None
 
     def communicate(self):
+        if self.ended:
+            # A request can have come just before: its answer would be lost, and the daemons
+            # give their results and their broks only once
+            return False
         if self.server.ssl_adapter is not None:
             # OpenSSL puts its errors in a queue of the thread. CPython does not always empty
             # it after a lost connection: the next one served by this thread would then take
@@ -197,6 +209,9 @@ class Connection(HTTPConnection):
         reset, and the client could lose the answer.
         """
         self.answered = True
+        # What was already received is dropped too. If it held the head of another request,
+        # Cheroot would give the connection to a thread again and again, without any pause
+        self.rfile.clear()
         self.deadline = time.monotonic() + self.server.timeout
         self.socket.settimeout(0)
         self.socket.shutdown(socket.SHUT_WR)
@@ -243,6 +258,7 @@ class Server(CherootWSGIServer):
         super().__init__(*args, **kwargs)
         self.gateway = Gateway
         self.refused_handshakes = RateLimiter()
+        self.errors = RateLimiter()
 
     def process_conn(self, conn):
         """Give a connection to a thread, once the client has sent something."""
@@ -254,9 +270,13 @@ class Server(CherootWSGIServer):
             super().process_conn(conn)
 
     def make_room(self):
-        """End the connection that waits for the longest time, if there are too many."""
+        """End the connection that waits for the longest time, if there are too many.
+
+        Not the ones of our clients: they keep them between two requests, and Cheroot closes
+        them after ``timeout`` seconds without any.
+        """
         waiting = [conn for _, conn in self._connections._selector.connections
-                   if conn is not self and not conn.ended]
+                   if conn is not self and not conn.ended and not conn.trusted]
         if len(waiting) >= MAX_WAITING_CONNECTIONS:
             oldest = min(waiting, key=operator.attrgetter('last_used'))
             oldest.ended = True
@@ -264,6 +284,18 @@ class Server(CherootWSGIServer):
                 # The selector sees it, and a thread closes it as if the client had left.
                 # Without the method of SSLSocket, which would forget the TLS connection.
                 socket.socket.shutdown(oldest.socket, socket.SHUT_RDWR)
+
+    def error_log(self, msg='', level=logging.INFO, traceback=False):
+        """Write in the log of the daemon what Cheroot would write on stderr.
+
+        Below a warning, it is only a client that left, like a TCP probe: any number of them can
+        come.
+        """
+        if level < logging.WARNING:
+            logger.debug("HTTP server: %s", msg)
+        elif self.errors.allows(msg):
+            logger.log(level, "HTTP server: %s%s", msg,
+                       '\n' + format_exc() if traceback else '')
 
     def log_refused_handshake(self, client, reason):
         if self.refused_handshakes.allows((client, reason)):

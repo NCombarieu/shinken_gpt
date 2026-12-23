@@ -544,6 +544,12 @@ class Regenerator(object):
         tp = self.timeperiods.find_by_name(tpname)
         setattr(o, prop, tp)
 
+    def linkify_a_notificationway(self, nw):
+        for prop in ('host_notification_commands', 'service_notification_commands'):
+            self.linkify_commands(nw, prop)
+        for prop in ('host_notification_period', 'service_notification_period'):
+            self.linkify_a_timeperiod(nw, prop)
+
     # We look at o.prop and for each contacts in it,
     # we replace it with true object in self.contacts
     def linkify_contacts(self, o, prop):
@@ -767,18 +773,10 @@ class Regenerator(object):
 
         # Now manage notification ways too
         # Same than for contacts. We create or
-        # update. The contact only gets linked ones: other threads read it.
-        new_notifways = []
+        # update. The contact only gets linked ones: other threads read it. It keeps its own
+        # ones: an external command can change their periods for this contact only
         for cnw in data['notificationways']:
-            # Linking the notification way
-            # With commands
-            self.linkify_commands(cnw, 'host_notification_commands')
-            self.linkify_commands(cnw, 'service_notification_commands')
-
-            # Now link timeperiods
-            self.linkify_a_timeperiod(cnw, 'host_notification_period')
-            self.linkify_a_timeperiod(cnw, 'service_notification_period')
-
+            self.linkify_a_notificationway(cnw)
             nwname = cnw.notificationway_name
             nw = self.notificationways.find_by_name(nwname)
             if not nw:
@@ -791,8 +789,6 @@ class Regenerator(object):
                 if hasattr(cnw, prop):
                     setattr(nw, prop, getattr(cnw, prop))
             self.remember_shared_element(nw, data)
-            new_notifways.append(nw)
-        data['notificationways'] = new_notifways
 
         c = self.contacts.find_by_name(cname)
         if c:
@@ -980,15 +976,28 @@ class Regenerator(object):
         return None
 
 
+    # The external commands CHANGE_* can give another command, or another period, to a host or
+    # to a service. The brok has their names. With an unknown one we keep what we have
+    def link_commands_and_periods(self, data):
+        for prop in ('check_command', 'event_handler', 'maintenance_check_command'):
+            call = data[prop] = data[prop] or None
+            if call:
+                call.command = self.commands.find_by_name(call.command)
+                if call.command is None:
+                    del data[prop]
+        for prop in ('check_period', 'notification_period', 'maintenance_period',
+                     'maintenance_check_period'):
+            name = data[prop]
+            data[prop] = self.timeperiods.find_by_name(name) if name else None
+            if name and data[prop] is None:
+                del data[prop]
+
+
     # In fact, an update of a host is like a check return
     def manage_update_host_status_brok(self, b):
         # There are some properties that should not change and are already linked
         # so just remove them
-        clean_prop = ['id', 'check_command', 'hostgroups',
-                      'contacts', 'notification_period', 'contact_groups',
-                      'check_period', 'event_handler',
-                      'maintenance_check_command', 'maintenance_check_period',
-                      'maintenance_period', 'realm', 'customs', 'escalations']
+        clean_prop = ['id', 'hostgroups', 'contacts', 'contact_groups', 'realm', 'escalations']
 
         # some are only use when a topology change happened
         toplogy_change = b.data['topology_change']
@@ -1017,6 +1026,7 @@ class Regenerator(object):
                 to_link.extend(['parent_dependencies', 'child_dependencies'])
             for prop in to_link:
                 data[prop] = self.find_srv_and_hosts(data[prop])
+            self.link_commands_and_periods(data)
 
             # Relink downtimes and comments
             for dtc in data['downtimes'] + data['comments']:
@@ -1029,11 +1039,7 @@ class Regenerator(object):
     def manage_update_service_status_brok(self, b):
         # There are some properties that should not change and are already linked
         # so just remove them
-        clean_prop = ['id', 'check_command', 'servicegroups',
-                      'contacts', 'notification_period', 'contact_groups',
-                      'check_period', 'event_handler',
-                      'maintenance_check_command', 'maintenance_check_period',
-                      'maintenance_period', 'customs', 'escalations']
+        clean_prop = ['id', 'servicegroups', 'contacts', 'contact_groups', 'escalations']
 
         # some are only use when a topology change happened
         toplogy_change = b.data['topology_change']
@@ -1058,12 +1064,25 @@ class Regenerator(object):
                 to_link.extend(['parent_dependencies', 'child_dependencies'])
             for prop in to_link:
                 data[prop] = self.find_srv_and_hosts(data[prop])
+            self.link_commands_and_periods(data)
 
             # Relink downtimes and comments with the service
             for dtc in data['downtimes'] + data['comments']:
                 dtc.ref = s
 
             self.update_element(s, data)
+
+
+    # The external commands can change its notifications, its periods or its variables
+    def manage_update_contact_status_brok(self, b):
+        data = b.data
+        c = self.contacts.find_by_name(data['contact_name'])
+        if c:
+            for prop in ('id',) + self.skipped_contact_props:
+                del data[prop]
+            for nw in data['notificationways']:
+                self.linkify_a_notificationway(nw)
+            self.update_element(c, data)
 
 
     def manage_update_broker_status_brok(self, b):

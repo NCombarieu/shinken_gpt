@@ -93,6 +93,14 @@ class IStats(Interface):
 
 # Our main APP class
 class Broker(BaseSatellite):
+    # Seconds in a turn to ask the pollers, the reactionners and the receivers: the broks of the
+    # schedulers wait meanwhile, and Livestatus shows them later
+    SATELLITES_TIME = 1
+    # Seconds between two connections to a daemon. It doubles, up to the maximum, each time that
+    # a poller, a reactionner or a receiver makes us wait for nothing
+    RETRY_DELAY = 5
+    MAX_RETRY_DELAY = 60
+
     properties = BaseSatellite.properties.copy()
     properties.update({
         'pidfile':   PathProp(default='brokerd.pid'),
@@ -113,6 +121,9 @@ class Broker(BaseSatellite):
         self.pollers = {}
         self.reactionners = {}
         self.receivers = {}
+
+        # Rank of the next poller, reactionner or receiver that is asked for its broks
+        self.next_satellite_asked = 0
 
         # Ids of the schedulers whose objects are in our modules
         self.followed_schedulers = set()
@@ -218,11 +229,8 @@ class Broker(BaseSatellite):
 
     # Check if we do not connect to often to this
     def is_connection_try_too_close(self, elt):
-        now = time.monotonic()
-        last_connection = elt['last_connection']
-        if now - last_connection < 5:
-            return True
-        return False
+        elapsed = time.monotonic() - elt['last_connection']
+        return elapsed < elt.get('retry_delay', self.RETRY_DELAY)
 
 
     # wrapper function for the real function do_
@@ -375,6 +383,36 @@ class Broker(BaseSatellite):
                                           {'instance_id': sched_id, 'removed': True})])
 
 
+    # The logs of the pollers, of the reactionners and of the receivers. One that does not answer
+    # makes us wait for its timeout: only one of them can do it in a turn, and less and less
+    # often. The ones that have no time left are the first ones of the next turn
+    def get_new_broks_of_satellites(self):
+        kinds = ('poller', 'reactionner', 'receiver')
+        satellites = [(kind, link_id) for kind in kinds
+                      for link_id in self.get_links_from_type(kind)]
+        spent = dict.fromkeys(kinds, 0)
+        start = now = time.monotonic()
+        for _ in satellites:
+            if now - start >= self.SATELLITES_TIME:
+                break
+            kind, link_id = satellites[self.next_satellite_asked % len(satellites)]
+            self.next_satellite_asked += 1
+            before = now
+            self.get_new_broks_of(kind, link_id)
+            now = time.monotonic()
+            spent[kind] += now - before
+            link = self.get_links_from_type(kind)[link_id]
+            if link.get('con') is None and now - before >= self.SATELLITES_TIME:
+                link['last_connection'] = now
+                link['retry_delay'] = min(2 * link.get('retry_delay', self.RETRY_DELAY),
+                                          self.MAX_RETRY_DELAY)
+            elif link.get('con') is not None or link['last_connection'] >= before:
+                # It answered, or refused the connection at once: it can start at any moment
+                link['retry_delay'] = self.RETRY_DELAY
+        for kind in kinds:
+            statsmgr.timing('core.broker.get-new-broks.%s' % kind, spent[kind], 'perf')
+
+
     # We get new broks from schedulers
     # REF: doc/broker-modules.png (2)
     def get_new_broks(self, type='scheduler'):
@@ -387,52 +425,57 @@ class Broker(BaseSatellite):
         # We check for new check in each schedulers and put
         # the result in new_checks
         for sched_id in links:
-            try:
-                con = links[sched_id]['con']
-                if con is not None:  # None = not initialized
-                    t0 = time.time()
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    tmp_broks = con.get(
-                        'get_broks',
-                        {'bname': self.name, 'broks_batch': self.broks_batch},
-                        wait='long')
-                    try:
-                        tmp_broks = load_objects(tmp_broks)
-                    except ValueError as exp:
-                        logger.error('Cannot load broks data from %s : %s',
-                                     links[sched_id]['name'], exp)
-                        links[sched_id]['con'] = None
-                        continue
-                    logger.debug("%s Broks get in %s", len(tmp_broks), time.time() - t0)
-                    if type == 'scheduler':
-                        tmp_broks = self.drop_old_objects(sched_id, tmp_broks)
-                    else:
-                        for b in tmp_broks:
-                            b.instance_id = links[sched_id]['instance_id']
-                    # Ok, we can add theses broks to our queues
-                    self.add_broks_to_queue(tmp_broks)
-                else:  # no con? make the connection
-                    self.pynag_con_init(sched_id, type=type)
-            # Ok, con is not known, so we create it
-            except KeyError as exp:
-                logger.debug("Key error for get_broks : %s", str(exp))
+            self.get_new_broks_of(type, sched_id)
+
+
+    def get_new_broks_of(self, type, sched_id):
+        link = self.get_links_from_type(type)[sched_id]
+        try:
+            con = link['con']
+            if con is not None:  # None = not initialized
+                t0 = time.time()
+                # Before ask a call that can be long, do a simple ping to be sure it is alive
+                con.get('ping')
+                tmp_broks = con.get(
+                    'get_broks',
+                    {'bname': self.name, 'broks_batch': self.broks_batch},
+                    wait='long')
+                try:
+                    tmp_broks = load_objects(tmp_broks)
+                except ValueError as exp:
+                    logger.error('Cannot load broks data from %s : %s',
+                                 link['name'], exp)
+                    link['con'] = None
+                    return
+                logger.debug("%s Broks get in %s", len(tmp_broks), time.time() - t0)
+                if type == 'scheduler':
+                    tmp_broks = self.drop_old_objects(sched_id, tmp_broks)
+                else:
+                    for b in tmp_broks:
+                        b.instance_id = link['instance_id']
+                # Ok, we can add theses broks to our queues
+                self.add_broks_to_queue(tmp_broks)
+            else:  # no con? make the connection
                 self.pynag_con_init(sched_id, type=type)
-            except HTTPExceptions as exp:
-                logger.warning("Connection problem to the %s %s: %s",
-                               type, links[sched_id]['name'], str(exp))
-                links[sched_id]['con'] = None
-            # scheduler must not #be initialized
-            except AttributeError as exp:
-                logger.warning("The %s %s should not be initialized: %s",
-                               type, links[sched_id]['name'], str(exp))
-            # scheduler must not have checks
-            #  What the F**k? We do not know what happened,
-            # so.. bye bye :)
-            except Exception as x:
-                logger.error(str(x))
-                logger.error(traceback.format_exc())
-                sys.exit(1)
+        # Ok, con is not known, so we create it
+        except KeyError as exp:
+            logger.debug("Key error for get_broks : %s", str(exp))
+            self.pynag_con_init(sched_id, type=type)
+        except HTTPExceptions as exp:
+            logger.warning("Connection problem to the %s %s: %s",
+                           type, link['name'], str(exp))
+            link['con'] = None
+        # scheduler must not #be initialized
+        except AttributeError as exp:
+            logger.warning("The %s %s should not be initialized: %s",
+                           type, link['name'], str(exp))
+        # scheduler must not have checks
+        #  What the F**k? We do not know what happened,
+        # so.. bye bye :)
+        except Exception as x:
+            logger.error(str(x))
+            logger.error(traceback.format_exc())
+            sys.exit(1)
 
 
     # There is only one instance id for the arbiter, the schedulers, us and our
@@ -463,6 +506,8 @@ class Broker(BaseSatellite):
 
 
     def do_stop(self):
+        # The ones of Livestatus
+        self.give_last_commands()
         act = active_children()
         for a in act:
             a.terminate()
@@ -588,11 +633,8 @@ class Broker(BaseSatellite):
         for sched_id in self.schedulers:
             self.pynag_con_init(sched_id, type='scheduler')
 
-        for pol_id in self.pollers:
-            self.pynag_con_init(pol_id, type='poller')
-
-        for rea_id in self.reactionners:
-            self.pynag_con_init(rea_id, type='reactionner')
+        # The main loop connects to the others: one that does not answer must not delay the
+        # objects that the schedulers have for us
 
 
     # Take the links to the arbiters, pollers, reactionners or receivers from a
@@ -715,13 +757,10 @@ class Broker(BaseSatellite):
         self.interger_arbiter_broks()
 
         # Main job, go get broks in our distants daemons
-        types = ['scheduler', 'poller', 'reactionner', 'receiver']
-        for _type in types:
-            _t = time.time()
-            # And from schedulers
-            self.get_new_broks(type=_type)
-            statsmgr.timing('core.broker.get-new-broks.%s' % _type, time.time() - _t,
-                            'perf')
+        _t = time.time()
+        self.get_new_broks(type='scheduler')
+        statsmgr.timing('core.broker.get-new-broks.scheduler', time.time() - _t, 'perf')
+        self.get_new_broks_of_satellites()
 
         # After the broks of the others, because they can have its hosts now
         self.forget_removed_schedulers()

@@ -131,7 +131,7 @@ class Interface(object):
     main_loop_age.need_lock = False
     main_loop_age.doc = doc
 
-    doc = 'Why the other daemons are refused, or nothing, for the health checks. No secret needed'
+    doc = 'Problem of its shared secret, or nothing, for the health checks. No secret needed'
     def secret_problem(self):
         return self.app.secret_problem()
     secret_problem.need_lock = False
@@ -357,6 +357,8 @@ class Daemon(object):
 
 
     def request_stop(self):
+        # After a graceful reload too: no request must last longer than what do_stop() gives it
+        self.interrupted = True
         self.unlink()
         self.do_stop()
         logger.info("Stopping daemon. Exiting")
@@ -922,9 +924,6 @@ class Daemon(object):
                 sys.exit(2)
             logger.info("Using ssl server cert/key files: %s/%s", ssl_cert, ssl_key)
 
-            if ssl_conf.hard_ssl_name_check:
-                logger.info("Enabling hard SSL server name verification")
-
         self.secret_file = ssl_conf.shared_secret_file
         try:
             shared_secret = load_secret(self.secret_file)
@@ -1237,7 +1236,7 @@ class Daemon(object):
         return max(0, int(age))
 
 
-    # Why the daemons refuse each other because of the shared secret, '' if they do not
+    # What is wrong with our shared secret, '' if nothing is
     def secret_problem(self):
         if self.http_daemon is None:
             return ''

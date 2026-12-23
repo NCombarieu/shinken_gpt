@@ -985,14 +985,17 @@ class ExternalCommandManager:
     # CHANGE_CONTACT_MODSATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODSATTR(self, contact, value):  # TODO
         contact.modified_service_attributes = value
+        self.sched.get_and_register_status_brok(contact)
 
     # CHANGE_CONTACT_MODHATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODHATTR(self, contact, value):  # TODO
         contact.modified_host_attributes = value
+        self.sched.get_and_register_status_brok(contact)
 
     # CHANGE_CONTACT_MODATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODATTR(self, contact, value):
         contact.modified_attributes = value
+        self.sched.get_and_register_status_brok(contact)
 
     @staticmethod
     def get_all_childs(host):
@@ -1064,6 +1067,7 @@ class ExternalCommandManager:
     def CHANGE_CUSTOM_CONTACT_VAR(self, contact, varname, varvalue):
         contact.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
         contact.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
+        self.sched.get_and_register_status_brok(contact)
 
     # CHANGE_CUSTOM_HOST_VAR;<host_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_HOST_VAR(self, host, varname, varvalue):

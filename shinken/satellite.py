@@ -68,6 +68,9 @@ LOST_ACTION_DELAY = 300
 # Seconds left to give the last results when we stop. systemd and compose wait for 60 seconds
 LAST_RESULTS_TIME = 10
 
+# Same thing for the last external commands, that the arbiter asks at each turn of its loop
+LAST_COMMANDS_TIME = 5
+
 
 # For the logs: the names and addresses of the daemons only. The links hold
 # everything we got from these daemons, and the configuration holds passwords
@@ -325,6 +328,34 @@ class BaseSatellite(Daemon):
         res = self.external_commands
         self.external_commands = []
         return res
+
+
+    # We stop: nobody will have after us the commands that our modules have just received. The
+    # modules go first, so that they do not take more of them
+    def give_last_commands(self):
+        if not getattr(self, 'modules_manager', None):
+            return
+        # They have some more time to stop well: see do_stop()
+        processes = [inst.process for inst in self.modules_manager.instances
+                     if inst.is_external and inst.process]
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            process.join(1)
+        self.get_objects_from_from_queues()
+        self.end_of_requests = time.monotonic() + LAST_COMMANDS_TIME
+        self.route_last_commands()
+        end = time.monotonic() + LAST_COMMANDS_TIME
+        while self.external_commands and time.monotonic() < end:
+            time.sleep(0.05)
+        if self.external_commands:
+            logger.warning("%d external commands are lost: the arbiter did not take them",
+                           len(self.external_commands))
+
+
+    # Only the receiver has something to do: with direct_routing, it sends them by itself
+    def route_last_commands(self):
+        pass
 
 
 
@@ -625,8 +656,7 @@ class Satellite(BaseSatellite):
 
 
     # Create and launch a new worker, and put it into self.workers
-    # It can be mortal or not
-    def create_and_launch_worker(self, module_name='fork', mortal=True):
+    def create_and_launch_worker(self, module_name='fork'):
         # create the input queue of this worker
         try:
             q = self.manager.Queue()
@@ -656,7 +686,7 @@ class Satellite(BaseSatellite):
         # We want to give to the Worker the name of the daemon (poller or reactionner)
         cls_name = self.__class__.__name__.lower()
         w = Worker(1, q, self.returns_queue, self.processes_by_worker,
-                   mortal=mortal, max_plugins_output_length=self.max_plugins_output_length,
+                   max_plugins_output_length=self.max_plugins_output_length,
                    target=target, loaded_into=cls_name, http_daemon=self.http_daemon)
         w.module_name = module_name
         # save this worker
@@ -679,6 +709,7 @@ class Satellite(BaseSatellite):
         # Its own time: a frozen scheduler may have used the one of the other requests
         self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
         self.get_workers_results()
+        self.give_previous_results()
         waiting = [(sched_id, sched) for sched_id, sched in self.schedulers.items()
                    if sched['active'] and sched['wait_homerun']]
         for sched_id, sched in waiting:
@@ -698,7 +729,7 @@ class Satellite(BaseSatellite):
     # The main stop of this daemon. Stop all workers
     # modules and sockets
     def do_stop(self):
-        if self.schedulers:
+        if self.schedulers or self.previous_schedulers:
             self.give_last_results()
         logger.info("[%s] Stopping all workers", self.name)
         for w in self.workers.values():
@@ -815,6 +846,13 @@ class Satellite(BaseSatellite):
                     to_requeue.append(a)
                 else:
                     self.report_lost_action(a)
+        # We do not work any more for these ones: they give again later their checks, and what
+        # was not launched
+        for sched_id, sched in self.previous_schedulers:
+            for a in list(sched['actions'].values()):
+                if a.worker_id in w_to_del and a.is_a != 'check' \
+                        and (sched_id, a.id) not in never_taken:
+                    self.report_lost_action(a)
 
         if to_requeue:
             logger.warning("[%s] I give %d actions of the dead workers to other workers",
@@ -840,8 +878,10 @@ class Satellite(BaseSatellite):
 
 
     def has_actions(self, w):
-        return any(a.worker_id == w.id for sched in self.schedulers.values()
-                   for a in list(sched['actions'].values()))
+        links = list(self.schedulers.values())
+        # It can still run an action of a link that we do not have any more
+        links += [sched for _, sched in self.previous_schedulers]
+        return any(a.worker_id == w.id for sched in links for a in list(sched['actions'].values()))
 
 
     # Here we keep max_workers workers for each module, whatever the load is. The min_workers

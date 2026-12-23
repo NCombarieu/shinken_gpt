@@ -29,6 +29,7 @@ from unittest import mock
 from shinken.brok import Brok
 from shinken.daemons.brokerdaemon import Broker
 from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPException, HTTPNobodyThere
 from shinken.log import logger
 from shinken.message import Message
 
@@ -245,6 +246,7 @@ class TestInstances(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
         self.addCleanup(setattr, logger, 'name', logger.name)
+        self.clock = [100000.0]
         self.broker = make_broker()
         self.broker.aggressive_memory_management = False
         module = mock.Mock()
@@ -253,7 +255,7 @@ class TestInstances(unittest.TestCase):
         self.broker.modules_manager.get_internal_instances.return_value = [module]
         self.configure({0: self.RIGHT, 1: self.LEFT})
 
-    def configure(self, uris):
+    def configure(self, uris, **others):
         """The arbiter sends us the configurations of these schedulers."""
         conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
         conf.update(broker_name='broker-1', broks_batch=0, statsd_enabled=False, statsd_port=8125,
@@ -266,6 +268,7 @@ class TestInstances(unittest.TestCase):
                 'instance_id': self.RANKS[uri], 'active': True, 'push_flavor': 1234,
                 'use_ssl': False, 'hard_ssl_name_check': False, 'timeout': 3, 'data_timeout': 120,
             } for conf_id, uri in uris.items()}}
+        self.broker.new_conf.update(others)
         self.broker.setup_new_conf()
 
     def turn(self):
@@ -346,6 +349,87 @@ class TestInstances(unittest.TestCase):
         self.broker.schedulers = dict(reversed(self.broker.schedulers.items()))
         self.schedulers.add_broks(self.LEFT, 0, 'program_status', 'initial_host_status')
         self.assertEqual([('program_status', 0), ('initial_host_status', 0)], self.turn())
+
+    def configure_satellites(self, number):
+        """Each kind has this number of satellites. Return their addresses"""
+        uris = []
+        links = {}
+        for kind in ('pollers', 'reactionners', 'receivers'):
+            links[kind] = {}
+            for i in range(number):
+                uris.append('http://198.51.100.%d:7771/' % (len(uris) + 1))
+                links[kind][i] = {'name': '%s-%d' % (kind, i), 'address': uris[-1][7:-6],
+                                  'port': 7771, 'use_ssl': False, 'hard_ssl_name_check': False}
+        self.configure({0: self.RIGHT, 1: self.LEFT}, **links)
+        return uris
+
+    def run_with(self, errors, seconds):
+        """Return the dates when each daemon was asked, and the longest turn."""
+        clock = self.clock
+        pings = {}
+        answer = self.schedulers.answer
+
+        def answer_or_not(uri, path):
+            if path == 'ping':
+                pings.setdefault(uri, []).append(clock[0])
+                if uri in errors:
+                    error, delay = errors[uri]
+                    clock[0] += delay
+                    raise error
+            return answer(uri, path)
+
+        fake_time = types.SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0],
+                                          sleep=lambda delay: None)
+        longest = 0
+        with mock.patch.object(self.schedulers, 'answer', answer_or_not), \
+                mock.patch('shinken.daemons.brokerdaemon.time', fake_time):
+            start = clock[0]
+            while clock[0] < start + seconds:
+                before = clock[0]
+                self.broker.do_loop_turn()
+                longest = max(longest, clock[0] - before)
+                clock[0] += 1
+        return pings, longest
+
+    def test_silent_satellites(self):
+        """Each one delayed the broks of the schedulers by three seconds, at each turn."""
+        uris = self.configure_satellites(3)
+        silent = {uri: (HTTPException('timeout'), 3) for uri in uris[1:]}
+        pings, longest = self.run_with(silent, 600)
+        self.assertEqual(3, longest)
+        # Most of the turns wait for nobody: there were 20 of them, of 30 seconds
+        for uri in (self.RIGHT, self.LEFT, uris[0]):
+            self.assertGreater(len(pings[uri]), 200)
+        for uri in silent:
+            self.assertTrue(8 <= len(pings[uri]) <= 15, pings[uri])
+            self.assertLess(max(b - a for a, b in zip(pings[uri], pings[uri][1:])), 75)
+
+        # They answer again: a silence is not remembered
+        self.run_with({}, 70)
+        pings, _ = self.run_with({}, 10)
+        self.assertEqual({10}, {len(pings[uri]) for uri in uris})
+        pings, _ = self.run_with({uris[1]: silent[uris[1]]}, 16)
+        self.assertEqual(2, len(pings[uris[1]]))
+
+    def test_satellites_that_refuse_the_connection(self):
+        """Nobody waits for them: one that starts is asked soon."""
+        uris = self.configure_satellites(1)
+        pings, _ = self.run_with({uri: (HTTPNobodyThere('refused'), 0) for uri in uris}, 100)
+        self.assertEqual({20}, {len(pings[uri]) for uri in uris})
+
+    def test_silent_satellites_in_a_new_configuration(self):
+        """The objects of the schedulers are taken before any satellite is asked."""
+        asked = []
+        answer = self.schedulers.answer
+
+        def answer_and_note(uri, path):
+            asked.append((uri, path))
+            return answer(uri, path)
+        with mock.patch.object(self.schedulers, 'answer', answer_and_note):
+            uris = self.configure_satellites(1)
+            self.broker.do_loop_turn()
+        first = min(asked.index((uri, 'ping')) for uri in uris)
+        self.assertGreater(first, asked.index((self.LEFT, 'get_broks')))
 
 
 if __name__ == '__main__':

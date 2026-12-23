@@ -26,7 +26,10 @@ daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenti
 
 - Quatre adresses se passent du secret : `/`, `/ping`, `/main_loop_age` et
   `/secret_problem`. Elles ne changent rien, et ne donnent que `OK`, `pong`, un nombre de
-  secondes, et une phrase si les daemons n'ont pas le même secret.
+  secondes, et une phrase si ce daemon n'a pas de secret, ou un ancien.
+- Ce que répond `/secret_problem` ne dépend jamais des requêtes reçues : un inconnu, ou une
+  machine retirée, rendrait le daemon `unhealthy`. L'arbiter y ajoute le nombre de daemons
+  qui refusent son secret depuis 5 minutes : il le sait par ses propres requêtes.
 - Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
 - `/ping` répond à tout le monde : après lui, l'arbiter demande `/get_running_id`, pour
   savoir si le daemon accepte aussi ses ordres.
@@ -76,7 +79,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 |---|---|---|
 | `/ping` | GET | test de vie |
 | `/main_loop_age` | GET | secondes depuis le dernier tour de la boucle principale |
-| `/secret_problem` | GET | vide, ou pourquoi ce daemon et les autres se refusent à cause du secret |
+| `/secret_problem` | GET | vide, ou ce qui ne va pas avec le secret partagé de ce daemon |
 | `/get_running_id`, `/get_start_time` | GET | détecter un redémarrage |
 | `/get_stats_struct` | GET | état du daemon : modules, files d'attente, nombre d'objets |
 | `/get_log_level`, `/set_log_level?loglevel=` | GET | niveau du journal du processus principal, jusqu'au redémarrage |
@@ -156,7 +159,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | Limite | Valeur | Constante |
 |---|---|---|
 | première ligne et en-têtes d'une requête | 64 Kio | `MAX_HEAD_SIZE` (`shinken/http_server.py`) |
-| connexions en attente d'une requête | 200, la plus ancienne est alors fermée | `MAX_WAITING_CONNECTIONS` |
+| connexions en attente, sans bon secret reçu | 200, la plus ancienne est alors fermée | `MAX_WAITING_CONNECTIONS` |
 | corps d'une requête | 1 Gio | `MAX_REQUEST_SIZE` (`shinken/http_daemon.py`) |
 | un argument décompressé | 4 Gio | `MAX_ARGUMENT_SIZE` |
 

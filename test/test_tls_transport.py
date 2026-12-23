@@ -142,11 +142,11 @@ def poller(tmp_path, certificates):
     old_umask = os.umask(0o022)
     defaults = dict(http_client._client_defaults)
 
-    def setup(use_ssl, ca_cert):
+    def setup(use_ssl, ca_cert, others=""):
         config = tmp_path / "pollerd.ini"
         config.write_text("[daemon]\nport=0\nuse_ssl=%d\nca_cert=%s\nserver_cert=%s\n"
-                          "server_key=%s.key\n" % (use_ssl, ca_cert, certificates["good"],
-                                                   certificates["good"]))
+                          "server_key=%s.key\n%s" % (use_ssl, ca_cert, certificates["good"],
+                                                     certificates["good"], others))
         daemon = Poller(str(config), False, False, False, None, None)
         daemon.load_config_file()
         daemon.setup_pyro_daemon()
@@ -165,6 +165,14 @@ def test_authority_of_the_configuration_reaches_the_clients(poller, certificates
 def test_authority_is_optional(poller):
     poller(True, "")
     assert http_client._client_defaults["ca_cert"] == ""
+
+
+def test_check_of_the_names_is_not_announced(poller, certificates, caplog):
+    """This option of the .ini file has no effect, and another line of the log says it."""
+    caplog.set_level("INFO", "Shinken")
+    poller(True, certificates["ours"], "hard_ssl_name_check=1\n")
+    assert "Using ssl server cert" in caplog.text
+    assert "name verification" not in caplog.text
 
 
 def test_missing_authority_stops_the_daemon_that_uses_ssl(poller, tmp_path, caplog):

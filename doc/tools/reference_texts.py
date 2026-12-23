@@ -918,8 +918,7 @@ MODULES = [
             ('database_file, archive_path, max_logs_age', '',
              "Ancienne forme : paramètres de `logstore_sqlite`, lus quand `modules` ne donne aucun "
              "de ces deux modules. `database_file` est alors obligatoire."),
-            ('debug', '', "**Sans effet.**"),
-            ('debug_queries', '', "**Sans effet.**"),
+            ('debug', '', "Fichier où le module écrit aussi sa sortie standard et ses erreurs."),
         ],
     },
     {

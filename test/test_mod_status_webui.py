@@ -273,6 +273,26 @@ class TestDeletedObjects(WebUITest):
         self.initial_broks(1, ['srv-1'])
         self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
 
+    def test_host_that_moves_during_a_reload(self):
+        """The page did not have it until its new scheduler had sent its objects."""
+        clock = [100000.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.initial_broks(1, ['srv-1', 'srv-2', 'srv-4'])
+            self.initial_broks(2, ['srv-3'])
+            # The next reload: srv-2 moves, and srv-4 is deleted
+            clock[0] += 3600
+            self.initial_broks(1, ['srv-1'])
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            clock[0] += 5
+            self.initial_broks(2, ['srv-2', 'srv-3'])
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+            # The other one does not send its objects, because it is stopped for example
+            clock[0] += 3600
+            self.initial_broks(1, [])
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+            clock[0] += 31
+            self.assertEqual(['srv-2', 'srv-3'], self.names())
+
     def test_late_result_of_the_previous_scheduler(self):
         self.initial_broks(1, ['srv-1', 'srv-2'])
         self.initial_broks(2, ['srv-2', 'srv-3'])
