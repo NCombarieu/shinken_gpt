@@ -84,7 +84,7 @@ class LiveStatusStack(TopBaseLiveStatusStack):
             self.__class__.__bases__[0].__init__(self, *args, **kw)
 
     def not_elements(self):
-        top_filter = self.get_stack()
+        top_filter, = self.take(1)
         def negate_filter(ref):
             return not top_filter(ref)
         self.put_stack(negate_filter)

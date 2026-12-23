@@ -24,8 +24,11 @@
 
 import os
 import re
+import csv
 import time
 import copy
+import traceback
+from io import StringIO
 from itertools import islice
 from statistics import pstdev
 
@@ -54,6 +57,11 @@ class LiveStatusQuery(object):
     filter_operators = ('=', '>', '>=', '<', '<=', '=~', '~', '~~',
                         '!=', '!>', '!>=', '!<', '!<=', '!=~', '!~', '!~~')
 
+    output_formats = ('csv', 'json', 'python', 'wrapped_json')
+
+    # The headers which were ignored, to tell it only once
+    unknown_headers = set()
+
     # Seconds that a request can spend in regular expressions
     regex_timeout = 10
 
@@ -78,6 +86,7 @@ class LiveStatusQuery(object):
         self.stats_columns = []
         self.aliases = []
         self.limit = None
+        self.total_count = 0  # without the limit, for wrapped_json only
         self.extcmd = False
 
         # Initialize the stacks which are needed for the Filter: and Stats:
@@ -168,13 +177,17 @@ class LiveStatusQuery(object):
                         reset_filters()
             elif keyword == 'Columns':  # Get the names of the desired columns
                 _, self.columns = self.split_option_with_columns(line)
-                self.response.columnheaders = 'off'
             elif keyword == 'ResponseHeader':
                 _, responseheader = self.split_option(line)
                 self.response.responseheader = responseheader
             elif keyword == 'OutputFormat':
                 _, outputformat = self.split_option(line)
-                self.response.outputformat = outputformat
+                outputformat = outputformat.lower()
+                if outputformat not in self.output_formats:
+                    raise self.invalid("invalid OutputFormat '%s', use one of %s"
+                                       % (outputformat, ', '.join(self.output_formats)))
+                self.response.wrapped_json = outputformat == 'wrapped_json'
+                self.response.outputformat = outputformat.replace('wrapped_', '')
             elif keyword == 'KeepAlive':
                 _, keepalive = self.split_option(line)
                 self.response.keepalive = keepalive
@@ -276,25 +289,39 @@ class LiveStatusQuery(object):
             elif keyword == 'StatsOr':
                 ornum = self.split_count(line)
                 self.stats_filter_stack.or_elements(ornum)
+            elif keyword == 'StatsNegate':
+                self.stats_filter_stack.not_elements()
             elif keyword == 'Separators':
-                separators = [chr(int(sep)) for sep in line.split(' ', 5)[1:]]
-                self.response.separators = Separators(*separators)
+                try:
+                    separators = Separators(*[chr(int(sep)) for sep in line.split()[1:]])
+                    # The field separator cannot be any character
+                    csv.writer(StringIO(), delimiter=separators.field)
+                except (TypeError, ValueError, OverflowError):
+                    raise self.invalid('invalid Separators header')
+                self.response.separators = separators
             elif keyword == 'Localtime':
                 _, self.client_localtime = self.split_option(line)
             elif keyword == 'COMMAND':
                 _, self.extcmd = line.split(' ', 1)
             else:
                 # This line is not valid or not implemented
-                logger.error("[Livestatus Query] Received a line of input which i can't handle: '%s'" % line)
-                pass
+                if keyword not in self.unknown_headers and len(self.unknown_headers) < 100:
+                    self.unknown_headers.add(keyword)
+                    logger.warning("[Livestatus Query] Unknown header, it is ignored: '%s'", line)
         if self.authuser is None and self.datamgr.rg.require_authuser:
             raise LiveStatusQueryError(403, 'the AuthUser header is required')
         self.metainfo = LiveStatusQueryMetainfo(data)
 
     def process_query(self):
-        result = self.launch_query()
-        self.response.format_live_data(result, self.columns, self.aliases)
-        return self.response.respond()
+        try:
+            result = self.launch_query()
+            self.response.format_live_data(result, self.columns, self.aliases)
+            return self.response.respond()
+        except LiveStatusQueryError:
+            raise
+        except Exception as err:
+            logger.error("[Livestatus Query] Unexpected error: %s", traceback.format_exc())
+            raise LiveStatusQueryError(500, err)
 
     def launch_query(self):
         """ Prepare the request object's filter stacks """
@@ -312,6 +339,7 @@ class LiveStatusQuery(object):
         if cache_hit:
             self.columns = cached_response['columns']
             self.response.columnheaders = cached_response['columnheaders']
+            self.total_count = cached_response['total_count']
             return cached_response['result']
 
         # Make columns unique
@@ -325,6 +353,7 @@ class LiveStatusQuery(object):
                 self.stats_group_by = self.columns
             elif len(self.stats_group_by) > 0:
                 self.columns = self.stats_group_by + self.stats_columns
+            self.group_columns = [self.get_column(name) for name in self.stats_group_by]
             #if len(self.stats_columns) > 0 and len(self.columns) == 0:
             if len(self.stats_columns) > 0:
                 self.columns = self.stats_columns + self.columns
@@ -342,42 +371,33 @@ class LiveStatusQuery(object):
         without_filter = len(self.filtercolumns) == 0
         cs = LiveStatusConstraints(filter_func, without_filter, self.authuser)
 
-        try:
-            # Remember the number of stats filters. We need these numbers as columns later.
-            # But we need to ask now, because get_live_data() will empty the stack
-            num_stats_filters = self.stats_filter_stack.qsize()
-            if self.table == 'log':
-                result = self.get_live_data_log(cs)
+        # Remember the number of stats filters. We need these numbers as columns later.
+        # But we need to ask now, because get_live_data() will empty the stack
+        num_stats_filters = self.stats_filter_stack.qsize()
+        if self.table == 'log':
+            result = self.get_live_data_log(cs)
+        else:
+            # If the pnpgraph_present column is involved, then check
+            # with each request if the pnp perfdata path exists
+            self.pnp_path_readable = bool(
+                'pnpgraph_present' in self.columns + self.filtercolumns + self.prefiltercolumns
+                and self.pnp_path and os.access(self.pnp_path, os.R_OK))
+            # Apply the filters on the broker's host/service/etc elements. Now, because
+            # an error must come before the beginning of the answer.
+            result = list(self.get_live_data(cs))
+
+        if self.stats_query:
+            self.columns = list(range(num_stats_filters))
+            if self.stats_group_by:
+                self.columns = tuple(list(self.stats_group_by) + list(self.columns))
+            if len(self.aliases) == 0:
+                # If there were Stats: statements without "as", show no column headers at all
+                self.response.columnheaders = 'off'
             else:
-                # If the pnpgraph_present column is involved, then check
-                # with each request if the pnp perfdata path exists
-                if 'pnpgraph_present' in self.columns + self.filtercolumns + self.prefiltercolumns and self.pnp_path and os.access(self.pnp_path, os.R_OK):
-                    self.pnp_path_readable = True
-                else:
-                    self.pnp_path_readable = False
-                # Apply the filters on the broker's host/service/etc elements
-
-                result = self.get_live_data(cs)
-
-            if self.stats_query:
-                self.columns = list(range(num_stats_filters))
-                if self.stats_group_by:
-                    self.columns = tuple(list(self.stats_group_by) + list(self.columns))
-                if len(self.aliases) == 0:
-                    # If there were Stats: statements without "as", show no column headers at all
-                    self.response.columnheaders = 'off'
-                else:
-                    self.response.columnheaders = 'on'
-
-            if self.stats_query:
-                result = self.statsify_result(result)
-                # statsify_result returns a dict with column numbers as keys
-
-        except Exception as e:
-            import traceback
-            logger.error("[Livestatus Query] Error: %s" % e)
-            traceback.print_exc(32)
-            result = []
+                self.response.columnheaders = 'on'
+            # statsify_result returns a dict with column numbers as keys
+            result = self.statsify_result(result)
+            self.total_count = len(result)
 
         if cacheable and not cache_hit:
             # We cannot cache generators, so we must first read them into a list
@@ -388,6 +408,7 @@ class LiveStatusQuery(object):
                 'result': result,
                 'columns': self.columns,
                 'columnheaders': self.response.columnheaders,
+                'total_count': self.total_count,
             })
 
         return result
@@ -477,6 +498,9 @@ class LiveStatusQuery(object):
         """Apply the Filter and Limit headers to the objects of any table"""
         if not cs.without_filter:
             items = filter(cs.filter_func, items)
+        if self.response.wrapped_json and not self.stats_query:
+            items = list(items)
+            self.total_count = len(items)
         # The limit is for the lines of the answer, not for what the Stats count
         if self.limit and not self.stats_query:
             items = islice(items, self.limit)
@@ -602,14 +626,12 @@ class LiveStatusQuery(object):
             # It is a dict with the statsgroupyby: as key
             groupedresult = {}
             for elem in filtresult:
-                # Make a tuple consisting of the stats_group_by values
-                stats_group_by_values = tuple([getattr(elem, 'lsm_'+c)(self) for c in self.stats_group_by])
-                if not stats_group_by_values in groupedresult:
-                    groupedresult[stats_group_by_values] = []
-                groupedresult[stats_group_by_values].append(elem)
-            for group in groupedresult:
-                # All possible combinations of stats_group_by values. group is a tuple
-                resultdict[group] = dict(list(zip(self.stats_group_by, group)))
+                values = [self.get_value(column, elem) for column in self.group_columns]
+                group = repr(values)  # a value can be a list, which cannot be a key
+                if group not in groupedresult:
+                    groupedresult[group] = []
+                    resultdict[group] = dict(zip(self.stats_group_by, values))
+                groupedresult[group].append(elem)
 
         # The number of Stats: statements
         # For each statement there is one function on the stack
@@ -673,6 +695,13 @@ class LiveStatusQuery(object):
             raise LiveStatusQueryError(450, name)
         return column
 
+    def get_value(self, column, item):
+        try:
+            value = column(item, self)
+        except Exception:
+            value = None  # nothing for this object
+        return column.default if value is None else value
+
     def make_filter(self, operator, attribute, reference):
         """
         A function which tells whether a column of an object fulfils a
@@ -687,12 +716,9 @@ class LiveStatusQuery(object):
 
         def accept(item):
             try:
-                value = column(item, self)
-                return matches(column.default if value is None else value) != negated
-            except LiveStatusQueryError:
-                raise
-            except Exception:
-                # This object has no such value, or an unexpected one
+                return matches(self.get_value(column, item)) != negated
+            except (TypeError, AttributeError):
+                # The value has not the type of the column
                 return matches(column.default) != negated
         return accept
 
@@ -753,10 +779,12 @@ class LiveStatusQuery(object):
 
     def make_aggregator(self, name, attribute):
         """A function which computes the result of a Stats header for a list of objects"""
-        attribute = 'lsm_' + attribute
+        column = self.get_column(attribute)
+        if column.datatype not in (int, float, bool):
+            raise self.invalid("the column '%s' is not a number" % attribute)
 
         def values(items):
-            return [float(getattr(item, attribute)(self)) for item in items]
+            return [float(self.get_value(column, item)) for item in items]
 
         def average(items):
             return sum(values(items)) / len(items) if items else 0

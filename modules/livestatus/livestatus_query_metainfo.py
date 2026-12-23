@@ -110,7 +110,7 @@ class LiveStatusQueryMetainfoFilterStack(LiveStatusStack):
             self.put_stack((kind, members))
 
     def not_elements(self):
-        self.put_stack(('Negate', self.get_stack()))
+        self.put_stack(('Negate', *self.take(1)))
 
     def and_elements(self, num):
         """Take num filters from the stack, and them and put the result back"""
@@ -247,15 +247,11 @@ class LiveStatusQueryMetainfo(object):
             elif keyword == 'StatsOr':
                 _, ornum = self.split_option(line)
                 self.structured_data.append((keyword, ornum))
-            elif keyword == 'Separators':
-                _, sep1, sep2, sep3, sep4 = line.split(' ', 5)
-                self.structured_data.append((keyword, sep1, sep2, sep3, sep4))
             elif keyword == 'Localtime':
                 _, self.client_localtime = self.split_option(line)
                 # NO # self.structured_data.append((keyword, client_localtime))
             else:
-                logger.warning("[Livestatus Query Metainfo] Received a line of input which i can't handle: '%s'" % line)
-                self.structured_data.append((keyword, 'Received a line of input which i can\'t handle: %s' % line))
+                self.structured_data.append((keyword, line))
             self.keyword_counter[keyword] += 1
         self.metainfo_filter_stack.and_elements(self.metainfo_filter_stack.qsize())
         self.filter_tree = self.metainfo_filter_stack.get_stack()

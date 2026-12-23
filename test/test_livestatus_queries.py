@@ -11,6 +11,8 @@
 """Livestatus query language: each header, operator and output format."""
 
 import copy
+import itertools
+import json
 import re
 import time
 from unittest import mock
@@ -154,6 +156,106 @@ class SlowRegex(object):
         if timeout < 1:
             raise TimeoutError('regex timed out')
         return None
+
+
+class TestAnswers(QueryTest):
+    """Output formats, and errors in place of an answer, never in the middle of one."""
+
+    def test_output_formats(self):
+        request = 'GET hosts\nColumns: name state\nOutputFormat: '
+        csv = 'test_host_0;0\ntest_router_0;0\n'
+        for name in ('csv', 'CSV'):
+            self.assertEqual(csv, self.ask(request + name))
+        for name in ('json', 'JSON'):
+            self.assertEqual([['test_host_0', 0], ['test_router_0', 0]],
+                             json.loads(self.ask(request + name)))
+        self.assertEqual(self.ask(request + 'python'), self.ask(request + 'Python'))
+        self.assertEqual("Completely invalid GET request 'invalid OutputFormat 'xml', "
+                         "use one of csv, json, python, wrapped_json'\n", self.ask(request + 'xml'))
+
+    def test_wrapped_json(self):
+        def answer(request):
+            return json.loads(self.ask(request + 'OutputFormat: wrapped_json\n'))
+        rows = [['test_host_0', 0], ['test_router_0', 0]]
+        for headers, data, count in (
+                ('', rows, 2), ('Limit: 1\n', rows[:1], 2), ('Filter: name = x\n', [], 0),
+                ('Filter: name = test_router_0\nColumnHeaders: on\n', rows[1:], 1)):
+            self.assertEqual({'data': data, 'total_count': count, 'columns': ['name', 'state']},
+                             answer('GET hosts\nColumns: name state\n' + headers))
+        self.assertEqual({'data': [[2]], 'total_count': 1, 'columns': ['0']},
+                         answer('GET hosts\nStats: state = 0\n'))
+        self.assertEqual({'data': [['test_host_0', 0]], 'total_count': 1,
+                          'columns': ['host_name', 'total']}, answer(
+            'GET services\nColumns: host_name\nStats: sum latency as total\n'))
+        everything = answer('GET hosts\n')
+        self.assertEqual(len(everything['columns']), len(everything['data'][0]))
+        self.assertIn('address', everything['columns'])
+        self.assertEqual(3, len(answer('GET log\n')))
+
+    def test_errors(self):
+        """Only the error, with its code when there is a header for it."""
+        def broken(*args):
+            raise RuntimeError('broken')
+        for output_format in ('csv', 'json', 'python', 'wrapped_json'):
+            for table, header, code, text in (
+                    ('hosts', 'Filter: x = 1', 450, "Invalid GET request, no such column 'x'\n"),
+                    ('contacts', 'Filter: x = 1', 450, "Invalid GET request, no such column 'x'\n"),
+                    ('hosts', 'Stats: x = 1', 450, "Invalid GET request, no such column 'x'\n"),
+                    ('hosts', 'Stats: sum x', 450, "Invalid GET request, no such column 'x'\n"),
+                    ('hosts', 'StatsGroupBy: x\nStats: state = 0', 450,
+                     "Invalid GET request, no such column 'x'\n"),
+                    ('nothing', '', 404, "Invalid GET request, no such table 'nothing'\n"),
+                    ('hosts', 'Stats: sum name', 452,
+                     "Completely invalid GET request 'the column 'name' is not a number'\n"),
+                    ('hosts', 'Filter: alias = x', 500,
+                     "Internal server error: RuntimeError('broken')\n"),
+                    ('hosts', 'Stats: state = 0', 500,
+                     "Internal server error: RuntimeError('broken')\n"),
+                    ('log', '', 500, "Internal server error: RuntimeError('broken')\n")):
+                request = 'GET %s\n%s\nOutputFormat: %s\n' % (table, header, output_format)
+                with self.subTest(request=request), \
+                        mock.patch.object(self.rg.hosts, '__itersorted__', broken), \
+                        mock.patch.object(self.livestatus_broker.livestatus.db,
+                                          'get_live_data_log', broken):
+                    self.assertEqual(text, self.ask(request))
+                    self.assertEqual('%d %11d\n%s' % (code, len(text), text),
+                                     self.ask(request + 'ResponseHeader: fixed16\n'))
+
+    def test_order_of_the_headers(self):
+        headers = ['Columns: name', 'ColumnHeaders: on', 'Filter: name = test_host_0']
+        for permutation in itertools.permutations(headers):
+            self.assertEqual('name\ntest_host_0\n',
+                             self.ask('GET hosts\n%s\n' % '\n'.join(permutation)))
+
+    def test_separators(self):
+        self.assertEqual('test_host_0,0|test_router_0,0\n', self.ask(
+            'GET hosts\nColumns: name state\nSeparators: 124 44 59 47\n'))
+        for value in ('10', '10 59 44 124 1', 'a b c d', '10 10 44 124', '10 59 44 -1', ''):
+            self.assertEqual("Completely invalid GET request 'invalid Separators header'\n",
+                             self.ask('GET hosts\nSeparators: %s\n' % value))
+
+    def test_stats_negate(self):
+        self.assertEqual([[1, 1, 2, 0]], self.rows(
+            'GET hosts\nStats: name = test_host_0\nStats: name = test_host_0\nStatsNegate:\n'
+            'Stats: name = test_host_0\nStats: state = 1\nStatsAnd: 2\nStatsNegate:\n'
+            'Stats: state = 1\n'))
+        for header in ('StatsNegate:', 'Negate:'):
+            self.assertEqual("Completely invalid GET request "
+                             "'cannot combine 1 filters, there are only 0'\n",
+                             self.ask('GET hosts\n%s\n' % header))
+
+    def test_stats_by_list(self):
+        """A list can be a group too."""
+        self.assertEqual([[['test_router_0'], 1], [[], 1]], self.rows(
+            'GET hosts\nColumns: parents\nStats: state = 0\n'))
+
+    def test_unknown_header(self):
+        livestatus_query.LiveStatusQuery.unknown_headers.clear()
+        with mock.patch.object(livestatus_query.logger, 'warning') as warning:
+            for _ in range(3):
+                self.assertEqual(2, len(self.names('GET hosts\nColumns: name\nSort: name asc\n')))
+        self.assertEqual(1, warning.call_count)
+        self.assertEqual('Sort: name asc', warning.call_args[0][1])
 
 
 class TestListOperators(QueryTest):
