@@ -1942,7 +1942,8 @@ class Config(Item):
             mod = to_see.pop()
             if mod.id not in used:
                 used.add(mod.id)
-                to_see.extend(mod.modules)
+                # The modules created from the old Nagios parameters have no such property
+                to_see.extend(getattr(mod, 'modules', []))
         for mod in self.modules:
             if getattr(mod, 'module_type', ''):
                 continue
