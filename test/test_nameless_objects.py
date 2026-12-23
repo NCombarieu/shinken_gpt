@@ -21,7 +21,7 @@ class TestNamelessObjects(ConfFromText):
         """Every type of object that has a name, defined without it."""
         for kind, (_, clss, _, _) in sorted(Config.types_creations.items()):
             name = getattr(clss, 'name_property', '')
-            if not name or kind == 'service':
+            if not name or kind in ('service', 'serviceextinfo'):
                 continue
             with self.subTest(kind):
                 self.load("define %s{\n notes nameless\n}\n" % kind + HOST)

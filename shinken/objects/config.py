@@ -760,7 +760,7 @@ class Config(Item):
         'hostextinfo':
             (HostExtInfo, HostsExtInfo, 'hostsextinfo', True),
         'serviceextinfo':
-            (ServiceExtInfo, ServicesExtInfo, 'servicesextinfo', True),
+            (ServiceExtInfo, ServicesExtInfo, 'servicesextinfo', False),
     }
 
     # This tab is used to transform old parameters name into new ones
