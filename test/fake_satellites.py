@@ -1,0 +1,131 @@
+"""An arbiter configuration and fake daemons that answer it, for the high availability tests.
+
+Only the HTTP client is replaced: the links, the dispatcher and the arbiter are the real ones.
+"""
+
+import pickle
+from unittest import mock
+
+from conf_from_text import ConfFromText
+
+from shinken.dispatcher import Dispatcher
+from shinken.http_client import HTTPException
+
+HOSTS = ''.join("define host{\n use gen-host\n host_name host-%d\n contacts admin\n}\n" % i
+                for i in range(4))
+
+CONTACT = "define contact{\n contact_name admin\n notificationways nw\n}\n"
+
+
+def daemon(kind, name, port, **properties):
+    lines = ['%s_name %s' % (kind, name), 'address %s' % name, 'port %d' % port]
+    lines.extend('%s %s' % item for item in properties.items())
+    return 'define %s{\n %s\n}\n' % (kind, '\n '.join(lines))
+
+
+ARBITERS = (daemon('arbiter', 'arbiter-master', 7770, host_name='master.example.com')
+            + daemon('arbiter', 'arbiter-spare', 7770, host_name='spare.example.com', spare=1))
+SCHEDULERS = (daemon('scheduler', 'scheduler-master', 7768)
+              + daemon('scheduler', 'scheduler-spare', 7768, spare=1))
+SATELLITES = (daemon('poller', 'poller-1', 7771) + daemon('reactionner', 'reactionner-1', 7769)
+              + daemon('broker', 'broker-1', 7772, manage_arbiters=1))
+
+
+class FakeDaemon:
+    """What answers at an address, with the configurations that it manages."""
+
+    def __init__(self, name):
+        self.name = name
+        self.calls = []
+        # The exception that each request gets, None when the daemon answers
+        self.error = None
+        # Path of a request -> its answer, or the exception to raise
+        self.answers = {}
+        # Configuration id -> push flavor
+        self.managed = {}
+        self.confs = []
+
+    def answer(self, path, args):
+        self.calls.append(path)
+        answer = self.error or self.answers.get(path)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is not None:
+            return answer
+        if path == 'ping':
+            return 'pong'
+        if path == 'what_i_managed':
+            # JSON only has texts for the keys
+            return {str(cfg_id): flavor for cfg_id, flavor in self.managed.items()}
+        if path in ('have_conf', 'got_conf'):
+            return bool(self.managed)
+        if path == 'put_conf':
+            conf = args['conf']
+            self.confs.append(conf)
+            if 'instance_name' in conf:  # a scheduler has only one
+                self.managed = {0: conf['push_flavor']}
+            else:
+                self.managed.update({cfg_id: sched['push_flavor']
+                                     for cfg_id, sched in conf['schedulers'].items()})
+        elif path == 'wait_new_conf':
+            self.managed = {}
+        elif path == 'get_external_commands':
+            return pickle.dumps([])
+        return None
+
+    def get(self, path, args={}, wait='short'):
+        return self.answer(path, args)
+
+    def post(self, path, args, wait='short'):
+        return self.answer(path, args)
+
+    def count(self, path):
+        return self.calls.count(path)
+
+
+class FakeSatellitesTest(ConfFromText):
+    """The master arbiter, in front of daemons that the tests stop and start."""
+
+    objects = HOSTS + CONTACT + ARBITERS + SCHEDULERS + SATELLITES
+
+    def setUp(self):
+        self.load(self.objects)
+        self.assert_correct()
+        self.daemons = {}
+
+        def connect(address, **options):
+            con = self.daemons.setdefault(address, FakeDaemon(address))
+            con.uri = 'http://%s/' % address
+            return con
+        patcher = mock.patch('shinken.objects.satellitelink.HTTPClient', side_effect=connect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.arbiter_conf = self.dispatcher.conf
+        self.dispatcher = Dispatcher(self.arbiter_conf, self.link('arbiter-master'))
+        for link in self.links():
+            self.daemons[link.address] = FakeDaemon(link.address)
+
+    def links(self):
+        conf = self.arbiter_conf
+        return [link for links in (conf.arbiters, conf.schedulers, conf.pollers,
+                                   conf.reactionners, conf.brokers, conf.receivers)
+                for link in links]
+
+    def link(self, name):
+        return next(link for link in self.links() if link.get_name() == name)
+
+    def stop(self, name):
+        self.daemons[name].error = HTTPException('Connection refused')
+
+    def restart(self, name):
+        """The daemon answers again, it lost its configuration"""
+        self.daemons[name].error = None
+        self.daemons[name].managed = {}
+
+    def tick(self):
+        """What the main loop of the arbiter does each second for the dispatch"""
+        self.dispatcher.check_alive()
+        self.dispatcher.check_dispatch()
+        self.dispatcher.dispatch()
+        self.dispatcher.check_bad_dispatch()

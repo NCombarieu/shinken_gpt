@@ -180,6 +180,8 @@ class Arbiter(Daemon):
                                       debug, debug_file)
 
         self.graceful_enabled = False
+        # The Arbiter has no properties: this is the value until the configuration is loaded
+        self.aggressive_memory_management = False
         self.config_files = config_files
         self.verify_only = verify_only
         self.analyse = analyse
@@ -488,6 +490,7 @@ class Arbiter(Daemon):
         self.daemon_enabled = self.conf.daemon_enabled
         self.daemon_thread_pool_size = self.conf.daemon_thread_pool_size
         self.http_backend = getattr(self.conf, 'http_backend', 'auto')
+        self.aggressive_memory_management = self.conf.aggressive_memory_management
 
         self.accept_passive_unknown_check_results = BoolProp.pythonize(
             getattr(self.me, 'accept_passive_unknown_check_results', '0')
