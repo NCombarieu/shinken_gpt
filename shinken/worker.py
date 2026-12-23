@@ -48,26 +48,19 @@ class Worker(object):
     The worker is a process launch by theses process and read Message in a Queue
     (self.s) (slave)
     They launch the Check and then send the result in the Queue self.m (master)
-    they can die if they do not do anything (param timeout)
 
     """
 
     id = 0  # None
     _process = None
-    _mortal = None
-    _idletime = None
-    _timeout = None
     _c = None
 
-    def __init__(self, id, s, returns_queue, processes_by_worker, mortal=True, timeout=300,
+    def __init__(self, id, s, returns_queue, processes_by_worker,
                  max_plugins_output_length=8192, target=None, loaded_into='unknown',
                  http_daemon=None):
         self.id = self.__class__.id
         self.__class__.id += 1
 
-        self._mortal = mortal
-        self._idletime = 0
-        self._timeout = timeout
         self.s = None
         self.processes_by_worker = processes_by_worker
         self._c = Queue()  # Private Control queue for the Worker
@@ -140,7 +133,6 @@ class Worker(object):
                 # print "I", self.id, "I've got a message!"
         except Empty:
             if len(self.checks) == 0:
-                self._idletime = self._idletime + 1
                 time.sleep(1)
         # Maybe the Queue() is not available, if so, just return
         # get back to work :)
@@ -165,7 +157,6 @@ class Worker(object):
             return
         for chk in self.checks:
             if chk.status == 'queue':
-                self._idletime = 0
                 try:
                     r = chk.execute()
                 except Exception as exp:

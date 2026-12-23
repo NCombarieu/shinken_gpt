@@ -656,8 +656,7 @@ class Satellite(BaseSatellite):
 
 
     # Create and launch a new worker, and put it into self.workers
-    # It can be mortal or not
-    def create_and_launch_worker(self, module_name='fork', mortal=True):
+    def create_and_launch_worker(self, module_name='fork'):
         # create the input queue of this worker
         try:
             q = self.manager.Queue()
@@ -687,7 +686,7 @@ class Satellite(BaseSatellite):
         # We want to give to the Worker the name of the daemon (poller or reactionner)
         cls_name = self.__class__.__name__.lower()
         w = Worker(1, q, self.returns_queue, self.processes_by_worker,
-                   mortal=mortal, max_plugins_output_length=self.max_plugins_output_length,
+                   max_plugins_output_length=self.max_plugins_output_length,
                    target=target, loaded_into=cls_name, http_daemon=self.http_daemon)
         w.module_name = module_name
         # save this worker

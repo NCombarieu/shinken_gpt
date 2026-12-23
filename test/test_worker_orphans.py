@@ -44,7 +44,7 @@ threading.Thread(target=daemon.run, daemon=True).start()
 deadline = time.time() + 20
 while getattr(daemon.srv.srv, 'socket', None) is None and time.time() < deadline:
     time.sleep(0.05)
-w = Worker(1, Queue(), Queue(), 1, mortal=False, loaded_into='test', http_daemon=daemon)
+w = Worker(1, Queue(), Queue(), 1, loaded_into='test', http_daemon=daemon)
 w.start()
 print(w._process.pid, flush=True)
 time.sleep(600)
