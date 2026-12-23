@@ -1288,8 +1288,8 @@ livestatus_attribute_map = {
         },
         'latency': {
             'description': 'Time difference between scheduled check time and actual check time',
-            'function': lambda item, req: item.latency,  # CONTROLME INSORTME
-            'datatype': float,
+            'function': lambda item, req: int(item.latency),
+            'datatype': int,
         },
         'last_check': {
             'description': 'The time of the last check (Unix timestamp)',
@@ -1339,11 +1339,6 @@ livestatus_attribute_map = {
         'last_time_unknown': {
             'description': 'The last time the service was UNKNOWN (Unix timestamp)',
             'function': lambda item, req: item.last_time_unknown,  # CONTROLME INSORTME
-            'datatype': int,
-        },
-        'latency': {
-            'description': 'Time difference between scheduled check time and actual check time',
-            'function': lambda item, req: int(item.latency),
             'datatype': int,
         },
         'long_plugin_output': {

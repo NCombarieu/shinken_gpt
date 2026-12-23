@@ -24,11 +24,14 @@
 
 import time
 import os
+from itertools import islice
 
 from shinken.log import logger
+from .livestatus_lines import split_lines
 from .livestatus_query import LiveStatusQuery
 from .livestatus_response import LiveStatusResponse
 from .livestatus_constraints import LiveStatusConstraints
+from .livestatus_query_error import LiveStatusQueryError
 from .livestatus_query_metainfo import LiveStatusQueryMetainfo
 
 
@@ -42,6 +45,9 @@ class LiveStatusWaitQuery(LiveStatusQuery):
         self.wait_start = time.time()
         self.wait_timeout = 0
         self.wait_trigger = 'all'
+        # Calls which give the WaitCondition headers to the log store. They are
+        # done again each time the condition is checked, see get_live_data_log()
+        self.log_filters = []
 
     def parse_input(self, data):
         """Parse the lines of a livestatus request.
@@ -53,7 +59,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
 
         """
         metafilter = ""
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:
@@ -123,7 +129,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     self.prefiltercolumns.append(attribute)
                     self.filter_stack.put(self.make_filter(operator, attribute, reference))
                     if self.table == 'log':
-                        self.db.add_filter(operator, attribute, reference)
+                        self.log_filters.append(('add_filter', (operator, attribute, reference)))
                 else:
                     logger.warning("[Livestatus Wait Query] Illegal operation: %s", str(operator))
                     pass  # illegal operation
@@ -134,7 +140,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 # Put the function back onto the stack
                 self.filter_stack.and_elements(andnum)
                 if self.table == 'log':
-                    self.db.add_filter_and(andnum)
+                    self.log_filters.append(('add_filter_and', (andnum,)))
             elif keyword == 'WaitConditionOr':
                 _, ornum = self.split_option(line)
                 # Take the last ornum functions from the stack
@@ -142,7 +148,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 # Put the function back onto the stack
                 self.filter_stack.or_elements(ornum)
                 if self.table == 'log':
-                    self.db.add_filter_or(ornum)
+                    self.log_filters.append(('add_filter_or', (ornum,)))
             elif keyword == 'WaitTimeout':
                 _, self.wait_timeout = self.split_option(line)
                 self.wait_timeout = int(self.wait_timeout) / 1000
@@ -157,9 +163,6 @@ class LiveStatusWaitQuery(LiveStatusQuery):
 
         # Make one big filter where the single filters are anded
         self.filter_stack.and_elements(self.filter_stack.qsize())
-
-        # if self.table == 'log':
-        #    self.sql_filter_stack.and_elements(self.sql_filter_stack.qsize())
 
         self.metainfo = LiveStatusQueryMetainfo(metafilter)
 
@@ -177,7 +180,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
             # Remember the number of stats filters. We need these numbers as columns later.
             # But we need to ask now, because get_live_data() will empty the stack
             if self.table == 'log':
-                result = self.get_live_data_log()
+                result = self.get_live_data_log(self.get_constraints())
             else:
                 # If the pnpgraph_present column is involved, then check
                 # with each request if the pnp perfdata path exists
@@ -188,6 +191,8 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     self.pnp_path_readable = False
                 # Apply the filters on the broker's host/service/etc elements
                 result = self.get_live_data()
+        except LiveStatusQueryError:
+            raise
         except Exception as e:
             import traceback
             logger.error("[Livestatus Wait Query]  Error: %s" % e)
@@ -216,20 +221,37 @@ class LiveStatusWaitQuery(LiveStatusQuery):
 
         handler = self.objects_get_handlers.get(self.table, None)
         if not handler:
-            print(("Got unhandled table: %s" % (self.table)))
+            logger.warning("[Livestatus Wait Query] Got unhandled table: %s", self.table)
             return []
 
+        return handler(self, self.get_constraints())
+
+    def get_constraints(self):
         # Get the function which implements the Filter: statements
         filter_func = self.filter_stack.get_stack()
-        without_filter = len(self.filtercolumns) == 0
-
-        cs = LiveStatusConstraints(filter_func, without_filter, self.authuser)
-        result = handler(self, cs)
-
         # A LiveStatusWaitQuery is launched several times, so we need to
         # put back the big filter function
         self.filter_stack.put_stack(filter_func)
-        return result
+        without_filter = len(self.filtercolumns) == 0
+        return LiveStatusConstraints(filter_func, without_filter, self.authuser)
+
+    def get_live_data_log(self, cs):
+        """Return the first log line which fulfils the condition, if any.
+
+        The filters waiting in the log store are those of the query which
+        follows the wait: put them aside and give ours. A log store which
+        cannot do that is read without a preselection of the lines.
+        """
+        swap_filters = getattr(self.db, 'swap_filters', None)
+        if swap_filters is None:
+            return list(islice(super(LiveStatusWaitQuery, self).get_live_data_log(cs), 1))
+        filters_of_the_query = swap_filters()
+        try:
+            for method, args in self.log_filters:
+                getattr(self.db, method)(*args)
+            return list(islice(super(LiveStatusWaitQuery, self).get_live_data_log(cs), 1))
+        finally:
+            swap_filters(filters_of_the_query)
 
     def condition_fulfilled(self):
         '''

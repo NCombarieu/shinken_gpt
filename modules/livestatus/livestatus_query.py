@@ -31,6 +31,7 @@ from shinken.log import logger
 from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
+from .livestatus_lines import split_lines
 from .livestatus_constraints import LiveStatusConstraints
 from .livestatus_query_metainfo import LiveStatusQueryMetainfo
 from .livestatus_response import Separators
@@ -145,7 +146,7 @@ class LiveStatusQuery(object):
         sets the attributes of the request object
 
         """
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:

@@ -24,3 +24,6 @@
 
 
 from .module import get_instance, properties
+
+# External log stores (mongodb...) import these names from the package
+from .module import LiveStatusStack, LOGCLASS_INVALID, Logline

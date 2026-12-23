@@ -24,6 +24,12 @@
 #  3. si SHINKEN_STATUS_WEBUI=1 : modules/status-webui.cfg est créé s'il
 #     n'existe pas (écoute 0.0.0.0:8080), et status-webui est ajouté à la ligne
 #     « modules » de brokers/broker-master.cfg s'il n'y figure pas.
+#  4. module livestatus : « host 127.0.0.1 » (ou localhost) devient
+#     SHINKEN_LIVESTATUS_HOST (0.0.0.0 par défaut), sinon le port publié ne
+#     répondrait pas. Pour garder l'adresse locale, dans un pod par exemple :
+#     SHINKEN_LIVESTATUS_HOST=127.0.0.1 dans le conteneur de l'arbiter, car
+#     c'est lui qui envoie au broker la configuration de ses modules.
+#     Une autre adresse n'est pas touchée.
 #
 # Secret partagé : les daemons ne répondent qu'aux requêtes qui le portent.
 # Si rien n'est fourni (variable SHINKEN_SHARED_SECRET_FILE, ou fichier
@@ -86,6 +92,29 @@ rewrite_addresses() {
   ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
+rewrite_livestatus_host() {
+  # $1 = fichier .cfg, $2 = adresse ; réécrit en place (dans la copie) l'adresse
+  # d'écoute locale des modules de type livestatus.
+  awk -v address="$2" '
+    function flush(   i) {
+      for (i = 1; i <= n; i++) {
+        if (livestatus && buf[i] ~ /^[[:space:]]*host[[:space:]]+(localhost|127\.0\.0\.1)([[:space:]]|;|$)/) {
+          sub(/(localhost|127\.0\.0\.1)/, address, buf[i])
+        }
+        print buf[i]
+      }
+      n = 0; livestatus = 0
+    }
+    /^[[:space:]]*define[[:space:]]/ { flush() }
+    {
+      buf[++n] = $0
+      if ($1 == "module_type" && $2 == "livestatus") livestatus = 1
+      if ($0 ~ /^[[:space:]]*\}/) flush()
+    }
+    END { flush() }
+  ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
 prepare_container_config() {
   [ "${SHINKEN_CONTAINER_DNS:-0}" = "1" ] || return 0
 
@@ -129,6 +158,13 @@ EOF
         -e '/status-webui/! s/^([[:space:]]*modules[[:space:]]+[^;#]*[^;#[:space:]])/\1,status-webui/' \
         "$broker_cfg"
     fi
+  fi
+
+  # 4. Adresse d'écoute de Livestatus
+  if [ -d "$runtime_root/modules" ]; then
+    find "$runtime_root/modules" -type f -name '*.cfg' | while IFS= read -r cfg; do
+      rewrite_livestatus_host "$cfg" "${SHINKEN_LIVESTATUS_HOST:-0.0.0.0}"
+    done
   fi
 
   config_root="$runtime_root"

@@ -25,6 +25,7 @@
 import re
 import time
 from .counter import Counter
+from .livestatus_lines import split_lines
 from .livestatus_stack import LiveStatusStack
 from shinken.log import logger
 
@@ -190,7 +191,7 @@ class LiveStatusQueryMetainfo(object):
         where the first element is the keyword
         """
         self.structured_data = []
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:

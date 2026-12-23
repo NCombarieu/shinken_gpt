@@ -252,8 +252,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # Maintenance part
         'maintenance_check_command':
             StringProp(default='', fill_brok=['full_status']),
-        'maintenance_period':
-            StringProp(default='', brok_transformation=to_name_if_possible, fill_brok=['full_status']),
         'maintenance_checks_enabled':
             BoolProp(default=False, fill_brok=['full_status']),
         'maintenance_check_period':
