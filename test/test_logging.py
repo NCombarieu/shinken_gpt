@@ -35,6 +35,7 @@ except ImportError:  # python 3
     from io import StringIO
 
 import tempfile
+from unittest.mock import patch
 from tempfile import NamedTemporaryFile
 
 import __import_shinken
@@ -95,6 +96,18 @@ class TestLevels(NoSetup, ShinkenTest):
         logger.setLevel(logging.CRITICAL)
         logger.load_obj(Dummy())
         self.assertEqual(logger.level, min(CRITICAL, INFO))
+
+
+    def test_load_obj_again_does_not_duplicate_the_broks(self):
+        # A broker or a receiver calls it at each configuration
+        logger = Log(name=None, log_set=True)
+        first, last = Collector(), Collector()
+        for collector in (first, last, last):
+            logger.load_obj(collector)
+        with patch('sys.stdout', StringIO()):
+            logger.info('Some log-message')
+        self.assertEqual([], first.list)
+        self.assertEqual(1, len(last.list))
 
 
 class TestBasics(NoSetup, ShinkenTest):

@@ -151,8 +151,14 @@ class Log(logging.Logger):
     def load_obj(self, object, name_=None):
         """ We load the object where we will put log broks
         with the 'add' method
+
+        It replaces the object given before: the brokers and the receivers call
+        this for each new configuration, and must not send each line several times.
         """
         global _brokhandler_
+        for handler in list(self.handlers):
+            if isinstance(handler, BrokHandler):
+                self.removeHandler(handler)
         _brokhandler_ = BrokHandler(object)
         if name_ is not None or self.name is not None:
             if name_ is not None:

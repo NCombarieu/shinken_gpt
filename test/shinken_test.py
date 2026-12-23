@@ -191,6 +191,8 @@ class ShinkenTest(unittest.TestCase):
         # not impact scheduler modules ones, especially we are asking for arbiter type :)
         if len(self.conf.arbiters) == 1:
             arbdaemon = Arbiter([''], [''], False, False, None, None)
+            # The daemon took the log lines for itself: this test is the arbiter
+            self.log.load_obj(self)
             # only load if the module_dir is reallyexisting, so was set explicitly
             # in the test configuration
             if os.path.exists(getattr(self.conf, 'modules_dir', '')):

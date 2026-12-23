@@ -86,9 +86,12 @@ class ConfFromText(ShinkenTest):
         return self.conf
 
     def logs(self):
-        """What was logged while the configuration was loaded, as one text."""
+        """What was logged by the arbiter, then by the scheduler, as one text."""
         res = []
-        for brok in self.broks:
+        broks = list(self.broks)
+        if hasattr(self, 'sched'):
+            broks.extend(self.sched.broks)
+        for brok in broks:
             if brok.type == 'log':
                 brok.prepare()
                 res.append(brok.data['log'])
