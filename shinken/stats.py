@@ -154,7 +154,7 @@ class Stats(object):
         address = self.statsd_addr
         if not (self.statsd_enabled and address and self.name and _type in self.statsd_types):
             return
-        packet = '%s:%d|%s' % (self.get_metric_name(k), value, unit)
+        packet = '%s:%s|%s' % (self.get_metric_name(k), value, unit)
         try:
             self.statsd_sock.sendto(packet.encode('utf-8'), address)
         except (OSError, UnicodeError):
@@ -165,18 +165,19 @@ class Stats(object):
 
     # Will increment a counter key
     def incr(self, k, v, t):
-        self.send_metric(k, v, 'c', t)
+        self.send_metric(k, int(v), 'c', t)
 
 
     # Will send a gauge value
     def gauge(self, k, v, t):
-        self.send_metric(k, v, 'g', t)
+        # Some are under 1, like the latency in seconds of the checks
+        self.send_metric(k, round(v, 3), 'g', t)
 
 
     # Will increment a timer key, if None, start at 0
     def timing(self, k, v, t):
         # beware, we are sending ms here, v is in s
-        self.send_metric(k, v * 1000, 'ms', t)
+        self.send_metric(k, int(v * 1000), 'ms', t)
 
 
     def harvester(self):

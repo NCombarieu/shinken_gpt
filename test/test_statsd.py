@@ -83,6 +83,16 @@ def test_name_and_value_of_the_metrics(server, caplog, options, prefix, suffix):
     assert len(errors) == (1 if options.get("statsd_pattern", "").startswith("x.") else 0)
 
 
+def test_gauge_with_decimals(server):
+    """The latency of the checks is a number of seconds, often under 1."""
+    stats = make_stats(port_of(server))
+    stats.load_statsd()
+    for value in (0.25, 1 / 3, 0.0, 12, 5 * 1024 ** 3):
+        stats.gauge("latency", value, "queue")
+    assert [line.partition(":")[2] for line in received(server, 5)] == [
+        "0.25|g", "0.333|g", "0.0|g", "12|g", "5368709120|g"]
+
+
 def test_only_the_types_asked_for(server):
     stats = make_stats(port_of(server), statsd_types="queue, system")
     stats.load_statsd()
