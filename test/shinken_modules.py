@@ -55,9 +55,6 @@ class LivestatusTest(ShinkenTest):
     query_cache = False
 
     def setUp(self):
-        # Each scheduler loop moves the clock of the tests, not the one of the
-        # logger (Python 3.13): start again from the real time.
-        time_hacker.my_offset = 0
         self.setup_with_file(self.config)
         Comment.id = 1
         self.tmpdir = tempfile.mkdtemp()

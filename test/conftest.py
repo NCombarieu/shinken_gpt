@@ -2,6 +2,7 @@
 
 import os
 import re
+import signal
 import sys
 import unittest
 
@@ -26,6 +27,27 @@ def _assert_regexp_matches(self, text, expected_regexp, msg=None):
 
 
 unittest.TestCase.assertRegexpMatches = _assert_regexp_matches
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item):
+    """Give each test the clock and the signals of a new process.
+
+    The clock of the ShinkenTest classes is a fake one, that each test moves:
+    without this, the result of a test depends on those that ran before it. The
+    daemons that the tests create catch the signals, Ctrl-C included.
+    """
+    shinken_test = sys.modules.get("shinken_test")
+    if shinken_test is not None:
+        shinken_test.time_hacker.my_offset = 0
+        if item.cls is not None and issubclass(item.cls, shinken_test.ShinkenTest):
+            shinken_test.time_hacker.set_my_time()
+        else:
+            shinken_test.time_hacker.set_real_time()
+    handlers = [(number, signal.getsignal(number)) for number in (signal.SIGINT, signal.SIGTERM)]
+    yield
+    for number, handler in handlers:
+        signal.signal(number, handler)
 
 
 @pytest.fixture(autouse=True, scope="session")

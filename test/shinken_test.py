@@ -108,12 +108,18 @@ class TimeHacker(object):
         self.my_starttime = time.time()
         self.my_oldtime = time.time
         self.original_time_time = time.time
+        self.original_time_time_ns = time.time_ns
         self.original_time_sleep = time.sleep
         self.in_real_time = True
     
     
     def my_time_time(self):
         return self.my_oldtime() + self.my_offset
+    
+    
+    # The logger of Python 3.13 dates its lines with it
+    def my_time_time_ns(self):
+        return self.original_time_time_ns() + int(self.my_offset * 10**9)
     
     
     def my_time_sleep(self, delay):
@@ -127,6 +133,7 @@ class TimeHacker(object):
     def set_my_time(self):
         if self.in_real_time:
             time.time = self.my_time_time
+            time.time_ns = self.my_time_time_ns
             time.sleep = self.my_time_sleep
             self.in_real_time = False
     
@@ -137,6 +144,7 @@ class TimeHacker(object):
     def set_real_time(self):
         if not self.in_real_time:
             time.time = self.original_time_time
+            time.time_ns = self.original_time_time_ns
             time.sleep = self.original_time_sleep
             self.in_real_time = True
 
