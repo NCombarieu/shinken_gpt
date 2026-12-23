@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
+import itertools
 import time
 
 # Import all objects we will need
@@ -92,6 +93,11 @@ class Regenerator(object):
         self.inp_servicegroups = {}
         self.inp_contactgroups = {}
         self.inp_shared_names = {}
+
+        # The arbiter numbers all the hosts and services again at each reload: the
+        # new ids of one scheduler can be the old ones of another one, that did not
+        # reload yet. So we give them ids of our own
+        self.new_ids = itertools.count(1)
 
         # Do not ask for full data resent too much
         self.last_need_data_send = time.time()
@@ -345,6 +351,7 @@ class Regenerator(object):
             self.linkify_contacts(h, 'contacts')
 
             # We can really declare this host OK now
+            h.id = next(self.new_ids)
             self.hosts.add_item(h)
 
         # Count the tags
@@ -399,6 +406,7 @@ class Regenerator(object):
             self.linkify_contacts(s, 'contacts')
 
             # We can really declare this service OK now
+            s.id = next(self.new_ids)
             self.services.add_item(s, index=True)
 
         # Count the tags

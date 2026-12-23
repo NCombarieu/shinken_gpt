@@ -239,6 +239,29 @@ class TestReloadOfOneInstance(ReloadTest):
             for group in service.servicegroups:
                 self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
 
+    def test_ids_of_the_other_instance(self):
+        """The arbiter numbers all the hosts again, but one scheduler is late, or down."""
+        def renumber(broks):
+            ids = {}  # of the services, that come after the hosts
+            for brok in broks:
+                if brok.type == 'initial_hostgroup_status':
+                    ids.clear()
+                if brok.type in ('initial_host_status', 'initial_service_status'):
+                    ids[brok.data['id']] = brok.data['id'] = len(ids)
+                elif brok.type == 'initial_servicegroup_status':
+                    brok.data['members'] = [(ids.get(old), name)
+                                            for old, name in brok.data['members']]
+            return broks
+
+        self.play(renumber(self.stream(0, self.odd)))
+        self.play(renumber(self.stream(1, self.odd)))
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+        for instance in (0, 1, 0):
+            self.play(renumber(self.stream(instance, self.odd)))
+            self.assertEqual(expected, self.answers())
+
     def test_late_results_of_the_previous_scheduler(self):
         """A host goes to the scheduler 0, that is the first to have the new configuration."""
         def is_mine(host_name):
