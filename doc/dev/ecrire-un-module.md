@@ -217,6 +217,17 @@ courants : `initial_host_status`, `initial_service_status`, `host_check_result`,
 scheduler. L'arbiter en donne une à chaque scheduler actif. Elle garde son numéro si un
 scheduler de secours la reprend. Les numéros peuvent changer à un rechargement.
 
+À un rechargement, chaque scheduler envoie `program_status`, tous ses objets, puis
+`initial_broks_done`. Un hôte peut alors passer d'un scheduler à un autre : s'il manque
+chez le premier, il n'est pas forcément supprimé. `shinken/misc/reloadwatch.py` dit
+quand on peut l'oublier :
+
+- quand tous les schedulers ont envoyé leurs objets ;
+- sinon après 30 secondes : l'un d'eux est arrêté, ou un autre broker s'en occupe.
+
+Dans `program_status`, `brok.data['nb_instances']` est le nombre de configurations de
+l'arbiter. Elles sont numérotées à partir de 0.
+
 `shinken/misc/regenerator.py` reconstruit les hôtes, les services et les contacts à partir
 des broks. Livestatus s'en sert.
 

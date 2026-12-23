@@ -243,9 +243,9 @@ class TestPublicFields(WebUITest, ConfFromText):
 
 class TestDeletedObjects(WebUITest):
 
-    def initial_broks(self, instance_id, names):
+    def initial_broks(self, instance_id, names, nb_instances=0):
         self.brok('clean_all_my_instance_id', {'instance_id': instance_id})
-        self.brok('program_status', {'instance_id': instance_id})
+        self.brok('program_status', {'instance_id': instance_id, 'nb_instances': nb_instances})
         for name in names:
             self.brok('initial_host_status', {'instance_id': instance_id, 'host_name': name})
             self.brok('initial_service_status', {'instance_id': instance_id, 'host_name': name,
@@ -262,10 +262,11 @@ class TestDeletedObjects(WebUITest):
         self.initial_broks(1, ['srv-1', 'srv-2'])
         self.initial_broks(2, ['srv-3'])
         self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
-        self.initial_broks(1, ['srv-1', 'srv-4'])
-        self.assertEqual(['srv-1', 'srv-3', 'srv-4'], self.names())
-        self.initial_broks(1, [])
-        self.assertEqual(['srv-3'], self.names())
+        for names, expected in ((['srv-1', 'srv-4'], ['srv-1', 'srv-3', 'srv-4']),
+                                ([], ['srv-3'])):
+            self.initial_broks(1, names)
+            self.initial_broks(2, ['srv-3'])
+            self.assertEqual(expected, self.names())
 
     def test_host_moved_to_another_scheduler(self):
         self.initial_broks(1, ['srv-1', 'srv-2'])
@@ -292,6 +293,47 @@ class TestDeletedObjects(WebUITest):
             self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
             clock[0] += 31
             self.assertEqual(['srv-2', 'srv-3'], self.names())
+
+    def test_host_that_moves_to_a_new_scheduler(self):
+        clock = [100000.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.initial_broks(0, ['srv-1', 'srv-2'], 1)
+            clock[0] += 3600
+            self.initial_broks(0, ['srv-1'], 2)
+            clock[0] += 9
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            self.initial_broks(1, ['srv-2'], 2)
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            # The next one never comes: it is down, or another broker has it
+            clock[0] += 3600
+            self.initial_broks(0, [], 3)
+            self.initial_broks(1, ['srv-2'], 3)
+            clock[0] += 29
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            clock[0] += 2
+            self.assertEqual(['srv-2'], self.names())
+
+    def test_host_that_moves_with_two_reloads_together(self):
+        clock = [100000.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.initial_broks(0, ['srv-1', 'srv-2', 'srv-4'], 2)
+            self.initial_broks(1, ['srv-3'], 2)
+            for new in ({0: ['srv-1'], 1: ['srv-2', 'srv-3', 'srv-4']},
+                        {1: ['srv-3', 'srv-4'], 0: ['srv-1', 'srv-2']},
+                        {1: ['srv-3'], 0: ['srv-1', 'srv-2', 'srv-4']}):
+                clock[0] += 10
+                for instance_id, names in new.items():
+                    self.initial_broks(instance_id, names, 2)
+                    self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            # The second one begins before the end of the first one: wait again
+            for _ in range(2):
+                clock[0] += 25
+                self.initial_broks(0, ['srv-1', 'srv-2'], 2)
+                self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            clock[0] += 25
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            self.initial_broks(1, ['srv-3', 'srv-4'], 2)
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
 
     def test_late_result_of_the_previous_scheduler(self):
         self.initial_broks(1, ['srv-1', 'srv-2'])
@@ -325,12 +367,49 @@ class TestDeletedObjects(WebUITest):
         self.assertEqual({'scheduler-<a>', 'scheduler-b'}, set(schedulers))
         self.assertAlmostEqual(time.time(), schedulers['scheduler-b']['last_news'], delta=60)
         self.assertNotIn('No news from', self.get('/')[1])
+        self.assertEqual([], self.status()['without_news'])
 
         self.module._schedulers[1]['last_news'] -= 100
         page = self.get('/')[1]
         self.assertEqual(1, page.count('No news from'))
-        self.assertIn('No news from the scheduler scheduler-&lt;a&gt; for 100 seconds', page)
+        self.assertIn('No news from the scheduler scheduler-&lt;a&gt; for 100 seconds about 1 '
+                      'hosts and 1 services', page)
+        self.assertNotIn('It works', page)
+        self.assertEqual(['scheduler-<a>'], [entry['scheduler']
+                                             for entry in self.status()['without_news']])
         self.assertEqual(['srv-1', 'srv-2'], self.names())
+
+    def test_scheduler_known_with_two_configurations(self):
+        """scheduler-b is dead, and scheduler-a has the configuration 0 now: nobody runs the 1."""
+        def news(instance_id, name, ago):
+            self.brok('update_program_status', {'instance_id': instance_id, 'instance_name': name})
+            self.module._schedulers[instance_id]['last_news'] -= ago
+
+        for silent, living in ((0, 1), (1, 0)):
+            with self.subTest(silent=silent):
+                self.module._schedulers.clear()
+                self.initial_broks(0, ['srv-1', 'srv-2'] if silent == 0 else ['srv-3'])
+                self.initial_broks(1, ['srv-1', 'srv-2'] if silent == 1 else ['srv-3'])
+                news(silent, 'scheduler-a', 100)
+                news(living, 'scheduler-a', 0)
+                status = self.status()
+                self.assertEqual({'scheduler-a'}, set(status['schedulers']))
+                now = time.time()
+                self.assertAlmostEqual(now, status['schedulers']['scheduler-a']['last_news'],
+                                       delta=60)
+                entry, = status['without_news']
+                self.assertAlmostEqual(now - 100, entry.pop('last_news'), delta=60)
+                self.assertEqual({'scheduler': 'scheduler-a', 'hosts': 2, 'services': 2}, entry)
+                page = self.get('/')[1]
+                self.assertEqual(1, page.count('No news from'))
+                self.assertIn('No news from the scheduler scheduler-a for 100 seconds about 2 '
+                              'hosts and 2 services', page)
+                self.assertIn('It works, but with other hosts', page)
+                # Then it dies too
+                self.module._schedulers[living]['last_news'] -= 80
+                page = self.get('/')[1]
+                self.assertEqual(2, page.count('No news from'))
+                self.assertNotIn('It works', page)
 
     def test_states_during_the_reload(self):
         """The page is never void, and the last known state is kept."""

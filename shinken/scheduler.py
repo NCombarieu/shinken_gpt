@@ -49,11 +49,23 @@ from shinken.http_client import HTTPClient, HTTPExceptions, HTTPNotReady
 from shinken.stats import statsmgr
 from shinken.misc.common import DICT_MODATTR, RateLimiter
 
+
+def only_logs(broks):
+    """The broks to keep for a broker that will get all the objects again.
+
+    The alerts and the notifications are in the lines of log: the history of Livestatus has no
+    other source. The other broks are older than the state of the objects.
+    """
+    return [b for b in broks if b.type == 'log']
+
+
 class Scheduler(object):
     """Please Add a Docstring to describe the class here"""
 
     # Seconds before we send actions again to a passive satellite that does not take them
     PASSIVE_REFUSAL_DELAY = 5
+    # Lines of log that wait for a broker that is stopped. With many objects there can be more
+    MAX_WAITING_LOGS = 10000
 
     def __init__(self, scheduler_daemon):
         '''
@@ -145,6 +157,8 @@ class Scheduler(object):
 
         # Now fake initialize for our satellites
         self.brokers = {}
+        # The lines of log of the previous configurations, for the brokers that did not come yet
+        self.waiting_logs = {}
         self.pollers = {}
         self.reactionners = {}
 
@@ -153,11 +167,13 @@ class Scheduler(object):
     # notifications that are in progress, and the retention gives us these ones back
     def reset(self):
         self.must_run = True
+        for bname, e in self.brokers.items():
+            self.waiting_logs[bname] = only_logs(e['broks'])
         for o in self.checks, self.actions, self.downtimes,\
                 self.contact_downtimes, self.comments,\
                 self.brokers:
             o.clear()
-        del self.broks[:]
+        self.broks[:] = only_logs(self.broks)
 
     def iter_hosts_and_services(self):
         for what in (self.hosts, self.services):
@@ -411,6 +427,25 @@ class Scheduler(object):
                     self.sched_daemon.modules_manager.set_to_restart(inst)
 
 
+    # Remove the oldest broks of a queue that is too long: the last states are the good ones. The
+    # lines of log have their own limit, see only_logs(). Return the number of broks that are lost
+    def limit_broks(self, broks):
+        max_states = 5 * (len(self.hosts) + len(self.services))
+        limits = {True: max(max_states, self.MAX_WAITING_LOGS), False: max_states}
+        kinds = Counter(b.type == 'log' for b in broks)
+        to_drop = {is_log: kinds[is_log] - limit for is_log, limit in limits.items()}
+        kept = []
+        for b in broks:
+            is_log = b.type == 'log'
+            if to_drop[is_log] > 0:
+                to_drop[is_log] -= 1
+            else:
+                kept.append(b)
+        count = len(broks) - len(kept)
+        broks[:] = kept
+        return count
+
+
     # Ours queues may explode if no one ask us for elements
     # It's very dangerous: you can crash your server... and it's a bad thing :)
     # So we 'just' keep last elements: 5 of max is a good overhead
@@ -420,7 +455,6 @@ class Scheduler(object):
             return
 
         max_checks = 5 * (len(self.hosts) + len(self.services))
-        max_broks = 5 * (len(self.hosts) + len(self.services))
         # NB: without any contact there are still the event handlers
         max_actions = 5 * max(1, len(self.contacts)) * (len(self.hosts) + len(self.services))
 
@@ -456,13 +490,10 @@ class Scheduler(object):
 
         # For broks and actions, it's more simple
         # or brosk, manage global but also all brokers queue
-        # The oldest ones are dropped: the last states are the good ones
-        nb_broks_drops = max(0, len(self.broks) - max_broks)
-        del self.broks[:nb_broks_drops]
+        nb_broks_drops = self.limit_broks(self.broks)
         for e in self.brokers.values():
-            count = max(0, len(e['broks']) - max_broks)
+            count = self.limit_broks(e['broks'])
             if count > 0:
-                del e['broks'][:count]
                 nb_broks_drops += count
                 # See get_broks()
                 e['lost_broks'] = True
@@ -1416,6 +1447,8 @@ class Scheduler(object):
         data = {"is_running": 1,
                 "instance_id": self.instance_id,
                 "instance_name": self.instance_name,
+                # 0: an old arbiter did not say it
+                "nb_instances": getattr(self.conf, 'nb_instances', 0),
                 "last_alive": now,
                 "interval_length": self.conf.interval_length,
                 "program_start": self.program_start,

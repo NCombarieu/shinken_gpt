@@ -35,7 +35,7 @@ from collections import deque
 import bottle
 
 from shinken.action import Action
-from shinken.scheduler import Scheduler
+from shinken.scheduler import Scheduler, only_logs
 from shinken.macroresolver import MacroResolver
 from shinken.external_command import ExternalCommandManager
 from shinken.http_client import abandon_requests_if
@@ -141,14 +141,17 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
 
     # A broker is a new one, if we do not have
     # a full broks, we clean our broks, and
-    # fill it with all new values
+    # fill it with all new values. But it did not have the lines of log
+    # that wait here: it was stopped, or its module was
     def fill_initial_broks(self, bname):
         if bname not in self.app.brokers:
             logger.info("A new broker just connected : %s", bname)
-            self.app.brokers[bname] = {'broks': [], 'has_full_broks': False}
+            self.app.brokers[bname] = {'broks': self.app.waiting_logs.pop(bname, []),
+                                       'has_full_broks': False}
         e = self.app.brokers[bname]
         if not e['has_full_broks']:
-            del e['broks'][:]
+            e['broks'][:] = only_logs(e['broks'])
+            self.app.limit_broks(e['broks'])
             self.app.fill_initial_broks(bname, with_logs=True)
 
 

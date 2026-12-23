@@ -42,6 +42,7 @@ from shinken.objects.reactionnerlink import ReactionnerLink, ReactionnerLinks
 from shinken.objects.pollerlink import PollerLink, PollerLinks
 from shinken.objects.brokerlink import BrokerLink, BrokerLinks
 from shinken.objects.receiverlink import ReceiverLink, ReceiverLinks
+from shinken.misc.reloadwatch import ReloadWatch
 from shinken.util import safe_print
 from shinken.message import Message
 from shinken.log import logger
@@ -62,9 +63,8 @@ class Regenerator(object):
 
     # At a reload a host can go from one scheduler to another. If its previous one is
     # the first to send its new objects, the host stays in this instance, that does not
-    # exist, until all the schedulers have sent theirs, or for this number of seconds
+    # exist, until we know that nobody will send it (see ReloadWatch)
     MOVING = -1
-    RELOAD_TIME = 30
 
     def __init__(self):
 
@@ -105,10 +105,9 @@ class Regenerator(object):
         # reload yet. So we give them ids of our own
         self.new_ids = itertools.count(1)
 
-        # When each instance sent all its objects, and when the hosts that are moving
-        # will be deleted ones
-        self.reload_dates = {}
-        self.moving_until = None
+        # Which instances sent all their objects, and are there moving hosts
+        self.reloads = ReloadWatch()
+        self.has_moving_hosts = False
 
         # Do not ask for full data resent too much: when we asked, for each instance
         self.asked_data = {}
@@ -273,16 +272,13 @@ class Regenerator(object):
         more. They were deleted, unless another instance is about to send them.
         Return the instances whose current objects must go.
         """
-        now = time.monotonic()
-        self.reload_dates[inst_id] = now
-        if inst_id == self.MOVING or all(
-                now - self.reload_dates.get(other, float('-inf')) < self.RELOAD_TIME
-                for other in self.configs if other != inst_id):
-            self.moving_until = None
+        self.reloads.done(inst_id)
+        if inst_id == self.MOVING or self.reloads.is_over():
+            self.has_moving_hosts = False
             return (inst_id, self.MOVING)
         for h in self.hosts:
             if h.instance_id == inst_id and not inp_hosts.find_by_name(h.get_name()):
-                self.moving_until = now + self.RELOAD_TIME
+                self.has_moving_hosts = True
                 for o in [h] + h.services:
                     o.instance_id = self.MOVING
         return (inst_id,)
@@ -617,6 +613,7 @@ class Regenerator(object):
         if not b.data.get('removed') or inst_id not in self.configs:
             return
         logger.debug("[Regen] Forget the instance %s", inst_id)
+        self.reloads.removed(inst_id)
         self.forget_objects(inst_id)
         del self.configs[inst_id]
 
@@ -625,7 +622,6 @@ class Regenerator(object):
     def forget_objects(self, inst_id):
         self.reset_in_progress(inst_id)
         self.all_done_linking(inst_id)
-        self.reload_dates.pop(inst_id, None)
 
 
     def reset_in_progress(self, inst_id):
@@ -651,6 +647,7 @@ class Regenerator(object):
 
         # And we save it
         self.configs[c_id] = c
+        self.reloads.started(c_id, data)
 
         # The previous objects of this instance stay until all_done_linking():
         # the new ones are not there yet.
@@ -939,7 +936,7 @@ class Regenerator(object):
         data = b.data
         c_id = data['instance_id']
 
-        if self.moving_until is not None and time.monotonic() > self.moving_until:
+        if self.has_moving_hosts and self.reloads.is_over():
             self.forget_objects(self.MOVING)
 
         # If we got an update about an unknown instance, cry and ask for a full

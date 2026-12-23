@@ -27,9 +27,16 @@ les sorties des plugins.
 
 Quand un scheduler est arrêté, la page garde ses hôtes et ses services avec leur
 **dernier état connu**. Après une minute, un bandeau rouge le dit : `No news from
-the scheduler scheduler-master for 75 seconds`. Dans `/api/status`,
-`schedulers` donne la date des dernières données de chaque scheduler
-(`last_news`, en secondes depuis 1970).
+the scheduler scheduler-master for 75 seconds about 12 hosts and 40 services`. Si
+le bandeau ajoute `It works, but with other hosts`, l'arbiter a donné d'autres hôtes à
+ce scheduler, et plus personne ne contrôle ceux-là.
+
+Dans `/api/status`, les dates sont en secondes depuis 1970 :
+
+| Clé | Contenu |
+|---|---|
+| `schedulers` | `last_news` : la date des dernières données de chaque scheduler |
+| `without_news` | les lignes du bandeau rouge : `scheduler`, `last_news`, et le nombre de `hosts` et de `services` qui ne sont plus à jour. Vide quand tout va bien : c'est la clé à surveiller. |
 
 Pour la consulter depuis votre poste, passez par un tunnel SSH
 (`ssh -L 8081:127.0.0.1:8081 serveur-supervision`) ou par un reverse proxy

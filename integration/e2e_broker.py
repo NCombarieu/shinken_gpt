@@ -13,12 +13,14 @@ Checks (each reported PASS/FAIL, exit code 1 if any fails):
               the ones of the other scheduler are still checked
 3. return     it is back: all the hosts are checked, and none is shown twice
 4. module     kill -9 the process of Livestatus: all the hosts are back at once
-5. removal    this scheduler and a host leave the configuration: the broker shows
+5. history    stop the broker, a host goes down and comes back, start the broker: its history
+              has the two alerts, once
+6. removal    this scheduler and a host leave the configuration: the broker shows
               the remaining hosts, all of them, and nothing else
-6. alone      kill -9 the only scheduler: Livestatus and the page stay open, with the
+7. alone      kill -9 the only scheduler: Livestatus and the page stay open, with the
               last states, and /healthz tells the problem; then the scheduler is back
-7. stop       SIGTERM stops all the daemons in a few seconds
-8. logs       no unexpected error in the logs
+8. stop       SIGTERM stops all the daemons in a few seconds
+9. logs       no unexpected error in the logs
 
 Usage (from a source checkout or with Shinken installed)::
 
@@ -61,11 +63,13 @@ define module{{
     module_type     livestatus
     host            127.0.0.1
     port            {livestatus}
-    modules         logstore-null
+    modules         logstore-sqlite
 }}
 define module{{
-    module_name     logstore-null
-    module_type     logstore_null
+    module_name     logstore-sqlite
+    module_type     logstore_sqlite
+    database_file   {work}/var/livestatus.db
+    archive_path    {work}/var/archives/
 }}
 define module{{
     module_name             status-webui
@@ -291,6 +295,35 @@ class Broker(HighAvailability):
             ("all the hosts are back", lambda: self.shown(HOSTS), 25),
             ("and checked", lambda: self.checked(HOSTS), 41))
 
+    def check_history(self):
+        def alerts():
+            return ["HOST ALERT: host-3;%s;HARD;2;" % state for state in ("DOWN", "UP")]
+
+        def written():
+            logs = self.read("log/scheduler-one.log") + self.read("log/scheduler-two.log")
+            return [logs.count(alert) for alert in alerts()]
+
+        self.stop("broker-master", 20)
+        ok = True
+        for state, expected in ((2, [1, 0]), (0, [1, 1])):
+            self.state("host-3", state)
+            ok = ok and self.wait_for(lambda: written() == expected, 20, 0.2)
+        self.start("broker-master")
+        if not ok:
+            self.record("history", False, "alerts in the logs of the schedulers: %s" % written())
+            return
+
+        def shown():
+            rows = self.livestatus("GET log\nColumns: message\nFilter: type = HOST ALERT\n"
+                                   "Filter: host_name = host-3")
+            return [sum(alert in message for message, in rows) for alert in alerts()]
+        self.check(
+            "history",
+            ("the hosts are back", lambda: self.shown(HOSTS), 40),
+            ("and the alerts", lambda: shown() == [1, 1], 10),
+            ("only once", lambda: self.always(lambda: shown() == [1, 1], 3), 4),
+            ("the hosts are checked", lambda: self.checked(HOSTS), 41))
+
     def is_open(self, name):
         try:
             return bool(self.hosts() if name == "livestatus" else self.page())
@@ -354,6 +387,7 @@ class Broker(HighAvailability):
                 self.check_outage()
                 self.check_return()
                 self.check_module()
+                self.check_history()
                 self.check_removal()
                 self.check_alone()
                 self.check_stop()

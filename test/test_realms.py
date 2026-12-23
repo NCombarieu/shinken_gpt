@@ -95,6 +95,27 @@ class TestRealms(ShinkenTest):
         self.assertTrue(isinstance(in_realm2.realm, str))
 
 
+    # The modules of the broker wait for the objects of all the schedulers, those of
+    # the other realms too
+    def test_number_of_instances(self):
+        confs = {i: SafeUnpickler.loads(conf) for realm in self.conf.realms
+                 for i, conf in realm.serialized_confs.items()}
+        self.assertGreater(len(confs), 1)
+        self.assertEqual(set(range(len(confs))), set(confs))
+        self.assertEqual({len(confs)}, {conf.nb_instances for conf in confs.values()})
+
+        def sent_by_the_scheduler():
+            brok = self.sched.get_program_status_brok()
+            brok.prepare()
+            return brok.data['nb_instances']
+
+        self.sched.conf.nb_instances = 3
+        self.assertEqual(3, sent_by_the_scheduler())
+        # The arbiter has the previous version
+        del self.sched.conf.nb_instances
+        self.assertEqual(0, sent_by_the_scheduler())
+
+
     def test_sub_realms_assignations(self):
         world = self.conf.realms.find_by_name('World')
         self.assertIsNot(world, None)
