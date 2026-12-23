@@ -99,8 +99,9 @@ Options d'états :
 | `s` | début et fin de downtime | idem |
 | `n` | aucune notification | idem |
 
-Pour un contact, la lettre `s` n'est lue que dans
-`host_notification_options` : elle y décide aussi des downtimes de services.
+Pour un contact, `s` dans `host_notification_options` vaut aussi pour les
+downtimes de services. Dans `service_notification_options`, elle ne vaut que
+pour ceux-ci.
 
 Un service n'est pas notifié tant que son **hôte** est DOWN ou en downtime.
 Le retour à la normale n'est annoncé qu'aux contacts qui ont reçu le problème.

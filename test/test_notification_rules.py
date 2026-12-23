@@ -233,6 +233,39 @@ define host{
         self.assertEqual(['passive DOWN'], self.messages('day-worker')[:1])
 
 
+class TestOptionsOfTheContact(NotificationTest):
+
+    def test_downtime_of_a_service(self):
+        """The option s is read for the services too, and the one of the hosts is enough"""
+        contact = """
+define contact{
+    contact_name                    %s
+    host_notification_period        24x7
+    service_notification_period     24x7
+    host_notification_options       %s
+    service_notification_options    %s
+    host_notification_commands      check
+    service_notification_commands   check
+}
+"""
+        self.start(contact % ('for-service', 'd,r', 'c,r,s') +
+                   contact % ('for-host', 'd,r,s', 'c,r') +
+                   contact % ('nothing', 'd,r', 'c,r') + """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    contacts                for-service,for-host,nothing
+}
+""")
+        self.wait(6)
+        self.downtime(self.service('web'), 10)
+        self.wait(20)
+        events = ['web DOWNTIMESTART', 'web DOWNTIMEEND']
+        for name, messages in (('for-service', events), ('for-host', events), ('nothing', [])):
+            self.assertEqual(messages, self.messages(name, clear=False), name)
+
+
 class TestBlockedProblem(NotificationTest):
     """A problem that nobody got is tried again, until a contact gets it."""
 

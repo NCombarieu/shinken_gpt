@@ -109,8 +109,10 @@ class NotificationWay(Item):
             return b and 'f' in self.service_notification_options
         elif type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED'):
             # No notification when a downtime was cancelled. Is that true??
-            # According to the documentation we need to look at _host_ options
-            return b and 's' in self.host_notification_options
+            # The documentation of Nagios speaks of the _host_ options, its code reads the ones
+            # of the services: accept both, a contact that asks for it must get it
+            return b and ('s' in self.service_notification_options or
+                          's' in self.host_notification_options)
 
         return False
 
