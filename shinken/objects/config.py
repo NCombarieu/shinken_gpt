@@ -589,12 +589,9 @@ class Config(Item):
             StringProp(default='auto'),
 
         # SSL PART
-        # global boolean for know if we use ssl or not
+        # global boolean for know if we use ssl or not, see inherit_use_ssl()
         'use_ssl':
-            BoolProp(default=False,
-                     class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
-                                    (BrokerLink, None), (PollerLink, None),
-                                    (ReceiverLink, None),  (ArbiterLink, None)]),
+            BoolProp(default=False),
         'ca_cert':
             StringProp(default='etc/certs/ca.pem'),
 
@@ -1238,6 +1235,7 @@ class Config(Item):
         self.hack_old_nagios_parameters_for_arbiter()
 
         # First fill default
+        self.inherit_use_ssl(self.arbiters)
         self.arbiters.fill_default()
         self.modules.fill_default()
 
@@ -1245,6 +1243,12 @@ class Config(Item):
         # print "****************** Linkify ******************"
         self.arbiters.linkify(self.modules)
         self.modules.linkify()
+
+    # The other daemons use SSL like the arbiter, unless their own definition tells something else
+    def inherit_use_ssl(self, links):
+        for link in links:
+            if not hasattr(link, 'use_ssl'):
+                link.use_ssl = getattr(self, 'use_ssl', False)
 
     # We will load all triggers .trig files from all triggers_dir
     def load_triggers(self):
@@ -1586,6 +1590,9 @@ class Config(Item):
         # not have an realm
         self.fill_default_realm()
         self.realms.fill_default()  # also put default inside the realms themselves
+        for links in (self.reactionners, self.pollers, self.brokers, self.receivers,
+                      self.schedulers):
+            self.inherit_use_ssl(links)
         self.reactionners.fill_default()
         self.pollers.fill_default()
         self.brokers.fill_default()
