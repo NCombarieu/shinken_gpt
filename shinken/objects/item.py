@@ -191,6 +191,9 @@ class Item(object):
         for prop in cls.properties:
             if hasattr(self, prop):
                 val = getattr(self, prop)
+                # The copy has its own lists, changing them must not change us
+                if isinstance(val, list):
+                    val = list(val)
                 setattr(i, prop, val)
         # Also copy the customs tab
         i.customs = copy(self.customs)

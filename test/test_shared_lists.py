@@ -150,6 +150,35 @@ define host{
         self.assertEqual(len(lists), len({id(contacts) for contacts in lists}))
         self.assertLessEqual(max(len(contacts) for contacts in lists), 5)
 
+    def test_duplicate_foreach_service_dependencies(self):
+        """All the generated services depended on the service of the first key."""
+        self.load("""
+define host{
+    use                     gen-host
+    host_name               h1
+    _DISKS                  C,D,E
+}
+define service{
+    use                     gen-service
+    host_name               h1
+    service_description     Base $KEY$
+    duplicate_foreach       _DISKS
+}
+define service{
+    use                     gen-service
+    host_name               h1
+    service_description     Disk $KEY$
+    duplicate_foreach       _DISKS
+    service_dependencies    ,Base $KEY$
+}
+""")
+        self.assert_correct()
+        for key in 'CDE':
+            disk = self.conf.services.find_srv_by_name_and_hostname('h1', 'Disk ' + key)
+            fathers = [dep[0].get_name() for dep in disk.act_depend_of
+                       if dep[0].my_type == 'service']
+            self.assertEqual(['Base ' + key], fathers)
+
 
 if __name__ == '__main__':
     unittest.main()
