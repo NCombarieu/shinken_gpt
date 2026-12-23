@@ -261,15 +261,20 @@ Like temporary attributes such as "imported_from", etc.. """
             return [n.strip() for n in use.split(',') if n.strip()]
 
 
-    # We fillfull properties with template ones if need
-    def remove_null_value(self, prop):
-        """Apply the value null, which cancels the inheritance of a property."""
+    def remove_inheritance_marks(self, prop):
+        """Remove the marks null and + from a property, once its inheritance is over.
+
+        null cancels the inheritance. A template keeps a + for the objects that use
+        it, but it can be turned into objects too: a service of a host template.
+        """
         value = getattr(self, prop, None)
         if value == 'null':
             delattr(self, prop)
-        elif isinstance(value, list) and 'null' in value:
-            # Keep the property, or a service would take the list of its host
-            setattr(self, prop, [elt for elt in value if elt != 'null'])
+        elif isinstance(value, list) and value:
+            marks = {'null', '+'} if value[0] == '+' else {'null'}
+            if not marks.isdisjoint(value):
+                # Keep the property, or a service would take the list of its host
+                setattr(self, prop, [elt for elt in value if elt not in marks])
 
 
     def get_property_by_inheritance(self, prop, deep_level):
@@ -1226,11 +1231,10 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.get_property_by_inheritance(prop, 0)
-        # If a "null" attribute was inherited, delete it. Not before the others
-        # had the time to inherit it
+        # Not before the others had the time to inherit these marks
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
-            i.remove_null_value(prop)
+            i.remove_inheritance_marks(prop)
 
 
     def apply_inheritance(self):
