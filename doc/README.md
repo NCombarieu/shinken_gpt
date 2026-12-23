@@ -1,8 +1,11 @@
 # Documentation de Shinken
 
 Shinken est un moteur de supervision compatible Nagios (configuration et
-plugins), ici porté en Python 3 et déployé par conteneurs Podman. Choisissez
-votre parcours.
+plugins), ici porté en Python 3. Il s'installe par conteneurs Podman, ou par
+paquets deb et rpm. Choisissez votre parcours.
+
+**Vous mettez à jour ?** Lisez d'abord « À LIRE AVANT UNE MISE À JOUR », au début
+du [Changelog](../Changelog).
 
 ## Je configure la supervision (administrateur)
 
@@ -31,7 +34,8 @@ nécessaire. → [Guide de l'administrateur](admin/README.md)
 [reverse proxy TLS](exploitation/10-reverse-proxy-tls.md),
 [dépannage](exploitation/11-depannage.md),
 [processus et ressources](exploitation/12-processus-et-ressources.md),
-[déploiement par Puppet](exploitation/13-deploiement-puppet.md).
+[déploiement par Puppet](exploitation/13-deploiement-puppet.md),
+[paquets deb et rpm](../packaging/README.md).
 
 ## J'installe et j'administre l'interface web (Thruk)
 
@@ -51,11 +55,16 @@ modules, bascule, retour arrière.
 → [Guide du développeur](dev/README.md) : [DEVELOPMENT.md](../DEVELOPMENT.md),
 [architecture](dev/architecture.md),
 [protocole entre daemons](dev/protocole-inter-daemons.md),
-[écrire un module](dev/ecrire-un-module.md).
+[écrire un module](dev/ecrire-un-module.md),
+[publier une version](dev/publier-une-version.md),
+[journal des décisions](dev/decisions.md).
 
 ## Pour tous
 
 - [Glossaire](glossaire.md)
 - [FAQ](faq.md)
 - [Changelog](../Changelog)
-- [Revue de migration du 31/10/2026](revue/SYNTHESE.md) (historique)
+- [État des lieux de décembre 2026](revue/06-etat-des-lieux.md) : ce qui était
+  faux, ce qui est corrigé, ce qui reste
+- [Comparaison avec le fork `Guillaume001/shinken`](revue/07-comparaison-fork-python3.md)
+- [Revue de migration du 31/10/2026](revue/SYNTHESE.md) (historique, dépassée)
