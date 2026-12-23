@@ -259,6 +259,10 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   pouvaient disparaître, ou être mêlés à ceux d'un autre.
 - **Choix.** Chaque configuration donnée par l'arbiter a un numéro. Le secours qui la
   reprend garde ce numéro : ses hôtes remplacent ceux du scheduler mort.
+- **Choix.** Ce numéro change quand un scheduler est ajouté ou retiré. L'arbiter ne s'en sert
+  donc pas pour savoir qui a les états de quels hôtes : il note dans
+  [`push_flavor`](protocole-inter-daemons.md#travail-et-données) pour quel scheduler il a
+  fait la configuration.
 - **Conséquence.** Un module du broker lit ce numéro dans `brok.data['instance_id']`. Voir
   [les broks](ecrire-un-module.md#broks).
 

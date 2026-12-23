@@ -58,7 +58,7 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual(0, self.master.count('wait_new_conf'))
 
     def test_no_answer_after_the_ping(self):
-        for answer in (TIMEOUT, 'junk', ['junk'], {'junk': 1}):
+        for answer in (TIMEOUT, 'junk', ['junk'], {'junk': 1}, {'0': 'junk'}, {'0': None}):
             self.master.answers = {'what_i_managed': answer}
             self.tick(200)
             self.assertEqual('scheduler-master', self.manager(), answer)
@@ -338,6 +338,139 @@ class TestWeightOfSchedulers(FakeSatellitesTest):
                 self.start_arbiter('arbiter-master')
                 self.tick(3)
                 self.assertEqual([0, 1, 3], [len(self.link(name).conf.hosts) for name in names])
+
+
+class TestSchedulersAddedOrRemoved(FakeSatellitesTest):
+    """The configurations get other ids, in all the realms. The states of the hosts are in the
+    scheduler that runs them, then in its retention file: they must not move for that"""
+
+    SPARES = ''.join(daemon('scheduler', 'scheduler-spare-%d' % i, 7768, spare=1)
+                     for i in (1, 2))
+
+    @classmethod
+    def cluster(cls, north=('n1',), south=('s1', 's2'), weights={}):
+        """Two realms, their schedulers, and six hosts in each one"""
+        realms = {'North': north, 'South': south}
+        return (CONTACT + ARBITERS + SATELLITES + cls.SPARES
+                + 'define realm{\n realm_name All\n realm_members North,South\n default 1\n}\n'
+                + ''.join('define realm{\n realm_name %s\n}\n' % realm
+                          + ''.join(daemon('scheduler', name, 7768, realm=realm,
+                                           weight=weights.get(name, 1)) for name in names)
+                          + ''.join('define host{\n use gen-host\n host_name %s-%d\n contacts admin'
+                                    '\n realm %s\n}\n' % (realm, i, realm) for i in range(6))
+                          for realm, names in realms.items()))
+
+    def setUp(self):
+        self.objects = self.cluster()
+        super().setUp()
+        self.tick(3)
+
+    def who(self, realm=''):
+        """Scheduler -> the hosts of this realm that it runs"""
+        who = {link.get_name(): [name for name in self.names(link.conf.hosts) if realm in name]
+               for link in self.arbiter_conf.schedulers if link.conf is not None}
+        return {name: hosts for name, hosts in who.items() if hosts}
+
+    def restart_everything(self):
+        for fake_daemon in self.daemons.values():
+            fake_daemon.managed = {}
+        self.start_arbiter('arbiter-master')
+        self.tick(5)
+
+    def test_in_another_realm(self):
+        before = self.who('South')
+        self.assertEqual([3, 3], [len(hosts) for hosts in before.values()])
+        for north in (('n1', 'n2'), ('n0', 'n1', 'n2'), ('n2',), ('n1',)):
+            for arbiter in ('arbiter-spare', 'arbiter-master'):
+                with self.subTest(arbiter, north=north):
+                    self.reload(self.cluster(north=north), arbiter)
+                    self.tick(5)
+                    self.assertEqual(before, self.who('South'))
+                    self.assertEqual(set(north), set(self.who('North')))
+            with self.subTest('full stop', north=north):
+                self.restart_everything()
+                self.assertEqual(before, self.who('South'))
+
+    def test_in_the_same_realm(self):
+        """Some hosts have to move, but only once: not at the next full stop"""
+        for south in (('s1', 's2', 's3'), ('s0', 's1', 's2', 's3'), ('s1', 's3'), ('s3',)):
+            with self.subTest(south=south):
+                self.reload(self.cluster(south=south))
+                self.tick(5)
+                before = self.who()
+                self.assertEqual({'n1', *south}, set(before))
+                self.start_arbiter('arbiter-master')
+                self.tick(5)
+                self.assertEqual(before, self.who())
+                self.restart_everything()
+                self.assertEqual(before, self.who())
+
+    def test_while_a_spare_scheduler_works(self):
+        before = self.who()
+        for dead in ('s1', 's2'):
+            self.kill(dead)
+            self.tick(65)
+            spare, = [name for name in self.who() if 'spare' in name]
+            self.assertEqual(before[dead], self.who()[spare])
+            for north in (('n0', 'n1'), ('n1',)):
+                with self.subTest(dead=dead, north=north):
+                    self.reload(self.cluster(north=north))
+                    self.tick(5)
+                    after = self.who('South')
+                    # The other spare one would have no state
+                    self.assertEqual(before[dead], after.get(spare))
+                    self.assertEqual(set(before) - {dead, 'n1'}, set(after) - {spare})
+            # It is back: the spare one must save its retention first
+            self.start(dead)
+            self.reload(self.cluster(north=('n0', 'n1')))
+            FakeDaemon.journal.clear()
+            self.tick(5)
+            self.assertEqual(before[dead], self.who()[dead])
+            self.assertLess(FakeDaemon.journal.index((spare, 'wait_new_conf')),
+                            FakeDaemon.journal.index((dead, 'put_conf')))
+            self.assertEqual([], [name for name, path in FakeDaemon.journal
+                                  if path == 'wait_new_conf' and name != spare])
+            self.reload(self.cluster())
+            self.tick(5)
+            self.assertEqual(before, self.who())
+
+    def test_after_two_failures(self):
+        """A scheduler does the work of another one: it has the states, whatever its weight is"""
+        weights = {'s1': 5}
+        self.reload(self.cluster(weights=weights))
+        self.restart_everything()
+        before = self.who('South')
+        self.assertEqual({'s1': 5, 's2': 1}, {name: len(before[name]) for name in before})
+        self.kill('s2')
+        self.tick(65)
+        self.start('s2')
+        self.tick(65)
+        self.kill('s1')
+        self.tick(65)
+        running = self.who('South')
+        self.assertEqual(before['s1'], running['s2'])
+        for arbiter in ('arbiter-spare', 'arbiter-master'):
+            with self.subTest(arbiter):
+                self.reload(self.cluster(north=('n0', 'n1'), weights=weights), arbiter)
+                self.tick(5)
+                self.assertEqual(running, self.who('South'))
+
+    def test_update_of_shinken(self):
+        """The arbiter of an older version gave random numbers only. The ids are enough if the
+        configuration is the same, whoever leads during the update"""
+        before = self.who()
+        self.kill('s1')
+        self.tick(65)
+        self.start('s1')
+        running = self.who()
+        for arbiter in ('arbiter-spare', 'arbiter-master'):
+            for fake_daemon in self.daemons.values():
+                fake_daemon.managed = {cfg_id: flavor % 1000000 + 1
+                                       for cfg_id, flavor in fake_daemon.managed.items()}
+            self.start_arbiter(arbiter)
+            self.tick(5)
+            with self.subTest(arbiter):
+                self.assertEqual(running if arbiter == 'arbiter-spare' else before, self.who())
 
 
 class TestSpareSchedulerOfSeveralRealms(FakeSatellitesTest):

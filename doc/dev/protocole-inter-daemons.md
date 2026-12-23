@@ -121,6 +121,12 @@ En mode passif, le scheduler envoie aussi `push_flavor` : le numéro que l'arbit
 cette répartition. Un scheduler bloqué puis réveillé, ou retiré de la configuration, a le
 même `sched_id` que son remplaçant. Le satellite ne lui prend rien et ne lui donne rien.
 
+Ce numéro dit aussi pour quel scheduler la configuration a été faite : `push_flavor >> 32` est
+le CRC-32 du nom de ce scheduler, ou 0 si l'arbiter est plus ancien. Chaque daemon rend le
+numéro dans `/what_i_managed`. Un arbiter qui démarre voit donc qui a les états de quels hôtes.
+Le `sched_id` ne suffit pas : c'est un rang parmi tous les realms, et il change quand un
+scheduler est ajouté ou retiré.
+
 ### Pour les outils
 
 | Route | Servie par | Rôle |

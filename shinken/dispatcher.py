@@ -32,6 +32,7 @@
 
 import time
 import random
+import zlib
 
 from shinken.util import alive_then_spare_then_deads, my_sort
 from shinken.log import logger
@@ -51,6 +52,11 @@ class Dispatcher:
     # Seconds given to a scheduler to save its retention, when another one gets its
     # configuration
     MAX_RELEASE_TIME = 5
+    # The id of a configuration is only its position among the ones of all the realms: it
+    # changes when a scheduler is added or removed, even in another realm. So its flavor also
+    # tells for which scheduler it was made, above the bits of the random number: the daemons
+    # only give the flavor back
+    MARK_POSITION = 32
 
     # Load all elements, set them as not assigned
     # and add them to elements, so loop will be easier :)
@@ -91,8 +97,15 @@ class Dispatcher:
 
         # Configuration id -> the scheduler that it was made for: its weight, its retention
         self.nominal_schedulers = {}
+        # Configuration id -> all the schedulers that can take it
+        self.possible_schedulers = {}
         for r in self.realms:
             self.nominal_schedulers.update(zip(sorted(r.confs), r.get_nominal_schedulers()))
+            self.possible_schedulers.update(
+                dict.fromkeys(r.confs, self.get_scheduler_ordered_list(r)))
+        # Configuration id -> what tells for which scheduler it was made, see MARK_POSITION
+        self.marks = {cfg_id: zlib.crc32(sched.get_name().encode('utf-8')) or 1
+                      for cfg_id, sched in self.nominal_schedulers.items()}
 
         # Add satellites in the good lists
         self.elements.extend(self.schedulers)
@@ -467,11 +480,23 @@ class Dispatcher:
         return scheds
 
 
-    # This scheduler runs this configuration, that has the size for its weight. It has not
-    # when a scheduler with another weight was added: the numbers of the others changed
+    # This scheduler runs this configuration, maybe with another id. An arbiter of an older
+    # version gave no mark: then we only have the id
+    def runs(self, sched, conf):
+        for cfg_id, flavor in sched.managed_confs.items():
+            mark = flavor >> self.MARK_POSITION
+            if mark == self.marks[conf.id] or (mark == 0 and cfg_id == conf.id):
+                return True
+        return False
+
+
+    # Without a mark, a configuration that has not the size for the weight of its scheduler is
+    # another one: a scheduler was added, and the ids changed
     def can_keep(self, sched, conf):
-        return conf.id in sched.managed_confs and (
-            sched.spare or sched.weight == self.nominal_schedulers[conf.id].weight)
+        marked = any(flavor >> self.MARK_POSITION for flavor in sched.managed_confs.values())
+        return (self.runs(sched, conf) and sched in self.possible_schedulers[conf.id]
+                and (marked or sched.spare
+                     or sched.weight == self.nominal_schedulers[conf.id].weight))
 
 
     # The schedulers of a realm for one configuration, the best one is the last. When
@@ -490,7 +515,6 @@ class Dispatcher:
     # their states would stay in its retention: the scheduler of this one is maybe only down
     def must_keep_its_conf(self, sched, conf):
         return any(self.can_keep(sched, cfg) and cfg is not conf and not cfg.is_assigned
-                   and sched in self.get_scheduler_ordered_list(r)
                    for r in self.realms for cfg in r.confs.values())
 
 
@@ -507,13 +531,13 @@ class Dispatcher:
     def release_conf(self, conf, new_sched):
         for sched in self.schedulers:
             if (sched is new_sched or sched.conf is not None or not sched.reachable
-                    or not sched.is_available() or conf.id not in sched.managed_confs):
+                    or not sched.is_available() or not self.runs(sched, conf)):
                 continue
             logger.info("The scheduler %s gives the configuration %d to %s",
                         sched.get_name(), conf.id, new_sched.get_name())
             sched.wait_new_conf()
             end = time.monotonic() + self.MAX_RELEASE_TIME
-            while (conf.id in sched.managed_confs and sched.is_available()
+            while (self.runs(sched, conf) and sched.is_available()
                    and time.monotonic() < end):
                 time.sleep(0.2)
                 sched.update_managed_list()
@@ -619,7 +643,8 @@ class Dispatcher:
                         # We tag conf with the instance_name = scheduler_name
                         instance_name = sched.scheduler_name
                         # We give this configuration a new 'flavor'
-                        conf.push_flavor = random.randint(1, 1000000)
+                        conf.push_flavor = ((self.marks[conf.id] << self.MARK_POSITION)
+                                            + random.randint(1, 1000000))
                         self.my_flavors.add(conf.push_flavor)
                         # REF: doc/shinken-conf-dispatching.png (3)
                         # REF: doc/shinken-scheduler-lost.png (2)

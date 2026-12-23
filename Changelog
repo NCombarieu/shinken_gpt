@@ -317,7 +317,7 @@ Shinken ChangeLog
         Fix: les commandes écrites dans le nagios.cmd d'un arbiter de secours en attente sont
              supprimées avec un avertissement, et non plus exécutées à la bascule suivante.
         Fix: un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne
-             d'un autre.
+             d'un autre, et quand un scheduler est ajouté ou retiré dans un autre realm.
         Fix: un poller ou un reactionner passif ne travaille plus pour un scheduler que
              l'arbiter a remplacé.
         Fix: fuite de mémoire de l'arbiter due au lien vers l'arbiter de secours.

@@ -158,6 +158,16 @@ class FakeSatellitesTest(ConfFromText):
         self.arbiter_conf.whole_conf_pack = pack
         self.dispatcher = Dispatcher(self.arbiter_conf, self.link(name))
 
+    def reload(self, objects, arbiter='arbiter-master'):
+        """The administrator changed the configuration, then restarted the arbiter. The daemons
+        that are new in it are started too"""
+        self.load(objects)
+        self.assert_correct()
+        self.arbiter_conf = self.dispatcher.conf
+        self.dispatcher = Dispatcher(self.arbiter_conf, self.link(arbiter))
+        for link in self.links():
+            self.daemons.setdefault(link.address, FakeDaemon(link.address))
+
     def links(self):
         conf = self.arbiter_conf
         return [link for links in (conf.arbiters, conf.schedulers, conf.pollers,
