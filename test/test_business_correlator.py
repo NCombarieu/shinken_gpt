@@ -25,8 +25,9 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import re
+from unittest import mock
 from shinken_test import *
-from shinken.dependencynode import DependencyNodeFactory
+from shinken.dependencynode import DependencyNode, DependencyNodeFactory
 
 
 class TestBusinesscorrel(ShinkenTest):
@@ -1580,6 +1581,37 @@ class TestConfigBroken(ShinkenTest):
         self.assertEqual(3, len([log for log in logs if re.search('my business rule is invalid', log)]) )
 
 
+class TestOfWithThreeThresholds(unittest.TestCase):
+
+    def state(self, thresholds, states, not_value=False):
+        node = DependencyNode()
+        node.operand = 'of:'
+        node.of_values = tuple(thresholds.split(','))
+        node.is_of_mul = len(node.of_values) == 3
+        node.not_value = not_value
+        node.sons = [mock.Mock(**{'get_state.return_value': 'OWCU'.index(s)}) for s in states]
+        return 'OWCU'[node.get_state()]
+
+    def test_unknown(self):
+        for thresholds, states, expected in (
+                # It was OK for these ones
+                ('3,1,2', 'UUU', 'U'),
+                ('3,1,2', 'OOU', 'U'),
+                ('100%,20%,40%', 'OOOOU', 'U'),
+                ('4,2,2', 'OOOWU', 'U'),
+                ('5,3,3', 'OOWCU', 'U'),
+                # Enough elements are OK
+                ('2,1,1', 'OOU', 'O'),
+                # As with one WARNING: not enough problems
+                ('3,2,2', 'OOU', 'O'),
+                ('3,2,2', 'OOW', 'O'),
+                # The WARNING and CRITICAL are enough
+                ('3,1,2', 'OWU', 'W'),
+                ('3,1,2', 'UCC', 'C'),
+                ('1,1,1', 'OUC', 'C')):
+            with self.subTest(thresholds=thresholds, states=states):
+                self.assertEqual(expected, self.state(thresholds, states))
+        self.assertEqual('U', self.state('3,1,2', 'UUU', not_value=True))
 
 if __name__ == '__main__':
     unittest.main()

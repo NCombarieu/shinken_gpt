@@ -61,9 +61,10 @@ l'élément. `max_check_attempts 1` ne fait pas de fausse alerte, car la panne d
 | `-N of: …` | OK si tous les éléments sauf N, au plus, sont OK |
 | `O,W,C of: …` | trois seuils : O éléments OK pour être OK, W éléments en problème pour passer WARNING, C éléments CRITICAL pour passer CRITICAL (ex. `3,1,2 of: …`) |
 
-> **Attention** — La forme à trois seuils ne compte pas les éléments UNKNOWN :
-> si tous le sont, la règle donne **OK**. Utilisez `N of:` quand un UNKNOWN doit
-> se voir.
+La forme à trois seuils regarde dans l'ordre : assez de CRITICAL, assez de
+problèmes, assez de OK. Un élément UNKNOWN est un problème, mais il ne donne
+jamais WARNING : s'il manque des OK et que W n'est atteint qu'avec des UNKNOWN,
+la règle est UNKNOWN. Si aucun seuil n'est atteint, elle est OK.
 
 La virgule sépare uniquement l'hôte du service : entre les éléments, il faut
 `&` ou `|` (dans une règle `N of:`, les deux ont le même sens). Hors de `N of:`,
