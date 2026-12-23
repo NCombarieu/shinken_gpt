@@ -122,8 +122,14 @@ class Dispatcher:
             poller.add_global_conf_parameters(parameters)
 
         # Reset need_conf for all schedulers.
+        # A spare arbiter can take the lead a second time, with the same configuration:
+        # forget what we gave the first time, and ask who has what
         for s in self.schedulers:
             s.need_conf = True
+            s.conf = None
+            s.push_flavor = 0
+        for elt in self.elements:
+            elt.last_check = 0
         # Same for receivers
         for rec in self.receivers:
             rec.need_conf = True

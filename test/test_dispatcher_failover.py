@@ -21,6 +21,7 @@ import unittest
 
 from fake_satellites import REFUSED, TIMEOUT, FakeDaemon, FakeSatellitesTest, daemon
 
+from shinken.dispatcher import Dispatcher
 from shinken.http_client import HTTPAbandoned, HTTPException
 
 
@@ -184,6 +185,52 @@ class TestNewArbiter(FakeSatellitesTest):
             self.assertEqual('scheduler-spare', self.manager())
             self.assertEqual((1, 0), (self.spare.count('put_conf'),
                                       self.spare.count('wait_new_conf')))
+
+
+    def test_spare_arbiter_that_takes_the_lead_again(self):
+        """It uses the same configuration if the master gave it no other one"""
+        self.start_arbiter('arbiter-spare')
+        self.tick(3)
+        conf = self.arbiter_conf
+        # The master leads during some time, and moves the configuration
+        self.start_arbiter('arbiter-master')
+        self.tick(3)
+        self.assertEqual('scheduler-master', self.manager())
+        self.dispatcher = Dispatcher(conf, self.link('arbiter-spare'))
+        self.arbiter_conf = conf
+        self.tick(61)
+        self.assertEqual('scheduler-master', self.manager())
+        self.assertEqual({}, self.spare.managed)
+        # And the other one can still replace it
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+
+
+class TestSpareSatellites(FakeSatellitesTest):
+
+    kinds = {'poller': 7771, 'reactionner': 7769, 'broker': 7772, 'receiver': 7773}
+    objects = (FakeSatellitesTest.objects + daemon('receiver', 'receiver-1', 7773)
+               + ''.join(daemon(kind, kind + '-spare', port, spare=1)
+                         for kind, port in kinds.items()))
+
+    def test_failover_of_each_kind(self):
+        self.tick(2)
+        for kind in self.kinds:
+            with self.subTest(kind):
+                master, spare = self.daemons[kind + '-1'], self.daemons[kind + '-spare']
+                managed = {0: self.link('scheduler-master').push_flavor}
+                self.assertEqual((managed, {}), (master.managed, spare.managed))
+                self.kill(master.name)
+                self.tick(65)
+                self.assertEqual(managed, spare.managed)
+                self.assertTrue(self.dispatcher.dispatch_ok)
+                self.start(master.name)
+                self.tick(65)
+                self.assertEqual(({}, managed), (master.managed, spare.managed))
+                self.kill(spare.name)
+                self.tick(65)
+                self.assertEqual((managed, {}), (master.managed, spare.managed))
 
 
 class TestSpareArbiter(FakeSatellitesTest):
