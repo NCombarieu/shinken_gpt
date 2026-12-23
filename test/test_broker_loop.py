@@ -66,6 +66,39 @@ class TestBrokerLoop(unittest.TestCase):
         self.assertFalse(broker.have_modules)
         broker.modules_manager.clear_instances.assert_called_once_with()
 
+    def test_internal_modules_get_the_broks_in_order(self):
+        broker = make_broker()
+        received = []
+        module = mock.Mock()
+        module.manage_brok = lambda brok: received.append(brok.data['nb'])
+        broker.modules_manager.get_internal_instances.return_value = [module]
+        broker.add_broks_to_queue(make_broks(0, 5))
+        broker.do_loop_turn()
+        self.assertEqual([0, 1, 2, 3, 4], received)
+
+    def test_broks_order_is_kept_when_the_modules_are_slow(self):
+        broker = make_broker()
+        received = []
+        module = mock.Mock()
+        broker.modules_manager.get_internal_instances.return_value = [module]
+        clock = [1000.0]
+        fake_time = types.SimpleNamespace(time=lambda: clock[0], sleep=lambda delay: None)
+
+        def manage_brok(brok):
+            received.append(brok.data['nb'])
+            clock[0] += 0.4  # a turn stops after one second
+        module.manage_brok = manage_brok
+
+        broker.add_broks_to_queue(make_broks(0, 8))
+        with mock.patch('shinken.daemons.brokerdaemon.time', fake_time):
+            broker.do_loop_turn()
+            self.assertEqual([0, 1, 2], received)
+            # New ones come after the ones that were pushed back
+            broker.add_broks_to_queue(make_broks(8, 10))
+            for _ in range(4):
+                broker.do_loop_turn()
+        self.assertEqual(list(range(10)), received)
+
 
 if __name__ == '__main__':
     unittest.main()

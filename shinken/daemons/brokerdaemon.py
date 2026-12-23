@@ -799,11 +799,12 @@ class Broker(BaseSatellite):
                         'Cannot manage all remaining broks [%d] in a loop '
                         'turn, push bask this broks in the queue.' % len(broks)
                     )
-                    self.broks.extendleft(broks)
+                    # extendleft() adds them one by one, so in reverse order
+                    self.broks.extendleft(reversed(broks))
                 break
 
             try:
-                b = broks.pop()
+                b = broks.popleft()
             except IndexError:  # no more broks, maybe a daemon stop, not a problem, catch it
                 break
 
