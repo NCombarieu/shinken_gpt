@@ -706,9 +706,8 @@ CONFIG_DESCRIPTIONS = {
                            "Les autres daemons gardent un horodatage Unix.",
 
     # external commands
-    'check_external_commands': "Seulement affiché par Livestatus. **0 n'empêche pas** Shinken "
-                               "d'exécuter les commandes externes : pour cela, retirer le module "
-                               "`named-pipe` et mettre `allow_commands 0` à Livestatus.",
+    'check_external_commands': "0 = refuser toutes les commandes externes : Livestatus (donc "
+                               "Thruk), tube, receiver. Les résultats passifs en font partie.",
     'command_file': "Tube nommé des commandes externes. Si aucun module `named_pipe` n'est "
                     "déclaré, l'arbiter en ajoute un avec ce chemin.",
     'allow_add_simple_poller': "1 = accepter la commande externe `ADD_SIMPLE_POLLER`, qui ajoute "

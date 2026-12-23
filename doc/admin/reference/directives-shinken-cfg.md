@@ -31,7 +31,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `ca_cert` | texte | `etc/certs/ca.pem` | Autorité qui a signé les certificats des daemons. Vide = les certificats ne sont pas vérifiés. Donner un chemin complet. |
 | `cached_host_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un hôte maître pour qu'une dépendance s'en serve sans relancer son check. |
 | `cached_service_check_horizon` | entier | `0` | Âge maximal, en secondes, du résultat d'un service maître pour qu'une dépendance s'en serve sans relancer son check. |
-| `check_external_commands` | 0 ou 1 | `1` | Seulement affiché par Livestatus. **0 n'empêche pas** Shinken d'exécuter les commandes externes : pour cela, retirer le module `named-pipe` et mettre `allow_commands 0` à Livestatus. |
+| `check_external_commands` | 0 ou 1 | `1` | 0 = refuser toutes les commandes externes : Livestatus (donc Thruk), tube, receiver. Les résultats passifs en font partie. |
 | `check_for_orphaned_hosts` | 0 ou 1 | `1` | 0 = ne pas relancer les checks d'hôtes dont le résultat ne revient pas : voir `time_to_orphanage`. |
 | `check_for_orphaned_services` | 0 ou 1 | `1` | 0 = ne pas relancer les checks de services dont le résultat ne revient pas : voir `time_to_orphanage`. |
 | `check_host_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des hôtes. |

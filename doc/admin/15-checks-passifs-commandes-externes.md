@@ -74,6 +74,7 @@ podman-compose exec scheduler tail /var/log/shinken/schedulerd.log
 | Message | Cause |
 |---|---|
 | rien dans le journal de l'arbiter | commande refusée par Livestatus (`allow_commands 0`), broker non relié à l'arbiter, ou ligne vide finale oubliée |
+| `The external commands are refused: check_external_commands is 0…` | toutes les commandes sont interdites (voir [plus bas](#interdire-toutes-les-commandes)) |
 | `Malformed external command '…'` | horodatage absent, nombre attendu, date invalide |
 | `Unknown external command '…'` | nom mal écrit |
 | `… but the host could not be found!` / `… but the service could not be found!` | nom d'hôte ou de service inconnu |
@@ -106,9 +107,19 @@ Deux autres particularités :
   `shinken.cfg` : elle désigne une machine à laquelle Shinken enverra des
   commandes à exécuter, mots de passe compris.
 
-La directive `check_external_commands=0` de Nagios n'arrête **pas** les
-commandes externes. Pour les interdire, mettez `allow_commands 0` dans le
-module `livestatus` et ne créez pas le tube.
+### Interdire toutes les commandes
+
+Mettez `check_external_commands=0` dans `shinken.cfg`. L'arbiter et les
+schedulers refusent alors **toutes** les commandes externes, d'où qu'elles
+viennent (Livestatus, tube, receiver, module), **résultats passifs compris**.
+Thruk ne peut plus ni acquitter, ni poser un downtime, ni forcer un check, et ne
+reçoit pas d'erreur. Le journal contient une seule fois :
+
+```
+The external commands are refused: check_external_commands is 0 in the configuration.
+```
+
+Pour ne bloquer que Livestatus, mettez `allow_commands 0` dans son module.
 
 ### Sécurité
 

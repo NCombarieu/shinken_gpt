@@ -499,6 +499,7 @@ class ExternalCommandManager:
         self.current_timestamp = 0
         # A sender with a wrong clock gives results all the time: one line per hour and object
         self.passive_warnings = RateLimiter(period=3600)
+        self.refusal_logged = False
 
     def load_scheduler(self, scheduler):
         self.sched = scheduler
@@ -609,6 +610,16 @@ class ExternalCommandManager:
             command = excmd.cmd_line
         except AttributeError as exp:
             logger.debug("resolve_command:: error with command %s: %s", excmd, exp)
+            return
+
+        # The commands of the pipes and of Livestatus all go through an arbiter or a scheduler.
+        # A receiver does not have this option: the daemon that it sends them to refuses them
+        if self.mode != 'receiver' and not self.conf.check_external_commands:
+            if not self.refusal_logged:
+                self.refusal_logged = True
+                logger.warning("The external commands are refused: check_external_commands is 0 "
+                               "in the configuration. This message is given once, for the first "
+                               "command: %s", command.strip().split(';')[0])
             return
 
         # Strip and get utf8 only strings
