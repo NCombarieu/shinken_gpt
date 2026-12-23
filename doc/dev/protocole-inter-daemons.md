@@ -90,12 +90,15 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | Route | Verbe | Servie par | Rôle |
 |---|---|---|---|
 | `/got_conf` | GET | scheduler, satellites | une configuration est-elle arrivée ? |
-| `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir ce scheduler |
+| `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir cette configuration ; le broker oublie aussi ses objets ; un poller ou un reactionner donne encore les résultats des commandes en cours |
+| `/scheduler_is_down?sched_id=` | GET | broker | aucun scheduler ne peut prendre cette configuration : garder le dernier état de ses objets |
 | `/push_broks` | POST | broker | broks de l'arbiter. Chaque minute, et après un `/put_conf`, il y a l'état de tous les daemons, précédé de leurs noms (`daemon_names`) : un module oublie les autres. |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
 | `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
+
+`sched_id` est le numéro de la configuration, pas le rang du scheduler.
 
 `batch_id` évite d'appliquer deux fois un lot dont la réponse s'est perdue : le scheduler
 retient les 1 000 derniers. L'arbiter et les receivers en envoient. Les conséquences sont dans

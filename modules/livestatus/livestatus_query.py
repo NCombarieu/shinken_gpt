@@ -150,10 +150,9 @@ class LiveStatusQuery(object):
         """Cut off the table name, because it is possible
         to say service_state instead of state"""
         bygroupmatch = re.compile(r'(\w+)by.*group').search(self.table)
-        if bygroupmatch:
-            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, count=1)
-        else:
-            return re.sub(re.sub('s$', '', self.table) + '_', '', column, count=1)
+        name = bygroupmatch.group(1) if bygroupmatch else self.table
+        # Only at the beginning: a service has a host_worst_service_state
+        return column.removeprefix(name.removesuffix('s') + '_')
 
     def parse_input(self, data):
         """Parse the lines of a livestatus request.
@@ -509,7 +508,7 @@ class LiveStatusQuery(object):
             items = list(items)
             self.total_count = len(items)
         # The limit is for the lines of the answer, not for what the Stats count
-        if self.limit and not self.stats_query:
+        if self.limit is not None and not self.stats_query:
             items = islice(items, self.limit)
         return items
 

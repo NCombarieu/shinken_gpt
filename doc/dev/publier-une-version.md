@@ -99,11 +99,13 @@ python doc/tools/gen_reference.py --check
 python integration/e2e_smoke.py
 python integration/e2e_smoke.py --tls
 python integration/e2e_ha.py                    # environ 4 minutes
+python integration/e2e_broker.py                # environ 2 minutes
 bash integration/podman-lab.sh                  # construit l'image et lance six conteneurs
 ```
 
 `e2e_smoke.py` prend les ports habituels : si un Shinken tourne déjà sur la machine,
-ajoutez `--port-offset 10000`. `e2e_ha.py` prend des ports libres.
+ajoutez `--port-offset 10000`. `e2e_ha.py` et `e2e_broker.py` prennent des ports
+libres.
 
 Construisez et essayez les paquets de chaque distribution :
 

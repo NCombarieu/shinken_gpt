@@ -288,9 +288,10 @@ jobs:
 
   e2e:
     # Six daemons started natively: checks, Livestatus, e-mail notification,
-    # nagios.cmd and retention across a scheduler restart. Then nine: failover.
+    # nagios.cmd and retention across a scheduler restart. Then nine:
+    # failover, ten on two machines, one of them silent, and six again: what Livestatus shows.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -311,8 +312,10 @@ jobs:
         run: python integration/e2e_smoke.py --installed --workdir "$RUNNER_TEMP/e2e"
       - name: Run it again over TLS
         run: python integration/e2e_smoke.py --installed --tls --workdir "$RUNNER_TEMP/e2e-tls"
-      - name: Kill the scheduler and the arbiter that lead, with nine daemons
+      - name: Kill the daemons that lead, then lose one machine out of two
         run: python integration/e2e_ha.py --installed --workdir "$RUNNER_TEMP/e2e-ha"
+      - name: Look at Livestatus while a scheduler is down, then removed
+        run: python integration/e2e_broker.py --installed --workdir "$RUNNER_TEMP/e2e-broker"
       - name: Upload e2e logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

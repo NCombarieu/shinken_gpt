@@ -186,6 +186,7 @@ def test_accents():
 | `python integration/e2e_smoke.py` | six daemons : checks, Livestatus, mail, `nagios.cmd`, rétention | une minute |
 | `python integration/e2e_smoke.py --tls` | la même chose en HTTPS, certificats vérifiés | une minute |
 | `python integration/e2e_ha.py` | neuf daemons : panne et retour d'un scheduler et d'un arbiter ; puis dix : perte et retour d'une machine sur deux | quatre minutes |
+| `python integration/e2e_broker.py` | six daemons : Livestatus et la page d'état quand un scheduler tombe, revient ou disparaît de la configuration | deux minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 
@@ -194,7 +195,8 @@ def test_accents():
 - `--keep` garde le dossier de travail, avec les journaux. Il est toujours gardé après
   un échec.
 - Lancer `e2e_ha.py` après une modification du dispatcher, de la rétention ou des liens
-  entre daemons.
+  entre daemons, et `e2e_broker.py` après une modification du broker, du régénérateur ou
+  de la page d'état.
 
 ### Lancer les daemons à la main
 
@@ -287,7 +289,7 @@ Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 | `container`, `distributed-integration` | image, puis `podman-lab.sh` |
 | `native-packages` | paquets de Debian 12, Debian 13 et AlmaLinux 10 |
 | `quadlets` | générateur de quadlets de Podman 5 |
-| `e2e` | `e2e_smoke.py`, sans et avec TLS, puis `e2e_ha.py` ; Python 3.13 et 3.14 |
+| `e2e` | `e2e_smoke.py`, sans et avec TLS, puis `e2e_ha.py` et `e2e_broker.py` ; Python 3.13 et 3.14 |
 
 Les actions GitHub sont données par leur commit, pas par une étiquette :
 `test/test_ci_workflow.py` le vérifie.

@@ -192,18 +192,27 @@ Une expression régulière est limitée à 2 048 caractères. Dans l'image, une
 requête s'arrête aussi après 10 secondes de recherche. Hors conteneur, cette
 seconde limite demande le paquet Python `regex`
 (`python3 -m pip install regex`, dans l'environnement Python du broker) ; sans
-lui, une seule expression mal choisie peut bloquer le module.
+lui, une seule expression mal choisie peut bloquer le module. Le journal du
+broker le dit alors au démarrage : `The Python package 'regex' is missing`, avec
+la commande à lancer.
 
 ### Particularités
 
 - `Sort:` et `Offset:` ne sont pas pris en charge : l'en-tête est ignoré. Triez
   du côté du client.
-- Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur.
+- `Limit: 0` ne renvoie aucune ligne. Pour les avoir toutes, n'envoyez pas `Limit:`.
+- Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur : des clients
+  comme Multisite en demandent, et ont besoin des autres colonnes.
 - Une attente (`WaitCondition`) sans `WaitTimeout` s'arrête, sans réponse, dès
   que le client ferme son envoi, ce que fait `nc -N`. Ajoutez
   `WaitTimeout: <millisecondes>`.
 - `next_check` vaut 0 quand aucun check n'est prévu (checks actifs désactivés,
   période sans heure valide).
+- Quand un scheduler est mort et que personne ne le remplace, ses hôtes et services
+  restent dans les réponses, avec leur dernier état. `GET schedulers` donne `alive` à 0
+  pour lui, et le `last_check` des objets ne change plus.
+- Si le module s'arrête par erreur, le broker le relance. Il redemande ses données aux
+  schedulers : pendant une quinzaine de secondes, les tables sont vides, sans erreur.
 
 ### Erreurs
 

@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
+import itertools
 import time
 
 # Import all objects we will need
@@ -59,6 +60,12 @@ class Regenerator(object):
     skipped_contact_props = ('host_notification_commands', 'service_notification_commands',
                              'host_notification_period', 'service_notification_period')
 
+    # At a reload a host can go from one scheduler to another. If its previous one is
+    # the first to send its new objects, the host stays in this instance, that does not
+    # exist, until all the schedulers have sent theirs, or for this number of seconds
+    MOVING = -1
+    RELOAD_TIME = 30
+
     def __init__(self):
 
         # Our Real datas
@@ -93,8 +100,18 @@ class Regenerator(object):
         self.inp_contactgroups = {}
         self.inp_shared_names = {}
 
-        # Do not ask for full data resent too much
-        self.last_need_data_send = time.monotonic()
+        # The arbiter numbers all the hosts and services again at each reload: the
+        # new ids of one scheduler can be the old ones of another one, that did not
+        # reload yet. So we give them ids of our own
+        self.new_ids = itertools.count(1)
+
+        # When each instance sent all its objects, and when the hosts that are moving
+        # will be deleted ones
+        self.reload_dates = {}
+        self.moving_until = None
+
+        # Do not ask for full data resent too much: when we asked, for each instance
+        self.asked_data = {}
 
         # Flag to say if our data came from the scheduler or not
         # (so if we skip *initial* broks)
@@ -204,7 +221,7 @@ class Regenerator(object):
         logger.debug("In ALL Done linking phase for instance %s" % inst_id)
         # check if the instance is really defined, so got ALL the
         # init phase
-        if inst_id not in self.configs.keys():
+        if inst_id not in self.configs and inst_id != self.MOVING:
             logger.debug("Warning: the instance %d is not fully given, bailout" % inst_id)
             return
 
@@ -220,12 +237,15 @@ class Regenerator(object):
             logger.error("[Regen] Warning all done: %s" % exp)
             return
 
+        gone = self._set_aside_moving_hosts(inst_id, inp_hosts)
+
         # Other threads read our objects while we link the new ones. So work on
         # a copy of ourselves, with containers of its own: the readers have the
         # previous version, complete, until the new one is.
         new = copy.copy(self)
         kept_hosts, kept_services = new._link_instance(
-            inst_id, inp_hosts, inp_hostgroups, inp_contactgroups, inp_services, inp_servicegroups)
+            inst_id, gone, inp_hosts, inp_hostgroups, inp_contactgroups, inp_services,
+            inp_servicegroups)
         new.before_publish()
 
         # One dict.update() from a dict: no other thread can see only a part of it
@@ -245,6 +265,27 @@ class Regenerator(object):
         del self.inp_contactgroups[inst_id]
         del self.inp_services[inst_id]
         del self.inp_servicegroups[inst_id]
+
+
+    def _set_aside_moving_hosts(self, inst_id, inp_hosts):
+        """
+        This instance has new objects: look for the hosts that it does not have any
+        more. They were deleted, unless another instance is about to send them.
+        Return the instances whose current objects must go.
+        """
+        now = time.monotonic()
+        self.reload_dates[inst_id] = now
+        if inst_id == self.MOVING or all(
+                now - self.reload_dates.get(other, float('-inf')) < self.RELOAD_TIME
+                for other in self.configs if other != inst_id):
+            self.moving_until = None
+            return (inst_id, self.MOVING)
+        for h in self.hosts:
+            if h.instance_id == inst_id and not inp_hosts.find_by_name(h.get_name()):
+                self.moving_until = now + self.RELOAD_TIME
+                for o in [h] + h.services:
+                    o.instance_id = self.MOVING
+        return (inst_id,)
 
 
     def before_publish(self):
@@ -285,11 +326,12 @@ class Regenerator(object):
         return merged
 
 
-    def _link_instance(self, inst_id, inp_hosts, inp_hostgroups, inp_contactgroups,
+    def _link_instance(self, inst_id, gone, inp_hosts, inp_hostgroups, inp_contactgroups,
                        inp_services, inp_servicegroups):
         """
         Replace our containers by new ones, with the new objects of this
         instance and the current ones of the others, which are returned.
+        The current objects of the instances in ``gone`` are dropped.
         """
         # What no instance sends any more was deleted from the configuration
         self.shared_names[inst_id] = self.inp_shared_names.pop(inst_id, set())
@@ -300,10 +342,10 @@ class Regenerator(object):
                 [item for item in items if (item.my_type, item.get_name()) in known]))
 
         # The hosts of the other instances stay, unless they moved to this one
-        kept_hosts = [h for h in self.hosts if h.instance_id != inst_id
+        kept_hosts = [h for h in self.hosts if h.instance_id not in gone
                       and not inp_hosts.find_by_name(h.get_name())]
         self.hosts = Hosts(kept_hosts)
-        kept_services = [s for s in self.services if s.instance_id != inst_id
+        kept_services = [s for s in self.services if s.instance_id not in gone
                          and (s.host is None or s.host.id in self.hosts)]
         self.services = Services(kept_services)
 
@@ -345,6 +387,7 @@ class Regenerator(object):
             self.linkify_contacts(h, 'contacts')
 
             # We can really declare this host OK now
+            h.id = next(self.new_ids)
             self.hosts.add_item(h)
 
         # Count the tags
@@ -399,6 +442,7 @@ class Regenerator(object):
             self.linkify_contacts(s, 'contacts')
 
             # We can really declare this service OK now
+            s.id = next(self.new_ids)
             self.services.add_item(s, index=True)
 
         # Count the tags
@@ -522,8 +566,9 @@ class Regenerator(object):
             return []
         found = []
         for name in names['services']:
-            elts = name.split('/')
-            found.append(self.services.find_srv_by_name_and_hostname(elts[0], elts[1]))
+            # The description can hold a '/' too, like "Disk /var"
+            hname, sdesc = name.split('/', 1)
+            found.append(self.services.find_srv_by_name_and_hostname(hname, sdesc))
         for hname in names['hosts']:
             found.append(self.hosts.find_by_name(hname))
         return [o for o in found if o]
@@ -566,10 +611,15 @@ class Regenerator(object):
         if not b.data.get('removed') or inst_id not in self.configs:
             return
         logger.debug("[Regen] Forget the instance %s", inst_id)
-        # As if it had no object
+        self.forget_objects(inst_id)
+        del self.configs[inst_id]
+
+
+    # As if this instance had no object
+    def forget_objects(self, inst_id):
         self.reset_in_progress(inst_id)
         self.all_done_linking(inst_id)
-        del self.configs[inst_id]
+        self.reload_dates.pop(inst_id, None)
 
 
     def reset_in_progress(self, inst_id):
@@ -893,21 +943,41 @@ class Regenerator(object):
         data = b.data
         c_id = data['instance_id']
 
+        if self.moving_until is not None and time.monotonic() > self.moving_until:
+            self.forget_objects(self.MOVING)
+
         # If we got an update about an unknown instance, cry and ask for a full
         # version!
         if c_id not in self.configs.keys():
-            # Do not ask data too quickly, very dangerous
-            # one a minute
-            if time.monotonic() - self.last_need_data_send > 60 and self.from_q is not None:
+            # Do not ask data too quickly, very dangerous: one a minute for each
+            # instance. But the first time at once: our module was restarted, the
+            # clients see nothing
+            now = time.monotonic()
+            last = self.asked_data.get(c_id)
+            if self.from_q is not None and (last is None or now - last > 60):
                 logger.debug("I ask the broker for instance id data: %s" % c_id)
                 msg = Message(id=0, type='NeedData', data={'full_instance_id': c_id})
                 self.from_q.put(msg)
-                self.last_need_data_send = time.monotonic()
+                self.asked_data[c_id] = now
             return
 
         # Ok, good conf, we can update it
         c = self.configs[c_id]
         self.update_element(c, data)
+
+
+    # The host or the service that a brok updates, but only if this instance still
+    # has it: when it goes to another scheduler, the previous one can send a last
+    # result. This one must not take the object back, nor give it an old state.
+    def find_updated(self, data):
+        if 'service_description' in data:
+            o = self.services.find_srv_by_name_and_hostname(data['host_name'],
+                                                            data['service_description'])
+        else:
+            o = self.hosts.find_by_name(data['host_name'])
+        if o and data.get('instance_id', o.instance_id) == o.instance_id:
+            return o
+        return None
 
 
     # In fact, an update of a host is like a check return
@@ -930,8 +1000,7 @@ class Regenerator(object):
         for prop in clean_prop:
             del data[prop]
 
-        hname = data['host_name']
-        h = self.hosts.find_by_name(hname)
+        h = self.find_updated(data)
 
         if h:
             self.before_after_hook(b, h)
@@ -976,9 +1045,7 @@ class Regenerator(object):
         for prop in clean_prop:
             del data[prop]
 
-        hname = data['host_name']
-        sdesc = data['service_description']
-        s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
+        s = self.find_updated(data)
         if s:
             self.before_after_hook(b, s)
 
@@ -1055,9 +1122,7 @@ class Regenerator(object):
 #################
     def manage_host_check_result_brok(self, b):
         data = b.data
-        hname = data['host_name']
-
-        h = self.hosts.find_by_name(hname)
+        h = self.find_updated(data)
         if h:
             self.before_after_hook(b, h)
             self.update_element(h, data)
@@ -1071,9 +1136,7 @@ class Regenerator(object):
     # A service check have just arrived, we UPDATE data info with this
     def manage_service_check_result_brok(self, b):
         data = b.data
-        hname = data['host_name']
-        sdesc = data['service_description']
-        s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
+        s = self.find_updated(data)
         if s:
             self.before_after_hook(b, s)
             self.update_element(s, data)

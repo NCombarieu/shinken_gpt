@@ -391,6 +391,7 @@ class Dispatcher:
                 # do what I want :)
                 if len(cfg_ids) != 0:
                     id_to_delete = []
+                    without_scheduler = []
                     for cfg_id in cfg_ids:
                         # DBG print kind, ":", satellite.get_name(), "manage cfg id:", cfg_id
                         # Maybe its scheduler was removed from the configuration of Shinken
@@ -402,10 +403,21 @@ class Dispatcher:
                                 # Ok we've got the realm, we check its to_satellites_managed_by
                                 # to see if reactionner is in. If not, we remove he sched_id for it
                                 if satellite not in r.to_satellites_managed_by[kind][cfg_id]:
-                                    id_to_delete.append(cfg_id)
+                                    # No scheduler can run it now: the broker must go on
+                                    # showing its objects
+                                    if kind == 'broker' and not r.confs[cfg_id].is_assigned:
+                                        without_scheduler.append(cfg_id)
+                                    else:
+                                        id_to_delete.append(cfg_id)
                     # It must not get them again with its next configuration
-                    for cfg_id in id_to_delete:
+                    for cfg_id in id_to_delete + without_scheduler:
                         satellite.cfg['schedulers'].pop(cfg_id, None)
+                    for cfg_id in without_scheduler:
+                        # 0 is not a real flavor: the broker already knows
+                        if cfg_ids[cfg_id] != 0 and satellite.scheduler_is_down(cfg_id):
+                            logger.info("The configuration N%d has no scheduler: %s keeps the "
+                                        "last state of its objects", cfg_id, satellite.get_name())
+                            cfg_ids[cfg_id] = 0
                     # Maybe we removed all cfg_id of this reactionner
                     # We can put it idle, no active and wait_new_conf
                     if len(id_to_delete) == len(cfg_ids):

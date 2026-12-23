@@ -15,7 +15,11 @@ must see the old configuration, then the new one, and nothing in between.
 """
 
 import copy
+import queue
 import threading
+import time
+import types
+from unittest import mock
 
 from shinken_modules import BigLivestatusTest
 from shinken_test import unittest
@@ -36,11 +40,19 @@ class ReloadTest(BigLivestatusTest):
 
     size = {'routers': 2, 'hosts': 10, 'services': 10}
     generation = 0
+    clock = 1000.0
 
     def setUp(self):
         super(ReloadTest, self).setUp()
+        patch = mock.patch('shinken.misc.regenerator.time', types.SimpleNamespace(
+            time=time.time, monotonic=lambda: ReloadTest.clock))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.play(self.initial_broks())
         self.addCleanup(self.play, self.initial_broks())
+
+    def later(self, seconds):
+        ReloadTest.clock += seconds
 
     def initial_broks(self):
         """What the scheduler sends after a reload: other ids, same names."""
@@ -193,6 +205,49 @@ class TestReload(ReloadTest):
         self.assertEqual([([self.rg.services.find_srv_by_name_and_hostname(
             'test_host_000', 'test_ok_00')], [self.rg.hosts.find_by_name('test_router_0')])], seen)
 
+    def test_links_to_a_service_with_a_slash(self):
+        names = ['Disk /', 'Disk /var/log', 'HTTP']
+        host = self.find_host('test_host_000')
+        services = host.services[:3]
+        for service, name in zip(services, names):
+            self.addCleanup(setattr, service, 'service_description', service.service_description)
+            self.addCleanup(setattr, service, 'source_problems', [])
+            service.service_description = name
+            service.source_problems = [services[0]]
+        self.addCleanup(setattr, host, 'impacts', [])
+        host.impacts = services
+        self.play(self.initial_broks())
+        impacts = [[['test_host_000', name] for name in names]]
+        request = 'GET hosts\nColumns: impacts\nFilter: name = test_host_000\n'
+        self.assertEqual([impacts], self.rows(request))
+
+        self.rg.hosts.find_by_name('test_host_000').impacts = []
+        brok = host.get_update_status_brok()
+        brok.prepare()
+        self.play([brok])
+        self.assertEqual([impacts], self.rows(request))
+        self.assertEqual([[[['test_host_000', 'Disk /']]]] * 3, self.rows(
+            'GET services\nColumns: source_problems\nFilter: host_name = test_host_000\n'
+            'Filter: source_problems != \n'))
+
+    def test_ask_all_the_data_after_a_restart(self):
+        asked = queue.Queue()
+        self.rg.load_external_queue(asked)
+        self.addCleanup(self.rg.load_external_queue, None)
+        self.addCleanup(self.rg.__dict__.update, asked_data={})
+
+        def ask():
+            for instance in (0, 5, 6):  # we have the first one
+                brok = Brok('update_program_status', {'instance_id': instance})
+                brok.prepare()
+                self.play([brok])
+            return [asked.get_nowait().get_data()['full_instance_id'] for _ in range(asked.qsize())]
+
+        self.assertEqual([5, 6], ask())
+        self.assertEqual([], ask())
+        self.later(61)
+        self.assertEqual([5, 6], ask())
+
 
 class TestReloadOfOneInstance(ReloadTest):
     """Two schedulers: the reload of one of them must not disturb the other."""
@@ -238,6 +293,104 @@ class TestReloadOfOneInstance(ReloadTest):
             self.assertIs(service.host, self.rg.hosts.find_by_name(service.host_name))
             for group in service.servicegroups:
                 self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
+
+    def stream_without(self, host_name, instance):
+        return [brok for brok in self.stream(instance, self.odd)
+                if brok.data.get('host_name') != host_name]
+
+    def test_the_schedulers_exchange_their_hosts(self):
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+
+        def check():
+            self.assertEqual(expected, self.answers())
+
+        self.later(60)
+        for instance in (0, 1):
+            self.play(self.stream(instance, lambda name: not self.odd(name)), check)
+        for item in list(self.rg.hosts) + list(self.rg.services):
+            self.assertEqual(int(not self.odd(item.host_name)), item.instance_id)
+
+    def test_host_deleted_with_two_schedulers(self):
+        hosts = 'GET hosts\nColumns: name\nFilter: name = test_host_002\n'
+        services = 'GET services\nStats: host_name = test_host_002\n'
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        self.later(60)
+        # The other scheduler may have it now
+        self.play(self.stream_without('test_host_002', 0))
+        self.assertEqual([['test_host_002']], self.rows(hosts))
+        self.play(self.stream_without('test_host_002', 1))
+        self.assertEqual([], self.rows(hosts))
+        self.assertEqual([[0]], self.rows(services))
+
+        # But maybe the other one is down
+        self.play(self.stream(0, self.odd))
+        self.later(60)
+        self.play(self.stream_without('test_host_002', 0))
+        brok = Brok('update_program_status', {'instance_id': 0})
+        brok.prepare()
+        self.play([brok])
+        self.assertEqual([['test_host_002']], self.rows(hosts))
+        self.later(31)
+        self.play([brok])
+        self.assertEqual([], self.rows(hosts))
+        self.assertEqual([[0]], self.rows(services))
+        self.assertEqual(2, len(self.rows('GET status\n')))
+
+    def test_ids_of_the_other_instance(self):
+        """The arbiter numbers all the hosts again, but one scheduler is late, or down."""
+        def renumber(broks):
+            ids = {}  # of the services, that come after the hosts
+            for brok in broks:
+                if brok.type == 'initial_hostgroup_status':
+                    ids.clear()
+                if brok.type in ('initial_host_status', 'initial_service_status'):
+                    ids[brok.data['id']] = brok.data['id'] = len(ids)
+                elif brok.type == 'initial_servicegroup_status':
+                    brok.data['members'] = [(ids.get(old), name)
+                                            for old, name in brok.data['members']]
+            return broks
+
+        self.play(renumber(self.stream(0, self.odd)))
+        self.play(renumber(self.stream(1, self.odd)))
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+        for instance in (0, 1, 0):
+            self.play(renumber(self.stream(instance, self.odd)))
+            self.assertEqual(expected, self.answers())
+
+    def test_late_results_of_the_previous_scheduler(self):
+        """A host goes to the scheduler 0, that is the first to have the new configuration."""
+        def is_mine(host_name):
+            return self.odd(host_name) and host_name != 'test_host_003'
+
+        host = self.find_host('test_host_003')
+        service = self.find_service('test_host_003', 'test_ok_00')
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+        self.play(self.stream(0, is_mine))
+        for item in (host, service):
+            for brok in (item.get_check_result_brok(), item.get_next_schedule_brok(),
+                         item.get_update_status_brok()):
+                with self.subTest(brok=brok.type):
+                    brok.instance_id = 1
+                    brok.prepare()
+                    brok.data['output'] = 'late'
+                    self.play([brok])
+                    regenerated = self.rg.find_updated(dict(brok.data, instance_id=0))
+                    self.assertEqual(0, regenerated.instance_id)
+                    self.assertNotEqual('late', regenerated.output)
+                    # The current one is listened to
+                    brok.data['instance_id'] = 0
+                    self.play([brok])
+                    self.assertEqual('late', regenerated.output)
+                    regenerated.output = ''
+        self.play(self.stream(1, is_mine))
+        self.assertEqual(expected, self.answers())
 
     def test_deleted_from_both_instances(self):
         """A shared object is deleted when no instance has it any more."""
@@ -285,7 +438,12 @@ class TestReloadOfOneInstance(ReloadTest):
 
         remove(7)  # we never had it
         self.assertEqual(12, len(self.rows(HOSTS)))
+        # The other scheduler may be about to send its hosts
+        self.later(60)
         remove(1)
+        self.assertEqual(1, len(self.rows('GET status\n')))
+        self.assertEqual(12, len(self.rows(HOSTS)))
+        self.play(self.stream(0, self.odd))
         self.assertEqual(1, len(self.rows('GET status\n')))
         left = self.answers()
         self.assertEqual([row for row in answers[HOSTS] if not self.odd(row[0])], left[HOSTS])

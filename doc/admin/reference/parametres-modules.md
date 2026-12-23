@@ -81,7 +81,7 @@ Fichier : `etc/modules/retention-pickle.cfg`. Chargé par : scheduler.
 
 ## status\_webui
 
-Page d'état en lecture seule, `/health` et `/metrics`. Voir [métriques](../27-metriques.md).
+Page d'état en lecture seule, `/api/status` (JSON) et `/healthz`. Voir [l'interface web](../03-interface-web.md).
 
 Fichier : `etc/modules/status-webui.cfg`. Chargé par : broker.
 
@@ -89,7 +89,7 @@ Fichier : `etc/modules/status-webui.cfg`. Chargé par : broker.
 |---|---|---|
 | `host` | `127.0.0.1` | Adresse d'écoute. La page n'a pas d'authentification. |
 | `port` | `8080` | Port TCP. |
-| `health_max_brok_age` | `300` | Secondes sans nouvelle d'un scheduler avant que `/health` réponde en erreur. |
+| `health_max_brok_age` | `300` | Secondes sans nouvelle d'un scheduler avant que `/healthz` réponde en erreur. |
 
 ## Modules d'exemple
 

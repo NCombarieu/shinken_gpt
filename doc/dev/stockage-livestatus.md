@@ -100,6 +100,10 @@ Facultatives :
   moment. `0` = conservation sans limite.
 - Une requête lit les archives des jours demandés, puis la base courante. Sans filtre sur
   `time`, elle lit **toutes** les archives.
+- Pendant l'archivage, une ligne déplacée est vue une seule fois. La requête ouvre une
+  transaction sur la base courante avant de chercher les archives, puis ignore dans une
+  archive ce que cette transaction voit encore. Avec un autre `journal_mode` que `wal`,
+  une requête de ce moment peut ne pas voir la veille.
 - Une base abîmée est renommée `<database_file>.corrupt-AAAAMMJJ-HHMMSS`, et une base vide
   est créée. Le journal donne la commande de récupération : `sqlite3 <fichier> .recover`.
 - Une archive abîmée est signalée, et les lignes de son jour restent dans la base courante.

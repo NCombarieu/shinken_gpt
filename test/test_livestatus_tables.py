@@ -130,6 +130,34 @@ class TestLivestatusQueries(SmallConfigTest):
         self.checks(3, (self.host, 2, 'DOWN'), (self.router, 0, 'UP'), (self.svc, 2, 'BAD'))
         self.assertEqual('test_host_0;test_ok_0;2;1;BAD;1;1;DOWN\n', self.ask(request))
 
+    def test_worst_service_of_the_host(self):
+        self.checks(3, (self.host, 0, 'UP'), (self.router, 0, 'UP'), (self.svc, 2, 'BAD'))
+        columns = 'host_worst_service_state host_worst_service_hard_state'
+        for table, rows in (('services', 1), ('servicesbygroup', 3), ('servicesbyhostgroup', 3)):
+            with self.subTest(table=table):
+                request = 'GET %s\nColumns: %s\n' % (table, columns)
+                self.assertEqual([[2, 2]] * rows, self.rows(request))
+                self.assertEqual([], self.rows(request + 'Filter: host_worst_service_state = 0\n'))
+        self.assertEqual([[2, 2]], self.rows(
+            'GET hosts\nColumns: %s\nFilter: name = test_host_0\n' % columns))
+
+    def test_table_name_before_a_column(self):
+        """It can be cut off, but every column can be asked with its own name."""
+        for table, (_, cls) in table_class_map.items():
+            query = LiveStatusQuery(self.livestatus_broker.datamgr, None, None, None, None, None)
+            query.table = table
+            for name in cls.lsm_columns:
+                with self.subTest(table=table, column=name):
+                    found = query.strip_table_from_column(name)
+                    self.assertTrue(hasattr(cls, 'lsm_' + found), found)
+
+    def test_unknown_column(self):
+        """Multisite asks the num_hosts_* of a host, see livestatus_requests.txt: it must
+        get the other columns, not an error."""
+        answer = self.ask('GET hosts\nColumns: name num_hosts_crit alias\n'
+                          'Filter: name = test_host_0\nResponseHeader: fixed16\n')
+        self.assertEqual('200          18\ntest_host_0;;up_0', answer.rstrip('\n'))
+
     def test_filters(self):
         independent_checks(self.host, self.router, self.svc)
         self.checks(2, (self.host, 0, 'UP'), (self.router, 0, 'UP'), (self.svc, 2, 'BAD'))
@@ -308,6 +336,7 @@ class TestLivestatusTables(SmallConfigTest):
                 if table != 'services':  # there is only one
                     self.assertLess(1, len(rows))
                 self.assertEqual(rows[:1], self.rows(request + 'Limit: 1\n'))
+                self.assertEqual([], self.rows(request + 'Limit: 0\n'))
                 expected = [row for row in rows if row == [value]]
                 self.assertTrue(expected)
                 if table != 'services':

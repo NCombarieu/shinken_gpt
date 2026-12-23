@@ -95,6 +95,10 @@ class FakeDaemon:
             else:
                 self.managed.update({cfg_id: sched['push_flavor']
                                      for cfg_id, sched in conf['schedulers'].items()})
+        elif path == 'remove_from_conf':
+            del self.managed[args['sched_id']]
+        elif path == 'scheduler_is_down':
+            self.managed[args['sched_id']] = 0
         elif path == 'wait_new_conf':
             self.got_conf = False
             self.releasing = self.release_time

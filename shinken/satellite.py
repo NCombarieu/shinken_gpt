@@ -113,7 +113,7 @@ class IForArbiter(Interface):
     def remove_from_conf(self, sched_id):
         try:
             # The id comes from the URL, so it is a text
-            del self.app.schedulers[int(sched_id)]
+            self.app.forget_scheduler(int(sched_id))
         except (KeyError, ValueError):
             logger.warning("The arbiter asked me to remove the unknown scheduler %r", sched_id)
     remove_from_conf.doc = doc
@@ -138,7 +138,8 @@ class IForArbiter(Interface):
     # Reading code is not a job for eyes only...
     def wait_new_conf(self):
         logger.debug("Arbiter wants me to wait for a new configuration")
-        self.app.schedulers.clear()
+        for sched_id in list(self.app.schedulers):
+            self.app.forget_scheduler(sched_id)
         self.app.cur_conf = None
     wait_new_conf.doc = doc
 
@@ -283,6 +284,11 @@ class BaseSatellite(Daemon):
         self.external_commands_lock = threading.RLock()
 
 
+    # The arbiter takes a configuration away from us
+    def forget_scheduler(self, sched_id):
+        del self.schedulers[sched_id]
+
+
     # The arbiter can resent us new conf in the pyro_daemon port.
     # We do not want to loose time about it, so it's not a blocking
     # wait, timeout = 0s
@@ -352,6 +358,10 @@ class Satellite(BaseSatellite):
 
         self.returns_queue = None
         self.q_by_mod = {}
+
+        # The links that the arbiter replaced or removed: see keep_running_actions
+        self.previous_schedulers = []
+        self.passive = False
 
 
     # Wrapper function for the true con init
@@ -440,6 +450,9 @@ class Satellite(BaseSatellite):
         except AttributeError:
             pass
 
+        if self.give_to_previous_scheduler(sched_id, action):
+            return
+
         # And we remove it from the actions of the scheduler too. If it is not
         # there nobody waits for it any more: the scheduler was restarted, or the
         # action was already given back (see check_and_del_zombie_workers). It can also be
@@ -458,6 +471,70 @@ class Satellite(BaseSatellite):
         self.schedulers[sched_id]['wait_homerun'].append(action)
 
 
+    # The arbiter takes a configuration id away from us, or gives it to another scheduler. But
+    # the scheduler that we had with it may still run, with another id: after a reload we can
+    # take its actions with the two ids. It must have their results: without them it waits for
+    # some minutes, then the checks are run again, and the notifications sent again
+    def keep_running_actions(self, sched_id, sched):
+        # A passive satellite is called by the scheduler, with its new id
+        if (sched.get('actions') or sched.get('wait_homerun')) and not self.passive:
+            self.previous_schedulers.append((sched_id, sched))
+
+
+    def forget_scheduler(self, sched_id):
+        self.keep_running_actions(sched_id, self.schedulers[sched_id])
+        super().forget_scheduler(sched_id)
+
+
+    # Look if this result is for a link that we do not have any more
+    def give_to_previous_scheduler(self, sched_id, action):
+        for previous_id, sched in self.previous_schedulers:
+            known = sched['actions'].get(action.get_id())
+            # The scheduler that has this id now can use the same ids of actions. The
+            # notifications and the event handlers come back without this date
+            if previous_id == sched_id and known is not None \
+                    and getattr(action, 'queued_at', known.queued_at) == known.queued_at:
+                del sched['actions'][action.get_id()]
+                sched['wait_homerun'].append(action)
+                return True
+        return False
+
+
+    # Only one try: maybe we lost this scheduler because it is dead
+    def give_previous_results(self):
+        count = 0
+        for elt in list(self.previous_schedulers):
+            sched = elt[1]
+            ret = sched['wait_homerun']
+            if ret:
+                try:
+                    send_ok = sched['con'] is not None and \
+                        sched['con'].post('put_results', {'results': ret})
+                except HTTPExceptions as exp:
+                    logger.debug("[%s] Cannot give its last results to the scheduler %s: %s",
+                                 self.name, sched['name'], exp)
+                    send_ok = False
+                if send_ok:
+                    count += len(ret)
+                    sched['wait_homerun'] = []
+                else:
+                    logger.info("[%s] %d results are lost: the scheduler %s, that is not in our "
+                                "configuration any more, does not take them",
+                                self.name, len(ret) + len(sched['actions']), sched['name'])
+                    sched['actions'] = {}
+            if all(self.is_action_lost(a) for a in sched['actions'].values()):
+                self.previous_schedulers.remove(elt)
+        return count
+
+
+    # We were a spare, and the arbiter gave our work back: we only finish what is running
+    def finish_running_actions(self):
+        while self.previous_schedulers and not self.new_conf and not self.interrupted:
+            self.handleRequests(1.0)
+            self.get_workers_results()
+            self.give_previous_results()
+
+
     # Wrapper function for stats
     def manage_returns(self):
         _t = time.time()
@@ -473,7 +550,7 @@ class Satellite(BaseSatellite):
     def do_manage_returns(self):
         # For all schedulers, we check for waitforhomerun
         # and we send back results
-        count = 0
+        count = self.give_previous_results()
         for sched_id in self.schedulers:
             sched = self.schedulers[sched_id]
             # If sched is not active, I do not try return
@@ -1010,6 +1087,7 @@ class Satellite(BaseSatellite):
             # and close modules
             self.clean_previous_run()
 
+            self.finish_running_actions()
             self.wait_for_initial_conf()
             # we may have been interrupted or so; then
             # just return from this loop turn
@@ -1214,6 +1292,8 @@ class Satellite(BaseSatellite):
                 # Should got all the same to be ok :)
                 if new_addr == old_addr and new_port == old_port:
                     already_got = True
+                else:
+                    self.keep_running_actions(sched_id, self.schedulers[sched_id])
 
             if already_got:
                 logger.info("[%s] We already got the conf %d (%s)",

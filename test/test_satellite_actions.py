@@ -382,6 +382,118 @@ class TestSatelliteActions(unittest.TestCase):
             self.assertEqual(expected, len(satellite.schedulers[3]['wait_homerun']))
             self.assertEqual(expected, len(satellite.schedulers[3]['actions']))
 
+    def finish(self, action_id, sched_id):
+        """The worker gives the result of an action that has this configuration id."""
+        for worker_id in self.satellite.workers:
+            for msg in list(self.satellite.q_by_mod['fork'][worker_id].queue):
+                action = msg.get_data()
+                if (action.id, action.sched_id) == (action_id, sched_id):
+                    self.satellite.q_by_mod['fork'][worker_id].queue.remove(msg)
+                    # Another process had it
+                    self.satellite.manage_action_return(pickle.loads(pickle.dumps(action)))
+
+    def given(self, con):
+        """The ids of the results received by a scheduler."""
+        return sorted(result.id for call in con.post.call_args_list
+                      for result in call.args[1]['results'])
+
+    def test_running_actions_of_a_scheduler_that_changes_its_id(self):
+        """After a reload, a scheduler has first two ids for us. Without the results of the
+        actions that it gave us with the old one, it runs the checks again after 5 minutes and
+        sends the notifications twice"""
+        satellite = self.satellite
+        con = self.scheduler['con'] = mock.Mock()
+        satellite.add_actions([make_check(0), with_id(Notification(command='x'), 1),
+                               with_id(EventHandler('x'), 2)], 3)
+        # Its configuration has now another id
+        satellite.schedulers[4] = dict(self.scheduler, actions={}, wait_homerun=[])
+        self.finish(0, 3)
+        satellite.interface.remove_from_conf('3')
+        self.assertEqual([4], list(satellite.schedulers))
+        self.finish(1, 3)
+        satellite.do_manage_returns()
+        self.assertEqual([0, 1], self.given(con))
+        satellite.do_manage_returns()
+        self.finish(2, 3)
+        satellite.do_manage_returns()
+        self.assertEqual([0, 1, 2], self.given(con))
+        self.assertEqual([], satellite.previous_schedulers)
+
+    def test_running_actions_when_two_schedulers_exchange_their_ids(self):
+        satellite = self.satellite
+        satellite.schedulers.clear()
+        cons = {}
+
+        def connect(uri, **kwargs):
+            cons[uri] = con = mock.Mock()
+            con.get.return_value = '10.1'
+            return con
+
+        def new_conf(address):
+            satellite.new_conf = get_conf()
+            satellite.new_conf['schedulers'][3]['address'] = address
+            satellite.setup_new_conf()
+
+        with mock.patch('shinken.satellite.HTTPClient', side_effect=connect):
+            new_conf('192.0.2.1')
+            satellite.add_actions([make_check(0), make_check(1)], 3)
+            new_conf('192.0.2.2')
+            first, second = cons['http://192.0.2.1:7768/'], cons['http://192.0.2.2:7768/']
+            # The same id, but not the same check
+            satellite.add_actions([make_check(1)], 3)
+            self.finish(0, 3)
+            satellite.do_manage_returns()
+            self.assertEqual(([0], []), (self.given(first), self.given(second)))
+            self.finish(1, 3)
+            satellite.do_manage_returns()
+            self.assertEqual(([0, 1], [1]), (self.given(first), self.given(second)))
+            self.assertEqual([], satellite.previous_schedulers)
+
+    def test_running_actions_of_a_dead_scheduler(self):
+        """It was replaced: we do not wait for it"""
+        satellite = self.satellite
+        con = self.scheduler['con'] = mock.Mock()
+        con.post.side_effect = HTTPException('down')
+        satellite.add_actions([make_check(0), make_check(1)], 3)
+        satellite.interface.remove_from_conf('3')
+        self.finish(0, 3)
+        satellite.do_manage_returns()
+        self.assertEqual([], satellite.previous_schedulers)
+        self.finish(1, 3)
+        satellite.do_manage_returns()
+        self.assertEqual(1, con.post.call_count)
+
+    def test_running_actions_of_a_spare_that_gives_the_work_back(self):
+        """The mail is sent: without its result, the scheduler gives the notification to the
+        master a few minutes later, and it is sent again"""
+        satellite = self.satellite
+        con = self.scheduler['con'] = mock.Mock()
+        satellite.add_actions([with_id(Notification(command='x'), id) for id in (0, 1)], 3)
+        satellite.interface.wait_new_conf()
+        self.assertEqual({}, satellite.what_i_managed())
+        turns = iter([lambda: self.finish(0, 3), lambda: None, lambda: self.finish(1, 3),
+                      lambda: setattr(satellite, 'interrupted', True)])
+
+        def handle_requests(timeout):
+            next(turns)()
+            return 0, [], 0
+
+        satellite.handleRequests = handle_requests
+        satellite.do_loop_turn()
+        self.assertEqual([0, 1], self.given(con))
+        self.assertEqual([], list(turns))
+
+    def test_removed_scheduler_whose_actions_never_come_back(self):
+        satellite = self.satellite
+        satellite.add_actions([make_check(0)], 3)
+        satellite.interface.remove_from_conf('3')
+        satellite.do_manage_returns()
+        self.assertEqual(1, len(satellite.previous_schedulers))
+        # Its worker is dead
+        satellite.q_by_mod['fork'].clear()
+        satellite.do_manage_returns()
+        self.assertEqual([], satellite.previous_schedulers)
+
     def test_two_runs_of_a_scheduler_do_not_give_the_same_ids(self):
         first_ids = []
         for start in (1700000000, 1700000060):

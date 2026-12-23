@@ -48,6 +48,7 @@ given to SQLite, which is enough for the time-bounded queries sent by Thruk.
 """
 
 import datetime
+import functools
 import os
 import re
 import sqlite3
@@ -134,6 +135,15 @@ def _local_midnight(timestamp):
     return int(time.mktime(datetime.datetime(day.year, day.month, day.day).timetuple()))
 
 
+def _day_of(timestamp):
+    """The local date of a bound of a query. None, which is no bound, if a date
+    cannot say it: some clients send 99999999999999 for no end."""
+    try:
+        return None if timestamp is None else datetime.date.fromtimestamp(timestamp)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
 def _next_midnight(midnight):
     day = datetime.date.fromtimestamp(midnight) + datetime.timedelta(days=1)
     return int(time.mktime(datetime.datetime(day.year, day.month, day.day).timetuple()))
@@ -205,6 +215,8 @@ def make_sql_filter(operator, attribute, reference):
         except (TypeError, ValueError):
             return SqlFilter.always_true()
         if operator not in ('=', '!=', '<', '>', '<=', '>='):
+            return SqlFilter.always_true()
+        if not -2 ** 63 < value < 2 ** 63 - 1:  # SQLite has no such integer
             return SqlFilter.always_true()
         node = SqlFilter('%s %s ?' % (column, operator), (value,))
         if column == 'time':
@@ -682,44 +694,95 @@ class LiveStatusLogStoreSqlite(BaseModule):
         return clause, tuple(values), node.low, node.high
 
     def relevant_archives(self, low, high):
-        """Archives which may hold lines between ``low`` and ``high``."""
-        first = datetime.date.fromtimestamp(low) if low is not None else None
-        last = datetime.date.fromtimestamp(high) if high is not None else None
-        return [path for day, path in self.list_archives()
+        """``[(date, path)]`` of the archives which may hold lines between
+        ``low`` and ``high``."""
+        first, last = _day_of(low), _day_of(high)
+        return [(day, path) for day, path in self.list_archives()
                 if (first is None or day >= first) and (last is None or day <= last)]
 
-    def _select(self, conn, clause, values):
+    def _select(self, conn, clause, values, known=None):
+        """Yield the lines of a database, except the ones that ``known`` has:
+        a function which gives the messages of a second."""
         logline_cls = self._livestatus()
         cursor = conn.execute('SELECT * FROM logs WHERE %s ORDER BY time, lineno' % clause, values)
         cursor.arraysize = self.CURSOR_ARRAYSIZE
         description = cursor.description
+        names = [column[0] for column in description]
+        time_index, message_index = names.index('time'), names.index('message')
         while True:
             rows = cursor.fetchmany()
             if not rows:
                 break
             for row in rows:
-                yield logline_cls(sqlite_cursor=description, sqlite_row=row)
+                if known is None or row[message_index] not in known(row[time_index]):
+                    yield logline_cls(sqlite_cursor=description, sqlite_row=row)
+
+    def _days_to_archive(self):
+        """The previous days of which the current database has lines: the
+        archiving can move them while we read. A transaction is then open, in
+        which we go on seeing them.
+
+        Not with another journal mode than wal: a reader would block the writer.
+        """
+        days = set()
+        if (self.dbconn is None or self.journal_mode != 'wal'
+                or self.dbconn.in_transaction):  # it is the connection which archives
+            return days
+        today = _local_midnight(time.time())
+        start = 0
+        try:
+            self.dbconn.execute('BEGIN')
+            while True:
+                oldest, = self.dbconn.execute('SELECT MIN(time) FROM logs WHERE time >= ? '
+                                              'AND time < ?', (start, today)).fetchone()
+                if oldest is None:
+                    break
+                days.add(datetime.date.fromtimestamp(oldest))
+                start = _next_midnight(_local_midnight(oldest))
+        except sqlite3.Error:
+            days.clear()  # the next request will say it
+        if not days:
+            self.dbconn.rollback()
+        return days
 
     def get_live_data_log(self):
         """Yield the log lines matching the pending filters (a superset of
         them: Livestatus applies the exact filters afterwards), oldest first."""
         clause, values, low, high = self.build_where()
-        for archive in self.relevant_archives(low, high):
-            try:
-                conn = self._connect(archive, read_only=True)
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot open archive %s: %s", archive, err)
-                continue
-            try:
-                for line in self._select(conn, clause, values):
+        # Before the list of the archives: the lines which are moved meanwhile are
+        # then in both places, instead of in neither
+        days = self._days_to_archive()
+        try:
+            for day, archive in self.relevant_archives(low, high):
+                for line in self._read_archive(archive, clause, values, day in days):
                     yield line
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot read archive %s: %s", archive, err)
-            finally:
-                conn.close()
-        if self.dbconn is not None:
-            try:
-                for line in self._select(self.dbconn, clause, values):
-                    yield line
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot read %s: %s", self.database_file, err)
+            if self.dbconn is not None:
+                try:
+                    for line in self._select(self.dbconn, clause, values):
+                        yield line
+                except sqlite3.Error as err:
+                    logger.error("[Logstore SQLite] Cannot read %s: %s", self.database_file, err)
+        finally:
+            if days:
+                self.dbconn.rollback()
+
+    def _read_archive(self, archive, clause, values, maybe_moved):
+        """Yield the lines of an archive, except the ones of the current database."""
+        @functools.lru_cache(maxsize=1)  # they are sorted by time
+        def current_messages(timestamp):
+            return {row[0] for row in self.dbconn.execute(
+                'SELECT message FROM logs WHERE time = ?', (timestamp,))}
+
+        try:
+            conn = self._connect(archive, read_only=True)
+        except sqlite3.Error as err:
+            logger.error("[Logstore SQLite] Cannot open archive %s: %s", archive, err)
+            return
+        try:
+            for line in self._select(conn, clause, values,
+                                     current_messages if maybe_moved else None):
+                yield line
+        except sqlite3.Error as err:
+            logger.error("[Logstore SQLite] Cannot read archive %s: %s", archive, err)
+        finally:
+            conn.close()
