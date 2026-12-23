@@ -28,6 +28,7 @@ import logging
 import sys
 import os
 import stat
+import threading
 import time
 from collections import deque
 from logging import Handler, Formatter, StreamHandler, NOTSET, FileHandler
@@ -316,6 +317,30 @@ if hasattr(sys.stdout, 'isatty'):
     else:
         csh.setFormatter(defaultFormatter)
     logger.addHandler(csh)
+
+
+# The HTTP threads of a daemon write in the log while it starts its workers and its
+# modules. In a process forked in the middle of a line, the stream of the handler would stay
+# locked for ever by a thread that does not exist there: it would hang at its first message.
+# Its other locks are made new by the logging module.
+_locked_for_fork = threading.local()
+
+
+def _lock_handlers_before_fork():
+    held = _locked_for_fork.handlers = []
+    for handler in logger.handlers + logging.getLogger().handlers:
+        # Bounded: nobody may read the console any more, this must not block the daemon
+        if handler.lock and handler.lock.acquire(timeout=1):
+            held.append(handler)
+
+
+def _unlock_handlers_after_fork():
+    for handler in _locked_for_fork.handlers:
+        handler.release()
+
+
+os.register_at_fork(before=_lock_handlers_before_fork,
+                    after_in_parent=_unlock_handlers_after_fork)
 
 
 def naglog_result(level, result, *args):
