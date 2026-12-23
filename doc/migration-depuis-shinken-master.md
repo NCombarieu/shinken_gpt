@@ -40,7 +40,6 @@ Ce guide décrit le remplacement d'une installation du projet d'origine
 | encodage des `.cfg` | latin-1 toléré | UTF-8 ; un fichier latin-1 est encore lu, avec un avertissement | le convertir |
 | rechargement | `/etc/init.d/shinken reload` | `shinken-reload`, qui vérifie la configuration, puis redémarre l'arbiter | commandes `reload-shinken` et `restart-shinken` à reprendre |
 | Livestatus | adresse et commandes ouvertes | même protocole ; le fichier fourni n'écoute que sur `127.0.0.1` ; `allowed_hosts` et `allow_commands` limitent l'accès | voir [connecter Thruk](thruk/02-connexion-livestatus.md) |
-| journaux | lisibles par tous | `0640` | mettre l'outil qui les lit dans le groupe `shinken` |
 | `shinken-arbiter --migrate` | outil de conversion | supprimé | |
 
 ### Des erreurs ignorées sont maintenant refusées
@@ -62,7 +61,7 @@ Les quatre points qui surprennent le plus :
 - **Les périodes suivent les règles de Nagios** : un jour défini remplace celui du modèle,
   et `exclude` s'hérite.
 - **`!hôte` dans une règle métier est vraiment une négation.** Elle est `CRITICAL` quand
-  l'hôte est `UP`.
+  l'hôte est `UP`, et `OK` quand il est `DOWN`. Avant, elle n'était jamais `OK`.
 - **Une valeur changée dans la configuration l'emporte sur la rétention**, sauf si une
   commande externe l'avait modifiée.
 
