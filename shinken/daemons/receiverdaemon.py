@@ -281,7 +281,7 @@ class Receiver(Satellite):
                 self.schedulers[sched_id]['external_commands'] = external_commands
                 self.schedulers[sched_id]['con'] = con
             else:
-                self.schedulers[sched_id]['wait_homerun'] = {}
+                self.schedulers[sched_id]['wait_homerun'] = []
                 self.schedulers[sched_id]['actions'] = {}
                 self.schedulers[sched_id]['external_commands'] = []
                 self.schedulers[sched_id]['con'] = None

@@ -32,6 +32,8 @@ from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
+from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPNotReady
 from shinken.macroresolver import MacroResolver
 
 DAEMONS = {'scheduler-master': Shinken, 'poller-1': Poller, 'reactionner-1': Reactionner,
@@ -113,6 +115,48 @@ class TestNewConf(FakeSatellitesTest):
                 self.assertEqual('scheduler-spare', app.schedulers[0]['name'])
                 self.assertEqual('http://scheduler-spare:7768/', app.schedulers[0]['uri'])
                 self.assertEqual(self.link(name).managed_confs, app.interface.what_i_managed())
+
+    def test_restart_of_the_scheduler(self):
+        """The satellites see another running id before the arbiter gives the configuration"""
+        for name in ('poller-1', 'reactionner-1', 'receiver-1'):
+            with self.subTest(name), mock.patch('shinken.satellite.HTTPClient') as client:
+                con = client.return_value
+                con.get.return_value = '1797772940.1'
+                app = self.create(name)
+                self.put_conf(app, name)
+                app.new_conf['global']['direct_routing'] = True
+                app.setup_new_conf()
+                self.assertIs(con, app.schedulers[0]['con'])
+
+                con.get.return_value = '1797779999.2'
+                app.pynag_con_init(0)
+                self.assertIs(con, app.schedulers[0]['con'])
+                self.assertEqual(1797779999.2, app.schedulers[0]['running_id'])
+
+    def test_receiver_and_restart_of_the_scheduler(self):
+        """With direct_routing, no command is lost and the receiver goes on"""
+        app = self.create('receiver-1')
+        with mock.patch('shinken.satellite.HTTPClient') as client:
+            con = client.return_value
+            con.get.return_value = '1797772940.1'
+            self.put_conf(app, 'receiver-1')
+            app.new_conf['global']['direct_routing'] = True
+            app.setup_new_conf()
+            app.push_host_names(0, ['host-0'])
+
+            con.get.return_value = '1797779999.2'
+            con.post.side_effect = HTTPNotReady('503, No configuration is loaded')
+            for date in (1, 2, 3):
+                app.add(ExternalCommand('[%d] DISABLE_HOST_CHECK;host-0' % date))
+                app.push_external_commands_to_schedulers()
+            self.assertEqual(3, len(app.external_commands))
+
+            con.post.side_effect = None
+            app.add(ExternalCommand('[4] DISABLE_HOST_CHECK;host-0'))
+            app.push_external_commands_to_schedulers()
+            self.assertEqual(3, len(app.external_commands))
+            self.assertEqual(['[4] DISABLE_HOST_CHECK;host-0'],
+                             con.post.call_args.args[1]['cmds'])
 
     def test_scheduler(self):
         app = self.create('scheduler-master')
