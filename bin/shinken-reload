@@ -10,7 +10,8 @@ When the arbiter could not start again, nothing is stopped: the errors are
 printed and the exit code is 1. They come from the configuration, or from what
 the arbiter needs at its start: its account, its address, its directories, the
 shared secret, the TLS certificate. The check has the command line of the
-running arbiter and, run by root, its account. The warnings of a valid
+running arbiter and, run by root, its account. With less rights than the
+arbiter, only the configuration is checked. The warnings of a valid
 configuration are printed too.
 
 Used by the commands reload-shinken and restart-shinken (RELOAD_CONFIG and
@@ -24,6 +25,7 @@ No dependency beyond the Python 3 standard library.
 
 import argparse
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -124,20 +126,43 @@ def secret_variable(pid, proc="/proc"):
                 if line.startswith("SHINKEN_SHARED_SECRET_FILE="))
 
 
-def become_user_of(pid, proc="/proc"):
-    """As root, take the account of the arbiter: it may not read what root reads."""
-    with open("%s/%d/status" % (proc, pid), encoding="utf-8") as handle:
+def account_of(pid, proc="/proc"):
+    """Return the uid, the gid, the set of groups and the capabilities of a process."""
+    with open("%s/%s/status" % (proc, pid), encoding="utf-8") as handle:
         status = dict(line.split(":", 1) for line in handle)
     uid, gid = (int(status[name].split()[0]) for name in ("Uid", "Gid"))
+    return uid, gid, {gid, *map(int, status["Groups"].split())}, int(status["CapEff"], 16)
+
+
+def become_user_of(pid, proc="/proc"):
+    """As root, take the account of the arbiter: it may not read what root reads."""
+    uid, gid, groups, _ = account_of(pid, proc)
     if os.geteuid() != 0 or uid == 0:
         return
     try:
-        os.setgroups([int(group) for group in status["Groups"].split()])
+        # It will also have at its start the groups that its user received since
+        groups.update(os.getgrouplist(pwd.getpwuid(uid).pw_name, gid))
+    except KeyError:
+        # A container can run with a uid that has no name
+        pass
+    try:
+        os.setgroups(sorted(groups))
         os.setgid(gid)
         os.setuid(uid)
     except OSError as exp:
         sys.exit("Cannot check the configuration as the arbiter reads it: %s. Run this "
                  "command with its account (uid %d) instead of root" % (exp, uid))
+
+
+def has_rights_of(pid, proc="/proc"):
+    """Whether what fails for us would fail for the arbiter too.
+
+    Not with its account, by hand, when its systemd unit gives it a group
+    (SupplementaryGroups=) or a capability (AmbientCapabilities=).
+    """
+    uid, _, groups, capabilities = account_of(pid, proc)
+    our_uid, _, our_groups, ours = account_of("self", proc)
+    return uid == our_uid and groups <= our_groups and capabilities & ~ours == 0
 
 
 def check_configuration(files, options, env):
@@ -203,14 +228,19 @@ def main():
     args = parser.parse_args()
 
     given = [os.path.abspath(args.config)] if args.config else []
-    pid, files, options, env = None, [], [], dict(os.environ)
+    pid, files, options, env, notes = None, [], [], dict(os.environ), []
     try:
         pid, arguments = find_arbiter(given[0] if given else default_config())
         files, name = main_options(arguments)
-        # Also try what it does at its start, since we will have its account
-        options = ["--try-start", *(["-n", name] if name else [])]
+        options = ["-n", name] if name else []
         env.update(secret_variable(pid))
         become_user_of(pid)
+        if has_rights_of(pid):
+            # Also try what it does at its start
+            options.append("--try-start")
+        else:
+            notes = ["Its start was not tried, because it has more rights than this account: "
+                     "use root for that"]
     except (OSError, ValueError) as exp:
         problem = exp
     if given and files and mounted(given[0]) not in map(mounted, files):
@@ -229,8 +259,8 @@ def main():
                  "service: nothing would start it again. Restart it yourself, or use --force "
                  "if another supervisor does it" % pid)
     # Before the signal: the arbiter may run this command, and wait for its output to log it
-    print("\n".join(["The configuration is valid, the arbiter (pid %d) restarts" % pid, *lines]),
-          flush=True)
+    print("\n".join(["The configuration is valid, the arbiter (pid %d) restarts" % pid,
+                     *notes, *lines]), flush=True)
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError as exp:

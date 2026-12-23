@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import pwd
 import re
 import signal
 import socket
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -342,6 +344,10 @@ def test_main_options_of_a_command_line(arguments, files, name):
     assert load_script().main_options(arguments) == (files, name)
 
 
+STATUS = ("Name:\tshinken-arbiter\nUid:\t%d\t1\t1\t1\nGid:\t7\t1\t1\t1\nGroups:\t%s \n"
+          "CapEff:\t%016x\n")
+
+
 def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
     # A file that only root can read is valid for root, and stops the arbiter
     script = load_script()
@@ -349,14 +355,16 @@ def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
     for name in ("setgroups", "setgid", "setuid"):
         monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
     (tmp_path / "42").mkdir()
-    status = "Name:\tshinken-arbiter\nUid:\t%d\t1\t1\t1\nGid:\t7\t1\t1\t1\nGroups:\t7 8 \n"
-    (tmp_path / "42" / "status").write_text(status % 996)
+    (tmp_path / "42" / "status").write_text(STATUS % (996, "7 8", 0))
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="user%d" % uid))
+    # Group 9: added to the user since the start of the arbiter, that will have it
+    monkeypatch.setattr(os, "getgrouplist", lambda user, gid: {("user996", 7): [7, 9]}[user, gid])
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     script.become_user_of(42, str(tmp_path))
     assert calls == []
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     script.become_user_of(42, str(tmp_path))
-    assert calls == [("setgroups", [7, 8]), ("setgid", 7), ("setuid", 996)]
+    assert calls == [("setgroups", [7, 8, 9]), ("setgid", 7), ("setuid", 996)]
 
     # Root of a container without this capability
     def refused(_value):
@@ -365,8 +373,37 @@ def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "setgroups", refused)
     with pytest.raises(SystemExit, match=r"Operation not permitted.*\(uid 996\) instead of root"):
         script.become_user_of(42, str(tmp_path))
-    (tmp_path / "42" / "status").write_text(status % 0)
+    (tmp_path / "42" / "status").write_text(STATUS % (0, "7 8", 0))
     script.become_user_of(42, str(tmp_path))
+
+
+@pytest.mark.parametrize("uid, groups, capabilities, expected", [
+    (996, "7 8", 0, True),
+    # SupplementaryGroups= then AmbientCapabilities= of the systemd unit of the arbiter
+    (996, "7 8 9", 0, False),
+    (996, "7 8", 0x400, False),
+    (0, "", 0, False),
+])
+def test_rights_of_the_arbiter(tmp_path, uid, groups, capabilities, expected):
+    for pid, values in ("self", (996, "8 10", 0x2000)), ("42", (uid, groups, capabilities)):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "status").write_text(STATUS % values)
+    assert load_script().has_rights_of(42, str(tmp_path)) is expected
+
+
+def test_start_is_not_tried_with_less_rights_than_the_arbiter(
+        tmp_path, arbiter, monkeypatch, capsys):
+    # It may well read the secret that we cannot
+    script = load_script()
+    monkeypatch.setattr(script, "has_rights_of", lambda pid: False)
+    monkeypatch.setattr(sys, "argv", [SCRIPT, "--force", "-c", write_config(
+        tmp_path, VALID, "shared_secret_file=%(tmp)s/nowhere\n")])
+    script.main()
+    first, second, *warnings = capsys.readouterr().out.splitlines()
+    assert first == "The configuration is valid, the arbiter (pid %d) restarts" % arbiter.pid
+    assert second.startswith("Its start was not tried, because it has more rights")
+    assert any("%s/nowhere" % tmp_path in line for line in warnings)
+    assert arbiter.wait(10) == -signal.SIGTERM
 
 
 @pytest.mark.parametrize("pid", ["", "pid", "4194999", None])
