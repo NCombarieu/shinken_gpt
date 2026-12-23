@@ -119,12 +119,13 @@ class LiveStatusResponse:
 
     separators = Separators('\n', ';', ',', '|')
 
-    def __init__(self, responseheader='off', outputformat='csv', keepalive='off', columnheaders='off', separators=separators):
+    def __init__(self, responseheader='off', outputformat='csv', keepalive='off', columnheaders=None, separators=separators):
         self.responseheader = responseheader
         self.outputformat = outputformat
         # The json output in an object which tells the columns and the number of rows too
         self.wrapped_json = False
         self.keepalive = keepalive
+        # None: not asked, so only for a csv answer without a Columns header
         self.columnheaders = columnheaders
         self.separators = separators
         self.statuscode = 200
@@ -229,11 +230,12 @@ class LiveStatusResponse:
 
         if self.outputformat != 'csv':
             showheader = self.columnheaders == 'on' and not self.wrapped_json
-        else: # csv has a somehow more complicated showheader rule than json or python..
-            showheader = (
-            (has_no_item and self.columnheaders == 'on')
-                or (not has_no_item and (self.columnheaders != 'off'
-                                     or not query_with_columns)))
+        elif has_no_item:
+            showheader = self.columnheaders == 'on'
+        elif self.columnheaders is None:
+            showheader = not query_with_columns
+        else:
+            showheader = self.columnheaders != 'off'
 
         line_nr = 0
         if showheader:
