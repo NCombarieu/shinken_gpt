@@ -98,6 +98,12 @@ from shinken.property import IntegerProp, StringProp, ListProp, BoolProp
 from shinken.log import logger, naglog_result
 
 
+# The day of an entry of a timeperiod: "monday 1 september" for
+# "monday 1 september     00:00-24:00"
+def get_entry_day(entry):
+    return ' '.join(re.split(r'\d+:\d', entry, maxsplit=1)[0].split())
+
+
 class Timeperiod(Item):
     id = 1
     my_type = 'timeperiod'
@@ -125,34 +131,47 @@ class Timeperiod(Item):
         self.customs = {}
         self.plus = {}
         self.invalid_entries = []
+        self.configuration_errors = []
+        self.configuration_warnings = []
         for key in params:
-            # timeperiod objects are too complicated to support multi valued
-            # attributes. we do as usual, last set value wins.
-            if isinstance(params[key], list):
-                if params[key]:
-                    params[key] = params[key][-1]
-                else:
-                    params[key] = ''
+            values = params[key]
+            if not isinstance(values, list):
+                values = [values]
 
+            # A property can be set only once: as usual, last set value wins.
+            value = values[-1] if values else ''
             if key in [
                     'name', 'alias', 'timeperiod_name', 'exclude',
                     'use', 'register', 'imported_from', 'is_active', 'dateranges']:
-                setattr(self, key, self.properties[key].pythonize(params[key]))
+                setattr(self, key, self.properties[key].pythonize(value))
             elif key.startswith('_'):
-                self.customs[key.upper()] = params[key]
+                self.customs[key.upper()] = value
             else:
-                self.unresolved.append(key + ' ' + params[key])
+                # The key is only the first word of the entry: "may" for "may 1" and "may 8".
+                # So every value of the list is an entry on its own.
+                self.add_unresolved(key + ' ' + value for value in values)
 
         self.cache = {}  # For tunning purpose only
         self.invalid_cache = {}  # same but for invalid search
-        self.configuration_errors = []
-        self.configuration_warnings = []
         # By default the tp is None so we know we just start
         self.is_active = None
         self.tags = set()
 
     def get_name(self):
         return getattr(self, 'timeperiod_name', 'unknown_timeperiod')
+
+    # Entries about the same days are all valid, except for the plain weekdays: like in
+    # Nagios, the last line for a weekday replaces the previous ones.
+    def add_unresolved(self, entries):
+        for entry in entries:
+            day = get_entry_day(entry)
+            if day in Daterange.weekdays:
+                for other in [e for e in self.unresolved if get_entry_day(e) == day]:
+                    self.unresolved.remove(other)
+                    self.configuration_warnings.append(
+                        "'%s' is ignored, replaced by '%s': write all the hours of a day on the "
+                        "same line, like 09:00-12:00,14:00-18:00" % (other, entry))
+            self.unresolved.append(entry)
 
     # We fillfull properties with template ones if need
     # for the unresolved values (like sunday ETCETC)
@@ -447,6 +466,9 @@ class Timeperiod(Item):
             if not d:
                 logger.error("[timeperiod::%s] invalid daterange ", self.get_name())
             b &= d
+
+        for w in self.configuration_warnings:
+            logger.warning("[timeperiod::%s] %s", self.get_name(), w)
 
         # Warn about non correct entries
         for e in self.invalid_entries:
