@@ -46,6 +46,8 @@ class Dispatcher:
     # Seconds before the same attempt is done again: maybe a daemon refused its
     # configuration for a reason that we do not see
     RETRY_INTERVAL = 5
+    # Seconds given at each turn to the pings of the daemons, if some do not answer
+    MAX_CHECK_TIME = 3
 
     # Load all elements, set them as not assigned
     # and add them to elements, so loop will be easier :)
@@ -140,9 +142,12 @@ class Dispatcher:
 
     # checks alive elements
     def check_alive(self):
+        # The ones that we do not check at this turn will be the first of the next
+        end = time.monotonic() + self.MAX_CHECK_TIME
         for elt in self.elements:
             # print "Updating elements", elt.get_name(), elt.__dict__
-            elt.update_infos()
+            if time.monotonic() < end:
+                elt.update_infos()
 
             # Not alive needs new need_conf
             # and spare too if they do not have already a conf
@@ -165,18 +170,21 @@ class Dispatcher:
         for arb in self.arbiters:
             # If not me and I'm a master
             if arb != self.arbiter and self.arbiter and not self.arbiter.spare:
-                if not arb.have_conf(self.conf.magic_hash):
+                if not arb.is_available():
+                    continue
+                have_conf = arb.have_conf(self.conf.magic_hash)
+                if have_conf is None:
+                    # It did not answer, it is not the time to give it something
+                    continue
+                if not have_conf:
                     if not hasattr(self.conf, 'whole_conf_pack'):
                         logger.error('CRITICAL: the arbiter try to send a configureion but '
                                      'it is not a MASTER one?? Look at your configuration.')
                         continue
-                    arb.put_conf(self.conf.whole_conf_pack)
-                    # Remind it that WE are the master here!
-                    arb.do_not_run()
-                else:
-                    # Ok, it already has the conf. I remember that
-                    # it does not have to run, I'm still alive!
-                    arb.do_not_run()
+                    if not arb.put_conf(self.conf.whole_conf_pack):
+                        continue
+                # Remind it that WE are the master here, and still alive!
+                arb.do_not_run()
 
         # We check for confs to be dispatched on alive scheds. If not dispatched, need dispatch :)
         # and if dispatch on a failed node, remove the association, and need a new dispatch
@@ -265,7 +273,7 @@ class Dispatcher:
         for r in self.realms:
             for rec in r.receivers:
                 # If the receiver does not have a conf, must got one :)
-                if rec.reachable and not rec.got_conf():
+                if rec.reachable and rec.is_available() and rec.got_conf() is False:
                     self.dispatch_ok = False  # so we will redispatch all
                     rec.need_conf = True
 
@@ -303,7 +311,7 @@ class Dispatcher:
             if hasattr(elt, 'conf'):
                 # If element has a conf, I do not care, it's a good dispatch
                 # If dead: I do not ask it something, it won't respond..
-                if elt.conf is None and elt.reachable:
+                if elt.conf is None and elt.reachable and elt.is_available():
                     # print "Ask", elt.get_name() , 'if it got conf'
                     if elt.have_conf():
                         logger.warning("The element %s have a conf and should "
@@ -320,7 +328,7 @@ class Dispatcher:
         # them to remove it
         for satellite in self.satellites:
             kind = satellite.get_my_type()
-            if satellite.reachable:
+            if satellite.reachable and satellite.is_available():
                 cfg_ids = satellite.managed_confs  # what_i_managed()
                 # I do not care about satellites that do nothing, they already
                 # do what I want :)
@@ -386,7 +394,7 @@ class Dispatcher:
     # to be given and who has it
     def get_dispatch_state(self):
         reachable = [(elt.get_my_type(), elt.get_name()) for elt in self.elements
-                     if elt.alive and elt.reachable]
+                     if elt.is_available() and elt.reachable]
         unassigned = [cfg_id for cfg_id, cfg in self.conf.confs.items() if not cfg.is_assigned]
         needs = [(r.get_name(), kind, cfg_id,
                   [sat.get_name() for sat in r.to_satellites_managed_by[kind][cfg_id]])
@@ -437,7 +445,7 @@ class Dispatcher:
                     log_attempt(print_string)
 
                 # Try to send only for alive members
-                scheds = [s for s in scheds if s.alive]
+                scheds = [s for s in scheds if s.is_available()]
 
                 # Now we do the real job
                 # every_one_need_conf = False
@@ -582,7 +590,8 @@ class Dispatcher:
                             satellites = my_sort(satellites, alive_then_spare_then_deads)
 
                             # Only keep alive Satellites and reachable ones
-                            satellites = [s for s in satellites if s.alive and s.reachable]
+                            satellites = [s for s in satellites
+                                          if s.is_available() and s.reachable]
 
                             # If we got a broker, we make the list to pop a new
                             # item first for each scheduler, so it will smooth the load
@@ -615,7 +624,7 @@ class Dispatcher:
                             for satellite in satellites:
                                 # Send only if we need, and if we can
                                 if (nb_cfg_sent < r.get_nb_of_must_have_satellites(kind) and
-                                        satellite.alive):
+                                        satellite.is_available()):
                                     satellite.cfg['schedulers'][cfg_id] = cfg_for_satellite_part
                                     if satellite.manage_arbiters:
                                         satellite.cfg['arbiters'] = arbiters_cfg
@@ -678,7 +687,7 @@ class Dispatcher:
                         log_attempt('[%s] Trying to send configuration to receiver %s',
                                     r.get_name(), rec.get_name())
                         is_sent = False
-                        if rec.reachable:
+                        if rec.reachable and rec.is_available():
                             is_sent = rec.put_conf(rec.cfg)
                         else:
                             log_attempt('[%s] Skyping configuration sent to offline receiver %s',

@@ -21,6 +21,8 @@ import unittest
 
 from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest, daemon
 
+from shinken.http_client import HTTPException
+
 
 class TestSchedulerFailover(FakeSatellitesTest):
 
@@ -100,6 +102,54 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual(2, len(self.master.confs))
 
 
+class TestSpareArbiter(FakeSatellitesTest):
+    """The master gives its configuration to the spare, and prevents it from running"""
+
+    def setUp(self):
+        super().setUp()
+        self.spare = self.daemons['arbiter-spare']
+        self.tick(60)
+        self.assertEqual([self.arbiter_conf.whole_conf_pack], self.spare.confs)
+
+    def requests(self, seconds):
+        before = len(self.spare.calls)
+        self.tick(seconds)
+        return self.spare.calls[before:]
+
+    def test_nominal(self):
+        requests = self.requests(30)
+        self.assertLess(28, requests.count('do_not_run'))
+        self.assertEqual({'have_conf', 'do_not_run', 'ping', 'what_i_managed'}, set(requests))
+
+    def test_dead_spare(self):
+        for error in (REFUSED, TIMEOUT):
+            self.spare.error = error
+            self.spare.got_conf = False
+            self.tick_until(lambda: not self.link('arbiter-spare').alive, 200)
+            requests = self.requests(600)
+            self.assertEqual({'ping'}, set(requests))
+            self.assertLessEqual(len(requests), 10 if error is TIMEOUT else 120)
+            nb_confs = len(self.spare.confs)
+            self.spare.error = None
+            self.tick(60)
+            self.assertEqual(nb_confs + 1, len(self.spare.confs))
+            self.assertEqual('do_not_run', self.spare.calls[-1])
+
+    def test_slow_spare(self):
+        """We do not know if it has the configuration: do not send it all"""
+        self.spare.answers['have_conf'] = TIMEOUT
+        requests = self.requests(60)
+        self.assertLessEqual(requests.count('have_conf'), 4)
+        self.assertEqual(0, requests.count('put_conf') + requests.count('do_not_run'))
+
+    def test_spare_that_refuses_the_configuration(self):
+        self.spare.got_conf = False
+        self.spare.answers['put_conf'] = HTTPException('error 413')
+        requests = self.requests(5)
+        self.assertEqual(5, requests.count('put_conf'))
+        self.assertEqual(0, requests.count('do_not_run'))
+
+
 class TestDegradedCluster(FakeSatellitesTest):
     """A daemon that is stopped for days is not a reason to work at each turn"""
 
@@ -125,7 +175,7 @@ class TestDegradedCluster(FakeSatellitesTest):
 
     def test_attempts_are_spaced(self):
         """The poller refuses its configuration: we do not insist at each turn"""
-        self.daemons['poller-2'].answers['put_conf'] = TIMEOUT
+        self.daemons['poller-2'].answers['put_conf'] = HTTPException('error 500')
         self.start('poller-2')
         self.tick(60)
         before = self.daemons['poller-2'].count('put_conf')

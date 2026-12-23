@@ -70,22 +70,22 @@ class SchedulerLink(SatelliteLink):
             may have received them although we did not get its answer
         :return: True if it has them, False if we do not know, None if it is dead
         """
-        if self.con is None:
-            self.create_connection()
         if not self.alive:
             return None
         logger.debug("[SchedulerLink] Sending %d commands", len(commands))
         try:
-            self.con.post('run_external_commands', {'cmds': commands, 'batch_id': batch_id})
+            with self.connection() as con:
+                con.post('run_external_commands', {'cmds': commands, 'batch_id': batch_id})
             return True
         except HTTPExceptions as exp:
-            self.con = None
             logger.debug(exp)
             return False
 
     # Send the commands that are waiting. If the scheduler does not take them, they
     # still wait: for it, or for the one that will get its configuration
     def push_external_commands(self):
+        if not self.is_available():
+            return
         if self.commands_batch is None:
             if not self.external_commands:
                 return

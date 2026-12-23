@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import time
+from contextlib import contextmanager
 
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_obj_name_two_args_and_void
@@ -41,8 +42,15 @@ class SatelliteLink(Item):
     """
     # id = 0 each Class will have it's own id
 
-    # The last ping was refused: nobody listens. Not sent to the other daemons
+    # A daemon that does not answer blocks us for the timeout of the request. We do
+    # not talk to it again before some time, this number of times what we have lost
+    REST_FACTOR = 5
+
+    # About the last failures. This is not sent to the other daemons
+    # The last ping was refused: nobody listens
     nobody_there = False
+    # When it can be asked something again (time.monotonic)
+    rest_until = 0.0
 
     properties = Item.properties.copy()
     properties.update({
@@ -115,20 +123,37 @@ class SatelliteLink(Item):
         self.uri = self.con.uri
 
 
-    def put_conf(self, conf):
+    # Give a connection to the daemon, for a request or a few ones. A failure is
+    # raised, after we took note of the time it cost
+    @contextmanager
+    def connection(self):
+        start = time.monotonic()
         if self.con is None:
             self.create_connection()
-
-        # Maybe the connection was not ok, bail out
-        if not self.con:
-            return False
-
         try:
-            self.con.get('ping')
-            self.con.post('put_conf', {'conf': conf}, wait='long')
+            yield self.con
+        except HTTPExceptions:
+            self.con = None
+            lost = time.monotonic() - start
+            # A refusal costs nothing
+            if lost > 0.1:
+                self.rest_until = start + lost + min(self.check_interval, self.REST_FACTOR * lost)
+            raise
+
+
+    # Is it worth to ask it something now? For what is done at each turn: there will
+    # be another one soon
+    def is_available(self):
+        return self.alive and time.monotonic() >= self.rest_until
+
+
+    def put_conf(self, conf):
+        try:
+            with self.connection() as con:
+                con.get('ping')
+                con.post('put_conf', {'conf': conf}, wait='long')
             return True
         except HTTPExceptions as exp:
-            self.con = None
             logger.error("Failed sending configuration for %s: %s", self.get_name(), str(exp))
             return False
 
@@ -147,6 +172,7 @@ class SatelliteLink(Item):
         self.alive = True
         self.attempt = 0
         self.reachable = True
+        self.rest_until = 0.0
 
         # We came from dead to alive
         # so we must add a brok update
@@ -218,97 +244,60 @@ class SatelliteLink(Item):
 
     def ping(self):
         logger.debug("Pinging %s", self.get_name())
+        self.nobody_there = False
         try:
-            if self.con is None:
-                self.create_connection()
-            logger.debug(" (%s)", self.uri)
-
-            # If the connection failed to initialize, bail out
-            if self.con is None:
-                self.add_failed_check_attempt()
-                return
-
-            self.nobody_there = False
-            r = self.con.get('ping')
-
-            # Should return us pong string
-            if r == 'pong':
-                self.set_alive()
-            else:
-                self.add_failed_check_attempt()
+            with self.connection() as con:
+                r = con.get('ping')
         except HTTPExceptions as exp:
             self.nobody_there = isinstance(exp, HTTPNobodyThere)
             self.add_failed_check_attempt(reason=str(exp))
+            return
+        # Should return us pong string
+        if r == 'pong':
+            self.set_alive()
+        else:
+            self.add_failed_check_attempt(reason='it answered %.200r' % r)
 
 
     def wait_new_conf(self):
-        if self.con is None:
-            self.create_connection()
         try:
-            r = self.con.get('wait_new_conf')
+            with self.connection() as con:
+                con.get('wait_new_conf')
             return True
-        except HTTPExceptions as exp:
-            self.con = None
+        except HTTPExceptions:
             return False
 
 
     # To know if the satellite have a conf (magic_hash = None)
     # OR to know if the satellite have THIS conf (magic_hash != None)
     # Magic_hash is for arbiter check only
+    # Return None if we do not know
     def have_conf(self, magic_hash=None):
-        if self.con is None:
-            self.create_connection()
-
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return False
-
-        try:
-            if magic_hash is None:
-                r = self.con.get('have_conf')
-            else:
-                r = self.con.get('have_conf', {'magic_hash': magic_hash})
-            if not isinstance(r, bool):
-                return False
-            return r
-        except HTTPExceptions as exp:
-            self.con = None
-            return False
+        args = {} if magic_hash is None else {'magic_hash': magic_hash}
+        return self.ask_boolean('have_conf', args)
 
 
-    # To know if a receiver got a conf or not
+    # To know if a receiver got a conf or not. None if we do not know
     def got_conf(self):
-        if self.con is None:
-            self.create_connection()
+        return self.ask_boolean('got_conf', {})
 
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return False
 
+    def ask_boolean(self, path, args):
         try:
-            r = self.con.get('got_conf')
-            # Protect against bad return
-            if not isinstance(r, bool):
-                return False
-            return r
-        except HTTPExceptions as exp:
-            self.con = None
-            return False
+            with self.connection() as con:
+                r = con.get(path, args)
+        except HTTPExceptions:
+            return None
+        # Protect against bad return
+        return r if isinstance(r, bool) else None
 
 
     def remove_from_conf(self, sched_id):
-        if self.con is None:
-            self.create_connection()
-
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return
-
         try:
-            self.con.get('remove_from_conf', {'sched_id': sched_id})
+            with self.connection() as con:
+                con.get('remove_from_conf', {'sched_id': sched_id})
             return True
-        except HTTPExceptions as exp:
-            self.con = None
+        except HTTPExceptions:
             return False
 
 
@@ -316,18 +305,11 @@ class SatelliteLink(Item):
     # knew: a timeout or a strange answer is not a reason to give its job to
     # someone else. If it lasts, the ping will tell that it is dead.
     def update_managed_list(self):
-        if self.con is None:
-            self.create_connection()
-
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return
-
         try:
-            tab = self.con.get('what_i_managed')
+            with self.connection() as con:
+                tab = con.get('what_i_managed')
         except HTTPExceptions as exp:
             logger.debug("[%s] No answer to what_i_managed: %s", self.get_name(), exp)
-            self.con = None
             return
 
         try:
@@ -336,7 +318,6 @@ class SatelliteLink(Item):
         except (AttributeError, ValueError):
             logger.warning("[%s] Malformed answer to what_i_managed, I ignore it: %.200r",
                            self.get_name(), tab)
-            self.con = None
 
 
     # Return True if the satellite said to managed a configuration
@@ -349,34 +330,21 @@ class SatelliteLink(Item):
 
 
     def push_broks(self, broks):
-        if self.con is None:
-            self.create_connection()
-
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return False
-
         try:
-            # Always do a simple ping to avoid a LOOOONG lock
-            self.con.get('ping')
-            self.con.post('push_broks', {'broks': broks}, wait='long')
+            with self.connection() as con:
+                # Always do a simple ping to avoid a LOOOONG lock
+                con.get('ping')
+                con.post('push_broks', {'broks': broks}, wait='long')
             return True
         except HTTPExceptions:
-            self.con = None
             return False
 
 
     def get_external_commands(self):
-        if self.con is None:
-            self.create_connection()
-
-        # If the connection failed to initialize, bail out
-        if self.con is None:
-            return []
-
         try:
-            self.con.get('ping')
-            tab = self.con.get('get_external_commands', wait='long')
+            with self.connection() as con:
+                con.get('ping')
+                tab = con.get('get_external_commands', wait='long')
             # get_external_commands returns a plain list server-side (no
             # base64/zlib framing like get_broks uses) so HTTPClient.get()
             # hands back raw pickle bytes here. str(tab) on Python 3 bytes
@@ -389,7 +357,6 @@ class SatelliteLink(Item):
                 return []
             return tab
         except HTTPExceptions:
-            self.con = None
             return []
         except AttributeError:
             self.con = None

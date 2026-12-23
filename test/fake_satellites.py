@@ -54,6 +54,8 @@ class FakeDaemon:
     def answer(self, path, args):
         self.calls.append(path)
         answer = self.error or self.answers.get(path)
+        if answer is TIMEOUT:
+            time_hacker.time_warp(3)
         if isinstance(answer, Exception):
             raise answer
         if answer is not None:
@@ -136,21 +138,31 @@ class FakeSatellitesTest(ConfFromText):
     def start(self, name):
         self.daemons[name].error = None
 
+    def turn(self):
+        """What the main loop of the arbiter does each second"""
+        self.dispatcher.check_alive()
+        self.dispatcher.check_dispatch()
+        self.dispatcher.dispatch()
+        self.dispatcher.check_bad_dispatch()
+
     def tick(self, seconds=1):
-        """What the main loop of the arbiter does each second for the dispatch"""
-        for _ in range(seconds):
+        """Run the main loop. Return the seconds lost by its longest turn"""
+        end = time.time() + seconds
+        longest = 0
+        while time.time() < end:
             time_hacker.time_warp(1)
-            self.dispatcher.check_alive()
-            self.dispatcher.check_dispatch()
-            self.dispatcher.dispatch()
-            self.dispatcher.check_bad_dispatch()
+            start = time.time()
+            self.turn()
+            longest = max(longest, time.time() - start)
+        return round(longest)
 
     def tick_until(self, condition, seconds):
         """Return the number of seconds before the condition is true"""
-        for elapsed in range(1, seconds + 1):
+        start = time.time()
+        while time.time() < start + seconds:
             self.tick()
             if condition():
-                return elapsed
+                return time.time() - start
         self.fail('not done after %d seconds' % seconds)
 
     def manager(self):

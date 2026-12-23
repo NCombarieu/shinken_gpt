@@ -240,7 +240,7 @@ class Arbiter(Daemon):
             # Nobody will ever take them
             del self.broks[:]
         end = time.monotonic() + self.MAX_PUSH_TIME
-        for brk in [b for b in brokers if b.alive]:
+        for brk in [b for b in brokers if b.is_available()]:
             while self.broks and not self.interrupted and time.monotonic() < end:
                 count = len(self.broks)
                 if brk.broks_batch > 0:
@@ -258,10 +258,13 @@ class Arbiter(Daemon):
     def get_external_commands_from_satellites(self):
         sat_lists = [self.conf.brokers, self.conf.receivers,
                      self.conf.pollers, self.conf.reactionners]
+        end = time.monotonic() + self.MAX_PUSH_TIME
         for lst in sat_lists:
             for sat in lst:
+                if self.interrupted or time.monotonic() > end:
+                    return
                 # Get only if alive of course
-                if sat.alive:
+                if sat.is_available():
                     new_cmds = sat.get_external_commands()
                     for new_cmd in new_cmds:
                         self.external_commands.append(new_cmd)

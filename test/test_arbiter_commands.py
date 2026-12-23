@@ -67,10 +67,12 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.nb_commands = 0
         self.tick()
 
-    def tick(self, seconds=1):
-        for _ in range(seconds):
-            super().tick()
-            self.arbiter.push_external_commands_to_schedulers()
+    def turn(self):
+        super().turn()
+        self.arbiter.get_broks_from_satellitelinks()
+        self.arbiter.push_broks_to_broker()
+        self.arbiter.get_external_commands_from_satellites()
+        self.arbiter.push_external_commands_to_schedulers()
 
     def command(self, line='DISABLE_HOST_CHECK;host-1'):
         self.nb_commands += 1
@@ -180,6 +182,33 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.clear_logs()
         self.arbiter.forget_waiting_commands()
         self.assert_no_log_match('lost')
+
+    def test_a_daemon_that_does_not_answer_does_not_block_the_loop(self):
+        """Its port is open, but each request to it costs 3 seconds"""
+        self.tick(60)
+        for name, daemon in self.daemons.items():
+            daemon.error = TIMEOUT
+            nb_calls = len(daemon.calls)
+            longest = 0
+            for _ in range(10):
+                self.command()
+                longest = max(longest, self.tick(60))
+            with self.subTest(name):
+                self.assertLessEqual(longest, 6)
+                self.assertLessEqual((len(daemon.calls) - nb_calls) * 3, 200)
+            daemon.error = None
+            self.tick(120)
+        self.assertEqual(self.nb_commands, len(set(self.master.applied + self.spare.applied)))
+
+    def test_nobody_answers(self):
+        self.tick(60)
+        for daemon in self.daemons.values():
+            daemon.error = TIMEOUT
+        self.assertLessEqual(self.tick(600), 15)
+        nb_calls = sum(len(daemon.calls) for daemon in self.daemons.values())
+        self.tick(600)
+        nb_calls = sum(len(daemon.calls) for daemon in self.daemons.values()) - nb_calls
+        self.assertLess(nb_calls * 3, 300)
 
 
 if __name__ == '__main__':
