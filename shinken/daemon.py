@@ -924,9 +924,6 @@ class Daemon(object):
                 sys.exit(2)
             logger.info("Using ssl server cert/key files: %s/%s", ssl_cert, ssl_key)
 
-            if ssl_conf.hard_ssl_name_check:
-                logger.info("Enabling hard SSL server name verification")
-
         self.secret_file = ssl_conf.shared_secret_file
         try:
             shared_secret = load_secret(self.secret_file)
