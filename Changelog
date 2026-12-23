@@ -354,6 +354,8 @@ Shinken ChangeLog
         Enh: options --verbose, --debug, --json-logs et --logfile ; elles gagnent sur
              log_level, et set_log_level prend effet.
         Add: log_backup_count, nombre de jours gardés (5 par défaut, 0 = tous).
+        Fix: un poller ou un reactionner ne remplit plus son journal quand un scheduler est
+             arrêté : un avertissement par minute, et non plus un à trois par seconde.
         Fix: après minuit, tous les processus écrivent dans le nouveau journal.
         Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG. Pour
              une notification, un event handler ou un snapshot, le journal et l'historique

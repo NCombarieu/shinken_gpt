@@ -420,16 +420,23 @@ class Satellite(BaseSatellite):
         running_id = sched['running_id']
         timeout = sched['timeout']
         data_timeout = sched['data_timeout']
-        logger.info("[%s] Init connection with %s at %s (%ss,%ss)",
-                    self.name, sname, uri, timeout, data_timeout)
+        # We come here at each turn, about each second, as long as it is stopped: say it once
+        # per minute. After a success, the next problem is said at once
+        now = time.monotonic()
+        is_said = now < sched.get('silent_until', 0)
+        if not is_said:
+            sched['silent_until'] = now + 60
+        log_info, log_warning = (logger.debug,) * 2 if is_said else (logger.info, logger.warning)
+        log_info("[%s] Init connection with %s at %s (%ss,%ss)",
+                 self.name, sname, uri, timeout, data_timeout)
 
         try:
             sch_con = sched['con'] = HTTPClient(
                 uri=uri, strong_ssl=sched['hard_ssl_name_check'],
                 timeout=timeout, data_timeout=data_timeout)
         except HTTPExceptions as exp:
-            logger.warning("[%s] Scheduler %s is not initialized or has network problem: %s",
-                           self.name, sname, str(exp))
+            log_warning("[%s] Scheduler %s is not initialized or has network problem: %s",
+                        self.name, sname, str(exp))
             sched['con'] = None
             return
 
@@ -439,13 +446,13 @@ class Satellite(BaseSatellite):
             new_run_id = sch_con.get('get_running_id')
             new_run_id = float(new_run_id)
         except (HTTPExceptions, pickle.PicklingError, KeyError) as exp:
-            logger.warning("[%s] Scheduler %s is not initialized or has network problem: %s",
-                           self.name, sname, str(exp))
+            log_warning("[%s] Scheduler %s is not initialized or has network problem: %s",
+                        self.name, sname, str(exp))
             sched['con'] = None
             return
         except (TypeError, ValueError) as exp:
-            logger.warning("[%s] Scheduler %s gave a malformed running id, I drop the "
-                           "connection: %s", self.name, sname, exp)
+            log_warning("[%s] Scheduler %s gave a malformed running id, I drop the "
+                        "connection: %s", self.name, sname, exp)
             sched['con'] = None
             return
 
@@ -458,6 +465,7 @@ class Satellite(BaseSatellite):
             del sched['wait_homerun'][:]
             sched['actions'].clear()
         sched['running_id'] = new_run_id
+        sched['silent_until'] = 0
         logger.info("[%s] Connection OK with scheduler %s", self.name, sname)
 
 
@@ -619,8 +627,8 @@ class Satellite(BaseSatellite):
                 count += len(ret)
                 del sched['wait_homerun'][:batch]
             else:
+                # The results stay here, and this one says what the problem is
                 self.pynag_con_init(sched_id)
-                logger.warning("Sent failed!")
         _type = self.__class__.my_type
         statsmgr.incr('core.%s.results.out' % _type, count, 'queue')
 
