@@ -25,6 +25,7 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
+from shinken.eventhandler import EventHandler
 from shinken.macroresolver import MacroResolver
 from shinken.commandcall import CommandCall
 from shinken.objects import Command
@@ -120,6 +121,24 @@ class TestMacroResolver(ShinkenTest):
         self.assertEqual('custvalue', env['NAGIOS__SERVICECUSTNAME'])
         self.assertEqual('gnulinux', env['NAGIOS__HOSTOSTYPE'])
         self.assertNotIn('NAGIOS_USER1', env)
+
+    # The ValueError of Popen() would stop the worker
+    def test_env_macros_with_a_nul(self):
+        mr = self.get_mr()
+        (svc, hst) = self.get_hst_svc()
+        svc.output = 'one\0two'
+        svc.customs['_CUSTNAME'] = 'three\0four'
+        action = EventHandler('printenv NAGIOS_SERVICEOUTPUT NAGIOS__SERVICECUSTNAME')
+        action.env = mr.get_env_macros(svc.get_data_for_checks())
+        time_hacker.set_real_time()
+        self.addCleanup(time_hacker.set_my_time)
+        action.execute()
+        for i in range(100):
+            if action.status != 'launched':
+                break
+            time.sleep(0.05)
+            action.check_finished(1000000)
+        self.assertEqual(['onetwo', 'threefour'], action.output.split())
 
     # A check must not cost more when there are more hosts and services
     def test_env_macros_do_not_count_all_the_hosts(self):

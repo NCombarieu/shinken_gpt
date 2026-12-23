@@ -239,7 +239,10 @@ class MacroResolver(Borg):
                     new_env_name = 'NAGIOS__' + o.__class__.__name__.upper() + cmacro[1:].upper()
                     env[new_env_name] = o.customs[cmacro]
 
-        return env
+        # A plugin can write a NUL, but a process with one in its environment can
+        # not be launched
+        return {name: value.replace('\0', '') if isinstance(value, str) else value
+                for (name, value) in env.items()}
 
     # This function will look at elements in data (and args if it filled)
     # to replace the macros in c_line with real value.
