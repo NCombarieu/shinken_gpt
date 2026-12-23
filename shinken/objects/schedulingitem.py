@@ -50,7 +50,8 @@ on_time_change_update = (
     'last_notification',
     'last_state_change',
     'last_hard_state_change',
-    'last_maintenance_state_change'
+    'last_maintenance_state_change',
+    'maintenance_confirmed_at',
 )
 
 
@@ -1360,35 +1361,65 @@ class SchedulingItem(Item):
         self.last_maintenance_chk = int(c.check_time)
         self.maintenance_check_output = c.output
 
-        # Item is in production
+        # Only the code 2 means maintenance: without a clear answer, the item is in
+        # production and its problems are notified
         if c.in_timeout is True:
             logger.warning(
                 "[%s] maintenance check went in timeout, result ignored" %
                 self.get_full_name())
         elif c.exit_status == 0:
-            self.maintenance_state = "PRODUCTION"
-            self.maintenance_state_id = 0
+            self.set_maintenance_state(False)
         elif c.exit_status == 2:
-            self.maintenance_state = "MAINTENANCE"
-            self.maintenance_state_id = 1
+            self.maintenance_confirmed_at = int(time.time())
+            self.set_maintenance_state(True)
         else:
             logger.error(
                 "[%s] got an invalid return code (%s) from maintenance check "
                 "command %s, defaulting to production state. Its output: %s",
                 self.get_full_name(), c.exit_status,
                 self.maintenance_last_check_command, c.output)
-            self.maintenance_state = "PRODUCTION"
-            self.maintenance_state_id = 0
-
-        if self.maintenance_state_id != self.last_maintenance_state_id:
-            self.last_maintenance_state_change = time.time()
-            self.raise_alert_log_entry("maintenance")
-
-        self.last_maintenance_state = self.maintenance_state
-        self.last_maintenance_state_id = self.maintenance_state_id
+            self.set_maintenance_state(False)
 
         if c.status == 'waitconsume':
             c.status = 'zombie'
+
+    def set_maintenance_state(self, in_maintenance):
+        self.maintenance_state = "MAINTENANCE" if in_maintenance else "PRODUCTION"
+        self.maintenance_state_id = 1 if in_maintenance else 0
+        if self.maintenance_state_id != self.last_maintenance_state_id:
+            self.last_maintenance_state_change = time.time()
+            self.raise_alert_log_entry("maintenance")
+        self.last_maintenance_state = self.maintenance_state
+        self.last_maintenance_state_id = self.maintenance_state_id
+
+    def get_maintenance_deadline(self, program_start):
+        """Return when the maintenance ends if no maintenance check confirms it before.
+
+        The next check can wait for the start of maintenance_check_period. After it, the
+        results of two checks can be lost. After a restart, the checks have the same time.
+        """
+        interval = max(self.maintenance_check_interval, self.maintenance_retry_interval)
+        interval = interval * self.__class__.interval_length if interval > 0 else 300
+        next_check = max(self.maintenance_confirmed_at, program_start) + interval
+        if self.maintenance_check_period:
+            period = self.maintenance_check_period
+            next_check = period.get_next_valid_time_from_t(next_check) or next_check
+        return next_check + 2 * interval
+
+    def check_maintenance_deadline(self, now, program_start):
+        """Go back to production when nothing says any more that the item is in maintenance."""
+        if self.maintenance_state_id != 1:
+            return
+        if not self.maintenance_checks_enabled:
+            reason = "its maintenance checks are disabled"
+        elif now > self.get_maintenance_deadline(program_start):
+            reason = "no maintenance check confirmed the maintenance since %s" % (
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.maintenance_confirmed_at))
+                if self.maintenance_confirmed_at else "the start of the scheduler")
+        else:
+            return
+        logger.warning("[%s] back to production: %s", self.get_full_name(), reason)
+        self.set_maintenance_state(False)
 
     def warn_maintenance_check_problems(self):
         """Say, when the configuration is checked, what is missing for the maintenance checks."""

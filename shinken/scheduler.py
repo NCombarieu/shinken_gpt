@@ -1358,12 +1358,13 @@ class Scheduler(object):
             end_time = period.get_next_invalid_time_from_t(start_time + 1) - 1
         elif elt.maintenance_state_id == 1:
             start_time = now
-            end_time = now + 3 * elt.get_standard_check_interval('maintenance')
+            end_time = elt.get_maintenance_deadline(self.program_start)
         return start_time, end_time
 
     def update_maintenance_downtimes(self, now):
         # Check maintenance periods
         for elt in self.iter_hosts_and_services():
+            elt.check_maintenance_deadline(now, self.program_start)
             if elt.maintenance_period is None and elt.maintenance_state_id == 0 and \
                     elt.in_maintenance is None:
                 continue
@@ -1393,8 +1394,8 @@ class Scheduler(object):
                     )
                     elt.in_maintenance = None
                     continue
-                # If detected as under maintenance by check command, extend
-                # the current downtime length, otehwise invalidate it.
+                # If detected as under maintenance by check command, the downtime goes
+                # on until its deadline, otherwise invalidate it.
                 if elt.maintenance_state_id == 1 or \
                         (elt.maintenance_period is not None and
                          elt.maintenance_period.is_time_valid(now)):

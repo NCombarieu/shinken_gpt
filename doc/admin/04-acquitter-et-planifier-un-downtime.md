@@ -199,13 +199,18 @@ Le code retour de la commande décide :
 | 0 | en production : le downtime automatique prend fin |
 | 2 | en maintenance : un downtime est posé, puis prolongé |
 | 1, 3, autre, ou programme impossible à lancer | erreur écrite dans le journal du scheduler, avec la sortie de la commande ; l'objet est considéré en production |
-| délai dépassé | résultat ignoré, l'objet reste comme il était |
+| délai dépassé | résultat ignoré : l'objet reste comme il était, mais la maintenance n'est pas prolongée |
 
-La maintenance dure tant que le **dernier résultat reçu** vaut 2, même si la
-commande n'est plus exécutée ensuite. Pour abandonner le check de maintenance,
-retirez toutes les directives `maintenance_check_*`, pas seulement
-`maintenance_checks_enabled` : sans `maintenance_check_period`, le downtime en
-cours expire après trois fois l'ancien intervalle.
+La maintenance doit être **confirmée** : après trois intervalles sans nouveau
+code 2 (commande plus lancée, poller arrêté, délai toujours dépassé), l'objet
+revient en production et le journal du scheduler contient `back to production:
+no maintenance check confirmed the maintenance`. Hors de
+`maintenance_check_period`, Shinken attend le début de la prochaine plage.
+Après un redémarrage du scheduler, la commande a de nouveau trois intervalles
+pour répondre.
+
+Pour abandonner le check de maintenance, mettez `maintenance_checks_enabled 0` :
+le downtime automatique prend fin au rechargement de la configuration.
 
 Un programme introuvable ou non exécutable ne met donc jamais l'objet en
 maintenance. Mettez le script lui-même dans `command_line`, pas son

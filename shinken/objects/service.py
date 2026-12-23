@@ -497,6 +497,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'last_maintenance_state_change':
             FloatProp(default=0.0, fill_brok=['full_status', 'check_result'], retention=True),
+        # The date of the last maintenance check that said "in maintenance"
+        'maintenance_confirmed_at':
+            IntegerProp(default=0, retention=True),
     })
 
     # Mapping between Macros and properties (can be prop or a function)
