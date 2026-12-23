@@ -719,13 +719,17 @@ class Daemon(object):
     def close_fds(self, skip_close_fds):
         # First we manage the file descriptor, because debug file can be
         # relative to pwd
-        import resource
-        maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
-        if (maxfd == resource.RLIM_INFINITY):
-            maxfd = 1024
+        try:
+            # Not all the possible ones: the limit can be one billion in a container
+            fds = [int(fd) for fd in os.listdir('/proc/self/fd')]
+        except OSError:
+            import resource
+            maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+            if (maxfd == resource.RLIM_INFINITY):
+                maxfd = 1024
+            fds = range(0, maxfd)
 
-        # Iterate through and close all file descriptors.
-        for fd in range(0, maxfd):
+        for fd in fds:
             if fd in skip_close_fds:
                 continue
             try:
@@ -953,13 +957,7 @@ class Daemon(object):
         if socks == []:
             time.sleep(timeout)
             return []
-        try:
-            ins, _, _ = select.select(socks, [], [], timeout)
-        except select.error as e:
-            errnum, _ = e
-            if errnum == errno.EINTR:
-                return []
-            raise
+        ins, _, _ = select.select(socks, [], [], timeout)
         return ins
 
     # Find the absolute path of the shinken module directory and returns it.

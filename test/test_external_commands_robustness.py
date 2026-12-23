@@ -17,6 +17,8 @@
 
 """An external command never stops a daemon nor loses the other ones of its batch."""
 
+from unittest import mock
+
 from shinken_test import *
 
 COMMANDS = ExternalCommandManager.commands
@@ -116,6 +118,19 @@ class TestExternalCommandsRobustness(ShinkenTest):
         for name, expected in (('DISABLE', False), ('ENABLE', True)):
             run('[%d] %s_HOST_CHECK;test_host_0' % (time.time(), name))
             self.assertIs(expected, self.host.active_checks_enabled)
+
+    def test_restart_command_does_not_take_a_whole_core(self):
+        time_hacker.set_real_time()
+        self.addCleanup(time_hacker.set_my_time)
+        command = mock.Mock(command_line='/bin/sleep 1')
+        manager = self.sched.external_command
+        for restart in (manager.RESTART_PROGRAM, manager.RELOAD_CONFIG):
+            with mock.patch.object(manager, 'commands', find_by_name=lambda name: command):
+                start = os.times()
+                restart()
+                end = os.times()
+            self.assertGreaterEqual(end.elapsed - start.elapsed, 1)
+            self.assertLess(end.user + end.system - start.user - start.system, 0.3)
 
     def test_malformed_commands_in_a_batch(self):
         for accept in (False, True):
