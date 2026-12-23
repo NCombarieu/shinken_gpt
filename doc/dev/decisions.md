@@ -257,8 +257,19 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 - **Choix.** Si un scheduler sans secours est arrêté quand l'arbiter redémarre, les autres
   gardent leur part. Avant, un scheduler vivant pouvait recevoir celle du scheduler arrêté
   et perdre la sienne.
-- **Conséquence.** Des hôtes changent de scheduler une fois, après la mise à jour. Un
-  fichier de rétention local ne suit pas un hôte déplacé.
+- **Conséquence.** Des hôtes changent de scheduler une fois, après la mise à jour. Ils
+  perdent leur état si les schedulers n'ont pas le même fichier de rétention.
+
+### Un seul fichier de rétention pour tous les schedulers
+
+- **Situation.** Les schedulers d'une même pile de conteneurs ont le même volume. Chacun
+  remplaçait tout le fichier : un arrêt commun perdait l'état des hôtes des autres.
+- **Choix.** Le fichier reste commun. Chacun y remplace ses hôtes, sous un verrou, et garde
+  ceux des autres. Pour un même hôte, le dernier scheduler à l'avoir reçu l'emporte.
+- **Écarté.** Un fichier par scheduler : un secours, ou un scheduler qui reçoit de nouveaux
+  hôtes, n'y trouverait pas leur état.
+- **Conséquence.** Les états d'un scheduler absent restent 30 jours. Un hôte retiré de la
+  configuration n'est pas gardé. Avec un seul scheduler, rien ne change.
 
 ### Un scheduler est connu par le numéro de sa configuration
 

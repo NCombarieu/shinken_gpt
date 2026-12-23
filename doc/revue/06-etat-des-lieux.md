@@ -67,6 +67,7 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |
 | Contrôles de `integration/e2e_ha.py` | n'existait pas | 13 avec neuf daemons, puis 6 avec dix daemons sur « deux machines », environ 3 min 30 |
 | Contrôles de `integration/e2e_broker.py` | n'existait pas | 11, avec six daemons, environ 2 min |
+| Contrôles de `integration/e2e_retention.py` | n'existait pas | 15, avec sept daemons dont trois schedulers, environ 2 min 15 |
 | Vérification d'une configuration de 1 000 hôtes (`-v`) * | 27,6 s | 5,9 s |
 | Idem, 2 000 hôtes * | 100,3 s | 11,7 s |
 | Configuration envoyée (1 000 hôtes, 5 000 services) * | 2,3 Mo compressés | 0,4 Mo compressés |
@@ -182,8 +183,9 @@ actions étaient perdues. Un poller marqué `dmz2` recevait les checks de `dmz`.
 `test_log_after_fork.py`, `test_stop_of_a_satellite.py`, `test_clock_changes.py`.
 
 **Reste.** Un plugin absent donne `CRITICAL` avec `[Errno 2]`, pas `UNKNOWN`,
-quand la commande n'a pas besoin d'un shell. Si c'est le reactionner qui disparaît, ou
-si le scheduler redémarre pendant l'envoi, une notification peut partir deux fois
+quand la commande n'a pas besoin d'un shell. Si le reactionner est tué, ou si le
+scheduler redémarre pendant l'envoi, une notification peut partir deux fois. Un
+reactionner arrêté normalement finit d'abord ses envois, pendant 10 secondes au plus
 ([décision](../dev/decisions.md#quand-le-résultat-dune-action-est-perdu)).
 
 ## Notifications
@@ -197,8 +199,8 @@ contact était comparée à l'heure du dernier check, et non à celle de l'envoi
 
 - Un blocage retarde une alerte, il ne la fait plus perdre. Hors période, elle part au
   début de la plage suivante. Après une panne de l'hôte ou un downtime, elle attend qu'un
-  nouveau résultat confirme le problème, ou 30 minutes si aucun check n'est prévu
-  ([règle complète](../admin/17-notifications.md#quand-une-notification-est-bloquée)).
+  nouveau résultat confirme le problème, ou 30 minutes sans blocage si aucun check n'est
+  prévu ([règle complète](../admin/17-notifications.md#quand-une-notification-est-bloquée)).
 - Un service encore en panne après le retour de l'hôte ou du service dont il dépend est
   notifié.
 - Le passage de WARNING à CRITICAL est notifié, même avec `notification_interval 0`.
@@ -394,7 +396,12 @@ scheduler.
   l'arbiter ni le broker.
 - Un daemon qui refuse le secret partagé est déclaré mort, et son secours le remplace.
 - Un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne d'un
-  autre.
+  autre, quand une machine ne revient pas après un arrêt complet, et quand un scheduler
+  est ajouté ou retiré dans un autre realm.
+- Plusieurs schedulers peuvent avoir le même fichier de rétention : chacun n'y remplace
+  que ses hôtes. Avant, le dernier arrêté effaçait l'état des hôtes des autres.
+- Avec `direct_routing 1`, un receiver ne donne plus une commande à un scheduler qui n'a
+  pas l'hôte, même pendant un rechargement qui change la répartition.
 - Les commandes externes destinées à un scheduler arrêté attendent (10 000 au plus par
   scheduler). À l'arrêt, l'arbiter, le receiver et le broker donnent 5 secondes aux autres
   daemons pour prendre leurs dernières commandes. Le reste est perdu, avec un
@@ -405,12 +412,20 @@ bascule, retour, arbiter de secours, nouvelle configuration, daemon muet, mauvai
 arrêt. Puis il gèle une machine sur deux, et vérifie que chaque problème n'est notifié
 qu'une fois. Aussi : `test_arbiter_spare.py`, `test_arbiter_loop.py`,
 `test_dispatcher_failover.py`, `test_arbiter_commands.py`, `test_two_machines.py`.
+`integration/e2e_retention.py` arrête, tue, retire et remet des schedulers qui ont le même
+fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
+`test_retention_shared.py`.
 
 **Reste.**
 
 - L'essai se fait sur une seule machine et sans TLS.
-- Le scheduler de secours ne retrouve les acquittements et les downtimes que si les deux
-  machines partagent le fichier de rétention.
+- Un scheduler de secours, ou un scheduler qui reçoit les hôtes d'un autre, ne retrouve
+  les acquittements et les downtimes que si tous ont le même fichier de rétention. Le
+  partage par NFS entre deux machines n'a pas été essayé.
+- Quand quatre satellites sont muets, une commande écrite dans `nagios.cmd` apparaît dans
+  Livestatus après 8 secondes environ (12 au plus dans nos mesures), au lieu de 3. Cela
+  dure jusqu'à ce qu'ils soient déclarés morts, environ trois minutes avec les réglages
+  fournis.
 - Pendant une coupure du réseau entre les deux machines, les deux schedulers travaillent :
   un problème est notifié deux fois. Au retour, l'état d'un seul des deux est gardé, en
   général celui du scheduler d'origine
