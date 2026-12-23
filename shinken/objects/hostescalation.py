@@ -68,6 +68,10 @@ class Hostescalations(Items):
                     creation_dict[prop] = getattr(es, prop)
             s = Escalation(creation_dict)
             escalations.add_escalation(s)
+            escalations.report_errors_of(es)
+        # Our own errors, like the ones of the templates, are not looked at later
+        escalations.configuration_errors.extend(self.configuration_errors)
+        escalations.configuration_warnings.extend(self.configuration_warnings)
 
         # print "All escalations"
         # for es in escalations:

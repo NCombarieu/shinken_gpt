@@ -487,8 +487,8 @@ class SchedulingItem(Item):
                 if True in dep_match:
                     p_is_down = True
                 parent_is_down.append(p_is_down)
-        # if a parent is not down, no dep can explain the pb
-        if False in parent_is_down:
+        # if a parent is not down (or without parent), no dep can explain the pb
+        if not parent_is_down or False in parent_is_down:
             return False
         else:  # every parents are dead, so... It's not my fault, unless I want to know about it anyway :)
             if hasattr(self, 'notification_options'):

@@ -29,15 +29,12 @@
  use it too (but far less)"""
 
 import re
-import sys
 import string
 import os
 import socket
-import itertools
 import time
 import random
 import tempfile
-from multiprocessing import Process, Manager
 import json
 
 import pickle
@@ -80,7 +77,8 @@ from shinken.graph import Graph
 from shinken.log import logger
 from shinken.macroresolver import MacroResolver
 from shinken.property import (UnusedProp, BoolProp, IntegerProp, CharProp,
-                              StringProp, LogLevelProp, ListProp, ToGuessProp)
+                              StringProp, LogLevelProp, ListProp, ToGuessProp,
+                              PythonizeError)
 from shinken.daemon import get_cur_user, get_cur_group
 from shinken.util import jsonify_r, string_decode, string_encode, read_text_file
 
@@ -118,6 +116,11 @@ class Config(Item):
 
         'modules_dir':
             StringProp(default='/var/lib/shinken/modules'),
+
+        # When two objects have the same name and the same definition_order:
+        # loose keeps the last one with a warning, strict is an error
+        'conflict_policy':
+            StringProp(default='loose'),
 
         'use_local_log':
             BoolProp(default=True),
@@ -570,6 +573,10 @@ class Config(Item):
         'enable_problem_impacts_states_change':
             BoolProp(default=False, class_inherit=[(Host, None), (Service, None)]),
 
+        # Find again the problems and their impacts when the retention is loaded
+        'enable_problem_impacts_states_reprocessing':
+            BoolProp(default=False, class_inherit=[(Host, None), (Service, None)]),
+
         # More a running value in fact
         'resource_macros_names':
             ListProp(default=[]),
@@ -634,7 +641,8 @@ class Config(Item):
 
         # Large env tweacks
         'use_multiprocesses_serializer':
-            BoolProp(default=False),
+            UnusedProp(text='The configurations are always serialized by the arbiter itself, '
+                            'which is faster.'),
 
         # About shinken.io part
         'api_key':
@@ -773,7 +781,7 @@ class Config(Item):
         'hostextinfo':
             (HostExtInfo, HostsExtInfo, 'hostsextinfo', True),
         'serviceextinfo':
-            (ServiceExtInfo, ServicesExtInfo, 'servicesextinfo', True),
+            (ServiceExtInfo, ServicesExtInfo, 'servicesextinfo', False),
     }
 
     # This tab is used to transform old parameters name into new ones
@@ -812,6 +820,10 @@ class Config(Item):
         self.triggers = Triggers({})
         self.packs_dirs = []
         self.packs = Packs({})
+        # Where each line that sets a parameter comes from, for the error messages
+        self.params_sources = {}
+        # The objects are created before the default values are set
+        self.conflict_policy = self.properties['conflict_policy'].default
 
     def get_name(self):
         return 'global configuration file'
@@ -833,10 +845,12 @@ class Config(Item):
             elts = elt.split('=', 1)
             if len(elts) == 1:  # error, there is no = !
                 self.conf_is_correct = False
-                logger.error("[config] the parameter %s is malformed! (no = sign)", elts[0])
+                logger.error("[config] the parameter %s is malformed! (no = sign)%s", elts[0],
+                             self.params_sources.get(elt, ''))
             elif elts[1] == '' and elts[0] != 'illegal_macro_output_chars':
                 self.conf_is_correct = False
-                logger.error("[config] the parameter %s is malformed! (no value after =)", elts[0])
+                logger.error("[config] the parameter %s is malformed! (no value after =)%s",
+                             elts[0], self.params_sources.get(elt, ''))
             else:
                 clean_p[elts[0]] = elts[1]
 
@@ -853,19 +867,25 @@ class Config(Item):
         explicit.update(clean_params)
 
         for key, value in clean_params.items():
-
-            if key in self.properties:
-                val = self.properties[key].pythonize(clean_params[key])
-            elif key in self.running_properties:
-                logger.warning("using a the running property %s in a config file", key)
-                val = self.running_properties[key].pythonize(clean_params[key])
-            elif key.startswith('$') or key in ['cfg_file', 'cfg_dir']:
-                # it's a macro or a useless now param, we don't touch this
-                val = value
-            else:
-                logger.warning("Guessing the property %s type because it is not in "
-                               "%s object properties", key, self.__class__.__name__)
-                val = ToGuessProp.pythonize(clean_params[key])
+            try:
+                if key in self.properties:
+                    val = self.properties[key].pythonize(clean_params[key])
+                elif key in self.running_properties:
+                    logger.warning("using a the running property %s in a config file", key)
+                    val = self.running_properties[key].pythonize(clean_params[key])
+                elif key.startswith('$') or key in ['cfg_file', 'cfg_dir']:
+                    # it's a macro or a useless now param, we don't touch this
+                    val = value
+                else:
+                    logger.warning("Guessing the property %s type because it is not in "
+                                   "%s object properties", key, self.__class__.__name__)
+                    val = ToGuessProp.pythonize(clean_params[key])
+            except (PythonizeError, ValueError, TypeError) as exp:
+                # Keep the default value, so all the errors are shown in one time
+                self.conf_is_correct = False
+                logger.error("[config] invalid value '%s' for the parameter %s%s: %s", value, key,
+                             self.params_sources.get('%s=%s' % (key, value), ''), exp)
+                continue
 
             setattr(self, key, val)
             # Maybe it's a variable as $USER$ or $ANOTHERVATRIABLE$
@@ -894,10 +914,13 @@ class Config(Item):
 
         :param list files: paths of the main configuration files
         :return: the concatenated content, each file preceded by an
-            ``# IMPORTEDFROM=<path>`` marker
+            ``# IMPORTEDFROM=<path>`` marker. When a file goes on after an included
+            one, the marker is followed by ``# IMPORTEDLINE=<last line read>``
         :rtype: str
         """
         res = StringIO()
+        # After an included file, for the lines that follow in the main one
+        back_to_file = os.linesep.join(['', '# IMPORTEDFROM=%s', '# IMPORTEDLINE=%d', ''])
 
         for file in files:
             # We add a \n (or \r\n) to be sure config files are separated
@@ -915,13 +938,14 @@ class Config(Item):
                 self.conf_is_correct = False
                 continue
 
-            for line in buf:
+            for (line_nb, line) in enumerate(buf, 1):
                 line = string_decode(line)
                 res.write(line)
                 if line.endswith('\n'):
                     line = line[:-1]
                 line = line.strip()
-                if re.search("^cfg_file", line) or re.search("^resource_file", line):
+                # Without =, it is reported with the other malformed parameters
+                if re.search("^(cfg_file|resource_file).*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         cfg_file_name = elts[1]
@@ -941,7 +965,8 @@ class Config(Item):
                                      cfg_file_name, exp)
                         # The configuration is invalid because we have a bad file!
                         self.conf_is_correct = False
-                elif re.search("^cfg_dir", line):
+                    res.write(back_to_file % (file, line_nb))
+                elif re.search("^cfg_dir.*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         cfg_dir_name = elts[1]
@@ -955,27 +980,30 @@ class Config(Item):
                     # Look for .pack file into it :)
                     self.packs_dirs.append(cfg_dir_name)
 
-                    # Now walk for it.
-                    for root, dirs, files in os.walk(cfg_dir_name, followlinks=True):
-                        for file in files:
-                            if re.search(r"\.cfg$", file):
+                    # Now walk for it. Always in the same order: when an object is
+                    # defined twice, the last definition is used
+                    for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True):
+                        dirs.sort()
+                        for cfg_file in sorted(cfg_files):
+                            if re.search(r"\.cfg$", cfg_file):
                                 if self.read_config_silent == 0:
                                     logger.info("Processing object config file '%s'",
-                                                os.path.join(root, file))
+                                                os.path.join(root, cfg_file))
                                 try:
-                                    txt = read_text_file(os.path.join(root, file))
+                                    txt = read_text_file(os.path.join(root, cfg_file))
                                     res.write(os.linesep + '# IMPORTEDFROM=%s' %
-                                              (os.path.join(root, file)) + os.linesep)
+                                              (os.path.join(root, cfg_file)) + os.linesep)
                                     res.write(txt)
                                     # Be sure to separate files data
                                     res.write(os.linesep)
                                 except (IOError, OSError) as exp:
                                     logger.error("Cannot open config file '%s' for reading: %s",
-                                                 os.path.join(root, file), exp)
+                                                 os.path.join(root, cfg_file), exp)
                                     # The configuration is invalid
                                     # because we have a bad file!
                                     self.conf_is_correct = False
-                elif re.search("^triggers_dir", line):
+                    res.write(back_to_file % (file, line_nb))
+                elif re.search("^triggers_dir.*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         trig_dir_name = elts[1]
@@ -1010,20 +1038,24 @@ class Config(Item):
         tmp_line = ''
         lines = buf.split('\n')
         line_nb = 0  # Keep the line number for the file path
+        filefrom = 'unknown'
         for line in lines:
             if line.startswith("# IMPORTEDFROM="):
-                filefrom = line.split('=')[1]
+                filefrom = line.split('=', 1)[1]
                 line_nb = 0  # reset the line number too
+                continue
+            if line.startswith("# IMPORTEDLINE="):
+                line_nb = int(line.split('=', 1)[1])
                 continue
 
             line_nb += 1
             # Remove comments
             line = split_semicolon(line)[0].strip()
 
-            # A backslash means, there is more to come
-            if re.search(r"\\s*$", line) is not None:
+            # A backslash means, there is more to come (the line is already stripped)
+            if line.endswith('\\'):
                 continuation_line = True
-                line = re.sub(r"\\s*$", "", line)
+                line = line[:-1]
                 line = re.sub(r"^\s+", " ", line)
                 tmp_line += line
                 continue
@@ -1064,11 +1096,15 @@ class Config(Item):
                 # so we must get all and strip it
                 tmp_type = ' '.join(elts[1:]).strip()
                 tmp_type = tmp_type.split('{')[0].strip()
+                if tmp_type not in types:
+                    logger.warning("[config] unknown type of object '%s' in %s:%d, it is ignored",
+                                   tmp_type, filefrom, line_nb)
             else:
                 if in_define:
                     tmp.append(line)
                 else:
                     params.append(line)
+                    self.params_sources[line] = " in %s:%d" % (filefrom, line_nb)
 
         # Maybe the type of the last element is unknown, declare it
         if tmp_type not in objectscfg:
@@ -1149,9 +1185,36 @@ class Config(Item):
             o = cls(obj_cfg)
             # Change Nagios2 names to Nagios3 ones (before using them)
             o.old_properties_names_to_new()
+            # A dependency has no name, and a service no single one: they are
+            # checked later
+            name_property = getattr(clss, 'name_property', '')
+            if initial_index and name_property and not o.is_tpl() and \
+                    not getattr(o, name_property, ''):
+                # The alias of a contact can be its name
+                if t == 'contact' and getattr(o, 'alias', ''):
+                    o.contact_name = o.alias
+                else:
+                    self.report_nameless(o, name_property)
+                    continue
             lst.append(o)
         # we create the objects Class and we set it in prop
-        setattr(self, prop, clss(lst, initial_index))
+        setattr(self, prop, clss(lst, initial_index, self.conflict_policy))
+
+
+    def report_nameless(self, item, name_property):
+        """Report an object defined without its name.
+
+        Nothing can use it, and the code that looks for its name would fail: it
+        is ignored.
+        """
+        mesg = "a %s has been defined without %s in %s" % \
+               (item.my_type, name_property, getattr(item, 'imported_from', 'unknown'))
+        # It was never an error for these ones
+        if item.my_type in ('hostextinfo', 'module', 'timeperiod'):
+            logger.warning("[config] %s, it is ignored", mesg)
+        else:
+            self.conf_is_correct = False
+            logger.error("[config] %s", mesg)
 
 
     # Here arbiter and modules objects should be prepare and link
@@ -1344,116 +1407,23 @@ class Config(Item):
         t1 = time.time()
         logger.info('[Arbiter] Serializing the configurations...')
 
-        # There are two ways of configuration serializing
-        # One if to use the serial way, the other is with use_multiprocesses_serializer
-        # to call to sub-wrokers to do the job.
-        # TODO : enable on windows? I'm not sure it will work, must give a test
-        if os.name == 'nt' or not self.use_multiprocesses_serializer:
-            logger.info('Using the default serialization pass')
-            for r in self.realms:
-                for (i, conf) in r.confs.items():
-                    # Remember to protect the local conf hostgroups too!
-                    conf.hostgroups.prepare_for_sending()
-                    logger.debug('[%s] Serializing the configuration %d', r.get_name(), i)
-                    t0 = time.time()
-                    r.serialized_confs[i] = pickle.dumps(conf, 0)  # pickle.HIGHEST_PROTOCOL)
-                    logger.debug("[config] time to serialize the conf %s:%s is %s (size:%s)",
-                                 r.get_name(), i, time.time() - t0, len(r.serialized_confs[i]))
-                    logger.debug("PICKLE LEN : %d", len(r.serialized_confs[i]))
-            # Now pickle the whole conf, for easy and quick spare send
-            t0 = time.time()
-            whole_conf_pack = pickle.dumps(self, pickle.HIGHEST_PROTOCOL)
-            logger.debug("[config] time to serialize the global conf : %s (size:%s)",
-                         time.time() - t0, len(whole_conf_pack))
-            self.whole_conf_pack = whole_conf_pack
-            logger.debug("[config]serializing total: %s" % (time.time() - t1))
-
-        else:
-            logger.info('Using the multiprocessing serialization pass')
-            t1 = time.time()
-
-            # We ask a manager to manage the communication with our children
-            m = Manager()
-            # The list will got all the strings from the children
-            q = m.list()
-            for r in self.realms:
-                processes = []
-                for (i, conf) in r.confs.items():
-                    # This function will be called by the children, and will give
-                    # us the pickle result
-                    def Serialize_config(q, rname, i, conf):
-                        # Remember to protect the local conf hostgroups too!
-                        conf.hostgroups.prepare_for_sending()
-                        logger.debug('[%s] Serializing the configuration %d', rname, i)
-                        t0 = time.time()
-                        res = pickle.dumps(conf, pickle.HIGHEST_PROTOCOL)
-                        logger.debug("[config] time to serialize the conf %s:%s is %s (size:%s)",
-                                     rname, i, time.time() - t0, len(res))
-                        q.append((i, res))
-
-                    # Prepare a sub-process that will manage the pickle computation
-                    p = Process(target=Serialize_config,
-                                name="serializer-%s-%d" % (r.get_name(), i),
-                                args=(q, r.get_name(), i, conf))
-                    p.start()
-                    processes.append((i, p))
-
-                # Here all sub-processes are launched for this realm, now wait for them to finish
-                while len(processes) != 0:
-                    to_del = []
-                    for (i, p) in processes:
-                        if p.exitcode is not None:
-                            to_del.append((i, p))
-                            # remember to join() so the children can die
-                            p.join()
-                    for (i, p) in to_del:
-                        logger.debug("The sub process %s is done with the return code %d",
-                                     p.name, p.exitcode)
-                        processes.remove((i, p))
-                    # Don't be too quick to poll!
-                    time.sleep(0.1)
-
-                # Check if we got the good number of configuration,
-                #  maybe one of the cildren got problems?
-                if len(q) != len(r.confs):
-                    logger.error("Something goes wrong in the configuration serializations, "
-                                 "please restart Shinken Arbiter")
-                    sys.exit(2)
-                # Now get the serialized configuration and saved them into self
-                for (i, cfg) in q:
-                    r.serialized_confs[i] = cfg
-
-            # Now pickle the whole configuration into one big pickle object, for the arbiter spares
-            whole_queue = m.list()
-            t0 = time.time()
-            # The function that just compute the whole conf pickle string, but n a children
-            def create_whole_conf_pack(whole_queue, self):
-                logger.debug("[config] sub processing the whole configuration pack creation")
-                whole_queue.append(pickle.dumps(self, pickle.HIGHEST_PROTOCOL))
-                logger.debug("[config] sub processing the whole configuration pack creation "
-                             "finished")
-            # Go for it
-            p = Process(target=create_whole_conf_pack,
-                        args=(whole_queue, self),
-                        name='serializer-whole-configuration')
-            p.start()
-            # Wait for it to die
-            while p.exitcode is None:
-                time.sleep(0.1)
-            p.join()
-            # Maybe we don't have our result?
-            if len(whole_queue) != 1:
-                logger.error("Something goes wrong in the whole configuration pack creation, "
-                             "please restart Shinken Arbiter")
-                sys.exit(2)
-
-            # Get it and save it
-            self.whole_conf_pack = whole_queue.pop()
-            logger.debug("[config] time to serialize the global conf : %s (size:%s)",
-                         time.time() - t0, len(self.whole_conf_pack))
-
-            # Shutdown the manager, the sub-process should be gone now
-            m.shutdown()
+        for r in self.realms:
+            for (i, conf) in r.confs.items():
+                # Remember to protect the local conf hostgroups too!
+                conf.hostgroups.prepare_for_sending()
+                logger.debug('[%s] Serializing the configuration %d', r.get_name(), i)
+                t0 = time.time()
+                r.serialized_confs[i] = pickle.dumps(conf, 0)  # pickle.HIGHEST_PROTOCOL)
+                logger.debug("[config] time to serialize the conf %s:%s is %s (size:%s)",
+                             r.get_name(), i, time.time() - t0, len(r.serialized_confs[i]))
+                logger.debug("PICKLE LEN : %d", len(r.serialized_confs[i]))
+        # Now pickle the whole conf, for easy and quick spare send
+        t0 = time.time()
+        whole_conf_pack = pickle.dumps(self, pickle.HIGHEST_PROTOCOL)
+        logger.debug("[config] time to serialize the global conf : %s (size:%s)",
+                     time.time() - t0, len(whole_conf_pack))
+        self.whole_conf_pack = whole_conf_pack
+        logger.debug("[config]serializing total: %s" % (time.time() - t1))
 
 
     # It's used to warn about useless parameter and print why it's not use.
@@ -1533,10 +1503,6 @@ class Config(Item):
         self.hostescalations.explode(self.escalations)
         self.escalations.explode(self.hosts, self.hostgroups,
                                  self.contactgroups)
-
-        # Now the architecture part
-        # print "Realms"
-        self.realms.explode()
 
 
     # Dependencies are important for scheduling
@@ -1950,6 +1916,17 @@ class Config(Item):
             logger.warning("illegal_macro_output_chars is void: the outputs of the plugins are "
                            "put unfiltered in the commands, and can run any program there")
 
+        if self.conflict_policy not in ('loose', 'strict'):
+            r = False
+            logger.error("[config] conflict_policy must be loose or strict, not '%s'",
+                         self.conflict_policy)
+
+        # These ones do not show the errors of their container below
+        for container in (self.modules, self.timeperiods):
+            for err in container.configuration_errors:
+                r = False
+                logger.error("[config] %s", err)
+
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',
                   'hostsextinfo', 'servicesextinfo', 'checkmodulations', 'macromodulations'):
@@ -1968,7 +1945,7 @@ class Config(Item):
             r = False
             logger.error("Hosts: detected loop in parents ; conf incorrect")
 
-        for x in ('servicedependencies', 'hostdependencies', 'arbiters', 'schedulers',
+        for x in ('servicedependencies', 'hostdependencies', 'realms', 'arbiters', 'schedulers',
                   'reactionners', 'pollers', 'brokers', 'receivers', 'resultmodulations',
                   'discoveryrules', 'discoveryruns', 'businessimpactmodulations'):
             try:
@@ -2208,12 +2185,6 @@ class Config(Item):
         nb_elements_all_realms = 0
         for r in self.realms:
             # print "Load balancing realm", r.get_name()
-            packs = {}
-            # create roundrobin iterator for id of cfg
-            # So dispatching is loadbalanced in a realm
-            # but add a entry in the roundrobin tourniquet for
-            # every weight point schedulers (so Weight round robin)
-            weight_list = []
             no_spare_schedulers = [s for s in r.schedulers if not s.spare]
             nb_schedulers = len(no_spare_schedulers)
 
@@ -2233,66 +2204,7 @@ class Config(Item):
                 r.packs = []  # Dumb pack
                 continue
 
-            packindex = 0
-            packindices = {}
-            for s in no_spare_schedulers:
-                packindices[s.id] = packindex
-                packindex += 1
-                for i in range(0, s.weight):
-                    weight_list.append(s.id)
-
-            rr = itertools.cycle(weight_list)
-
-            # We must have nb_schedulers packs
-            for i in range(0, nb_schedulers):
-                packs[i] = []
-
-            # Try to load the history association dict so we will try to
-            # send the hosts in the same "pack"
-            assoc = {}
-
-            # Now we explode the numerous packs into nb_packs reals packs:
-            # we 'load balance' them in a roundrobin way
-            for pack in r.packs:
-                valid_value = False
-                old_pack = -1
-                for elt in pack:
-                    # print 'Look for host', elt.get_name(), 'in assoc'
-                    old_i = assoc.get(elt.get_name(), -1)
-                    # print 'Founded in ASSOC: ', elt.get_name(),old_i
-                    # Maybe it's a new, if so, don't count it
-                    if old_i == -1:
-                        continue
-                    # Maybe it is the first we look at, if so, take it's value
-                    if old_pack == -1 and old_i != -1:
-                        # print 'First value set', elt.get_name(), old_i
-                        old_pack = old_i
-                        valid_value = True
-                        continue
-                    if old_i == old_pack:
-                        # print 'I found a match between elements', old_i
-                        valid_value = True
-                    if old_i != old_pack:
-                        # print 'Outch found a change sorry', old_i, old_pack
-                        valid_value = False
-                # print 'Is valid?', elt.get_name(), valid_value, old_pack
-                i = None
-                # If it's a valid sub pack and the pack id really exist, use it!
-                if valid_value and old_pack in packindices:
-                    # print 'Use a old id for pack', old_pack, [h.get_name() for h in pack]
-                    i = old_pack
-                else:  # take a new one
-                    # print 'take a new id for pack', [h.get_name() for h in pack]
-                    i = next(rr)
-
-                for elt in pack:
-                    # print 'We got the element', elt.get_full_name(), ' in pack', i, packindices
-                    packs[packindices[i]].append(elt)
-                    assoc[elt.get_name()] = i
-
-            # Now in packs we have the number of packs [h1, h2, etc]
-            # equal to the number of schedulers.
-            r.packs = packs
+            r.packs = self.spread_packs(r, no_spare_schedulers)
         logger.info("Total number of hosts : %d",
                     nb_elements_all_realms)
         if len(self.hosts) != nb_elements_all_realms:
@@ -2301,6 +2213,37 @@ class Config(Item):
             self.add_error("There are %d hosts defined, and %d hosts dispatched in the realms. "
                            "Some hosts have been "
                            "ignored" % (len(self.hosts), nb_elements_all_realms))
+
+
+    def spread_packs(self, realm, schedulers):
+        """Share the packs of a realm between its schedulers.
+
+        The biggest packs first, each one goes to the scheduler that will be the
+        least loaded for its weight. The load is the number of hosts and services.
+        The same configuration always gives the same result.
+
+        :param realm: its packs are lists of hosts that must stay together
+        :param schedulers: the schedulers that are not spare
+        :return: the hosts of each scheduler, by the position of the scheduler
+        """
+        spread = {i: [] for i in range(len(schedulers))}
+        # A scheduler with a weight of 0 has no host
+        weights = {i: s.weight for (i, s) in enumerate(schedulers) if s.weight > 0}
+        if realm.packs and not weights:
+            self.add_error("The realm %s has hosts but all the schedulers have a weight of 0!"
+                           % realm.get_name())
+            return spread
+
+        def get_load(pack):
+            return len(pack) + sum(len(h.services) for h in pack)
+
+        loads = dict.fromkeys(weights, 0)
+        for pack in sorted(realm.packs, key=get_load, reverse=True):
+            pack_load = get_load(pack)
+            i = min(weights, key=lambda i: (loads[i] + pack_load) / weights[i])
+            spread[i].extend(pack)
+            loads[i] += pack_load
+        return spread
 
 
     # Use the self.conf and make nb_parts new confs.
@@ -2477,7 +2420,7 @@ class Config(Item):
             objs = [jsonify_r(i) for i in container]
             if category == "services":
                 objs = sorted(objs, key=lambda o: "%s/%s" %
-                              (o["host_name"], o["service_description"]))
+                              (o.get("host_name", ""), o.get("service_description", "")))
             elif hasattr(container, "name_property"):
                 np = container.name_property
                 objs = sorted(objs, key=lambda o: o.get(np) or '')

@@ -98,7 +98,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         'free_child_process_memory', 'child_processes_fork_twice',
         'admin_email', 'admin_pager', 'event_broker_options',
         'debug_file', 'debug_level', 'debug_verbosity',
-        'max_debug_file_size']
+        'max_debug_file_size', 'use_multiprocesses_serializer']
 
     without_default = []
 
@@ -107,6 +107,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('workdir', '/var/run/shinken/'),
         ('config_base_dir', ''),
         ('modules_dir', '/var/lib/shinken/modules'),
+        ('conflict_policy', 'loose'),
         ('use_local_log', True),
         ('log_level', 'WARNING'),
         ('local_log', '/var/log/shinken/arbiterd.log'),
@@ -211,6 +212,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('cleaning_queues_interval', 900),
         ('disable_old_nagios_parameters_whining', False),
         ('enable_problem_impacts_states_change', False),
+        ('enable_problem_impacts_states_reprocessing', False),
         ('resource_macros_names', []),
 
         # SSL part
@@ -235,7 +237,6 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('webui_port', 8080),
         ('webui_host', '0.0.0.0'),
 
-        ('use_multiprocesses_serializer', False),
         ('daemon_thread_pool_size', 16),
         ('enable_environment_macros', True),
         ('timeout_exit_status', 2),

@@ -33,21 +33,16 @@ import time
 import uuid
 import re
 
-try:
-    from ClusterShell.NodeSet import NodeSet, NodeSetParseRangeError
-except ImportError:
-    NodeSet = None
-
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
 
 from shinken.autoslots import AutoSlots
-from shinken.util import strip_and_uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
+from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
     is_complex_expr
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
-    CharProp, StringProp, ListProp, DictProp
+    CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
@@ -1357,9 +1352,10 @@ class Services(Items):
         name = getattr(tpl, 'name', '')
         hname = getattr(tpl, 'host_name', '')
         if not name and not hname:
+            # Not an error: this is how a service is disabled
             mesg = "a %s template has been defined without name nor " \
                    "host_name%s" % (objcls, self.get_source(tpl))
-            tpl.configuration_errors.append(mesg)
+            tpl.configuration_warnings.append(mesg)
         elif name:
             tpl = self.index_template(tpl)
         self.templates[tpl.id] = tpl
@@ -1399,18 +1395,6 @@ class Services(Items):
                 return
         self.items[item.id] = item
 
-    # Inheritance for just a property
-    def apply_partial_inheritance(self, prop):
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            i.get_property_by_inheritance(prop, 0)
-            # If a "null" attribute was inherited, delete it
-            try:
-                if getattr(i, prop) == 'null':
-                    delattr(i, prop)
-            except AttributeError:
-                pass
-
     def apply_inheritance(self):
         """ For all items and templates inherite properties and custom
             variables.
@@ -1426,15 +1410,9 @@ class Services(Items):
 
 
     def linkify_templates(self):
-        # First we create a list of all templates
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            self.linkify_item_templates(i)
-
-        # Then we set the tags issued from the built templates
-        # for i in self:
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
+        super(Services, self).linkify_templates()
+        # The service templates can be turned into services: they need their tags too
+        for i in self.templates.values():
             i.tags = self.get_all_tags(i)
 
 
@@ -1508,17 +1486,38 @@ class Services(Items):
                     host.configuration_errors.append(err)
                     continue
                 # Looks for corresponding services
-                services = self.get_ovr_services_from_expression(host, sdescr)
+                try:
+                    services = self.get_ovr_services_from_expression(host, sdescr)
+                except re.error as exp:
+                    err = "Error: invalid expression '%s' in the service override '%s': %s" % \
+                          (sdescr, ovr, exp)
+                    host.configuration_errors.append(err)
+                    continue
                 if not services:
                     err = "Warn: trying to override property '%s' on " \
                           "service identified by '%s' " \
                           "but it's unknown for this host" % (prop, sdescr)
                     host.configuration_warnings.append(err)
                     continue
-                value = Service.properties[prop].pythonize(value)
+                if prop.startswith('_'):  # custom macro
+                    for service in services:
+                        service.customs[prop.upper()] = value
+                    continue
+                prop = Service.old_properties.get(prop, prop)
+                if prop not in Service.properties:
+                    err = "Error: trying to override '%s', an unknown property for service '%s'" % \
+                          (prop, sdescr)
+                    host.configuration_errors.append(err)
+                    continue
                 for service in services:
                     # Pythonize the value because here value is str.
-                    setattr(service, prop, value)
+                    try:
+                        setattr(service, prop, Service.properties[prop].pythonize(value))
+                    except (PythonizeError, ValueError) as exp:
+                        err = "Error: invalid value '%s' to override the property '%s' of the " \
+                              "service '%s': %s" % (value, prop, sdescr, exp)
+                        host.configuration_errors.append(err)
+                        break
 
     def get_ovr_services_from_expression(self, host, sdesc):
         hostname = getattr(host, "host_name", "")
@@ -1617,7 +1616,9 @@ class Services(Items):
                 if not hasattr(s, prop) and hasattr(s, 'host_name'):
                     h = hosts.find_by_name(s.host_name)
                     if h is not None and hasattr(h, prop):
-                        setattr(s, prop, getattr(h, prop))
+                        value = getattr(h, prop)
+                        # Each service has its own list
+                        setattr(s, prop, list(value) if isinstance(value, list) else value)
 
     # Create dependencies for services (daddy ones)
     def apply_dependencies(self):
@@ -1664,7 +1665,7 @@ class Services(Items):
                 duplicate_for_hosts.append(hname)
 
         # remove duplicate items from duplicate_for_hosts:
-        duplicate_for_hosts = list(set(duplicate_for_hosts))
+        duplicate_for_hosts = uniq(duplicate_for_hosts)
 
         # Ok now we clean the duplicate_for_hosts with all hosts
         # of the not
@@ -1728,13 +1729,13 @@ class Services(Items):
         if is_complex_expr(hname):
             hnames = self.evaluate_hostgroup_expression(
                 service, hname.strip(), hosts, hosts.templates, look_in='templates')
-            for name in hnames:
-                self._local_create_service(hosts, name, service)
         else:
-            hnames = [n.strip() for n in hname.split(',') if n.strip()]
-            for hname in hnames:
-                for name in hosts.find_hosts_that_use_template(hname):
-                    self._local_create_service(hosts, name, service)
+            hnames = [name for tname in hname.split(',') if tname.strip()
+                      for name in hosts.find_hosts_that_use_template(tname.strip())]
+        for name in hnames:
+            self._local_create_service(hosts, name, service)
+        if hnames:
+            self.report_templates_errors([service])
 
 
     def explode_services_duplicates(self, hosts, s):
@@ -1798,6 +1799,11 @@ class Services(Items):
         # the link pass will be done after
         sdeps = [d.strip() for d in
                  getattr(s, "service_dependencies", [])]
+        if len(sdeps) % 2:
+            s.configuration_warnings.append(
+                "service_dependencies must be host,service,host,service: the last value '%s' "
+                "is alone and is ignored, from %s"
+                % (sdeps[-1], getattr(s, 'imported_from', "unknown source")))
         # %2=0 are for hosts, !=0 are for service_description
         i = 0
         hname = ''
@@ -1829,9 +1835,6 @@ class Services(Items):
         :param triggers:            The triggers container
         """
 
-        # items::explode_trigger_string_into_triggers
-        self.explode_trigger_string_into_triggers(triggers)
-
         for t in self.templates.values():
             self.explode_contact_groups_into_contacts(t, contactgroups)
             self.explode_services_from_templates(hosts, t)
@@ -1848,8 +1851,7 @@ class Services(Items):
             self.explode_contact_groups_into_contacts(s, contactgroups)
 
             hnames = getattr(s, "host_name", '')
-            hnames = list(set([n.strip() for n in hnames.split(',') if n.strip()]))
-            # hnames = strip_and_uniq(hnames)
+            hnames = strip_and_uniq(hnames.split(','))
             # We will duplicate if we have multiple host_name
             # or if we are a template (so a clean service)
             if len(hnames) == 1:
@@ -1883,6 +1885,10 @@ class Services(Items):
         for s in self:
             self.register_service_into_servicegroups(s, servicegroups)
             self.register_service_dependencies(s, servicedependencies)
+
+        # items::explode_trigger_string_into_triggers
+        # Not before: a copy of a service does not keep the triggers
+        self.explode_trigger_string_into_triggers(triggers)
 
 
     # Will create all business tree for the

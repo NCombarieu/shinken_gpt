@@ -26,6 +26,7 @@ import copy
 
 from .item import Item
 from .itemgroup import Itemgroup, Itemgroups
+from shinken.graph import Graph
 from shinken.property import BoolProp, IntegerProp, StringProp, DictProp, ListProp
 from shinken.log import logger
 
@@ -67,50 +68,11 @@ class Realm(Itemgroup):
     def get_realms(self):
         return self.realm_members
 
-    def add_string_member(self, member):
-        self.realm_members += ',' + member
-
     def get_realm_members(self):
         if self.has('realm_members'):
             return [r.strip() for r in self.realm_members]
         else:
             return []
-
-    # We fillfull properties with template ones if need
-    # Because hostgroup we call may not have it's members
-    # we call get_hosts_by_explosion on it
-    def get_realms_by_explosion(self, realms):
-        # First we tag the hg so it will not be explode
-        # if a son of it already call it
-        self.already_explode = True
-
-        # Now the recursive part
-        # rec_tag is set to False every HG we explode
-        # so if True here, it must be a loop in HG
-        # calls... not GOOD!
-        if self.rec_tag:
-            err = "Error: we've got a loop in realm definition %s" % self.get_name()
-            self.configuration_errors.append(err)
-            if self.has('members'):
-                return self.members
-            else:
-                return ''
-
-        # Ok, not a loop, we tag it and continue
-        self.rec_tag = True
-
-        p_mbrs = self.get_realm_members()
-        for p_mbr in p_mbrs:
-            p = realms.find_by_name(p_mbr.strip())
-            if p is not None:
-                value = p.get_realms_by_explosion(realms)
-                if value is not None:
-                    self.add_string_member(value)
-
-        if self.has('members'):
-            return self.members
-        else:
-            return ''
 
     def get_all_subs_satellites_by_type(self, sat_type):
         r = copy.copy(getattr(self, sat_type))
@@ -339,8 +301,15 @@ class Realms(Itemgroups):
                 new_mbr = self.find_by_name(mbr)
                 if new_mbr is not None:
                     new_mbrs.append(new_mbr)
+                elif mbr:
+                    p.configuration_warnings.append(
+                        "the realm_members got an unknown realm '%s'%s, it is ignored"
+                        % (mbr, self.get_source(p)))
             # We find the id, we replace the names
             p.realm_members = new_mbrs
+
+        # Before any walk through the sub realms: it would never end in a loop
+        self.cut_loops_in_realm_members()
 
         # Now put higher realm in sub realms
         # So after they can
@@ -351,6 +320,21 @@ class Realms(Itemgroups):
             self.recur_higer_realms(p, p.realm_members)
 
 
+    # A realm that is a member of itself, directly or not, is an error. Remove
+    # its members so the rest of the configuration can be checked too
+    def cut_loops_in_realm_members(self):
+        graph = Graph()
+        graph.add_nodes(self)
+        for p in self:
+            for sub_p in p.realm_members:
+                graph.add_edge(p, sub_p)
+        for p in graph.loop_check():
+            p.configuration_errors.append(
+                "There is a loop in the realm_members of the realm '%s'%s" %
+                (p.get_name(), self.get_source(p)))
+            p.realm_members = []
+
+
     # I add the R realm in the sons.higer_realms, and
     # also in the son.sons and so on
     def recur_higer_realms(self, r, sons):
@@ -358,27 +342,6 @@ class Realms(Itemgroups):
             sub_p.higher_realms.append(r)
             # and call for our sons too
             self.recur_higer_realms(r, sub_p.realm_members)
-
-
-    # Use to fill members with hostgroup_members
-    def explode(self):
-        # We do not want a same hg to be explode again and again
-        # so we tag it
-        for tmp_p in self.items.values():
-            tmp_p.already_explode = False
-        for p in self:
-            if p.has('realm_members') and not p.already_explode:
-                # get_hosts_by_explosion is a recursive
-                # function, so we must tag hg so we do not loop
-                for tmp_p in self:
-                    tmp_p.rec_tag = False
-                p.get_realms_by_explosion(self)
-
-        # We clean the tags
-        for tmp_p in self.items.values():
-            if hasattr(tmp_p, 'rec_tag'):
-                del tmp_p.rec_tag
-            del tmp_p.already_explode
 
 
     def get_default(self):

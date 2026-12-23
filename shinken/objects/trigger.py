@@ -92,7 +92,8 @@ class Triggers(Items):
     def load_file(self, path):
         # Now walk for it
         for root, dirs, files in os.walk(path):
-            for file in files:
+            dirs.sort()
+            for file in sorted(files):
                 if re.search(r"\.trig$", file):
                     p = os.path.join(root, file)
                     try:

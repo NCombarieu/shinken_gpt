@@ -55,7 +55,7 @@ from shinken.stats import statsmgr
 from shinken.modulesctx import modulesctx
 from shinken.modulesmanager import ModulesManager
 from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, IntegerProp,\
-    LogLevelProp
+    LogLevelProp, PythonizeError
 from shinken.misc.common import setproctitle
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.profilermgr import profiler
@@ -1008,7 +1008,12 @@ class Daemon(object):
             try:
                 for (key, value) in config.items('daemon'):
                     if key in properties:
-                        value = properties[key].pythonize(value)
+                        try:
+                            value = properties[key].pythonize(value)
+                        except (PythonizeError, ValueError) as exp:
+                            logger.error("Invalid value '%s' for the parameter %s in %s: %s",
+                                         value, key, self.config_file, exp)
+                            sys.exit(2)
                     setattr(self, key, value)
             except ConfigParser.InterpolationMissingOptionError as e:
                 e = str(e)

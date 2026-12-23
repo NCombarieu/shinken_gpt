@@ -24,7 +24,7 @@
 
 from .item import Item, Items
 
-from shinken.util import strip_and_uniq
+from shinken.util import strip_and_uniq, uniq
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp
 from shinken.log import logger, naglog_result
 
@@ -181,6 +181,13 @@ class Contact(Item):
         state = True
         cls = self.__class__
 
+        # Raised all previously saw errors, like an unknown notificationway
+        for err in self.configuration_warnings:
+            logger.warning("[contact::%s] %s", self.get_name(), err)
+        for err in self.configuration_errors:
+            logger.error("[contact::%s] %s", self.get_name(), err)
+            state = False
+
         # All of the above are checks in the notificationways part
         for prop, entry in cls.properties.items():
             if prop not in _special_properties:
@@ -205,6 +212,10 @@ class Contact(Item):
         else:
             if hasattr(self, 'alias'):  # take the alias if we miss the contact_name
                 self.contact_name = self.alias
+
+        # Set display_name if need
+        if getattr(self, 'display_name', '') == '':
+            self.display_name = self.get_name()
 
         return state
 
@@ -257,7 +268,7 @@ class Contacts(Items):
                           (i.__class__.my_type, i.get_name(), nw_name)
                     i.configuration_errors.append(err)
             # Get the list, but first make elements uniq
-            i.notificationways = list(set(new_notificationways))
+            i.notificationways = uniq(new_notificationways)
 
     def late_linkify_c_by_commands(self, commands):
         for i in self:
