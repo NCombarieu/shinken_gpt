@@ -26,7 +26,6 @@ import base64
 import hmac
 import inspect
 import json
-import select
 import socket
 import threading
 import time
@@ -464,10 +463,6 @@ class HTTPDaemon:
         if self.srv is not None:
             self.srv.stop()
             self.srv = None
-
-    def get_socks_activity(self, timeout):
-        ins, _, _ = select.select(self.get_sockets(), [], [], timeout)
-        return ins
 
 
 # TODO: clean this hack: see usage within basemodule & http_daemon.

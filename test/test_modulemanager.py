@@ -35,7 +35,6 @@ from shinken_test import (
 )
 
 from shinken.daemon import Daemon
-from shinken.http_daemon import HTTPDaemon
 from shinken.modulesmanager import ModulesManager
 from shinken.objects.module import Module
 
@@ -61,11 +60,8 @@ class TestModuleManager(ShinkenTest):
         sock = socket.socket()
         descriptor = sock.fileno()
         sock.close()
-        http_daemon = mock.Mock(**{'get_sockets.return_value': [descriptor]})
         with self.assertRaises(OSError):
             Daemon.get_socks_activity(None, [descriptor], 0)
-        with self.assertRaises(OSError):
-            HTTPDaemon.get_socks_activity(http_daemon, 0)
 
     # Try to see if the module manager can manage modules
     def test_modulemanager(self):
