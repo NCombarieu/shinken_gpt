@@ -599,19 +599,16 @@ class Daemon(object):
             return
 
         try:
-            pid = int(self.fpid.readline().strip(' \r\n'))
-        except Exception as err:
-            logger.info("Stale pidfile exists at %s (%s). Reusing it.",
-                        err, self.pidfile)
-            return
-
-        try:
-            os.kill(pid, 0)
-        except Exception as err:  # consider any exception as a stale pidfile.
-            # this includes :
-            #  * PermissionError when a process with same pid exists but is executed by another user
-            #  * ProcessLookupError: [Errno 3] No such process
-            logger.info("Stale pidfile exists (%s), Reusing it.", err)
+            content = self.fpid.readline().strip()
+            if not content:
+                # We have just created it
+                return
+            pid = int(content)
+            self.check_pid_of_previous_run(pid)
+        except (ValueError, OverflowError, OSError) as err:
+            # Among others: it is not a number, there is no such process, or it is
+            # the one of another user
+            logger.info("Stale pidfile exists at %s (%s). Reusing it.", self.pidfile, err)
             return
 
         if not self.do_replace:
@@ -621,7 +618,11 @@ class Daemon(object):
         self.debug_output.append("Replacing previous instance %d" % pid)
         try:
             pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGQUIT)
+            if pgid == os.getpgrp():
+                # Both started by the same script
+                os.kill(pid, signal.SIGQUIT)
+            else:
+                os.killpg(pgid, signal.SIGQUIT)
         except os.error as err:
             if err.errno != errno.ESRCH:
                 raise
@@ -632,6 +633,34 @@ class Daemon(object):
         # we must also reopen the pid file in write mode
         # because the previous instance should have deleted it!!
         self.__open_pidfile(write=True)
+
+
+    def check_pid_of_previous_run(self, pid):
+        """Check that a pid read in our pidfile is the one of a daemon like us.
+
+        A daemon that was killed leaves its pidfile, and its pid is given again
+        later. In a container it can even be ours at each start.
+
+        :raise ValueError: if it is not
+        :raise OSError: if there is no such process, or if we cannot signal it
+        """
+        if pid <= 0:
+            raise ValueError('%d is not a pid' % pid)
+        if pid in (os.getpid(), os.getppid()):
+            raise ValueError('%d is now our pid, or the one of our parent' % pid)
+        os.kill(pid, 0)
+        try:
+            with open('/proc/%d/cmdline' % pid, 'rb') as fd:
+                args = os.fsdecode(fd.read()).split('\0')
+        except OSError:
+            # No /proc on this system: believe the pidfile
+            return
+        # Either the title of the process, the script, or python and the script
+        if not os.path.basename(args[0]).startswith('python'):
+            args = args[:1]
+        name = 'shinken-%s' % self.name
+        if not any(os.path.basename(arg) in (name, name + '.py') for arg in args):
+            raise ValueError('%d is now the pid of another program' % pid)
 
 
     def write_pid(self, pid=None):
