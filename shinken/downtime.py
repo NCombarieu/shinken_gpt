@@ -141,7 +141,8 @@ class Downtime:
             self.real_end_time = now + self.duration
         if self.ref.scheduled_downtime_depth == 0:
             self.ref.raise_enter_downtime_log_entry()
-            self.ref.create_notifications('DOWNTIMESTART')
+            self.ref.create_notifications('DOWNTIMESTART', author=self.author,
+                                          comment=self.comment)
         self.ref.scheduled_downtime_depth += 1
         self.ref.in_scheduled_downtime = True
         for dt in self.activate_me:
@@ -169,7 +170,8 @@ class Downtime:
             self.leave()
             if self.ref.scheduled_downtime_depth == 0:
                 self.ref.raise_exit_downtime_log_entry()
-                self.ref.create_notifications('DOWNTIMEEND')
+                self.ref.create_notifications('DOWNTIMEEND', author=self.author,
+                                              comment=self.comment)
         else:
             # This was probably a flexible downtime which was not triggered
             # In this case it silently disappears
@@ -188,7 +190,8 @@ class Downtime:
             self.leave()
             if self.ref.scheduled_downtime_depth == 0:
                 self.ref.raise_cancel_downtime_log_entry()
-                self.ref.create_notifications('DOWNTIMECANCELLED')
+                self.ref.create_notifications('DOWNTIMECANCELLED', author=self.author,
+                                              comment=self.comment)
         self.del_automatic_comment()
         self.can_be_deleted = True
         # Also cancel other downtimes triggered by me

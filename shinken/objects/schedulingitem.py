@@ -1487,7 +1487,7 @@ class SchedulingItem(Item):
     # Create a "master" notification here, which will later
     # (immediately before the reactionner gets it) be split up
     # in many "child" notifications, one for each contact.
-    def create_notifications(self, type, t_wished=None):
+    def create_notifications(self, type, t_wished=None, author='', comment='', options=0):
         cls = self.__class__
         # t_wished==None for the first notification launch after consume
         # here we must look at the self.notification_period
@@ -1511,7 +1511,8 @@ class SchedulingItem(Item):
             # We follow our order
             t = t_wished
 
-        if self.notification_is_blocked_by_item(type, t_wished) and \
+        if not options & Notification.FORCED and \
+                self.notification_is_blocked_by_item(type, t_wished) and \
                 self.first_notification_delay == 0 and self.notification_interval == 0:
             # If notifications are blocked on the host/service level somehow
             # and repeated notifications are not configured,
@@ -1523,6 +1524,8 @@ class SchedulingItem(Item):
             # be incremented when this notification (or its children)
             # have actually be sent.
             next_notif_nb = self.current_notification_number + 1
+        elif options & Notification.INCREMENT:
+            next_notif_nb = self.current_notification_number + 1
         elif type == 'RECOVERY':
             # Recovery resets the notification counter to zero
             self.current_notification_number = 0
@@ -1533,12 +1536,21 @@ class SchedulingItem(Item):
 
         n = Notification(type, 'scheduled', 'VOID', None, self, None, t,
                          timeout=cls.notification_timeout,
-                         notif_nb=next_notif_nb)
+                         notif_nb=next_notif_nb,
+                         author=author, comment=comment, options=options)
 
         # Keep a trace in our notifications queue
         self.notifications_in_progress[n.id] = n
         # and put it in the temp queue for scheduler
         self.actions.append(n)
+
+    # Change the number of problem notifications that are already sent
+    def set_notification_number(self, number):
+        self.current_notification_number = number
+        # The "master" notifications in progress have the number of the next one
+        for n in self.notifications_in_progress.values():
+            if n.type == 'PROBLEM' and not n.contact:
+                n.notif_nb = number + 1
 
     # In create_notifications we created a notification "template". When it's
     # time to hand it over to the reactionner, this master notification needs
@@ -1563,8 +1575,12 @@ class SchedulingItem(Item):
                 contacts = list(self.notified_contacts)
             self.notified_contacts.clear()
         else:
+            if n.options & Notification.BROADCAST:
+                contacts = list(self.contacts)
+                for es in self.escalations:
+                    contacts.extend(c for c in es.contacts if c not in contacts)
             # Check is an escalation match. If yes, get all contacts from escalations
-            if self.is_escalable(n):
+            elif self.is_escalable(n):
                 contacts = self.get_escalable_contacts(n)
                 escalated = True
             # else take normal contacts
@@ -1591,8 +1607,12 @@ class SchedulingItem(Item):
                                        timeout=cls.notification_timeout,
                                        notif_nb=n.notif_nb, reactionner_tag=rt,
                                        module_type=cmd.module_type,
-                                       enable_environment_macros=cmd.enable_environment_macros)
-                if not self.notification_is_blocked_by_contact(child_n, contact):
+                                       enable_environment_macros=cmd.enable_environment_macros,
+                                       author=n.author, comment=n.comment, options=n.options)
+                child_n.author_name = n.author_name
+                child_n.author_alias = n.author_alias
+                if n.options & Notification.FORCED or \
+                        not self.notification_is_blocked_by_contact(child_n, contact):
                     # Update the notification with fresh status information
                     # of the item. Example: during the notification_delay
                     # the status of a service may have changed from WARNING to CRITICAL

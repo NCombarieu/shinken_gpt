@@ -503,7 +503,7 @@ Like temporary attributes such as "imported_from", etc.. """
     def acknowledge_problem(self, sticky, notify, persistent, author, comment, end_time=0):
         if self.state != self.ok_up:
             if notify:
-                self.create_notifications('ACKNOWLEDGEMENT')
+                self.create_notifications('ACKNOWLEDGEMENT', author=author, comment=comment)
             self.problem_has_been_acknowledged = True
             if sticky == 2:
                 sticky = True

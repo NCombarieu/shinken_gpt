@@ -66,6 +66,7 @@ from shinken.commandcall import CommandCall
 from shinken.log import logger, naglog_result
 from shinken.objects.pollerlink import PollerLink
 from shinken.eventhandler import EventHandler
+from shinken.notification import Notification
 from shinken.brok import Brok
 from shinken.misc.common import DICT_MODATTR
 
@@ -2018,11 +2019,28 @@ class ExternalCommandManager:
 
     # SEND_CUSTOM_HOST_NOTIFICATION;<host_name>;<options>;<author>;<comment>
     def SEND_CUSTOM_HOST_NOTIFICATION(self, host, options, author, comment):
-        pass
+        self.send_custom_notification(host, options, author, comment)
+
+    def send_custom_notification(self, item, options, author, comment):
+        """Notify the contacts of a host or service at once, whatever its state is.
+
+        :param int options: sum of 1 (also the contacts of the escalations), 2
+            (forced: do not look at the periods and the disabled notifications)
+            and 4 (increment the notification number)
+        """
+        if self.is_below(options, 0, "options of the custom notification", item):
+            return
+        if not options & Notification.FORCED and item.notification_is_blocked_by_item('CUSTOM'):
+            logger.warning("The custom notification of '%s' for '%s' is not sent: the "
+                           "notifications are disabled, or it is out of the notification "
+                           "period. Add 2 to the options to force it.",
+                           author, item.get_full_name())
+            return
+        item.create_notifications('CUSTOM', int(time.time()), author, comment, options)
 
     # SEND_CUSTOM_SVC_NOTIFICATION;<host_name>;<service_description>;<options>;<author>;<comment>
     def SEND_CUSTOM_SVC_NOTIFICATION(self, service, options, author, comment):
-        pass
+        self.send_custom_notification(service, options, author, comment)
 
     # SET_HOST_NOTIFICATION_NUMBER;<host_name>;<notification_number>
     def SET_HOST_NOTIFICATION_NUMBER(self, host, notification_number):

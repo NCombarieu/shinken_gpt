@@ -549,6 +549,19 @@ class Scheduler(object):
                     self.get_and_register_status_brok(elt)
 
 
+    # The author of a custom notification, an acknowledgement or a downtime is a free text.
+    # If it is a contact, fill the macros with its name and its alias.
+    def set_author_contact(self, n):
+        if not n.author:
+            return
+        contact = self.contacts.find_by_name(n.author)
+        if contact is None:
+            contact = next((c for c in self.contacts if c.alias == n.author), None)
+        if contact is not None:
+            n.author_name = contact.get_name()
+            n.author_alias = contact.alias
+
+
     # Each second we search for master notification that are scatterisable and we do the job
     # we take the sons and we put them into our actions queue
     def scatter_master_notifications(self):
@@ -565,7 +578,9 @@ class Scheduler(object):
                     # notification_commands) which are executed in the reactionner.
                     item = a.ref
                     childnotifications = []
-                    if not item.notification_is_blocked_by_item(a.type, now):
+                    self.set_author_contact(a)
+                    if a.options & Notification.FORCED or \
+                            not item.notification_is_blocked_by_item(a.type, now):
                         # If it is possible to send notifications
                         # of this type at the current time, then create
                         # a single notification for each contact of this item.
@@ -573,6 +588,14 @@ class Scheduler(object):
                         for c in childnotifications:
                             c.status = 'scheduled'
                             self.add(c)  # this will send a brok
+
+                    if a.type == 'CUSTOM':
+                        if not childnotifications:
+                            logger.warning("The custom notification of '%s' for '%s' is not sent: "
+                                           "no contact can receive it now",
+                                           a.author, item.get_full_name())
+                        elif a.options & Notification.INCREMENT:
+                            item.set_notification_number(a.notif_nb)
 
                     # If we have notification_interval then schedule
                     # the next notification (problems only)
