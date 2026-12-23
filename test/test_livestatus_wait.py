@@ -86,6 +86,7 @@ class ListeningTest(LivestatusTest):
         super(ListeningTest, self).setUp()
         time_hacker.set_real_time()
         self.thread = threading.Thread(target=self.livestatus_broker.main_thread_run)
+        self.addCleanup(self.stop)  # even if it does not listen: Python waits for its threads
         self.thread.start()
         limit = time.time() + 10
         while not self.livestatus_broker.listeners and time.time() < limit:
@@ -93,7 +94,9 @@ class ListeningTest(LivestatusTest):
         self.assertTrue(self.livestatus_broker.listeners)
 
     def tearDown(self):
-        # The thread opened the log database: it closes it too.
+        pass  # The thread opened the log database: it closes it too.
+
+    def stop(self):
         self.livestatus_broker.interrupted = True
         self.thread.join(20)
         time_hacker.set_my_time()
