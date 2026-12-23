@@ -361,6 +361,13 @@ class TestSpareArbiter(FakeSatellitesTest):
             self.assertEqual(nb_confs + 1, len(self.spare.confs))
             self.assertEqual('do_not_run', self.spare.calls[-1])
 
+    def test_broks_of_the_link_are_not_kept(self):
+        """Nobody takes them"""
+        for error in (None, REFUSED):
+            self.spare.error = error
+            self.tick(600)
+            self.assertEqual([], self.link('arbiter-spare').broks)
+
     def test_slow_spare(self):
         """We do not know if it has the configuration: do not send it all"""
         self.spare.answers['have_conf'] = TIMEOUT

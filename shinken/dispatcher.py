@@ -175,7 +175,8 @@ class Dispatcher:
             # If not me, but not the master too
             if arb != self.arbiter and arb.spare:
                 arb.update_infos()
-                # print "Arb", arb.get_name(), "alive?", arb.alive, arb.__dict__
+                # No table of a broker shows the arbiters: nobody will take these broks
+                arb.broks = []
 
 
     # A configuration stays where it already runs, so nothing can move before each
