@@ -134,6 +134,15 @@ def _local_midnight(timestamp):
     return int(time.mktime(datetime.datetime(day.year, day.month, day.day).timetuple()))
 
 
+def _day_of(timestamp):
+    """The local date of a bound of a query. None, which is no bound, if a date
+    cannot say it: some clients send 99999999999999 for no end."""
+    try:
+        return None if timestamp is None else datetime.date.fromtimestamp(timestamp)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
 def _next_midnight(midnight):
     day = datetime.date.fromtimestamp(midnight) + datetime.timedelta(days=1)
     return int(time.mktime(datetime.datetime(day.year, day.month, day.day).timetuple()))
@@ -205,6 +214,8 @@ def make_sql_filter(operator, attribute, reference):
         except (TypeError, ValueError):
             return SqlFilter.always_true()
         if operator not in ('=', '!=', '<', '>', '<=', '>='):
+            return SqlFilter.always_true()
+        if not -2 ** 63 < value < 2 ** 63 - 1:  # SQLite has no such integer
             return SqlFilter.always_true()
         node = SqlFilter('%s %s ?' % (column, operator), (value,))
         if column == 'time':
@@ -683,8 +694,7 @@ class LiveStatusLogStoreSqlite(BaseModule):
 
     def relevant_archives(self, low, high):
         """Archives which may hold lines between ``low`` and ``high``."""
-        first = datetime.date.fromtimestamp(low) if low is not None else None
-        last = datetime.date.fromtimestamp(high) if high is not None else None
+        first, last = _day_of(low), _day_of(high)
         return [path for day, path in self.list_archives()
                 if (first is None or day >= first) and (last is None or day <= last)]
 

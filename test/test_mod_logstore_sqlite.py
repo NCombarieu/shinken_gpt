@@ -245,6 +245,24 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         self.assertEqual(['0 days ago'], [l.plugin_output for l in store.get_live_data_log()])
         store.close()
 
+    def test_very_big_time(self):
+        """Some clients send a big number for no limit."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = int(time.time())
+        for days in (1, 0):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
+                now - days * 86400, days)))
+        store.log_db_do_archive(now)
+        for operator, big in (('<=', 1), ('<', 1), ('>=', -1), ('>', -1)):
+            for value in (99999999999999, 2 ** 63 - 1, 2 ** 63, 10 ** 30):
+                with self.subTest(operator=operator, value=big * value):
+                    store.add_filter(operator, 'time', big * value)
+                    self.assertEqual(['1 days ago', '0 days ago'], [
+                        line.plugin_output for line in store.get_live_data_log()])
+        store.add_filter('>=', 'time', 99999999999999)
+        self.assertEqual([], list(store.get_live_data_log()))
+        store.close()
+
     def test_damaged_archive(self):
         """The other days are archived, and nothing is lost."""
         store = make_store(self.tmpdir, max_logs_age='0')
