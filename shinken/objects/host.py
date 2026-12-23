@@ -1323,18 +1323,11 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
 
     # Check if a notification for this host is suppressed at this time
-    # This is a check at the host level. Do not look at contacts here
-    def notification_is_blocked_by_item(self, type, t_wished=None):
-        if t_wished is None:
-            t_wished = time.time()
-
+    # This is a check at the host level. Do not look at contacts here, nor at the period: see
+    # notification_is_blocked_by_item()
+    def notification_is_blocked_now(self, type):
         # Block if notifications are program-wide disabled
         if not self.enable_notifications:
-            return True
-
-        # Does the notification period allow sending out this notification?
-        if (self.notification_period is not None and
-                not self.notification_period.is_time_valid(t_wished)):
             return True
 
         # Block if notifications are disabled for this host

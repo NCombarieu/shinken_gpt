@@ -130,10 +130,10 @@ class NotificationTest(ConfFromText):
         self.command('SCHEDULE_%s_DOWNTIME;%s;%d;%d;1;0;0;admin;work'
                      % (kind, name, now, now + minutes * 60))
 
-    def wait(self, minutes):
-        for _ in range(minutes):
-            time.sleep(60)
-            self.minute += 1
+    def wait(self, minutes, step=1):
+        for _ in range(minutes // step):
+            time.sleep(60 * step)
+            self.minute += step
             self.one_loop()
 
     def recurrent_works(self):
@@ -545,6 +545,242 @@ define host{
         self.assertEqual([], self.messages())
         self.wait(20)
         self.assertEqual(['web DOWN'], self.messages())
+
+
+class TestEndOfTheBlock(NotificationTest):
+    """After a block, a problem is told from a result that comes after it.
+
+    The services with active checks wait for the next one, whatever the intervals are: the
+    last result may come from what blocked the problem.
+    """
+
+    CHECK_INTERVALS = (1, 5, 60, 1440)
+    NOTIFICATION_INTERVALS = (0, 60, 1440)
+    SERVICE = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     %s
+    max_check_attempts      1
+    check_interval          %d
+    notification_interval   %d
+    %s
+}
+"""
+    MASTER = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     database
+    contacts                day-worker
+    notification_options    n
+}
+"""
+
+    def check_all_intervals(self, start, end, line='', objects=''):
+        """The block lasts 30 minutes, all the services have a failing result in it.
+
+        They are checked at the same minute, so the last result before a block can be the only
+        one of the day. Half of them are repaired before the end of the block.
+        """
+        names = {}
+        for check_interval in self.CHECK_INTERVALS:
+            for interval in self.NOTIFICATION_INTERVALS:
+                for kind in ('repaired', 'broken'):
+                    name = '%s-%d-%d' % (kind, check_interval, interval)
+                    names[name] = (kind, check_interval, interval)
+                    objects += self.SERVICE % (name, check_interval, interval, line)
+        self.start(objects)
+        self.wait(1435, step=5)  # 8:55
+        self.assertEqual([], self.sent)
+        start()
+        for name in names:
+            self.codes[self.service(name)] = CRITICAL
+        self.wait(20)  # 9:15
+        for name, (kind, _, _) in names.items():
+            self.assertEqual(('CRITICAL', 'HARD'),
+                             (self.service(name).state, self.service(name).state_type), name)
+            if kind == 'repaired':
+                self.codes[self.service(name)] = OK
+        self.wait(10)
+        end()
+        end_of_block = self.minute
+        self.wait(60)
+        self.wait(24 * 60, step=5)
+        for name, (kind, check_interval, interval) in names.items():
+            minutes = [minute for (minute, _, message) in self.sent
+                       if message == name + ' CRITICAL']
+            if kind == 'repaired':
+                self.assertEqual([], minutes, name)
+                continue
+            self.assertTrue(minutes, name)
+            # A result that comes just after the end may come from a check launched before
+            self.assertIn(minutes[0] - end_of_block, range(0, 2 * check_interval + 6), name)
+            for (previous, minute) in zip(minutes, minutes[1:]):
+                self.assertIn(minute - previous - interval, range(0, 5), name)
+            if interval == 0:
+                self.assertEqual(1, len(minutes), name)
+            else:
+                self.assertGreater(minutes[-1] + interval + 5, self.minute, name)
+
+    def switch(self, line):
+        return lambda: self.command(line)
+
+    def test_downtime_of_the_service(self):
+        def start():
+            for service in self.sched.services:
+                self.downtime(service, 30)
+        self.check_all_intervals(start, lambda: None)
+
+    def test_downtime_of_the_host(self):
+        self.check_all_intervals(lambda: self.downtime(self.host(), 30), lambda: None)
+
+    def set_code(self, item, code):
+        """Its next check has this result at once"""
+        self.codes[item] = code
+        item.schedule(force_time=time.time())
+        self.one_loop()
+
+    def test_host_down(self):
+        self.check_all_intervals(lambda: self.set_code(self.host(), DOWN),
+                                 lambda: self.set_code(self.host(), UP))
+
+    def test_dependency(self):
+        """The master service fails"""
+        self.check_all_intervals(lambda: self.set_code(self.service('database'), CRITICAL),
+                                 lambda: self.set_code(self.service('database'), OK),
+                                 'service_dependencies srv,database', self.MASTER)
+
+    def test_notifications_disabled(self):
+        self.check_all_intervals(self.switch('DISABLE_NOTIFICATIONS'),
+                                 self.switch('ENABLE_NOTIFICATIONS'))
+
+    def test_host_behind_another_one(self):
+        hosts = """
+define host{
+    use                     a-host
+    host_name               %s
+    parents                 srv
+    notification_options    d,r
+    max_check_attempts      1
+    check_interval          %d
+    notification_interval   %d
+}
+"""
+        names = [(kind, interval) for kind in ('repaired', 'broken') for interval in (0, 1440)]
+        self.start(''.join(hosts % ('%s-%d' % name, 60, name[1]) for name in names))
+        self.wait(60)
+        for host in self.sched.hosts:
+            self.codes[host] = DOWN
+        self.wait(65)
+        self.assertEqual(['srv DOWN'], self.messages())
+        for host in self.sched.hosts:
+            self.assertEqual(('HARD', 'DOWN' if host is self.host() else 'UNREACHABLE'),
+                             (host.state_type, host.state))
+            if not host.get_name().startswith('broken'):
+                self.codes[host] = UP
+        self.wait(70)
+        self.assertEqual(['broken-0 DOWN', 'broken-1440 DOWN', 'srv UP'],
+                         sorted(self.messages()))
+
+    def start_web(self, check_interval, interval, line=''):
+        self.start(self.SERVICE % ('web', check_interval, interval, line))
+        self.wait(6)
+        return self.service('web')
+
+    def wait_for(self, state, item):
+        while item.state != state:
+            self.wait(1)
+
+    def check_block_before_the_message(self, line, interval):
+        """The host is down for a few minutes, before the time of the message"""
+        web = self.start_web(60, interval, line)
+        self.codes[web] = CRITICAL
+        self.codes[self.host()] = DOWN
+        self.wait_for('CRITICAL', web)
+        self.wait(5)
+        self.codes[self.host()] = self.codes[web] = OK
+        self.wait(120)
+        self.assertEqual(['srv DOWN', 'srv UP'], self.messages())
+
+    def test_host_down_during_the_first_delay(self):
+        self.check_block_before_the_message('first_notification_delay 30', 0)
+
+    def test_host_down_out_of_the_period(self):
+        """The check ran during the night, the message must leave in the morning"""
+        web = self.start_web(720, 1440, 'notification_period day')
+        self.wait(10 * 60)
+        self.codes[web] = CRITICAL
+        self.codes[self.host()] = DOWN
+        self.wait_for('CRITICAL', web)
+        self.wait(5)
+        self.codes[self.host()] = self.codes[web] = OK
+        self.wait(24 * 60, step=5)
+        self.assertEqual(['srv DOWN', 'srv UP'], self.messages())
+
+    def test_repaired_in_a_downtime_before_a_reminder(self):
+        """Hourly check: no result came during the downtime"""
+        for name in ('web', 'srv'):
+            web = self.start_web(60, 50)
+            self.codes[web] = CRITICAL
+            self.wait_for('CRITICAL', web)
+            self.wait(10)
+            self.assertEqual(['web CRITICAL'], self.messages())
+            self.downtime(web if name == 'web' else web.host, 30)
+            self.codes[web] = OK
+            self.wait(120)
+            self.assertEqual([name + ' DOWNTIMESTART', name + ' DOWNTIMEEND', 'web OK'],
+                             self.messages())
+
+    def test_check_launched_before_the_end(self):
+        """The timeout of a check of the host that was down comes after the return of the host"""
+        web = self.start_web(5, 0)
+        host = self.host()
+        self.codes[host] = DOWN
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual(['srv DOWN'], self.messages())
+        check = web.get_checks_in_progress()[0]
+        check.t_to_go = time.time()
+        check = self.sched.get_to_run_checks(True, False, worker_name='slow')[0]
+        check.check_time = time.time()
+        self.codes[host] = self.codes[web] = OK
+        self.wait_for('UP', host)
+        check.exit_status = CRITICAL
+        check.get_outputs('timeout', 9000)
+        check.status = 'done'
+        self.sched.waiting_results.append(check)
+        self.wait(1)
+        self.assertEqual('CRITICAL', web.state)
+        self.wait(20)
+        self.assertEqual(['srv UP'], self.messages())
+
+    def test_no_check_to_come(self):
+        """Nothing else can say that the problem is over: do not wait more than 30 minutes"""
+        def stop_poller():
+            get_to_run_checks = self.sched.get_to_run_checks
+            self.sched.get_to_run_checks = lambda *args, **kwargs: \
+                [] if args[0] else get_to_run_checks(*args, **kwargs)
+
+        for (line, stop, limit) in (
+                ('', self.switch('DISABLE_SVC_CHECK;srv;web'), 35),
+                ('check_period day', lambda: None, 35),
+                # The next check is late: 30 minutes after its time
+                ('', stop_poller, 45)):
+            at = '17:00' if 'day' in line else '09:00'
+            self.start(self.SERVICE % ('web', 30, 1440, line), at)
+            self.wait(6)
+            web = self.service('web')
+            self.codes[web] = CRITICAL
+            self.downtime(web, 60)
+            self.wait(55)
+            self.assertEqual('CRITICAL', web.state)
+            self.messages()
+            stop()
+            self.wait(limit - 4)
+            self.assertNotIn('web CRITICAL', self.messages(clear=False), line)
+            self.wait(15)
+            self.assertIn('web CRITICAL', self.messages(), line)
 
 
 class TestOneNotification(NotificationTest):

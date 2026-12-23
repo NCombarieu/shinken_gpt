@@ -105,6 +105,7 @@ class Scheduler(object):
             18: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
             19: ('send_broks_to_modules', self.send_broks_to_modules, 1),
             20: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
+            21: ('look_for_blocked_problems', self.look_for_blocked_problems, 10),
         }
 
         # stats part
@@ -621,6 +622,17 @@ class Scheduler(object):
                         # and we don't repeat recover/downtime/flap/etc...
                         item.remove_in_progress_notification(a)
                         self.actions[a.id].status = 'zombie'
+
+
+    def look_for_blocked_problems(self):
+        """Remember what blocks the problems, even those that must be notified later.
+
+        A block can start and end between the last result and the message.
+        """
+        now = time.time()
+        for a in self.actions.values():
+            if a.is_a == 'notification' and a.type == 'PROBLEM' and not a.contact:
+                a.ref.look_for_block(a, now)
 
 
     # Called by poller to get checks
