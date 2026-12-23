@@ -1389,18 +1389,6 @@ class Services(Items):
                 return
         self.items[item.id] = item
 
-    # Inheritance for just a property
-    def apply_partial_inheritance(self, prop):
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            i.get_property_by_inheritance(prop, 0)
-            # If a "null" attribute was inherited, delete it
-            try:
-                if getattr(i, prop) == 'null':
-                    delattr(i, prop)
-            except AttributeError:
-                pass
-
     def apply_inheritance(self):
         """ For all items and templates inherite properties and custom
             variables.

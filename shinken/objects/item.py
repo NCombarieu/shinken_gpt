@@ -264,6 +264,16 @@ Like temporary attributes such as "imported_from", etc.. """
 
 
     # We fillfull properties with template ones if need
+    def remove_null_value(self, prop):
+        """Apply the value null, which cancels the inheritance of a property."""
+        value = getattr(self, prop, None)
+        if value == 'null':
+            delattr(self, prop)
+        elif isinstance(value, list) and 'null' in value:
+            # Keep the property, or a service would take the list of its host
+            setattr(self, prop, [elt for elt in value if elt != 'null'])
+
+
     def get_property_by_inheritance(self, prop, deep_level):
         if prop == 'register':
             return None  # We do not inherit from register
@@ -1216,12 +1226,11 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.get_property_by_inheritance(prop, 0)
-            # If a "null" attribute was inherited, delete it
-            try:
-                if getattr(i, prop) == 'null':
-                    delattr(i, prop)
-            except AttributeError:
-                pass
+        # If a "null" attribute was inherited, delete it. Not before the others
+        # had the time to inherit it
+        for i in itertools.chain(self.items.values(),
+                                 self.templates.values()):
+            i.remove_null_value(prop)
 
 
     def apply_inheritance(self):
