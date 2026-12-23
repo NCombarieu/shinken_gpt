@@ -283,7 +283,9 @@ class BaseSatellite(Daemon):
     # for me it's the ids of my schedulers
     def what_i_managed(self):
         r = {}
-        for (k, v) in self.schedulers.items():
+        # Called without the global lock, so the main thread can add or remove
+        # a scheduler during the loop
+        for (k, v) in list(self.schedulers.items()):
             r[k] = v['push_flavor']
         return r
 

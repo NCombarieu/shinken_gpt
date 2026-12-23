@@ -126,7 +126,9 @@ class Broker(BaseSatellite):
             return
         elif cls_type == 'externalcommand':
             logger.debug("Enqueuing an external command '%s'", str(ExternalCommand.__dict__))
-            self.external_commands.append(elt)
+            # The arbiter takes them without the global lock
+            with self.external_commands_lock:
+                self.external_commands.append(elt)
         # Maybe we got a Message from the modules, it's way to ask something
         # like from now a full data from a scheduler for example.
         elif cls_type == 'message':

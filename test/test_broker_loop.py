@@ -17,6 +17,7 @@
 
 """Main loop of the broker, without any network."""
 
+import threading
 import types
 import unittest
 from collections import deque
@@ -24,6 +25,7 @@ from unittest import mock
 
 from shinken.brok import Brok
 from shinken.daemons.brokerdaemon import Broker
+from shinken.external_command import ExternalCommand
 
 
 def make_broker():
@@ -98,6 +100,30 @@ class TestBrokerLoop(unittest.TestCase):
             for _ in range(4):
                 broker.do_loop_turn()
         self.assertEqual(list(range(10)), received)
+
+    def test_external_command_added_while_the_arbiter_takes_them(self):
+        broker = make_broker()
+        thread = threading.Thread(target=broker.add, args=(ExternalCommand('x'),), daemon=True)
+        with broker.external_commands_lock:
+            thread.start()
+            thread.join(0.3)
+            # Added now, it would go in the list that is being sent: lost
+            self.assertEqual([], broker.get_external_commands())
+        thread.join(5)
+        self.assertEqual(1, len(broker.external_commands))
+
+    def test_what_i_managed_while_the_schedulers_change(self):
+        broker = make_broker()
+        broker.schedulers.update({i: {'push_flavor': i} for i in range(100)})
+
+        class Scheduler(dict):
+            """The main thread removes a scheduler during the call."""
+            def __getitem__(self, key):
+                broker.schedulers.pop(99, None)
+                return dict.__getitem__(self, key)
+        broker.schedulers[0] = Scheduler(push_flavor=0)
+        managed = broker.interface.what_i_managed()
+        self.assertEqual({i: i for i in range(99)}, {i: managed[i] for i in range(99)})
 
 
 if __name__ == '__main__':
