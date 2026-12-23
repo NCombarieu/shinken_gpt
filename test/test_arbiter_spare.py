@@ -18,6 +18,7 @@
 """The spare arbiter: it takes the configuration of its master, and its place."""
 
 import pickle
+import queue
 import signal
 import time
 import unittest
@@ -27,6 +28,7 @@ from fake_satellites import FakeSatellitesTest
 from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
+from shinken.external_command import ExternalCommand
 
 
 class TestArbiterSpare(FakeSatellitesTest):
@@ -37,6 +39,10 @@ class TestArbiterSpare(FakeSatellitesTest):
         self.log.load_obj(self.sched)
         spare.me = self.link('arbiter-spare')
         spare.host, spare.port = spare.me.address, spare.me.port
+        # What its modules give, a named pipe for example
+        self.queue = queue.Queue()
+        spare.modules_manager = mock.Mock(instances=[])
+        spare.modules_manager.get_external_from_queues.return_value = [self.queue]
         return spare
 
     def test_configuration_of_the_master(self):
@@ -110,8 +116,6 @@ class TestArbiterSpare(FakeSatellitesTest):
 
     def wait_run(self, spare, turns, last=None):
         """Run the main loop, stopped after some turns"""
-        spare.modules_manager = mock.Mock(instances=[])
-        spare.modules_manager.get_external_from_queues.return_value = []
         calls = []
 
         def handle_requests(timeout, socks=None):
@@ -161,6 +165,48 @@ class TestArbiterSpare(FakeSatellitesTest):
         slow = [(date, lambda: time_hacker.time_warp(2)) for date in range(0, 600, 4)]
         self.assertLessEqual(self.wait_master(spare, *slow), 95)
 
+    def write(self, *commands):
+        for command in commands:
+            self.queue.put(ExternalCommand('[%d] %s' % (time.time(), command)))
+
+    def test_commands_received_while_the_master_works(self):
+        """They would be run at its death, maybe months later"""
+        spare = self.get_waiting_spare()
+        speaks = [(date, spare.interface.do_not_run) for date in range(1, 100)]
+        writes = [(date, lambda: self.write('DISABLE_NOTIFICATIONS')) for date in range(5, 90)]
+        self.wait_master(spare, *speaks, *writes)
+        self.assertTrue(spare.must_run)
+        self.assertEqual([], spare.external_commands)
+        self.assertTrue(self.queue.empty())
+        self.assertEqual(1, len(self.get_log_match(
+            'WARNING.* I am the spare arbiter and the master works: I drop')))
+
+    def test_commands_received_after_the_death_of_the_master(self):
+        """The sender already uses the spare arbiter, that will lead in some seconds"""
+        for freeze in (0, 45):
+            with self.subTest(freeze=freeze):
+                spare = self.get_waiting_spare()
+                sent = ['DISABLE_HOST_CHECK;host-%d' % i for i in range(3)]
+                self.wait_master(spare, (5, lambda: self.write('DISABLE_NOTIFICATIONS')),
+                                 (10, spare.interface.do_not_run),
+                                 *((12 + i, lambda c=command: self.write(c))
+                                   for i, command in enumerate(sent)),
+                                 (20, lambda f=freeze: time_hacker.time_warp(f)))
+                self.assertEqual(sent, [c.cmd_line.partition(' ')[2]
+                                        for c in spare.external_commands])
+                self.wait_run(spare, turns=5)
+                self.assertEqual([], spare.external_commands)
+                calls = self.daemons['scheduler-master'].commands
+                self.assertEqual(sent, [c.partition(' ')[2] for c in calls])
+                calls.clear()
+
+    def test_too_many_commands(self):
+        """The master does not speak to it for a long time, but leads: see patience"""
+        spare = self.get_waiting_spare()
+        with mock.patch.object(Arbiter, 'MAX_WAITING_COMMANDS', 10):
+            self.wait_master(spare, (5, lambda: self.write(*['DISABLE_NOTIFICATIONS'] * 50)))
+        self.assertEqual(10, len(spare.external_commands))
+
     def test_delays_of_the_new_configuration(self):
         for arb in self.arbiter_conf.arbiters:
             arb.check_interval = 60
@@ -178,8 +224,6 @@ class TestArbiterSpare(FakeSatellitesTest):
     def test_the_master_leads_without_speaking(self):
         """Only the link between the arbiters is cut: they do not fight for the schedulers"""
         spare = self.get_waiting_spare()
-        spare.modules_manager = mock.Mock(instances=[])
-        spare.modules_manager.get_external_from_queues.return_value = []
         self.link('scheduler-master').check_interval = 5
         sched = self.daemons['scheduler-master']
 
