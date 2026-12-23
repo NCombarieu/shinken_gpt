@@ -20,11 +20,13 @@
 import pickle
 import signal
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import bottle
 from fake_satellites import REFUSED, FakeSatellitesTest, daemon
+from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.brokerdaemon import Broker
@@ -185,6 +187,60 @@ class TestNewConf(FakeSatellitesTest):
             app.do_loop_turn()
         run.assert_called_once_with()
         self.assertEqual({}, app.interface.what_i_managed())
+
+    def run_scheduler(self, app, *turns):
+        """Run the main loop of the scheduler until a new configuration or an order to stop.
+
+        :param turns: what comes from the other daemons at each turn, functions
+        """
+        turns = list(turns)
+
+        def handle_requests(timeout):
+            time_hacker.time_warp(1)
+            turns.pop(0)()
+            return 0, [], 0
+
+        def hook_point(name):
+            if name == 'save_retention':
+                self.retention = pickle.dumps(app.sched.get_retention_data())
+            elif name == 'load_retention' and self.retention:
+                app.sched.restore_retention_data(pickle.loads(self.retention))
+        with mock.patch.object(app, 'handleRequests', handle_requests), \
+                mock.patch.object(app.sched, 'hook_point', hook_point):
+            app.do_loop_turn()
+        self.assertEqual([], turns)
+        return {host.get_name(): host for host in app.sched.hosts}
+
+    def send_results(self, app, state):
+        app.interface.run_external_commands(
+            ['[%d] PROCESS_HOST_CHECK_RESULT;host-%d;%d;result' % (time.time(), i, state)
+             for i in range(4)])
+
+    def test_last_passive_results_of_the_scheduler(self):
+        """Received just before a reload, a stop, or the order to give the configuration back"""
+        for name, end in (
+                ('reload', lambda: self.put_conf(app, 'scheduler-master')),
+                ('stop', lambda: app.manage_signal(signal.SIGTERM, None)),
+                ('give back', lambda: app.interface.wait_new_conf())):
+            with self.subTest(name):
+                self.retention = None
+                app = self.create('scheduler-master')
+                self.put_conf(app, 'scheduler-master')
+                self.run_scheduler(app, lambda: self.send_results(app, 2), lambda: None,
+                                   lambda: self.send_results(app, 2) or end())
+                app = self.create('scheduler-master')
+                self.put_conf(app, 'scheduler-master')
+                hosts = self.run_scheduler(app, app.sched.die)
+                self.assertEqual({('DOWN', 'HARD', 2, 'result')}, {
+                    (h.state, h.state_type, h.attempt, h.output) for h in hosts.values()})
+                # The notifications of this second result are sent by the next scheduler
+                self.assertEqual(4, len(self.get_notifications(app)))
+
+    @staticmethod
+    def get_notifications(app):
+        """Give the notifications to the reactionner"""
+        return [a for a in app.sched.get_to_run_checks(do_actions=True, worker_name='reactionner-1')
+                if a.is_a == 'notification']
 
     def test_signal_during_the_load_of_the_scheduler(self):
         """load_conf() prepares the scheduler to run: the signal must not be lost"""

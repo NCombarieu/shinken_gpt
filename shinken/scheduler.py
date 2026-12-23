@@ -1939,6 +1939,11 @@ class Scheduler(object):
             # Checks if memory consumption did not exceed allowed thresold
             self.sched_daemon.check_memory_usage()
 
+        # What we save must hold the results of the last second: nobody sends a passive one
+        # again, and without its result a notification is sent a second time
+        self.get_new_actions()
+        self.consume_results()
+
         # WE must save the retention at the quit BY OURSELF
         # because our daemon will not be able to do it for us
         self.update_retention_file(True)
