@@ -42,12 +42,11 @@ import time
 import sys
 import signal
 import traceback
-from shinken.imports import StringIO as cStringIO
 
 
-from shinken.log import logger, BrokHandler
+from shinken.log import logger
 from shinken.misc.common import setproctitle
-from shinken.util import die_with_parent, parent_is_gone
+from shinken.util import leave_parent_daemon, parent_is_gone
 
 class Worker(object):
     """This class is used for poller and reactionner to work.
@@ -101,17 +100,7 @@ class Worker(object):
         restarted on the same port.
         """
         if not is_android:
-            die_with_parent(self._parent_pid)
-            if self.http_daemon is not None:
-                try:
-                    self.http_daemon.close_listening_sockets()
-                except Exception as exp:
-                    logger.warning("[%d] cannot close the inherited HTTP socket: %s",
-                                   self.id, exp)
-        for handler in list(logger.handlers):
-            if isinstance(handler, BrokHandler):
-                logger.info("Cleaning BrokHandler %r from logger.handlers..", handler)
-                logger.removeHandler(handler)
+            leave_parent_daemon(self._parent_pid, self.http_daemon)
         real_work(*args)
 
     def is_mortal(self):
@@ -182,6 +171,14 @@ class Worker(object):
             return
 
 
+    # One action that fails in an unexpected way must not take down the worker
+    # and all the other actions it is running
+    def abort_action(self, action, exp):
+        logger.error("[%d] The action %s raised an exception, I drop it: %s",
+                     self.id, action.id, traceback.format_exc())
+        action.abort('Internal error: %s' % exp)
+
+
     # Launch checks that are in status
     # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
@@ -189,12 +186,17 @@ class Worker(object):
         for chk in self.checks:
             if chk.status == 'queue':
                 self._idletime = 0
-                r = chk.execute()
+                try:
+                    r = chk.execute()
+                except Exception as exp:
+                    self.abort_action(chk, exp)
+                    continue
                 # Maybe we got a true big problem in the
                 # action launching
                 if r == 'toomanyopenfiles':
                     # We should die as soon as we return all checks
-                    logger.error("[%d] I am dying Too many open files %s ... ", self.id, chk)
+                    logger.error("[%d] I am dying Too many open files, action %s ... ",
+                                 self.id, chk.id)
                     self.i_am_dying = True
 
 
@@ -207,7 +209,10 @@ class Worker(object):
         now = time.time()
         for action in self.checks:
             if action.status == 'launched' and action.last_poll < now - action.wait_time:
-                action.check_finished(self.max_plugins_output_length)
+                try:
+                    action.check_finished(self.max_plugins_output_length)
+                except Exception as exp:
+                    self.abort_action(action, exp)
                 wait_time = min(wait_time, action.wait_time)
                 # If action done, we can launch a new one
             if action.status in ('done', 'timeout'):
@@ -251,11 +256,8 @@ class Worker(object):
             self.do_work(s, returns_queue, c)
         # Catch any exception, try to print it and exit anyway
         except Exception as exp:
-            output = cStringIO.StringIO()
-            traceback.print_exc(file=output)
             logger.error("Worker '%d' exit with an unmanaged exception : %s",
-                         self.id, output.getvalue())
-            output.close()
+                         self.id, traceback.format_exc())
             # Ok I die now
             raise
 

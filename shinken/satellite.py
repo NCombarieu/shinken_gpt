@@ -50,6 +50,7 @@ else:
 
 import os
 import time
+import logging
 import pickle
 from shinken.safepickle import SafeUnpickler
 import traceback
@@ -59,6 +60,7 @@ import threading
 
 from shinken.http_client import HTTPClient, HTTPExceptions
 
+from shinken.imports import Empty
 from shinken.message import Message
 from shinken.worker import Worker
 from shinken.load import Load
@@ -68,10 +70,40 @@ from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.stats import statsmgr
 
 
+# An action that has not come back this many seconds after its timeout, while
+# the queue of its worker is empty, is taken again if the scheduler asks for it
+LOST_ACTION_DELAY = 300
+
+
+# For the logs: the names and addresses of the daemons only. The links hold
+# everything we got from these daemons, and the configuration holds passwords
+def describe_links(links):
+    return ', '.join('%s (%s)' % (link['name'], link['uri']) for link in links.values())
+
+
+def describe_conf(conf):
+    return ', '.join('%d %s' % (len(conf[kind]), kind) for kind in conf if kind != 'global')
+
+
 # Class to tell that we are facing a non worker module
 # but a standard one
 class NotWorkerMod(Exception):
     pass
+
+
+def load_objects(answer):
+    """Decode the objects (actions, broks) sent by another daemon.
+
+    :param bytes answer: raw HTTP answer, base64(zlib(pickle of a list))
+    :raise ValueError: whatever is wrong in the answer
+    """
+    try:
+        objects = SafeUnpickler.loads(zlib.decompress(base64.b64decode(answer)))
+    except Exception as exp:  # a malformed pickle can raise nearly anything
+        raise ValueError('malformed answer: %s: %s' % (type(exp).__name__, exp)) from exp
+    if not isinstance(objects, list) or not all(hasattr(obj, 'my_type') for obj in objects):
+        raise ValueError('malformed answer: not a list of Shinken objects')
+    return objects
 
 
 # Interface for Arbiter, our big MASTER
@@ -83,9 +115,10 @@ class IForArbiter(Interface):
     # I do it and don't ask why
     def remove_from_conf(self, sched_id):
         try:
-            del self.app.schedulers[sched_id]
-        except KeyError:
-            pass
+            # The id comes from the URL, so it is a text
+            del self.app.schedulers[int(sched_id)]
+        except (KeyError, ValueError):
+            logger.warning("The arbiter asked me to remove the unknown scheduler %r", sched_id)
     remove_from_conf.doc = doc
 
 
@@ -261,7 +294,9 @@ class BaseSatellite(Daemon):
     # for me it's the ids of my schedulers
     def what_i_managed(self):
         r = {}
-        for (k, v) in self.schedulers.items():
+        # Called without the global lock, so the main thread can add or remove
+        # a scheduler during the loop
+        for (k, v) in list(self.schedulers.items()):
             r[k] = v['push_flavor']
         return r
 
@@ -348,6 +383,11 @@ class Satellite(BaseSatellite):
                            self.name, sname, str(exp))
             sched['con'] = None
             return
+        except (TypeError, ValueError) as exp:
+            logger.warning("[%s] Scheduler %s gave a malformed running id, I drop the "
+                           "connection: %s", self.name, sname, exp)
+            sched['con'] = None
+            return
 
         # The schedulers have been restarted: it has a new run_id.
         # So we clear all verifs, they are obsolete now.
@@ -356,6 +396,7 @@ class Satellite(BaseSatellite):
                         "we must clear its actions",
                         self.name, sname)
             del sched['wait_homerun'][:]
+            sched['actions'].clear()
         sched['running_id'] = new_run_id
         logger.info("[%s] Connection OK with scheduler %s", self.name, sname)
 
@@ -383,19 +424,20 @@ class Satellite(BaseSatellite):
         except AttributeError:
             pass
 
-        # And we remove it from the actions queue of the scheduler too
+        # And we remove it from the actions of the scheduler too. If it is not
+        # there nobody waits for it any more: the scheduler was restarted, or the
+        # action was already given back (see check_and_del_zombie_workers)
         try:
             del self.schedulers[sched_id]['actions'][action.get_id()]
         except KeyError:
-            pass
+            logger.debug("[%s] Nobody waits for the result of the action %s of the scheduler %s",
+                         self.name, action.get_id(), sched_id)
+            return
         # We tag it as "return wanted", and move it in the wait return queue
         # Stop, if it is "timeout" we need this information later
         # in the scheduler
         # action.status = 'waitforhomerun'
-        try:
-            self.schedulers[sched_id]['wait_homerun'].append(action)
-        except KeyError:
-            pass
+        self.schedulers[sched_id]['wait_homerun'].append(action)
 
 
     # Wrapper function for stats
@@ -426,21 +468,22 @@ class Satellite(BaseSatellite):
             else:
                 batch = len(sched['wait_homerun'])
             ret = sched['wait_homerun'][:batch]
-            if ret is not []:
-                try:
-                    con = sched['con']
-                    if con is not None:  # None = not initialized
-                        send_ok = con.post('put_results', {'results': ret})
-                        # Not connected or sched is gone
-                except (HTTPExceptions, KeyError) as exp:
-                    logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                    self.pynag_con_init(sched_id)
-                    return
-                except AttributeError as exp:  # the scheduler must  not be initialized
-                    logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                except Exception as exp:
-                    logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
-                    raise
+            if not ret:
+                continue
+            try:
+                con = sched['con']
+                if con is not None:  # None = not initialized
+                    send_ok = con.post('put_results', {'results': ret})
+                    # Not connected or sched is gone
+            except (HTTPExceptions, KeyError) as exp:
+                logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
+                self.pynag_con_init(sched_id)
+                continue
+            except AttributeError as exp:  # the scheduler must  not be initialized
+                logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
+            except Exception as exp:
+                logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
+                raise
 
             # We clean ONLY if the send is OK
             if send_ok:
@@ -605,24 +648,61 @@ class Satellite(BaseSatellite):
                 w.join(timeout=1)
                 w_to_del.append(w.id)
 
+        if not w_to_del:
+            return
+
+        # What they gave back before their death is done
+        self.get_workers_results()
+
         # OK, now really del workers from queues
-        # And requeue the actions it was managed
+        never_taken = set()
         for id in w_to_del:
-            w = self.workers[id]
+            w = self.workers.pop(id)
+            q = self.q_by_mod[w.module_name].pop(id)
+            # The actions still in its queue were not even read by the worker
+            try:
+                while True:
+                    a = q.get(block=False).get_data()
+                    never_taken.add((a.sched_id, a.id))
+            except Empty:
+                pass
 
-            # Del the queue of the module queue
-            del self.q_by_mod[w.module_name][w.id]
+        # The actions it was managing will NEVER return if we do nothing
+        to_requeue = []
+        for sched_id, sched in self.schedulers.items():
+            for a in list(sched['actions'].values()):
+                if a.worker_id not in w_to_del:
+                    continue
+                if (sched_id, a.id) in never_taken:
+                    to_requeue.append(a)
+                elif a.is_a == 'check' and not getattr(a, 'already_requeued', False):
+                    # Maybe already launched, but a check can be run twice. Only
+                    # twice: maybe it is what kills the workers
+                    a.already_requeued = True
+                    to_requeue.append(a)
+                else:
+                    self.report_lost_action(a)
 
-            for sched_id in self.schedulers:
-                sched = self.schedulers[sched_id]
-                for a in sched['actions'].values():
-                    if a.status == 'queue' and a.worker_id == id:
-                        # Got a check that will NEVER return if we do not
-                        # restart it
-                        self.assign_to_a_queue(a)
+        if to_requeue:
+            logger.warning("[%s] I give %d actions of the dead workers to other workers",
+                           self.name, len(to_requeue))
+            # Maybe there is no worker left for them
+            self.adjust_worker_number_by_load()
+            for a in to_requeue:
+                self.assign_to_a_queue(a)
 
-            # So now we can really forgot it
-            del self.workers[id]
+
+    # The worker died with this action: nobody knows if the command was run.
+    # A notification must not be sent twice, nor an event handler run twice, so
+    # they are not launched again: they are given back as failed. The scheduler
+    # logs the failed notifications.
+    def report_lost_action(self, a):
+        logger.error("[%s] The worker %s died while it was running the %s %s, "
+                     "I do not run it again", self.name, a.worker_id, a.is_a, a.id)
+        a.check_time = time.time()
+        a.abort('The worker process died while it was running this command, '
+                'it may not have been executed')
+        self.manage_action_return(a)
 
 
 
@@ -691,24 +771,48 @@ class Satellite(BaseSatellite):
 
     # Add a list of actions to our queues
     def add_actions(self, lst, sched_id):
+        actions = self.schedulers[sched_id]['actions']
+        # After a network problem, the results can still be waiting here
+        done = set(a.id for a in self.schedulers[sched_id]['wait_homerun'])
         for a in lst:
             # First we look if we do not already have it, if so
-            # do nothing, we are already working!
-            if a.id in self.schedulers[sched_id]['actions']:
+            # do nothing, we are already working! (the scheduler gives again
+            # the actions that do not come back)
+            if a.id in done or a.id in actions and not self.is_action_lost(actions[a.id]):
+                logger.debug("[%s] I already have the action %s of the scheduler %s",
+                             self.name, a.id, sched_id)
                 continue
             a.sched_id = sched_id
             a.status = 'queue'
             self.assign_to_a_queue(a)
 
 
-    # Take an action and put it into one queue
+    # Look if an action will never come back from its worker. A long queue is not
+    # a loss: running the action twice would only make it longer
+    def is_action_lost(self, a):
+        q = self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
+        if q is None:
+            return True
+        waiting = time.monotonic() - a.queued_at
+        return waiting > a.timeout + LOST_ACTION_DELAY and q.qsize() == 0
+
+
+    # Take an action and put it into one queue. If there is no worker for it we
+    # forget it: the scheduler will give it again later
     def assign_to_a_queue(self, a):
         msg = Message(id=0, type='Do', data=a)
+        actions = self.schedulers[a.sched_id]['actions']
         (i, q) = self._got_queue_from_action(a)
         # Tag the action as "in the worker i"
         a.worker_id = i
-        if q is not None:
-            q.put(msg)
+        if q is None:
+            logger.warning("[%s] No worker for the action %s", self.name, a.id)
+            actions.pop(a.id, None)
+            return
+        a.queued_at = time.monotonic()
+        # Known until its result comes back, see manage_action_return
+        actions[a.id] = a
+        q.put(msg)
 
 
     # Wrapper function for the real function
@@ -750,19 +854,23 @@ class Satellite(BaseSatellite):
                     con.get('ping')
                     args = {
                         'do_checks': do_checks, 'do_actions': do_actions,
-                        'poller_tags': self.poller_tags,
-                        'reactionner_tags': self.reactionner_tags,
+                        # The lists travel as text in the URL
+                        'poller_tags': ','.join(self.poller_tags),
+                        'reactionner_tags': ','.join(self.reactionner_tags),
                         'worker_name': self.name,
-                        'module_types': self.q_by_mod.keys(),
+                        'module_types': ','.join(self.q_by_mod),
                     }
                     slots = self.get_available_slots()
                     if slots is not None:
                         args['max_actions'] = slots
                     tmp = con.get('get_checks', args, wait='long')
-                    # Explicit pickle load
-                    tmp = base64.b64decode(tmp)
-                    tmp = zlib.decompress(tmp)
-                    tmp = SafeUnpickler.loads(tmp)
+                    try:
+                        tmp = load_objects(tmp)
+                    except ValueError as exp:
+                        logger.error("[%s] Cannot load the actions of the scheduler %s, I drop "
+                                     "the connection: %s", self.name, sched['name'], exp)
+                        sched['con'] = None
+                        continue
                     logger.debug("Ask actions to %d, got %d", sched_id, len(tmp))
                     # We 'tag' them with sched_id and put into queue for workers
                     # REF: doc/shinken-action-queues.png (2)
@@ -886,15 +994,17 @@ class Satellite(BaseSatellite):
         # But also modules
         self.check_and_del_zombie_modules()
 
-        # Print stats for debug
-        for sched_id in self.schedulers:
-            sched = self.schedulers[sched_id]
-            for mod in self.q_by_mod:
-                # In workers we've got actions send to queue - queue size
-                for (i, q) in self.q_by_mod[mod].items():
-                    logger.debug("[%d][%s][%s] Stats: Workers:%d (Queued:%d TotalReturnWait:%d)",
-                                 sched_id, sched['name'], mod,
-                                 i, q.qsize(), self.get_returns_queue_len())
+        # Print stats for debug. Each queue length is a round trip to the manager
+        # process, so do not ask for them if nobody reads them
+        if logger.isEnabledFor(logging.DEBUG):
+            for sched_id in self.schedulers:
+                sched = self.schedulers[sched_id]
+                for mod in self.q_by_mod:
+                    # In workers we've got actions send to queue - queue size
+                    for (i, q) in self.q_by_mod[mod].items():
+                        logger.debug("[%d][%s][%s] Stats: Workers:%d (Queued:%d "
+                                     "TotalReturnWait:%d)", sched_id, sched['name'], mod,
+                                     i, q.qsize(), self.get_returns_queue_len())
 
         # Before return or get new actions, see how we manage
         # old ones: are they still in queue (s)? If True, we
@@ -991,7 +1101,7 @@ class Satellite(BaseSatellite):
     # Setup the new received conf from arbiter
     def setup_new_conf(self):
         conf = self.new_conf
-        logger.debug("[%s] Sending us a configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
         self.cur_conf = conf
         g_conf = conf['global']
 
@@ -1066,6 +1176,7 @@ class Satellite(BaseSatellite):
                             self.name, sched_id, conf['schedulers'][sched_id]['name'])
                 wait_homerun = self.schedulers[sched_id]['wait_homerun']
                 actions = self.schedulers[sched_id]['actions']
+                running_id = self.schedulers[sched_id]['running_id']
 
             s = conf['schedulers'][sched_id]
             self.schedulers[sched_id] = s
@@ -1081,10 +1192,12 @@ class Satellite(BaseSatellite):
             if already_got:
                 self.schedulers[sched_id]['wait_homerun'] = wait_homerun
                 self.schedulers[sched_id]['actions'] = actions
+                # Needed to see at the next connection that it was restarted
+                self.schedulers[sched_id]['running_id'] = running_id
             else:
                 self.schedulers[sched_id]['wait_homerun'] = []
                 self.schedulers[sched_id]['actions'] = {}
-            self.schedulers[sched_id]['running_id'] = 0
+                self.schedulers[sched_id]['running_id'] = 0
             self.schedulers[sched_id]['active'] = s['active']
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']
@@ -1131,7 +1244,7 @@ class Satellite(BaseSatellite):
             os.environ['TZ'] = use_timezone
             time.tzset()
 
-        logger.info("We have our schedulers: %s", str(self.schedulers))
+        logger.info("We have our schedulers: %s", describe_links(self.schedulers))
 
         # Now manage modules
         # TODO: check how to better handle this with modules_manager..

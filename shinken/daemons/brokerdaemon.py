@@ -26,16 +26,12 @@ import os
 import sys
 import time
 import traceback
-import base64
-import zlib
 import threading
 import copy
 from multiprocessing import active_children
 from collections import deque
 
-import pickle
-from shinken.safepickle import SafeUnpickler
-from shinken.satellite import BaseSatellite
+from shinken.satellite import BaseSatellite, describe_conf, describe_links, load_objects
 from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
@@ -130,7 +126,9 @@ class Broker(BaseSatellite):
             return
         elif cls_type == 'externalcommand':
             logger.debug("Enqueuing an external command '%s'", str(ExternalCommand.__dict__))
-            self.external_commands.append(elt)
+            # The arbiter takes them without the global lock
+            with self.external_commands_lock:
+                self.external_commands.append(elt)
         # Maybe we got a Message from the modules, it's way to ask something
         # like from now a full data from a scheduler for example.
         elif cls_type == 'message':
@@ -282,6 +280,11 @@ class Broker(BaseSatellite):
             links[id]['con'] = None
             traceback.print_stack()
             return
+        except (TypeError, ValueError) as exp:
+            logger.warning("The %s %s gave a malformed running id, I drop the connection: %s",
+                           type, links[id]['name'], exp)
+            links[id]['con'] = None
+            return
 
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
@@ -354,10 +357,8 @@ class Broker(BaseSatellite):
                         {'bname': self.name, 'broks_batch': self.broks_batch},
                         wait='long')
                     try:
-                        _t = base64.b64decode(tmp_broks)
-                        _t = zlib.decompress(_t)
-                        tmp_broks = SafeUnpickler.loads(_t)
-                    except (TypeError, ValueError, zlib.error, pickle.PickleError) as exp:
+                        tmp_broks = load_objects(tmp_broks)
+                    except ValueError as exp:
                         logger.error('Cannot load broks data from %s : %s',
                                      links[sched_id]['name'], exp)
                         links[sched_id]['con'] = None
@@ -448,7 +449,7 @@ class Broker(BaseSatellite):
                           statsd_types=self.statsd_types,
                           statsd_pattern=self.statsd_pattern)
 
-        logger.debug("[%s] Sending us configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
         # If we've got something in the schedulers, we do not
         # want it anymore
         # self.schedulers.clear()
@@ -493,132 +494,20 @@ class Broker(BaseSatellite):
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']
 
-        logger.info("We have our schedulers: %s ", self.schedulers)
+        logger.info("We have our schedulers: %s", describe_links(self.schedulers))
 
-        # Now get arbiter
-        for arb_id in conf['arbiters']:
-            # Must look if we already have it
-            already_got = arb_id in self.arbiters
-            if already_got:
-                broks = self.arbiters[arb_id]['broks']
-            else:
-                broks = []
-            a = conf['arbiters'][arb_id]
-            self.arbiters[arb_id] = a
+        # Now the arbiters. We do not connect to them: connection hangs
+        self.setup_links(self.arbiters, conf['arbiters'], g_conf['satellitemap'])
+        logger.info("We have our arbiters: %s", describe_links(self.arbiters))
 
-            # replacing arbiter address and port by those defined in satellitemap
-            if a['name'] in g_conf['satellitemap']:
-                a = dict(a)  # make a copy
-                a.update(g_conf['satellitemap'][a['name']])
+        self.setup_links(self.pollers, conf['pollers'], g_conf['satellitemap'])
+        logger.info("We have our pollers: %s", describe_links(self.pollers))
 
-            proto = 'http'
-            if a['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, a['address'], a['port'])
-            self.arbiters[arb_id]['uri'] = uri
+        self.setup_links(self.reactionners, conf['reactionners'], g_conf['satellitemap'])
+        logger.info("We have our reactionners: %s", describe_links(self.reactionners))
 
-            self.arbiters[arb_id]['broks'] = broks
-            self.arbiters[arb_id]['instance_id'] = 0  # No use so all to 0
-            self.arbiters[arb_id]['running_id'] = 0
-            self.arbiters[arb_id]['last_connection'] = 0
-
-            # We do not connect to the arbiter. Connection hangs
-
-        logger.info("We have our arbiters: %s ", self.arbiters)
-
-        # Now for pollers
-        for pol_id in conf['pollers']:
-            # Must look if we already have it
-            already_got = pol_id in self.pollers
-            if already_got:
-                broks = self.pollers[pol_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-            p = conf['pollers'][pol_id]
-            self.pollers[pol_id] = p
-
-            # replacing poller address and port by those defined in satellitemap
-            if p['name'] in g_conf['satellitemap']:
-                p = dict(p)  # make a copy
-                p.update(g_conf['satellitemap'][p['name']])
-
-            proto = 'http'
-            if p['use_ssl']:
-                proto = 'https'
-
-            uri = '%s://%s:%s/' % (proto, p['address'], p['port'])
-            self.pollers[pol_id]['uri'] = uri
-
-            self.pollers[pol_id]['broks'] = broks
-            self.pollers[pol_id]['instance_id'] = 0  # No use so all to 0
-            self.pollers[pol_id]['running_id'] = running_id
-            self.pollers[pol_id]['last_connection'] = 0
-
-        logger.info("We have our pollers: %s", self.pollers)
-
-        # Now reactionners
-        for rea_id in conf['reactionners']:
-            # Must look if we already have it
-            already_got = rea_id in self.reactionners
-            if already_got:
-                broks = self.reactionners[rea_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-
-            r = conf['reactionners'][rea_id]
-            self.reactionners[rea_id] = r
-
-            # replacing reactionner address and port by those defined in satellitemap
-            if r['name'] in g_conf['satellitemap']:
-                r = dict(r)  # make a copy
-                r.update(g_conf['satellitemap'][r['name']])
-
-            proto = 'http'
-            if r['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, r['address'], r['port'])
-            self.reactionners[rea_id]['uri'] = uri
-
-            self.reactionners[rea_id]['broks'] = broks
-            self.reactionners[rea_id]['instance_id'] = 0  # No use so all to 0
-            self.reactionners[rea_id]['running_id'] = running_id
-            self.reactionners[rea_id]['last_connection'] = 0
-
-        logger.info("We have our reactionners: %s", self.reactionners)
-
-        # Now receivers
-        for rec_id in conf['receivers']:
-            # Must look if we already have it
-            already_got = rec_id in self.receivers
-            if already_got:
-                broks = self.receivers[rec_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-
-            r = conf['receivers'][rec_id]
-            self.receivers[rec_id] = r
-
-            # replacing reactionner address and port by those defined in satellitemap
-            if r['name'] in g_conf['satellitemap']:
-                r = dict(r)  # make a copy
-                r.update(g_conf['satellitemap'][r['name']])
-
-            proto = 'http'
-            if r['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, r['address'], r['port'])
-            self.receivers[rec_id]['uri'] = uri
-
-            self.receivers[rec_id]['broks'] = broks
-            self.receivers[rec_id]['instance_id'] = 0  # No use so all to 0
-            self.receivers[rec_id]['running_id'] = running_id
-            self.receivers[rec_id]['last_connection'] = 0
+        self.setup_links(self.receivers, conf['receivers'], g_conf['satellitemap'])
+        logger.info("We have our receivers: %s", describe_links(self.receivers))
 
         if not self.have_modules:
             self.modules = mods = conf['global']['modules']
@@ -649,6 +538,26 @@ class Broker(BaseSatellite):
             self.pynag_con_init(rea_id, type='reactionner')
 
 
+    # Take the links to the arbiters, pollers, reactionners or receivers from a
+    # new configuration. What we know of a link that we already have is kept:
+    # its broks, and the running id that tells if the daemon was restarted
+    def setup_links(self, links, new_links, satellitemap):
+        for link_id, link in new_links.items():
+            known = links.get(link_id, {'broks': [], 'running_id': 0})
+            links[link_id] = link
+
+            # replacing the address and port by those defined in satellitemap
+            location = dict(link)
+            location.update(satellitemap.get(link['name'], {}))
+            proto = 'https' if location['use_ssl'] else 'http'
+            link['uri'] = '%s://%s:%s/' % (proto, location['address'], location['port'])
+
+            link['broks'] = known['broks']
+            link['running_id'] = known['running_id']
+            link['instance_id'] = 0  # No use so all to 0
+            link['last_connection'] = 0
+
+
     # An arbiter ask us to wait for a new conf, so we must clean
     # all our mess we did, and close modules too
     def clean_previous_run(self):
@@ -656,11 +565,8 @@ class Broker(BaseSatellite):
         self.schedulers.clear()
         self.pollers.clear()
         self.reactionners.clear()
-        self.broks = self.broks[:]
-        self.broks_internal_raised = self.broks_internal_raised[:]
-        with self.arbiter_broks_lock:
-            self.arbiter_broks = self.arbiter_broks[:]
-        self.external_commands = self.external_commands[:]
+        self.receivers.clear()
+        # The broks and external commands already received are kept
 
         # And now modules
         self.have_modules = False
@@ -802,11 +708,12 @@ class Broker(BaseSatellite):
                         'Cannot manage all remaining broks [%d] in a loop '
                         'turn, push bask this broks in the queue.' % len(broks)
                     )
-                    self.broks.extendleft(broks)
+                    # extendleft() adds them one by one, so in reverse order
+                    self.broks.extendleft(reversed(broks))
                 break
 
             try:
-                b = broks.pop()
+                b = broks.popleft()
             except IndexError:  # no more broks, maybe a daemon stop, not a problem, catch it
                 break
 

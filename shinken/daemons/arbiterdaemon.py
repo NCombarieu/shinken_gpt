@@ -28,7 +28,6 @@ import re
 import time
 import socket
 import traceback
-from shinken.imports import StringIO as cStringIO
 import pickle
 from shinken.safepickle import SafeUnpickler
 import json
@@ -532,10 +531,7 @@ class Arbiter(Daemon):
                 except Exception as exp:
                     logger.error("Instance %s raised an exception %s. Log and continue to run",
                                  inst.get_name(), str(exp))
-                    output = cStringIO.StringIO()
-                    traceback.print_exc(file=output)
-                    logger.error("Back trace of this remove: %s", output.getvalue())
-                    output.close()
+                    logger.error("Back trace of this remove: %s", traceback.format_exc())
                     continue
                 statsmgr.timing('hook.get-objects', time.time() - _t, 'perf')
                 types_creations = self.conf.types_creations

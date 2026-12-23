@@ -22,6 +22,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import time
+import codecs
 import re
 import copy
 import sys
@@ -48,7 +49,7 @@ try:
 except ImportError:
     resource = None
 
-from shinken.log import logger
+from shinken.log import logger, BrokHandler
 
 try:
     stdout_encoding = sys.stdout.encoding
@@ -1005,6 +1006,29 @@ def parent_is_gone(parent_pid):
     return os.getppid() != parent_pid
 
 
+def leave_parent_daemon(parent_pid, http_daemon):
+    """Prepare a process forked by a daemon: worker or external module.
+
+    The process dies with its daemon and closes its copy of the listening
+    socket, so that a daemon killed with SIGKILL can be restarted on the same
+    port. Its logs are not turned into broks any more: they would only pile up
+    in this process, where nobody takes them.
+
+    :param int parent_pid: pid of the daemon, taken before the fork
+    :param http_daemon: HTTP server of the daemon, or None. It is never
+        stopped here: that would wait for threads that only exist in the parent
+    """
+    die_with_parent(parent_pid)
+    if http_daemon is not None:
+        try:
+            http_daemon.close_listening_sockets()
+        except Exception as exp:
+            logger.warning("Cannot close the inherited HTTP socket: %s", exp)
+    for handler in list(logger.handlers):
+        if isinstance(handler, BrokHandler):
+            logger.removeHandler(handler)
+
+
 def read_text_file(path):
     """Read a configuration text file and return its content as ``str``.
 
@@ -1042,6 +1066,23 @@ def bytes_to_unicode(s):
     if PY3 and isinstance(s, bytes):
         return s.decode('utf8', 'ignore')
     return s
+
+
+def _decode_as_cp1252(exp):
+    return exp.object[exp.start:exp.end].decode('cp1252', 'replace'), exp.end
+
+
+codecs.register_error('shinken-cp1252', _decode_as_cp1252)
+
+
+def decode_command_output(data):
+    """Decode the complete output of a command.
+
+    The output is expected in UTF-8. The bytes that are not valid UTF-8 are
+    read as cp1252, the superset of latin-1 written by many old plugins: the
+    accented characters are kept, whatever the encoding.
+    """
+    return data.decode('utf-8', 'shinken-cp1252')
 
 
 # Unicode to bytes

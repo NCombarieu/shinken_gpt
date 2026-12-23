@@ -28,10 +28,9 @@ import shlex
 import sys
 import subprocess
 import signal
-import threading
 
 from .log import logger
-from .util import string_decode, bytes_to_unicode
+from .util import string_decode, bytes_to_unicode, decode_command_output
 
 __all__ = ('Action',)
 
@@ -42,6 +41,17 @@ only_copy_prop = ('id', 'status', 'command', 't_to_go', 'timeout',
 
 shellchars = ('!', '$', '^', '&', '*', '(', ')', '~', '[', ']',
               '|', '{', '}', ';', '<', '>', '?', '`')
+
+# Bytes asked by each read on a pipe: the default capacity of a Linux pipe
+READ_SIZE = 65536
+# Reads done in a row on one pipe, so that a command that never stops writing
+# cannot keep the worker away from its other commands
+MAX_READS = 16
+# Bytes kept in memory for each stream (stdout, stderr) of a command. The rest
+# is read and dropped: the beginning, with the status line, is what matters.
+# Raised to 4 bytes (the longest UTF-8 character) for each character of
+# max_plugins_output_length when this option is very high.
+MAX_KEPT_OUTPUT = 1024 * 1024
 
 
 class __Action(object):
@@ -70,9 +80,6 @@ class __Action(object):
         self._execution_start_monotonic = time.monotonic()
         self.wait_time = 0.0001
         self.last_poll = self.check_time
-        self.local_env = self.get_local_environnement()
-        self.stdoutdata = ''
-        self.stderrdata = ''
         self.output = ''
         self.long_output = ''
         self.perf_data = ''
@@ -84,38 +91,68 @@ class __Action(object):
             return max(0.0, time.monotonic() - start)
         return max(0.0, time.time() - self.check_time)
 
+    def abort(self, output, exit_status=3):
+        """End an action that cannot be run, with the reason as output."""
+        # Nothing of the process may stay on an object that will be pickled
+        for prop in ('process', '_collected', '_truncated_at'):
+            self.__dict__.pop(prop, None)
+        self.output = output
+        self.exit_status = exit_status
+        self.status = 'done'
+        self.execution_time = self._elapsed_execution_time()
+
     def _start_output_collector(self):
-        """Continuously drain stdout and stderr without blocking the main loop."""
-        self._stdout_chunks = []
-        self._stderr_chunks = []
+        """Prepare the pipes of the process that was just started.
 
-        def drain(pipe, chunks):
-            try:
-                while True:
-                    chunk = pipe.read(65536)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-            except (OSError, ValueError) as exp:
-                logger.debug("Failed while collecting command output: %s", exp)
+        They are read by the main loop, never by a thread, so they must not
+        block.
+        """
+        self._collected = (bytearray(), bytearray())
+        self._truncated_at = None
+        for pipe in (self.process.stdout, self.process.stderr):
+            os.set_blocking(pipe.fileno(), False)
 
-        self._output_collectors = [
-            threading.Thread(target=drain, args=(self.process.stdout, self._stdout_chunks),
-                             name='shinken-action-stdout', daemon=True),
-            threading.Thread(target=drain, args=(self.process.stderr, self._stderr_chunks),
-                             name='shinken-action-stderr', daemon=True),
-        ]
-        for collector in self._output_collectors:
-            collector.start()
+    def _collect_output(self, max_plugins_output_length):
+        """Read what the command wrote so far, without waiting for more.
 
-    def _finish_output_collector(self):
-        for collector in getattr(self, '_output_collectors', ()):
-            collector.join(timeout=1)
-        self.stdoutdata += bytes_to_unicode(b''.join(getattr(self, '_stdout_chunks', ())))
-        self.stderrdata += bytes_to_unicode(b''.join(getattr(self, '_stderr_chunks', ())))
-        for attr in ('_output_collectors', '_stdout_chunks', '_stderr_chunks'):
-            if hasattr(self, attr):
-                delattr(self, attr)
+        The end of file is never expected: a background process started by the
+        command can keep the pipes open for hours.
+        """
+        limit = max(MAX_KEPT_OUTPUT, 4 * max_plugins_output_length)
+        for pipe, data in zip((self.process.stdout, self.process.stderr), self._collected):
+            for _ in range(MAX_READS):
+                try:
+                    chunk = os.read(pipe.fileno(), READ_SIZE)
+                except BlockingIOError:
+                    break
+                if not chunk:
+                    break
+                room = limit - len(data)
+                data += chunk[:room]
+                if len(chunk) > room:
+                    self._truncated_at = limit
+                elif len(chunk) >= READ_SIZE // 2:
+                    # The pipe can be full (pages may be half used), so the
+                    # command may be waiting for us: come back soon
+                    self.wait_time = 0.0001
+
+    def _release_process(self):
+        """Close the pipes, forget the process and return its decoded output."""
+        for pipe in (self.process.stdout, self.process.stderr):
+            pipe.close()
+        del self.process
+        stdoutdata, stderrdata = [decode_command_output(data) for data in self._collected]
+        del self._collected
+        return stdoutdata, stderrdata
+
+    def _set_outputs(self, out, max_plugins_output_length):
+        self.get_outputs(out, max_plugins_output_length)
+        if self._truncated_at is not None:
+            logger.warning("The output of the action %s is too long, only its first %d bytes "
+                           "were kept", self.id, self._truncated_at)
+            self.long_output = ('%s\n[output truncated, only the first %d bytes were kept]'
+                                % (self.long_output, self._truncated_at)).lstrip('\n')
+        del self._truncated_at
 
     def get_outputs(self, out, max_plugins_output_length):
         out = out[:max_plugins_output_length]
@@ -147,58 +184,52 @@ class __Action(object):
             return
         self.last_poll = time.time()
         _, _, child_utime, child_stime, _ = os.times()
-        if self.process.poll() is None:
+        finished = self.process.poll() is not None
+        if not finished:
             self.wait_time = min(self.wait_time * 2, 0.1)
+        # When the process is over, all it wrote is already in the pipes
+        self._collect_output(max_plugins_output_length)
+        if not finished:
             elapsed = self._elapsed_execution_time()
             if elapsed > self.timeout:
-                self.kill__()
-                try:
-                    self.process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    pass
-                self._finish_output_collector()
-                if not self.stdoutdata.strip():
-                    self.stdoutdata = self.stderrdata
-                self.get_outputs(self.stdoutdata, max_plugins_output_length)
+                if self.kill__():
+                    try:
+                        self.process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                self._collect_output(max_plugins_output_length)
+                stdoutdata, stderrdata = self._release_process()
+                if not stdoutdata.strip():
+                    stdoutdata = stderrdata
+                self._set_outputs(stdoutdata, max_plugins_output_length)
                 self.status = 'timeout'
                 self.execution_time = elapsed
                 self.exit_status = 3
-                for pipe in (self.process.stdout, self.process.stderr):
-                    if pipe and not pipe.closed:
-                        pipe.close()
-                del self.process
                 _, _, n_child_utime, n_child_stime, _ = os.times()
                 self.u_time = n_child_utime - child_utime
                 self.s_time = n_child_stime - child_stime
-                return
             return
 
-        self._finish_output_collector()
         self.exit_status = self.process.returncode
-        for pipe in (self.process.stdout, self.process.stderr):
-            if pipe and not pipe.closed:
-                pipe.close()
-        del self.process
+        stdoutdata, stderrdata = self._release_process()
 
         if self.exit_status == -11:
-            self.stderrdata += " signaled #11 (SIGSEGV)"
-        if not self.stderrdata.strip() and self.exit_status not in valid_exit_status:
-            self.stderrdata += "Abnormal termination with code: %r" % (self.exit_status,)
+            stderrdata += " signaled #11 (SIGSEGV)"
+        if not stderrdata.strip() and self.exit_status not in valid_exit_status:
+            stderrdata += "Abnormal termination with code: %r" % (self.exit_status,)
 
-        if ('sh: -c: line 0: unexpected EOF while looking for matching' in self.stderrdata
-                or ('sh: -c:' in self.stderrdata and ': Syntax' in self.stderrdata)
-                or 'Syntax error: Unterminated quoted string' in self.stderrdata):
-            self.stdoutdata = self.stdoutdata + self.stderrdata
+        if ('sh: -c: line 0: unexpected EOF while looking for matching' in stderrdata
+                or ('sh: -c:' in stderrdata and ': Syntax' in stderrdata)
+                or 'Syntax error: Unterminated quoted string' in stderrdata):
+            stdoutdata = stdoutdata + stderrdata
             self.exit_status = 3
 
         if self.exit_status not in valid_exit_status:
             self.exit_status = 3
-        if not self.stdoutdata.strip():
-            self.stdoutdata = self.stderrdata
+        if not stdoutdata.strip():
+            stdoutdata = stderrdata
 
-        self.get_outputs(self.stdoutdata, max_plugins_output_length)
-        del self.stdoutdata
-        del self.stderrdata
+        self._set_outputs(stdoutdata, max_plugins_output_length)
         self.status = 'done'
         self.execution_time = self._elapsed_execution_time()
         _, _, n_child_utime, n_child_stime, _ = os.times()
@@ -245,29 +276,46 @@ if os.name != 'nt':
                 try:
                     cmd = shlex.split(self.command)
                 except ValueError as exp:
-                    self.output = 'Not a valid shell command: %s' % exp
-                    self.exit_status = 3
-                    self.status = 'done'
-                    self.execution_time = self._elapsed_execution_time()
+                    self.abort('Not a valid shell command: %s' % exp)
+                    return
+                if not cmd:
+                    self.abort('The command is empty')
                     return
             try:
+                # The environment is not kept on the action: it would go back to
+                # the scheduler with the result, with the secrets of the daemon
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                close_fds=True, shell=force_shell, env=self.local_env,
-                                                preexec_fn=os.setsid)
+                                                close_fds=True, shell=force_shell,
+                                                env=self.get_local_environnement(),
+                                                start_new_session=True)
                 self._start_output_collector()
             except OSError as exp:
-                logger.error("Fail launching command: %s %s %s", self.command, exp, force_shell)
+                # The error gives the name of the program. The arguments can be
+                # passwords: not for everybody who reads the logs
+                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+                logger.debug("The command of the action %s is: %s", self.id, self.command)
                 if not force_shell and exp.errno == 8:
                     return self.execute__(True)
-                self.output = str(exp)
-                self.exit_status = 2
-                self.status = 'done'
-                self.execution_time = self._elapsed_execution_time()
+                self.abort(str(exp), exit_status=2)
                 if exp.errno == 24:
                     return 'toomanyopenfiles'
+            except ValueError as exp:
+                # NUL byte or lone surrogate in the command or its environment
+                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+                self.abort('Not a valid command: %s' % exp)
 
         def kill__(self):
-            os.killpg(self.process.pid, signal.SIGKILL)
+            """Kill the process group. Return False if we have no right to do it."""
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError as exp:
+                # The command switched to another user (sudo, setuid plugin)
+                logger.warning("Cannot kill the command of the action %s after its timeout, "
+                               "it runs as another user: %s", self.id, exp)
+                return False
+            return True
 else:
     import ctypes
     TerminateProcess = ctypes.windll.kernel32.TerminateProcess
@@ -278,19 +326,17 @@ else:
             try:
                 cmd = shlex.split(self.command)
             except ValueError as exp:
-                self.output = 'Not a valid shell command: %s' % exp
-                self.exit_status = 3
-                self.status = 'done'
-                self.execution_time = self._elapsed_execution_time()
+                self.abort('Not a valid shell command: %s' % exp)
                 return
             try:
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                env=self.local_env, shell=True)
+                                                env=self.get_local_environnement(), shell=True)
                 self._start_output_collector()
             except OSError as exp:
-                logger.info("We kill the process: %s %s", exp, self.command)
+                logger.info("Fail launching the command of the action %s: %s", self.id, exp)
                 self.status = 'timeout'
                 self.execution_time = self._elapsed_execution_time()
 
         def kill__(self):
             TerminateProcess(int(self.process._handle), -1)
+            return True

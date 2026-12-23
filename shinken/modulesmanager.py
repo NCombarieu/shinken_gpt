@@ -26,7 +26,6 @@ import os
 import time
 import sys
 import traceback
-from shinken.imports import StringIO as cStringIO
 
 
 from os.path import join, isdir, abspath, dirname
@@ -202,10 +201,7 @@ class ModulesManager(object):
         except Exception as e:
             logger.error("The instance %s raised an exception %s, I remove it!",
                          inst.get_name(), str(e))
-            output = cStringIO.StringIO()
-            traceback.print_exc(file=output)
-            logger.error("Back trace of this remove: %s", output.getvalue())
-            output.close()
+            logger.error("Back trace of this remove: %s", traceback.format_exc())
             return False
         return True
 
@@ -220,7 +216,9 @@ class ModulesManager(object):
 
     # Put an instance to the restart queue
     def set_to_restart(self, inst):
-        self.to_restart.append(inst)
+        # It can fail several times before we restart it
+        if inst not in self.to_restart:
+            self.to_restart.append(inst)
 
 
     # actually only arbiter call this method with start_external=False..
@@ -284,6 +282,8 @@ class ModulesManager(object):
 
         # Then do not listen anymore about it
         self.instances.remove(inst)
+        if inst in self.to_restart:
+            self.to_restart.remove(inst)
 
 
     def check_alive_instances(self):

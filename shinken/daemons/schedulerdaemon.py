@@ -31,6 +31,7 @@ from shinken.safepickle import SafeUnpickler
 import zlib
 import base64
 
+from shinken.action import Action
 from shinken.scheduler import Scheduler
 from shinken.macroresolver import MacroResolver
 from shinken.external_command import ExternalCommandManager
@@ -53,6 +54,14 @@ if not, they must drop their checks """
     # def get_running_id(self):
     #    return self.running_id
 
+    # A list sent in the URL is a text with commas: a substring test on it would
+    # give the checks of the tag "dmz" to a poller tagged "dmz2"
+    @staticmethod
+    def _to_list(val):
+        if isinstance(val, str):
+            return [elt.strip() for elt in val.split(',') if elt.strip()]
+        return val
+
     # poller or reactionner ask us actions
     def get_checks(self, do_checks=False, do_actions=False, poller_tags=['None'],
                    reactionner_tags=['None'], worker_name='none',
@@ -67,9 +76,9 @@ if not, they must drop their checks """
                 logger.error("Invalid max_actions in get_checks, should be an "
                              "integer. Igored.")
                 max_actions = None
-        res = self.app.get_to_run_checks(do_checks, do_actions, poller_tags,
-                                         reactionner_tags, worker_name,
-                                         module_types, max_actions)
+        res = self.app.get_to_run_checks(do_checks, do_actions, self._to_list(poller_tags),
+                                         self._to_list(reactionner_tags), worker_name,
+                                         self._to_list(module_types), max_actions)
         # print "Sending %d checks" % len(res)
         self.app.nb_checks_send += len(res)
 
@@ -222,6 +231,11 @@ class Shinken(BaseSatellite):
 
         BaseSatellite.__init__(self, 'scheduler', config_file, is_daemon, do_replace, debug,
                                debug_file)
+
+        # The satellites know the actions by their id only: do not give again the
+        # ids of the previous run, or a late result would go to another object.
+        # There is room for 100000 actions per second between two runs.
+        Action.assume_at_least_id(int(time.time()) * 100000)
 
         self.interface = IForArbiter(self)
         self.istats = IStats(self)

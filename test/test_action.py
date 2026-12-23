@@ -25,12 +25,19 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import os
+import pickle
+import resource
 import shlex
 import sys
+import threading
 import time
+from queue import Queue
+from unittest import mock
 
 from shinken_test import ShinkenTest, unittest, time_hacker
 from shinken.action import Action
+from shinken.check import Check
+from shinken.worker import Worker
 
 
 class TestAction(ShinkenTest):
@@ -217,6 +224,159 @@ class TestAction(ShinkenTest):
         a.execute()
         self.wait_finished(a)
         self.assertEqual(a.output, "hooo")
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX only')
+class TestActionCollection(unittest.TestCase):
+    """The output of a command is read without ever blocking the worker."""
+
+    def setUp(self):
+        time_hacker.set_real_time()
+
+    def run_command(self, command, timeout=10, size=8192):
+        a = Action()
+        a.timeout = timeout
+        a.env = {}
+        a.command = command
+        # Longest time spent in one call: the worker runs nothing else meanwhile
+        self.longest_call = 0
+        self.start = time.monotonic()
+        a.execute()
+        while a.status == 'launched' and time.monotonic() - self.start < 30:
+            before = time.monotonic()
+            a.check_finished(size)
+            self.longest_call = max(self.longest_call, time.monotonic() - before)
+            time_hacker.original_time_sleep(a.wait_time)
+        self.duration = time.monotonic() - self.start
+        return a
+
+    def python(self, code):
+        return '%s -c %s' % (shlex.quote(sys.executable), shlex.quote(code))
+
+    def test_background_child_keeping_the_pipes(self):
+        threads = threading.active_count()
+        fds = len(os.listdir('/proc/self/fd'))
+        # The child of the command inherits its stdout and lives much longer
+        a = self.run_command("sh -c 'sleep 8 & echo OK started'")
+        self.assertEqual('done', a.status)
+        self.assertEqual(0, a.exit_status)
+        self.assertEqual('OK started', a.output)
+        self.assertLess(self.duration, 3)
+        self.assertLess(self.longest_call, 1)
+        self.assertEqual(threads, threading.active_count())
+        self.assertEqual(fds, len(os.listdir('/proc/self/fd')))
+
+    def test_timeout_with_a_child_out_of_the_process_group(self):
+        a = self.run_command('setsid sleep 8 & echo partial; sleep 30', timeout=1)
+        self.assertEqual('timeout', a.status)
+        self.assertEqual(3, a.exit_status)
+        self.assertEqual('partial', a.output)
+        self.assertLess(self.duration, 4)
+        self.assertLess(self.longest_call, 1.5)
+
+    def test_output_bigger_than_the_pipes_is_complete(self):
+        code = ("import sys\n"
+                "for i in range(3000):\n"
+                "    sys.stdout.write('out %06d %s\\n' % (i, 'x' * 100))\n"
+                "    sys.stderr.write('err %06d %s\\n' % (i, 'x' * 100))\n")
+        a = self.run_command(self.python(code), size=10 ** 6)
+        self.assertEqual('done', a.status)
+        lines = [a.output] + a.long_output.splitlines()
+        self.assertEqual(['out %06d %s' % (i, 'x' * 100) for i in range(3000)], lines)
+
+    def test_output_encodings(self):
+        # Written in octal by printf: UTF-8, latin-1, cp1252 quote, both in one output
+        for written, expected in ((r'caf\303\251 25\302\260C | t=1', 'caf\xe9 25\xb0C'),
+                                  (r'caf\351 25\260C | t=1', 'caf\xe9 25\xb0C'),
+                                  (r'd\222arr\352t\351 | t=1', 'd\u2019arr\xeat\xe9'),
+                                  (r'caf\303\251 caf\351 | t=1', 'caf\xe9 caf\xe9')):
+            a = self.run_command("printf '%s'" % written)
+            self.assertEqual(expected, a.output)
+            self.assertEqual('t=1', a.perf_data)
+
+    def test_utf8_character_split_between_two_reads(self):
+        a = self.run_command(r"printf 'caf\303'; sleep 0.5; printf '\251 OK | t=1'")
+        self.assertEqual('caf\xe9 OK', a.output)
+        self.assertEqual('t=1', a.perf_data)
+
+    def test_commands_that_cannot_be_launched(self):
+        # (command, environment): empty, NUL byte, character that cannot be encoded
+        for command, env in (('', {}), ('  ', {}),
+                             ('/bin/echo a\0b', {}), ('echo a\0b | cat', {}),
+                             ('/bin/echo a\ud800', {}), ('echo a\ud800 | cat', {}),
+                             ('/bin/echo ok', {'NAGIOS_X': 'a\0b'}),
+                             ('/bin/echo ok', {'NAGIOS_X': '\ud800'})):
+            a = Action()
+            a.timeout, a.env, a.command = 10, env, command
+            self.assertIsNone(a.execute())
+            self.assertEqual('done', a.status, repr(command))
+            self.assertEqual(3, a.exit_status)
+            self.assertNotEqual('', a.output)
+            self.assertFalse(hasattr(a, 'process'))
+
+    def test_timeout_of_a_command_of_another_user(self):
+        # killpg() is refused when a sudo or setuid plugin changed of user
+        with mock.patch('shinken.action.os.killpg', side_effect=PermissionError(1, 'refused')):
+            a = self.run_command('sleep 3', timeout=0.5)
+        self.assertEqual('timeout', a.status)
+        self.assertEqual(3, a.exit_status)
+        self.assertLess(self.longest_call, 0.5)
+
+    def test_bad_action_does_not_stop_the_worker(self):
+        class BrokenAction(Action):
+            def get_outputs(self, out, max_plugins_output_length):
+                raise RuntimeError('broken')
+
+        w = Worker(1, Queue(), Queue(), 10)
+        w.i_am_dying = False
+        w.checks = []
+        for command, cls, env in (('/bin/echo a\0b', Action, {}), ('/bin/echo x', BrokenAction, {}),
+                                  ('/bin/echo x', Action, {'NAGIOS_X': 3}),
+                                  ('/bin/echo OK', Action, {})):
+            a = cls()
+            a.timeout, a.env, a.command, a.status = 10, env, command, 'queue'
+            w.checks.append(a)
+        actions = list(w.checks)
+        w.launch_new_checks()
+        deadline = time.monotonic() + 10
+        while w.checks and time.monotonic() < deadline:
+            w.manage_finished_checks()
+        self.assertEqual(['done'] * 4, [a.status for a in actions])
+        self.assertEqual([3, 3, 3, 0], [a.exit_status for a in actions])
+        self.assertEqual('OK', actions[3].output)
+        self.assertEqual('Internal error: broken', actions[1].output)
+        self.assertEqual(4, w.returns_queue.qsize())
+
+    def test_environment_of_the_daemon_is_not_sent_back(self):
+        with mock.patch.dict(os.environ, {'POLLER_SECRET_TOKEN': 'do-not-send-me'}):
+            for command in ('/bin/sh -c "echo $POLLER_SECRET_TOKEN | wc -c"', '/missing/plugin'):
+                c = Check('scheduled', command, None, 0)
+                c.env = {'NAGIOS_X': 'x'}
+                c.execute()
+                while c.status == 'launched':
+                    c.check_finished(8192)
+                    time_hacker.original_time_sleep(0.01)
+                self.assertEqual('done', c.status)
+                sent = pickle.dumps(c)
+                self.assertNotIn(b'do-not-send-me', sent)
+                self.assertNotIn(b'POLLER_SECRET_TOKEN', sent.replace(command.encode(), b''))
+
+    def test_endless_output_is_bounded(self):
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        a = self.run_command("sh -c 'echo first line; yes'", timeout=2)
+        grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+        self.assertEqual('timeout', a.status)
+        self.assertLess(self.duration, 5)
+        self.assertLess(self.longest_call, 1.5)
+        self.assertLess(grown, 50 * 1024, 'memory grown by %d KB' % grown)
+        self.assertEqual('first line', a.output)
+        note = a.long_output.splitlines()[-1]
+        self.assertIn('output truncated', note)
+        self.assertLess(len(a.long_output), 8192 + 100)
+        # Nothing heavy is left on the object that goes back to the scheduler
+        for attribute, value in a.__dict__.items():
+            if isinstance(value, (str, bytes, bytearray)):
+                self.assertLess(len(value), 8192 + 100, attribute)
 
 
 if __name__ == '__main__':

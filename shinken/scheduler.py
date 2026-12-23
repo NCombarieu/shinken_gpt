@@ -24,7 +24,6 @@
 
 import time
 import os
-from shinken.imports import StringIO as cStringIO
 import tempfile
 import traceback
 from shinken.safepickle import SafeUnpickler
@@ -389,10 +388,7 @@ class Scheduler(object):
                     logger.error("The instance %s raise an exception %s."
                                  "I disable it and set it to restart it later",
                                  inst.get_name(), str(exp))
-                    output = cStringIO.StringIO()
-                    traceback.print_exc(file=output)
-                    logger.error("Exception trace follows: %s", output.getvalue())
-                    output.close()
+                    logger.error("Exception trace follows: %s", traceback.format_exc())
                     self.sched_daemon.modules_manager.set_to_restart(inst)
 
 

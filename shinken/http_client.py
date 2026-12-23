@@ -154,7 +154,7 @@ class HTTPClient(object):
     
     def set_proxy(self, proxy):
         if proxy:
-            logger.debug('PROXY SETTING PROXY %s', proxy)
+            logger.debug('Using a proxy')
             self.get_con.setopt(pycurl.PROXY, proxy)
             self.post_con.setopt(pycurl.PROXY, proxy)
             self.put_con.setopt(pycurl.PROXY, proxy)

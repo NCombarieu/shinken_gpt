@@ -34,7 +34,7 @@ import pickle
 from multiprocessing import active_children
 
 
-from shinken.satellite import Satellite
+from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
 from shinken.external_command import ExternalCommand, ExternalCommandManager
@@ -273,7 +273,7 @@ class Receiver(Satellite):
 
 
 
-        logger.debug("[%s] Sending us configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
 
         if not self.have_modules:
             self.modules = mods = conf['global']['modules']
