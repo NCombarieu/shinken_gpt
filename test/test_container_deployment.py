@@ -46,6 +46,17 @@ def test_env_example_gives_the_defaults_of_compose():
     assert {name: example.get(name) for name in defaults} == defaults
 
 
+def test_podman_restart_service_starts_the_containers_of_compose():
+    # podman-restart.service runs "podman start --all --filter restart-policy=always":
+    # with "unless-stopped" nothing starts after a reboot, without any message
+    page = (ROOT / "doc" / "exploitation" / "04-demarrage-au-boot.md").read_text(encoding="utf-8")
+    assert "podman-restart.service" in page
+    policy = re.findall(r"podman ps -a --filter restart-policy=(\S+)", page)
+    assert policy == ["always"]
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    assert set(re.findall(r"(?m)^ +restart: *(.*)$", compose)) == set(policy)
+
+
 def test_shared_mounts_have_a_shared_selinux_label():
     # Z gives the directory to one container: on an enforcing host the others lose it
     lab = (ROOT / "integration" / "podman-lab.sh").read_text(encoding="utf-8")

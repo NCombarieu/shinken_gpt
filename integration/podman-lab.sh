@@ -157,7 +157,7 @@ common_args=(
 run_daemon() {
     local role=$1
     shift
-    podman run -d --name "lab-$role" --network-alias "$role" --restart unless-stopped \
+    podman run -d --name "lab-$role" --network-alias "$role" --restart always \
         "${common_args[@]}" \
         -v "$STATE_DIR/$role/log:/var/log/shinken:Z" \
         "$@" "$IMAGE" "$role" >/dev/null
