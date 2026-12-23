@@ -846,9 +846,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             # A $( in a key or in a value is the one of another value, badly closed
             closed = re.match(r'(?:\s*\$\((?:(?!\$\(|\)\$).)*\)\$)*\s*$', values)
             if not closed or not key.strip() or '$(' in key or ')$' in key:
+                # The value can be a password: it must not go to the log
                 warnings.append("'%s' in %s is not well written: an element is key$(value)$, "
                                 "and a comma separates it from the next one"
-                                % ((key + values).strip(), prop))
+                                % (re.sub(r'(?s)\(.*', '(...', key + values).strip(), prop))
                 continue
             nb_values = values.count(')$')
             given = {'VALUE%d' % (i + 1) for i in range(nb_values)}

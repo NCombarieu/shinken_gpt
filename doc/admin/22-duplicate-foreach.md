@@ -88,7 +88,7 @@ liste :
 
 | Avertissement | Cause |
 |---|---|
-| `'donnees$(/srv/data' in _DISQUES is not well written` | valeur mal fermée, ou virgule oubliée entre deux éléments |
+| `'donnees$(...' in _DISQUES is not well written` | valeur mal fermée, ou virgule oubliée entre deux éléments |
 | `the service … uses $VALUE$, but these keys of _DISQUES do not give it: …` | élément sans valeur, et service sans `default_value` |
 | `the '+' of _DISQUES is a part of its first key` | `+` ne s'ajoute pas à la liste du modèle : une macro personnalisée la remplace toujours. Écrire la liste entière |
 

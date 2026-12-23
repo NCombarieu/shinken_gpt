@@ -133,12 +133,13 @@ define service{
         self.assertIn("the '+' of _!DISKS", warning)
 
     def test_value_not_closed(self):
-        for disks, element in (('a$(1)$,b$(2', 'b$(2'), ('b(2)$', 'b(2)$'), ('b$(2)', 'b$(2)'),
+        for disks, element in (('a$(1)$,b$(2', 'b$(...'), ('b(2)$', 'b(...'),
+                               ('b$(2)', 'b$(...'),
                                # The next element is lost
-                               ('a$(1, b$(2)$', 'a$(1, b$(2)$'),
-                               ('a$(1)$$(2$, b$(3)$', 'a$(1)$$(2$, b$(3)$'),
-                               ('a$(1)$ b$(2)$, c$(3)$', 'a$(1)$ b$(2)$'),
-                               ('$(1)$', '$(1)$')):
+                               ('a$(1, b$(2)$', 'a$(...'),
+                               ('a$(1)$$(2$, b$(3)$', 'a$(...'),
+                               ('a$(1)$ b$(2)$, c$(3)$', 'a$(...'),
+                               ('$(1)$', '$(...')):
             with self.subTest(disks=disks):
                 warning, = self.warnings(disks)
                 self.assertIn("'%s' in _DISKS is not well written" % element, warning)
