@@ -241,6 +241,9 @@ Shinken ChangeLog
              maintenance se termine quand plus aucun check ne la confirme.
         Fix: un downtime flexible démarre si l'objet est déjà en problème HARD ; un downtime
              déclenché démarre si l'autre est déjà en cours.
+        Fix: les notifications qu'un reactionner avait prises avant de disparaître sont
+             renvoyées même si time_to_orphanage ou check_for_orphaned_* vaut 0. Ce 0 ne
+             vaut que pour les checks et les event handlers.
         Fix: ocsp_command et ochp_command qui dépassent leur délai n'arrêtent plus le
              scheduler, et respectent reactionner_tag.
         Enh: l'échec d'un event handler, d'un snapshot, ou d'une commande de performance ou

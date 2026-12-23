@@ -390,7 +390,9 @@ DESCRIPTIONS = {
     'business_rule_service_notification_options': "Remplace `notification_options` des services "
                                                   "membres de la règle métier.",
     'time_to_orphanage': "Secondes après lesquelles un check envoyé, dont le résultat n'est pas "
-                         "revenu, est abandonné et relancé. 0 = jamais.",
+                         "revenu, est abandonné et relancé. 0 = jamais. Vaut aussi pour les "
+                         "event handlers et les notifications ; avec 0, une notification est "
+                         "quand même renvoyée après 300 secondes.",
     'snapshot_command': "Commande lancée pendant un problème, pour garder une trace (liste des "
                         "processus, par exemple). Son résultat va aux modules du broker ; aucun "
                         "module livré ne le garde.",

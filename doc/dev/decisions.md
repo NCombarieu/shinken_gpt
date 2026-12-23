@@ -187,7 +187,8 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
     sans danger.
   - Le **reactionner** disparaît, ou le **scheduler** redémarre pendant l'envoi :
     personne ne dira plus rien. Le scheduler renvoie la notification après 5 minutes
-    (`time_to_orphanage`). Une alerte en double vaut mieux qu'une alerte perdue.
+    (`time_to_orphanage`), même si cette valeur est 0. Une alerte en double vaut mieux
+    qu'une alerte perdue.
 - **Conséquence.** Dans le second cas, un mail peut partir deux fois. Un event handler
   aussi, si c'est le reactionner qui a disparu ; il n'est pas gardé au redémarrage du
   scheduler.
