@@ -29,9 +29,9 @@ import copy
 
 from shinken.log import logger
 from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem
-from .livestatus_lines import split_lines
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
+from .livestatus_lines import split_lines
 from .livestatus_constraints import LiveStatusConstraints
 from .livestatus_query_metainfo import LiveStatusQueryMetainfo
 from .livestatus_response import Separators
