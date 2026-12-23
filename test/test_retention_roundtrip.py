@@ -156,6 +156,49 @@ class TestRetentionRoundTrip(ShinkenTest):
                              'process_perf_data', 'flap_detection_enabled'):
                     self.assertEqual('conf', getattr(item, prop), prop)
 
+    def test_comment_of_a_restored_downtime(self):
+        """The automatic comment goes away with its downtime"""
+        now = int(time.time())
+        for name in ('HOST_DOWNTIME;test_host_0', 'SVC_DOWNTIME;test_host_0;test_ok_0'):
+            # One that ends and one that is cancelled
+            for start in (now, now + 10000):
+                self.sched.run_external_command('[%d] SCHEDULE_%s;%d;%d;1;0;0;admin;x' % (
+                    now, name, start, start + 600))
+        self.sched.run_external_command('[%d] ADD_HOST_COMMENT;test_host_0;1;admin;y' % now)
+        self.sched.update_downtimes_and_comments()
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([3, 2], [len(host.comments), len(svc.comments)])
+        time.sleep(601)
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([2, 1], [len(host.comments), len(svc.comments)])
+        for item, name in ((host, 'HOST'), (svc, 'SVC')):
+            self.sched.run_external_command('[%d] DEL_%s_DOWNTIME;%d' % (
+                now, name, item.downtimes[0].id))
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(['y'], [c.comment for c in host.comments])
+        self.assertEqual([], svc.comments)
+        self.assertEqual(['y'], [c.comment for c in self.sched.comments.values()])
+
+    def test_comments_left_by_an_older_version(self):
+        host, svc = self._objects()
+        now = int(time.time())
+        self.sched.run_external_command(
+            '[%d] SCHEDULE_HOST_DOWNTIME;test_host_0;%d;%d;1;0;0;admin;x' % (now, now, now + 600))
+        # Not known: do not delete the comment of the downtime that is still there
+        del host.downtimes[0].comment_id
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(1, len(host.comments))
+        time.sleep(601)
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(([], 1), (host.downtimes, len(host.comments)))
+        # No more downtime, at the next restart
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([], host.comments)
+        self.assertEqual({}, self.sched.comments)
+
 
 if __name__ == '__main__':
     unittest.main()

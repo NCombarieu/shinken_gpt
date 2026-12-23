@@ -59,6 +59,8 @@ class Downtime:
         'real_end_time':      IntegerProp(default=0),
         'author':             StringProp(default='', fill_brok=['full_status']),
         'comment':            StringProp(default=''),
+        # The automatic comment, see add_automatic_comment()
+        'comment_id':         IntegerProp(default=0),
         'is_in_effect':       BoolProp(default=False),
         'has_been_triggered': BoolProp(default=False),
         'can_be_deleted':     BoolProp(default=False),

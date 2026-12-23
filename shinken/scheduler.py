@@ -1114,18 +1114,24 @@ class Scheduler(object):
             self.add(a)
             # Also raise the action id, so ids do not overlap
             a.assume_at_least_id(a.id)
-        for dt in o.downtimes:
-            dt.ref = o
-            if getattr(dt, 'extra_comment', None) is not None:
-                dt.extra_comment.ref = o
-            else:
-                dt.extra_comment = None
-            Downtime.id = max(Downtime.id, dt.id + 1)
-            self.add(dt)
         for c in o.comments:
             c.ref = o
             self.add(c)
             Comment.id = max(Comment.id, c.id + 1)
+        comments = {c.id: c for c in o.comments}
+        for dt in o.downtimes:
+            dt.ref = o
+            # It will be deleted with the downtime
+            dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
+            Downtime.id = max(Downtime.id, dt.id + 1)
+            self.add(dt)
+        # The older versions did not save comment_id, and so left the comments of the downtimes
+        # that were over
+        if all(hasattr(dt, 'comment_id') for dt in o.downtimes):
+            used = [dt.extra_comment for dt in o.downtimes]
+            for c in o.comments:
+                if c.entry_type == 2 and c not in used:
+                    c.can_be_deleted = True
         if o.acknowledgement is not None:
             o.acknowledgement.ref = o
             Acknowledge.id = max(Acknowledge.id, o.acknowledgement.id + 1)
