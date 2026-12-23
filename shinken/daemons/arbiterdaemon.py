@@ -57,6 +57,9 @@ class IForArbiter(Interface):
     def have_conf(self, magic_hash):
         # Beware, we got an str in entry, not an int
         magic_hash = int(magic_hash)
+        # The master has just sent it, we load it in a moment
+        if self.app.new_conf is not None:
+            return True
         # I've got a conf and a good one
         if self.app.cur_conf and self.app.cur_conf.magic_hash == magic_hash:
             return True

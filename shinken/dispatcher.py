@@ -492,7 +492,8 @@ class Dispatcher:
                         conf_package = {
                             'conf': s_conf, 'override_conf': override_conf,
                             'modules': sched.modules, 'satellites': satellites_for_sched,
-                            'instance_name': sched.scheduler_name, 'push_flavor': conf.push_flavor,
+                            'instance_name': sched.scheduler_name, 'instance_id': conf.id,
+                            'push_flavor': conf.push_flavor,
                             'skip_initial_broks': sched.skip_initial_broks,
                             'accept_passive_unknown_check_results':
                                 sched.accept_passive_unknown_check_results,

@@ -419,18 +419,18 @@ class Shinken(BaseSatellite):
             self.raw_conf = self.new_conf
         else:
             self.raw_conf = None
-        self.new_conf = None
         if self.aggressive_memory_management:
             free_memory()
 
         # Tag the conf with our data
-        self.conf = conf
-        self.conf.push_flavor = push_flavor
-        self.conf.instance_name = instance_name
-        self.conf.skip_initial_broks = skip_initial_broks
-        self.conf.accept_passive_unknown_check_results = accept_passive_unknown_check_results
+        conf.push_flavor = push_flavor
+        conf.instance_name = instance_name
+        conf.skip_initial_broks = skip_initial_broks
+        conf.accept_passive_unknown_check_results = accept_passive_unknown_check_results
 
+        self.conf = conf
         self.cur_conf = conf
+        self.new_conf = None
         self.override_conf = override_conf
         self.modules = modules
         self.satellites = satellites
@@ -556,10 +556,15 @@ class Shinken(BaseSatellite):
     # Give the arbiter the data about what I manage
     # for me it's just my instance_id and my push flavor
     def what_i_managed(self):
-        if hasattr(self, 'conf'):
-            return {self.conf.instance_id: self.conf.push_flavor}
-        else:
+        # Called without the global lock
+        new_conf, conf = self.new_conf, self.cur_conf
+        # I have it, I will use it in a moment: it must not be given to someone else.
+        # An old arbiter does not give its id
+        if new_conf is not None and 'instance_id' in new_conf:
+            return {new_conf['instance_id']: new_conf['push_flavor']}
+        if conf is None:
             return {}
+        return {conf.instance_id: conf.push_flavor}
 
     # our main function, launch after the init
     def main(self):

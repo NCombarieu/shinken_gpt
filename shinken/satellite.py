@@ -173,7 +173,7 @@ class IForArbiter(Interface):
     doc = 'Does the daemon got configuration (receiver)'
     # NB: only useful for receiver
     def got_conf(self):
-        return self.app.cur_conf is not None
+        return self.app.cur_conf is not None or self.app.new_conf is not None
     got_conf.need_lock = False
     got_conf.doc = doc
 
@@ -294,10 +294,15 @@ class BaseSatellite(Daemon):
     # for me it's the ids of my schedulers
     def what_i_managed(self):
         r = {}
+        new_conf = self.new_conf
         # Called without the global lock, so the main thread can add or remove
         # a scheduler during the loop
         for (k, v) in list(self.schedulers.items()):
             r[k] = v['push_flavor']
+        # I have it, I will use it in a moment: it must not be sent to someone else
+        if new_conf is not None:
+            for (k, v) in new_conf['schedulers'].items():
+                r[k] = v['push_flavor']
         return r
 
 
