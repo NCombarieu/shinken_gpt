@@ -60,27 +60,31 @@ class TestDaemonUnrecoverable(unittest.TestCase):
 
     def test_exit_with_external_modules(self):
         common = 'None, False, False, False, None'
+        procs = {}
         for module, cls, args in (
                 ('arbiterdaemon', 'Arbiter', '[""], False, False, False, None, None'),
                 ('schedulerdaemon', 'Shinken', common), ('receiverdaemon', 'Receiver', common),
                 ('brokerdaemon', 'Broker', common),
                 ('pollerdaemon', 'Poller', common + ', None')):
-            proc = subprocess.Popen(
+            procs[cls] = subprocess.Popen(
                 [sys.executable, '-c', SCRIPT % {'module': module, 'cls': cls, 'args': args}],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            self.addCleanup(self.kill, procs[cls])
+        for cls, proc in procs.items():
             try:
-                output = proc.communicate(timeout=20)[0].decode()
+                output = proc.communicate(timeout=30)[0].decode()
             except subprocess.TimeoutExpired:
                 self.fail('%s: still alive' % cls)
-            finally:
-                # Do not leave the modules behind
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.communicate()
             self.assertEqual(1, proc.returncode, output)
             self.assertIn('RuntimeError: the main loop is broken', output)
+
+    # Do not leave the modules behind
+    def kill(self, proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
 
 
 if __name__ == '__main__':
