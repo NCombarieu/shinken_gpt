@@ -971,10 +971,12 @@ class Arbiter(Daemon):
         self.loading = True
         self.dispatcher = Dispatcher(self.conf, self.me)
         self.dispatcher.check_alive()
-        self.dispatcher.check_dispatch()
-        # REF: doc/shinken-conf-dispatching.png (3)
-        self.dispatcher.dispatch()
-        self.dispatcher.push_host_names()
+        # As in the loop below: the master may have spoken during these checks
+        if self.must_run:
+            self.dispatcher.check_dispatch()
+            # REF: doc/shinken-conf-dispatching.png (3)
+            self.dispatcher.dispatch()
+            self.dispatcher.push_host_names()
 
         suppl_socks = None
 

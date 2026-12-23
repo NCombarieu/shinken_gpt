@@ -373,6 +373,24 @@ class TestArbiterSpare(FakeSatellitesTest):
         self.assertEqual(1, len(sched.confs))
         self.assert_no_log_match('Another arbiter')
 
+    def test_the_master_is_back_during_the_first_checks(self):
+        """The spare arbiter takes the lead, and gave nothing yet"""
+        spare = self.get_waiting_spare()
+        spare.must_run = True
+        sched = self.daemons['scheduler-master']
+        sched.managed = {0: 12}
+        poller = self.daemons['poller-1']
+        answer = poller.answer
+
+        def master_is_back(path, args):
+            spare.interface.do_not_run()
+            return answer(path, args)
+        poller.answer = master_is_back
+        spare.run()
+        self.assertFalse(spare.must_run)
+        self.assertEqual([], [name for name, daemon in self.daemons.items() if daemon.confs])
+        self.assertEqual({0: 12}, sched.managed)
+
     def test_time_of_the_system_changes(self):
         """The master did not stop to speak"""
         spare = self.get_waiting_spare()
