@@ -171,6 +171,65 @@ class TestAnswers(lib.LivestatusTest):
                     'Stats: sum latency as lat\nColumnHeaders: on\n\n'))
 
 
+class TestKeepAlive(lib.LivestatusTest):
+    """When the server closes the connection."""
+
+    QUERY = b'GET contacts\nColumns: name\nResponseHeader: fixed16\n'
+    ANSWER = (200, b'test_contact\n')
+
+    def test_closed_after_the_answer_by_default(self):
+        broker = self.make_broker()
+        for header in (b'', b'KeepAlive: off\n'):
+            thread, sock = self.connect(broker)
+            sock.sendall(self.QUERY + header + b'\n')  # no half-close
+            self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+            self.assertEqual(b'', lib.read_all(sock, timeout=2))
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+
+    def test_kept_open_on_request(self):
+        broker = self.make_broker()
+        for header in (b'KeepAlive: on\n', b'KeepAlive:on\r\n'):
+            _, sock = self.connect(broker)
+            for _ in range(3):
+                sock.sendall(self.QUERY + header + b'\n')
+                self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+            # The last query says that it is the last one
+            sock.sendall(self.QUERY + b'\n')
+            self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+            self.assertEqual(b'', lib.read_all(sock, timeout=2))
+
+    def test_kept_open_after_an_error(self):
+        _, sock = self.connect(self.make_broker())
+        sock.sendall(b'GET nothing\nResponseHeader: fixed16\nKeepAlive: on\n\n')
+        self.assertEqual(404, lib.read_fixed16(sock)[0])
+        sock.sendall(self.QUERY + b'\n')
+        self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+
+    def test_requests_sent_together(self):
+        _, sock = self.connect(self.make_broker())
+        sock.sendall((self.QUERY + b'\n') * 3)
+        for _ in range(3):
+            self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+        self.assertEqual(b'', lib.read_all(sock, timeout=2))
+
+    def test_command_then_query(self):
+        broker = self.make_broker()
+        thread, sock = self.connect(broker)
+        sock.sendall(b'COMMAND [1] DISABLE_NOTIFICATIONS\n\n')
+        self.assertIn('DISABLE_NOTIFICATIONS', broker.from_q.get(timeout=5).cmd_line)
+        sock.sendall(self.QUERY + b'\n')
+        self.assertEqual(self.ANSWER, lib.read_fixed16(sock))
+        self.assertEqual(b'', lib.read_all(sock, timeout=2))
+
+    def test_connection_after_a_command_is_not_kept_for_long(self):
+        thread, sock = self.connect(self.make_broker(), start=False)
+        thread.read_timeout = 1
+        thread.start()
+        sock.sendall(b'COMMAND [1] DISABLE_NOTIFICATIONS\n\n')
+        self.assertEqual(b'', lib.read_all(sock, timeout=5))
+
+
 class TestTimeouts(lib.LivestatusTest):
     """A silent client does not keep its thread and its socket for ever."""
 

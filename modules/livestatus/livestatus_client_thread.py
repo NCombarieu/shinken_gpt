@@ -26,6 +26,9 @@ RECV_SIZE = 8192
 # may follow a carriage return.
 END_OF_REQUEST = re.compile(rb'\r?\n\r?\n')
 
+# Header of the clients which want to send other requests on the connection
+KEEPALIVE_HEADER = re.compile(r'^KeepAlive:[ \t]*on[ \t]*\r?$', re.MULTILINE)
+
 # Default size limit of one request, in bytes
 MAX_REQUEST_SIZE = 1024 * 1024
 
@@ -166,8 +169,9 @@ class LiveStatusClientThread(threading.Thread):
         self.last_read = time.monotonic()
         return data
 
-    def read_request(self):
+    def read_request(self, idle_timeout):
         '''
+        :param idle_timeout: how many seconds to wait for the beginning of the request
         :return: a full bytes buffer which should contain a valid LiveStatus request
         '''
         request = self.get_request()  # there can be already buffered request
@@ -194,7 +198,7 @@ class LiveStatusClientThread(threading.Thread):
             if self.buffer.strip():
                 if silence > self.read_timeout:
                     raise Error.ClientTimeout('Timeout reading full request from client')
-            elif silence > self.idle_timeout:
+            elif silence > idle_timeout:
                 self.logger.debug('Client %s closed: idle for %d seconds',
                                   self.client_name, silence)
                 raise Error.client_left
@@ -251,13 +255,16 @@ class LiveStatusClientThread(threading.Thread):
 
 
     def handle_request(self, request_data):
+        '''
+        :return: True if an answer was sent, False for a request without answer
+        '''
         response, _ = self.livestatus.handle_request(request_data)
 
         try:
             if not response:
                 # COMMAND requests (and unparsable input) produce no
                 # output at all: there is nothing to send back.
-                return
+                return False
             if type(response) is list:
                 # A wait query is returned as [wait_query, query].
                 response = self.handle_wait_query(*response)
@@ -271,18 +278,31 @@ class LiveStatusClientThread(threading.Thread):
                 response.responseheader = 'fixed16'
             output, _ = response.respond()
             self.send_response(output)
+        return True
 
     def run(self):
         assert isinstance(self.livestatus, LiveStatus)
         self.livestatus.db.open()
+        idle_timeout = self.idle_timeout
         try:
             while not self.stop_requested:
                 # note: self.stop_requested is(SHOULD BE) checked in all our inner loops
-                request_bytes = self.read_request()
+                request_bytes = self.read_request(idle_timeout)
                 # The rest of the livestatus query pipeline was written for
                 # Python 2, where str was bytes: decode once here so string
                 # ops like "':' in line" downstream keep working on Python 3.
-                self.handle_request(request_bytes.decode('utf-8', 'replace'))
+                request_data = request_bytes.decode('utf-8', 'replace')
+                answered = self.handle_request(request_data)
+                if KEEPALIVE_HEADER.search(request_data):
+                    idle_timeout = self.idle_timeout
+                    continue
+                # Without KeepAlive the end of file tells the client that the
+                # answer is complete. The other requests it already sent are
+                # answered first. A COMMAND has no answer, so the connection
+                # stays open, but not for long.
+                if answered and not self.buffer.strip():
+                    break
+                idle_timeout = self.read_timeout
         except Error.Interrupted:
             pass
         except Error.ClientLeft as err:
