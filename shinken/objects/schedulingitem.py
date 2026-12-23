@@ -2036,6 +2036,9 @@ class SchedulingItem(Item):
             state = self.state
             c.execution_time = 0
             c.output = self.output
+        else:
+            state = 3
+            c.output = "Unknown internal command: %s" % c.command
         c.long_output = c.output
         c.check_time = time.time()
         c.exit_status = state
