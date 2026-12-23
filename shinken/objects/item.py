@@ -115,10 +115,11 @@ class Item(object):
                     self.configuration_warnings.append(warning)
                     val = ToGuessProp.pythonize(params[key])
             except (PythonizeError, ValueError) as expt:
+                reason = str(expt)
                 if params[key] in ('null', ['null']):
-                    expt = ("null only cancels the inheritance of a name or of a list, write "
-                            "the value that you want")
-                err = "Error while pythonizing parameter '%s': %s" % (key, expt)
+                    reason = ("null only cancels the inheritance of a name or of a list, write "
+                              "the value that you want")
+                err = "Error while pythonizing parameter '%s': %s" % (key, reason)
                 self.configuration_errors.append(err)
                 continue
 

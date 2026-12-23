@@ -435,6 +435,7 @@ class Arbiter(Daemon):
         # Raise warning about currently unmanaged parameters
         if self.verify_only:
             self.conf.warn_about_unmanaged_parameters()
+            self.conf.warn_about_unmanaged_directives()
 
         # Explode global conf parameters into Classes
         self.conf.explode_global_conf()

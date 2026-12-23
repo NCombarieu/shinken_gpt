@@ -44,6 +44,11 @@ class TestArbiterVerify(ConfFromText):
         self.assertEqual(0, code, output)
         self.assertIn('Things look okay', output)
 
+    def test_directive_that_changes_nothing(self):
+        code, output = self.verify_objects(HOST % 'retain_status_information 0')
+        self.assertEqual(0, code, output)
+        self.assertIn('The directive retain_status_information is not managed', output)
+
     def test_missing_modules_dir(self):
         for path in ('/nonexistent/modules', __file__):
             code, output = self.verify(HOST % '', 'modules_dir=%s\n' % path)

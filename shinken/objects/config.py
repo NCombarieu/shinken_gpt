@@ -1472,7 +1472,13 @@ class Config(Item):
                            "Ask for it on the developer mailinglist %s or submit a pull "
                            "request on the Shinken github ", mailing_list_uri)
 
-        # The configurations of Nagios often set these directives to what Shinken always does
+
+    def warn_about_unmanaged_directives(self):
+        """Warn about the directives of the objects that ask for what Shinken does not do.
+
+        The usual values give no warning: the configurations of Nagios often have these
+        directives everywhere, with what Shinken always does.
+        """
         for objects in (self.hosts, self.services, self.contacts, self.pollers,
                         self.reactionners):
             for prop, entry in objects.inner_class.properties.items():

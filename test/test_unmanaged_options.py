@@ -18,6 +18,7 @@ class TestUnmanagedOptions(ConfFromText):
         with self.assertLogs('Shinken', logging.WARNING) as logs:
             logging.getLogger('Shinken').warning('start')
             self.conf.warn_about_unmanaged_parameters()
+            self.conf.warn_about_unmanaged_directives()
         return logs.output[1:]
 
     def test_shinken_cfg(self):
