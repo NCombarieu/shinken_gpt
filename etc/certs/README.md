@@ -1,51 +1,96 @@
 # Certificats
 
 Ce dossier est monté dans les conteneurs sur `/etc/shinken/certs/`. Il ne
-contient aucun certificat : **ne versionnez jamais de clé privée**. Déposez
-ici vos propres fichiers, générés sur le serveur de supervision.
+contient aucun certificat : **ne versionnez jamais de clé privée** (git ignore
+déjà les fichiers déposés ici).
 
 ## Certificats des daemons (`use_ssl=1`)
 
-Le script `deploy/gen-certs.sh` crée une autorité (CA) et le certificat que
-présentent les daemons. Depuis la racine du dépôt :
+TLS chiffre les échanges entre daemons. Il est utile avec plusieurs machines :
+voir [sécurité](../../doc/exploitation/09-securite.md#chiffrer-les-échanges-tls).
+
+### 1. Créer l'autorité et le certificat
+
+Le script `deploy/gen-certs.sh` crée une autorité (CA) et un certificat, le même
+pour tous les daemons. Il demande `openssl`. Depuis la racine du dépôt :
 
 ```bash
 deploy/gen-certs.sh                         # une seule machine, conteneurs compris
 deploy/gen-certs.sh poller-2 192.0.2.7      # en plus : autres noms et adresses
 ```
 
-| Fichier | Rôle |
-|---|---|
-| `ca.pem` | autorité, à copier sur chaque machine (`ca_cert`) |
-| `server.cert`, `server.key` | certificat et clé des daemons, à copier sur chaque machine |
-| `ca.key` | clé de l'autorité : à garder hors ligne, les daemons n'en ont pas besoin |
-
-Le certificat doit porter tous les noms et adresses écrits dans `address`
-(`pollers/`, `schedulers/`, etc.). Le script ne remplace aucun fichier : pour
-ajouter un nom, supprimez `server.cert` et `server.key` puis relancez-le avec
-`ca.key`.
-
-Rendez ensuite la clé lisible par l'utilisateur des conteneurs uniquement
-(Podman rootless) :
+Avec les paquets deb et rpm :
 
 ```bash
-podman unshare chown 10001:10001 etc/certs/server.key
+sudo /usr/lib/shinken/gen-certs.sh -d /etc/shinken/certs poller1.example.com
 ```
 
-Puis activez le chiffrement partout en même temps, car un daemon en HTTPS ne
-répond plus en HTTP :
+| Fichier | Rôle | Durée |
+|---|---|---|
+| `ca.pem` | autorité, à copier sur chaque machine (`ca_cert`) | 10 ans |
+| `server.cert`, `server.key` | certificat et clé des daemons, à copier sur chaque machine | 5 ans |
+| `ca.key` | clé de l'autorité : à garder hors ligne, les daemons n'en ont pas besoin | |
 
-- `use_ssl=1` dans `shinken.cfg` et dans chaque `daemons/*.ini` ;
-- `use_ssl 1` dans chaque daemon déclaré (`arbiters/`, `schedulers/`,
-  `pollers/`, `reactionners/`, `brokers/`, `receivers/`) ;
-- en conteneur, l'option `--ssl` de `shinken-healthcheck` dans le test de
-  santé (`healthcheck` de `compose.yaml`, ou `HealthCmd=` des quadlets).
+Le certificat porte toujours les noms `arbiter`, `scheduler`, `poller`,
+`reactionner`, `broker`, `receiver`, `localhost` et l'adresse `127.0.0.1`.
+Ajoutez tous les autres noms et adresses écrits dans `address` (`pollers/`,
+`schedulers/`, etc.).
 
-Les chemins par défaut (`/etc/shinken/certs/ca.pem`, `server.cert` et
-`server.key`) conviennent. Un certificat signé par une autre autorité est
-refusé ; `hard_ssl_name_check 1` dans la déclaration d'un daemon exige aussi
-que son certificat porte son `address`. Voir
-[doc/exploitation/09-securite.md](../../doc/exploitation/09-securite.md).
+Le script ne remplace aucun fichier. Pour ajouter un nom ou renouveler le
+certificat, supprimez `server.cert` et `server.key`, remettez `ca.key`, puis
+relancez-le avec tous les noms. L'autorité ne change pas : vous pouvez remplacer
+les fichiers et redémarrer une machine après l'autre.
+
+### 2. Rendre la clé lisible par les daemons, et par eux seuls
+
+```bash
+podman unshare chown 10001:10001 etc/certs/server.key     # conteneurs sans root
+
+sudo chown root:shinken /etc/shinken/certs/server.key     # paquets
+sudo chmod 640 /etc/shinken/certs/server.key
+```
+
+### 3. Activer TLS partout en même temps
+
+Un daemon en HTTPS ne répond plus en HTTP. Arrêtez tout, modifiez la
+configuration de chaque machine, puis redémarrez tout.
+
+- Dans `shinken.cfg` : `use_ssl=1`. Les trois chemins y sont déjà. Les daemons
+  déclarés dans `arbiters/`, `schedulers/`, `pollers/`, etc. suivent, sauf si leur
+  déclaration contient `use_ssl`.
+- Dans **chaque** `daemons/*.ini` : `use_ssl=1`, et **décommentez** les trois
+  chemins. Sans eux, le daemon s'arrête avec `the SSL certificate … is missing`.
+
+```bash
+sed -i -E -e 's/^use_ssl=0/use_ssl=1/' \
+    -e 's/^#(ca_cert|server_cert|server_key)=/\1=/' etc/daemons/*.ini
+sed -i -E 's/^use_ssl=0/use_ssl=1/' etc/shinken.cfg
+```
+
+Le test de santé des conteneurs lit lui-même `use_ssl` : il n'y a rien à changer
+dans `compose.yaml` ni dans les quadlets.
+
+### 4. Vérifier
+
+```bash
+podman-compose exec scheduler shinken-healthcheck --daemon auto   # conteneurs
+sudo -u shinken shinken-healthcheck --daemon scheduler            # paquets
+```
+
+La réponse attendue est `OK - scheduler answers on port 7768`. Répétez pour
+chaque daemon, puis cherchez `SSL` dans `arbiterd.log`.
+
+### Ce qui est vérifié
+
+| Contrôle | Réglage | Message en cas d'échec, dans le journal de l'arbiter |
+|---|---|---|
+| le certificat est signé par votre autorité | `ca_cert`, toujours actif s'il est rempli | `SSL certificate problem: …` |
+| le certificat porte l'`address` du daemon | `hard_ssl_name_check 1` dans la déclaration du daemon (`pollers/*.cfg`…) | `no alternative certificate subject name matches target hostname 'poller-2'` |
+
+Les déclarations fournies contiennent `hard_ssl_name_check 0`. **Sans cette
+ligne, le nom est vérifié.** Avec une autorité qui ne sert qu'à Shinken, comme
+celle du script, la vérification du nom apporte peu. Mettez `1` partout si
+l'autorité signe aussi d'autres serveurs.
 
 ## Certificats NRPE (TLS client)
 

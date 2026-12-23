@@ -58,32 +58,37 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
   l'entrypoint remplace l'adresse `localhost` d'un daemon par son nom.
 - **Limites** : `PidsLimit=` (processus et threads) et `PodmanArgs=--memory=`.
   Un conteneur qui dépasse sa mémoire est arrêté, puis relancé par systemd.
+  Valeurs et dimensionnement :
+  [processus et ressources](../doc/exploitation/12-processus-et-ressources.md#limites-des-conteneurs).
+- **Écriture** : l'image est en lecture seule. Un conteneur n'écrit que dans les
+  deux volumes, `/tmp` et `/run/shinken`. Un module qui écrit ailleurs demande un
+  `Volume=` de plus.
 
 ## Secret partagé
 
-Un daemon ne répond qu'aux requêtes qui portent le secret partagé (sauf
-`/ping`). Sur une seule machine, il n'y a rien à faire : le premier conteneur
-démarré crée `shared_secret` dans le volume `shinken-data`, commun aux six.
+Un daemon ne répond qu'aux requêtes qui portent le secret partagé. Sur une seule
+machine, il n'y a rien à faire : le premier conteneur démarré crée
+`shared_secret` dans le volume `shinken-data`, commun aux six. **Ce volume doit
+donc rester commun.**
 
-Avec plusieurs machines, tous les daemons doivent recevoir le même secret :
+Avec plusieurs machines, tous les daemons doivent recevoir le même secret : voir
+[copier le secret](../doc/exploitation/09-securite.md#copier-le-secret-sur-chaque-machine),
+avec les lignes `Secret=` à ajouter aux quadlets.
 
-```sh
-# Une seule fois : un mot au hasard, lisible par vous seul
-(umask 077; openssl rand -hex 32 > shared_secret)
-# Sur chaque machine, après y avoir copié le fichier
-podman secret create shinken-shared-secret shared_secret && rm shared_secret
-```
+## Test de santé
 
-Puis, dans la section `[Container]` de chaque quadlet :
+Le test de l'image (`shinken-healthcheck --daemon auto`) vérifie que chaque
+daemon répond et que sa boucle principale tourne. Celui du broker exige aussi une
+réponse de Livestatus. Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois
+les satellites sains.
+
+Un daemon dont la boucle n'a pas tourné depuis 180 secondes devient *unhealthy*.
+Pour changer ce délai (0 = pas de contrôle), dans la section `[Container]` :
 
 ```ini
-Secret=shinken-shared-secret,uid=10001,mode=0400
-Environment=SHINKEN_SHARED_SECRET_FILE=/run/secrets/shinken-shared-secret
+Environment=SHINKEN_MAX_LOOP_AGE=600
 ```
 
-Pour changer le secret : arrêter tous les daemons, remplacer le fichier (ou le
-secret Podman) partout, puis tout redémarrer.
-
-Le healthcheck de l'image (`shinken-healthcheck --daemon auto`) vérifie que
-chaque daemon répond sur son port ; celui du broker exige aussi Livestatus.
-Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois les satellites sains.
+Podman ne redémarre **pas** un conteneur *unhealthy*, sauf si vous ajoutez
+`HealthOnFailure=stop` au quadlet (non essayé) : systemd le relance alors. Détails et
+précautions : [surveiller Shinken](../doc/exploitation/07-surveiller-shinken.md).

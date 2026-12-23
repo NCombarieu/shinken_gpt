@@ -66,6 +66,18 @@ define contact {
 | login **sans** contact correspondant | **rien**, sans message d'erreur |
 | login avec le rôle `authorized_for_all_hosts` / `_services` | tout, même sans être contact |
 
+Avec `AuthUser`, l'historique, les commentaires et les downtimes sont filtrés de la même
+façon. **Les contacts, les groupes de contacts, les commandes et les périodes ne le sont
+pas** : Livestatus les donne en entier. C'est Thruk qui en réserve la lecture au rôle
+`authorized_for_configuration_information`.
+
+> **Attention** — `AuthUser` est une déclaration du client, pas une authentification. Qui
+> joint le port 50000 sans passer par Thruk peut donner le nom qu'il veut, ou aucun, et
+> voit alors tout. `require_authuser 1`, dans `etc/modules/livestatus.cfg`, refuse les
+> requêtes sans nom (erreur 403). Il ne convient pas à Thruk, qui n'envoie pas de nom pour
+> les comptes autorisés à tout voir. Ne l'activez qu'avec une interface qui en envoie
+> toujours un.
+
 Pour qu'un utilisateur voie sans recevoir de notifications, créez un
 contact sans notification (modèle `etc/contacts/guest.cfg` :
 `host_notifications_enabled 0`, `service_notifications_enabled 0`).
@@ -133,9 +145,10 @@ secrets dans des fichiers (voir [checks à distance](../admin/06-checks-a-distan
    ```
 
    La commande affiche la liste des hôtes que voit `alice`, vide si elle
-   n'est contact de rien, puis rend la main au bout de 5 s (le Livestatus de
-   Shinken garde la connexion ouverte).
-3. Droits : les boutons de commande apparaissent-ils ? Sinon, `cgi.cfg`.
+   n'est contact de rien.
+3. Droits : les boutons de commande apparaissent-ils ? Sinon, `cgi.cfg`. S'ils
+   apparaissent mais n'ont aucun effet, voir
+   [dépannage](04-exposition-et-depannage.md#dépannage).
 
 ## Suite
 
