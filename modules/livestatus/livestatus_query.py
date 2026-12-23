@@ -29,7 +29,7 @@ import time
 import copy
 import traceback
 from io import StringIO
-from itertools import islice
+from itertools import chain, islice
 from statistics import pstdev
 
 try:
@@ -401,7 +401,10 @@ class LiveStatusQuery(object):
 
         if cacheable and not cache_hit:
             # We cannot cache generators, so we must first read them into a list
-            result = [r for r in result]
+            rows = iter(result)
+            result = list(islice(rows, self.query_cache.max_rows + 1))
+            if len(result) > self.query_cache.max_rows:
+                return chain(result, rows)
             # Especially for stats requests also the columns and headers
             # are modified, so we need to save them too.
             self.query_cache.cache_query(self.metainfo, {

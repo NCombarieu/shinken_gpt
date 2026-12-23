@@ -80,6 +80,81 @@ class TestStatsCache(CacheTest):
         self.assertEqual(('80;74;3;3;0\n', True), self.hits(STATS))
 
 
+class TestWhatIsCached(CacheTest):
+
+    def setUp(self):
+        super(TestWhatIsCached, self).setUp()
+        self.svc = self.find_service('test_host_0', 'test_ok_0')
+        self.all_up()
+
+    def test_acknowledged_problem(self):
+        """Only a change of state empties the cache: the other changes must not need it."""
+        request = 'GET services\nFilter: acknowledged = 0\nStats: state = 2\n'
+        self.checks(3, (self.svc, 2, 'CRITICAL'))
+        self.assertEqual(('1\n', False), self.hits(request))
+        self.command('[%d] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;0;0;admin;text'
+                     % time.time())
+        self.checks(1)
+        self.assertEqual(('0\n', False), self.hits(request))
+
+    def test_which_requests(self):
+        past = 'Filter: time <= %d\n' % (time.time() - 3600)
+        for cached, request in (
+                (True, 'GET hosts\nStats: state = 0\n'),
+                (True, 'GET services\nFilter: groups >= ok\nFilter: state = 0\n'),
+                (True, 'GET services\nColumns: description acknowledged\nFilter: state = 0\n'),
+                (True, 'GET services\nColumns: host_name\nStats: state = 0\n'),
+                (False, 'GET services\nColumns: acknowledged\nStats: state = 0\n'),
+                (False, 'GET services\nStatsGroupBy: acknowledged\nStats: state = 0\n'),
+                (False, 'GET services\nStats: state = 0\nStats: latency > 1\nStatsAnd: 2\n'),
+                (False, 'GET hosts\nFilter: scheduled_downtime_depth = 0\n'),
+                (False, 'GET hosts\nFilter: plugin_output ~ UP\n'),
+                (False, 'GET comments\n'), (False, 'GET status\nColumns: program_start\n'),
+                (True, 'GET log\nColumns: message\n' + past),
+                (True, 'GET log\nStats: state = 0\n' + past),
+                (False, 'GET log\nStats: state = 0\n'),
+                (False, 'GET log\nFilter: time <= %d\n' % time.time()),
+                (False, 'GET log\nFilter: time >= 0\n'),
+                (False, 'GET log\n%sFilter: state = 0\nOr: 2\n' % past),
+                (False, 'GET log\n%sNegate:\n' % past),
+                (False, 'GET log\n%sFilter: current_service_state = 0\n' % past)):
+            with self.subTest(request=request):
+                self.assertFalse(self.hits(request)[1])
+                self.assertEqual(cached, self.hits(request)[1])
+
+    def test_columns_of_a_cached_answer(self):
+        """The cache keeps the objects, not their values."""
+        request = 'GET services\nColumns: plugin_output\nFilter: state = 0\n'
+        self.assertEqual(('OK\n', False), self.hits(request))
+        self.checks(1, (self.svc, 0, 'still OK'))
+        self.assertEqual(('still OK\n', True), self.hits(request))
+
+    def test_number_of_answers(self):
+        cache = self.livestatus_broker.query_cache
+        for i in range(500):
+            self.ask('GET hosts\nFilter: name = host-%d\nStats: state = 0\n' % i)
+            self.assertTrue(self.hits('GET hosts\nStats: state = 1\n')[1] or i == 0)
+        self.assertEqual(cache.max_answers, len(cache.answers))
+        cache.max_rows = 1
+        self.assertEqual('test_host_0\ntest_router_0\n', self.ask('GET hosts\nColumns: name\n'))
+        self.assertFalse(self.hits('GET hosts\nColumns: name\n')[1])
+
+    def test_change_during_the_computation(self):
+        """An answer made of old data must not enter the cache after the change."""
+        request = 'GET services\nFilter: state = 2\nStats: state = 2\n'
+        services = self.rg.services
+        itersorted = services.__itersorted__
+
+        def change_after_reading(hints):
+            yield from itersorted(hints)
+            self.checks(1, (self.svc, 2, 'CRITICAL'))
+
+        services.__itersorted__ = change_after_reading
+        self.assertEqual(('0\n', False), self.hits(request))
+        services.__itersorted__ = itersorted
+        self.assertEqual(('1\n', False), self.hits(request))
+
+
 class TestLogHistory(CacheTest):
     """Alerts of several days, over the daily databases, cached or not."""
 
@@ -98,7 +173,7 @@ class TestLogHistory(CacheTest):
         independent_checks(self.find_service('test_host_0', 'test_ok_0'))
         now = time.time()
         midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
-        start, end = midnight - (self.DAYS - 1) * 86400, midnight
+        start, end = midnight - (self.DAYS - 1) * 86400, midnight - 3600
         expected = []
         for day in range(-self.DAYS, 0):
             for number in range(self.ROUNDS):

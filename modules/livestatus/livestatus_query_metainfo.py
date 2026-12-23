@@ -26,55 +26,39 @@ import re
 import time
 from .counter import Counter
 from .livestatus_stack import LiveStatusStack
-from shinken.log import logger
 
 
 # Stats: <aggregator> <column>
 STATS_AGGREGATORS = ('sum', 'min', 'max', 'avg', 'std', 'suminv', 'avginv')
 
 
-def has_not_more_than(list1, list2):
-    return len(set(list1).difference(set(list2))) == 0
-
 """
-There are several categories for queries. Their main difference is the kind
-of event which invalidates the corresponding cache.
+There are several categories for queries. Their difference is the kind of
+event which makes a stored answer wrong. A new configuration removes them all.
 
 - CACHE_IMPOSSIBLE
+the filters or the statistics need a column which can change at any time,
+without the cache knowing it (acknowledged, downtimes, output, times...)
 
-- CACHE_PROGRAM_STATIC
-applies to queries which ask for version numbers etc.
+- CACHE_STATES
+they only need the state of the hosts and services, or what comes from the
+configuration. Wrong after a change of state or state type.
 
-- CACHE_GLOBAL_STATS
-applies to stats queries which ask for state only and don't refer to a specific host/service.
-invalidated by a state change (check_result_brok)
-
-- CACHE_GLOBAL_STATS_WITH_STATETYPE
-the same, but takes hard/soft states into account.
-invalidated by a state change
-invalidated by a state_type change
-
-- CACHE_GLOBAL_STATS_WITH_STATUS
-applies to queries which ask for status (in_downtime/active/passive/...)
-invalidated by changes in status update broks
-
-- CACHE_HOST_STATS
-
-- CACHE_SERVICE_STATS
-
-- CACHE_IRREVERSIBLE_HISTORY
-applies to queries which want to read log data from a time in the past.
-If the columns are not of any type which can change later, this query
-can be cached forever.
-
+- CACHE_HISTORY
+log lines of the past, which do not change.
 """
 CACHE_IMPOSSIBLE = 0
-CACHE_PROGRAM_STATIC = 1
-CACHE_GLOBAL_STATS = 2
-CACHE_GLOBAL_STATS_WITH_STATETYPE = 3
-CACHE_HOST_STATS = 4
-CACHE_SERVICE_STATS = 5
-CACHE_IRREVERSIBLE_HISTORY = 6
+CACHE_STATES = 1
+CACHE_HISTORY = 2
+
+STATE_COLUMNS = {'name', 'host_name', 'description', 'state', 'state_type', 'contacts',
+                 'groups', 'host_groups'}
+HISTORY_COLUMNS = {'attempt', 'class', 'command_name', 'comment', 'contact_name', 'host_name',
+                   'message', 'options', 'plugin_output', 'service_description', 'state',
+                   'state_type', 'time', 'type', 'current_host_groups',
+                   'current_service_groups'}
+# The last lines may not be there yet, if they had to wait in a scheduler
+HISTORY_DELAY = 600
 
 """
 Sometimes it is possible to see from the list of filters that this query's purpose
@@ -148,12 +132,13 @@ class LiveStatusQueryMetainfo(object):
         self.keyword_counter = Counter()
         self.metainfo_filter_stack = LiveStatusQueryMetainfoFilterStack()
         self.structure(data)
-        self.key = hash(str(self.structured_data))
+        self.key = str(self.structured_data)
         self.is_stats = self.keyword_counter['Stats'] > 0
         self.client_localtime = int(time.time())
         self.stats_columns = [f[1] for f in self.structured_data if f[0] == 'Stats']
         self.filter_columns = [f[1] for f in self.structured_data if f[0] == 'Filter']
-        self.columns = [x for f in self.structured_data if f[0] == 'Columns' for x in f[1]]
+        self.columns = [x for f in self.structured_data
+                        if f[0] in ('Columns', 'StatsGroupBy') for x in f[1]]
         self.categorize()
         self.choose_hint()
 
@@ -254,7 +239,9 @@ class LiveStatusQueryMetainfo(object):
                 self.structured_data.append((keyword, line))
             self.keyword_counter[keyword] += 1
         self.metainfo_filter_stack.and_elements(self.metainfo_filter_stack.qsize())
-        self.filter_tree = self.metainfo_filter_stack.get_stack()
+        filter_tree = self.metainfo_filter_stack.get_stack()
+        # What every object of the answer fulfils
+        self.conditions = filter_tree[1] if filter_tree[0] == 'And' else [filter_tree]
 
     def split_command(self, line, splits=1):
         """Create a list from the words of a line"""
@@ -279,45 +266,25 @@ class LiveStatusQueryMetainfo(object):
             return re.sub(re.sub('s$', '', self.table) + '_', '', column, 1)
 
     def is_a_closed_chapter(self):
-        """
-        When the query is asking for log events from a time interval in the
-        past, we can assume that the response will be a good candidate for
-        caching. A precondition is, that only attributes are involved, which
-        can not change over time. (ex. current_host_num_critical_services)
-        """
-        logline_elements = ['attempt', 'class', 'command_name', 'comment', 'contact_name', 'host_name', 'message', 'options', 'plugin_output', 'service_description', 'state', 'state_type', 'time', 'type']
-        logline_elements.extend(['current_host_groups', 'current_service_groups'])
-        if self.table == 'log':
-            limits = sorted([(f[2], float(f[3])) for f in self.structured_data if f[0] == 'Filter' and f[1] == 'time'], key=lambda x: x[1])
-
-            if len(limits) == 2 and limits[1][1] <= int(time.time()) and limits[0][0].startswith('>') and limits[1][0].startswith('<'):
-                if has_not_more_than(self.columns, logline_elements):
-                    return True
-        return False
+        """Whether the query only asks for log lines of the past."""
+        limits = [float(condition[3]) for condition in self.conditions
+                  if condition[0] == 'Filter' and condition[1] == 'time'
+                  and condition[2] in ('<', '<=')]
+        return bool(limits) and min(limits) <= time.time() - HISTORY_DELAY
 
     def categorize(self):
         """
-        Analyze the formalized query (which table, which columns, which
-        filters, stats or not,...) and find a suitable cache_category.
+        Find a cache_category for the query. The columns of the rows do not
+        matter: the cache keeps the objects, and they are read for each answer.
         """
-        # self.table, self.structured_data
-        if self.table == 'status' and has_not_more_than(self.columns, ['livestatus_version', 'program_version', 'program_start']):
-            self.cache_category = CACHE_PROGRAM_STATIC
-        elif not self.keyword_counter['Filter'] and self.table == 'host' and has_not_more_than(self.columns, ['name', 'custom_variable_names', 'custom_variable_values', 'services']):
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.table == 'log' and self.is_stats and has_not_more_than(self.stats_columns, ['state']):
-            # and only 1 timefilter which is >=
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.table == 'services' and self.is_stats and has_not_more_than(self.stats_columns, ['state']):
-            # and only 1 timefilter which is >=
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.is_a_closed_chapter():
-            self.cache_category = CACHE_IRREVERSIBLE_HISTORY
-        elif self.table == 'services' and not self.is_stats and has_not_more_than(self.columns, ['host_name', 'description', 'state', 'state_type']):
-            self.cache_category = CACHE_SERVICE_STATS
-        else:
-            pass
-            logger.debug("[Livestatus Query Metainfo] I cannot cache this %s" % str(self))
+        columns = set(self.filter_columns + self.stats_columns)
+        if self.is_stats:
+            # The groups of the statistics
+            columns.update(self.columns)
+        if self.table in ('hosts', 'services') and columns <= STATE_COLUMNS:
+            self.cache_category = CACHE_STATES
+        elif self.table == 'log' and columns <= HISTORY_COLUMNS and self.is_a_closed_chapter():
+            self.cache_category = CACHE_HISTORY
 
     def equal_values(self, node, attributes):
         """The values of these attributes, if this filter only sets them with =."""
@@ -346,7 +313,7 @@ class LiveStatusQueryMetainfo(object):
         that is a member of the top level And: a member of an Or, or something
         negated, does not limit the answer.
         """
-        conditions = self.filter_tree[1] if self.filter_tree[0] == 'And' else [self.filter_tree]
+        conditions = self.conditions
         # What is contained in a list
         groups = {f[1]: f[3] for f in conditions if f[0] == 'Filter' and f[2] == '>='}
         hints = self.query_hints

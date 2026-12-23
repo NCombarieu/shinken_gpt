@@ -27,7 +27,7 @@ import types
 from shinken.misc.regenerator import Regenerator
 from shinken.util import get_obj_full_name
 from shinken.log import logger
-from .livestatus_query_metainfo import HINT_NONE, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
+from .livestatus_query_metainfo import CACHE_STATES, HINT_NONE, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
 
 
 def itersorted(self, hints=None):
@@ -275,5 +275,10 @@ class LiveStatusRegenerator(Regenerator):
     def register_cache(self, cache):
         self.cache = cache
 
-    def before_after_hook(self, brok, obj):
-        self.cache.impact_assessment(brok, obj)
+    def update_element(self, e, data):
+        def state():
+            return getattr(e, 'state_id', None), getattr(e, 'state_type_id', None)
+        old_state = state()
+        super(LiveStatusRegenerator, self).update_element(e, data)
+        if state() != old_state:
+            self.cache.invalidate_category(CACHE_STATES)
