@@ -797,8 +797,10 @@ class Scheduler(object):
         # These ones run after each check
         if action.type and not self.repeated_failures.allows((item.my_type, action.type)):
             return
-        logger.warning("%s %s command '%s' of '%s' %s", item.my_type.capitalize(), kind,
-                       action.command, item.get_full_name(), failure)
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("%s %s of '%s' %s", item.my_type.capitalize(), kind,
+                       item.get_full_name(), failure)
+        logger.debug("The command that failed is: %s", action.command)
 
 
     # Get the good tabs for links regarding to the kind. If unknown, return None

@@ -74,7 +74,7 @@ Chaque lancement est écrit dans l'historique :
 `SERVICE EVENT HANDLER: srv-web-01;HTTP;CRITICAL;SOFT;2;relancer-apache`.
 Un code retour différent de 0, ou un dépassement de `event_handler_timeout`
 (30 secondes), est écrit avec la sortie du script dans `schedulerd.log` :
-`Service event handler command '…' of 'srv-web-01/HTTP' raised an error (exit code=1): '…'`.
+`Service event handler of 'srv-web-01/HTTP' raised an error (exit code=1): '…'`.
 Terminez donc le script par `exit 0` quand il n'avait rien à faire. S'il laisse
 un programme en arrière-plan, redirigez ses sorties
 (`commande >/dev/null 2>&1 &`).
