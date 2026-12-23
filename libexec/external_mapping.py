@@ -24,8 +24,8 @@ The input file format is:
   host2 ":" vm2
   ...
 
-Spaces around host- and vm-names will be stripped. Lines starting with
-a `#` will be ignored.
+Spaces around host- and vm-names will be stripped. Void lines and lines
+starting with a `#` will be ignored.
 
 You can now get a live update of your dependency tree in shinken for
 your xen/virtualbox/qemu. All you have to do is finding a way to
@@ -51,33 +51,36 @@ except ImportError:  # running outside an installed Shinken
 VERSION = '0.2'
 
 
-def main(input_file, output_file, type):
-    # Check if input_file is newer than output_file
-    if os.path.exists(output_file):
-        if os.path.getmtime(output_file) >= os.path.getmtime(input_file):
-            print("Nothing to do")
-            return True
-    r = []
-    flatmappingfile = open(input_file)
-    try:
-        for line in flatmappingfile:
-            if line.startswith('#'):
-                # this is a comment line, skip it
+def read_mapping(input_file, type):
+    """Return the (parent, child) couples of the flat file."""
+    links = []
+    with open(input_file, encoding='utf-8') as flatmappingfile:
+        for number, line in enumerate(flatmappingfile, 1):
+            line = line.strip()
+            if not line or line.startswith('#'):
                 continue
-            parts = line.split(':')
-            if type == 'service' :
-                v = (('service', parts[0].strip()), ('service', parts[1].strip()))
-            else:
-                v = (('host', parts[0].strip()), ('host', parts[1].strip()))
-            r.append(v)
-    finally:
-        flatmappingfile.close()
+            names = [name.strip() for name in line.split(':')]
+            if len(names) < 2 or not names[0] or not names[1]:
+                raise ValueError("%s line %d: expected parent:child" % (input_file, number))
+            links.append(((type, names[0]), (type, names[1])))
+    return links
 
-    jsonmappingfile = open(output_file, 'w')
+
+def main(input_file, output_file, type):
     try:
-        json.dump(r, jsonmappingfile)
-    finally:
-        jsonmappingfile.close()
+        # Check if input_file is newer than output_file
+        if os.path.exists(output_file):
+            if os.path.getmtime(output_file) >= os.path.getmtime(input_file):
+                print("Nothing to do")
+                return
+        links = read_mapping(input_file, type)
+        # The reader never sees a partial file, and keeps the last one after an error
+        with open(output_file + '.tmp', 'w', encoding='utf-8') as jsonmappingfile:
+            json.dump(links, jsonmappingfile)
+        os.replace(output_file + '.tmp', output_file)
+    except (OSError, ValueError) as exp:
+        print("Error: %s" % exp, file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
@@ -95,5 +98,8 @@ if __name__ == "__main__":
     opts, args = parser.parse_args()
     if args:
         parser.error("does not take any positional arguments")
+
+    if opts.type not in ('host', 'service'):
+        parser.error("the type must be host or service")
 
     main(**vars(opts))

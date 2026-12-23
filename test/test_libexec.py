@@ -150,3 +150,34 @@ def test_xen_password(run, tmp_path):
         assert record.read_text() == expected
     assert "missing --password-file" in run(*args, code=2)
     assert "Error reading the password file" in run(*args, "--password-file", "absent", code=1)
+
+
+# ----------------------------------------------------------------------
+# external_mapping.py
+# ----------------------------------------------------------------------
+def test_external_mapping(run, tmp_path):
+    source, output = tmp_path / "flat", tmp_path / "out.json"
+    source.write_text("# comment\n\nhost1:vm1\n   \n  # another\n host1 : vm é \n\n",
+                      encoding="utf-8")
+    run("external_mapping.py", "-i", source, "-o", output)
+    expected = [[["host", "host1"], ["host", "vm1"]], [["host", "host1"], ["host", "vm é"]]]
+    assert json.loads(output.read_text()) == expected
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["flat", "modules", "out.json"]
+
+    assert "Nothing to do" in run("external_mapping.py", "-i", source, "-o", output)
+
+    # An error does not touch the last good file
+    for line in ("host1", "host1:", ":vm1", ":"):
+        source.write_text("host1:vm1\n\n%s\n" % line)
+        os.utime(output, (1, 1))
+        assert "line 3: expected parent:child" in run(
+            "external_mapping.py", "-i", source, "-o", output, code=2)
+        assert json.loads(output.read_text()) == expected
+
+    source.write_text("a:b\n")
+    os.utime(output, (1, 1))
+    run("external_mapping.py", "-i", source, "-o", output, "-t", "service")
+    assert json.loads(output.read_text()) == [[["service", "a"], ["service", "b"]]]
+    source.unlink()
+    assert "Error: " in run("external_mapping.py", "-i", source, "-o", output, code=2)
+    assert "must be host or service" in run("external_mapping.py", "-t", "x", code=2)
