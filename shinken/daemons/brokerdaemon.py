@@ -32,7 +32,8 @@ from multiprocessing import active_children
 from collections import deque
 
 from shinken.brok import Brok
-from shinken.satellite import BaseSatellite, describe_conf, describe_links, load_objects
+from shinken.satellite import (
+    BaseSatellite, IForArbiter as SatelliteIForArbiter, describe_conf, describe_links, load_objects)
 from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
@@ -40,6 +41,29 @@ from shinken.stats import statsmgr
 from shinken.external_command import ExternalCommand
 from shinken.http_client import HTTPClient, HTTPExceptions
 from shinken.daemon import Daemon, Interface
+
+
+class IForArbiter(SatelliteIForArbiter):
+    """What the arbiter asks to all the satellites, and to the brokers only"""
+
+    doc = 'Keep the objects of a scheduler that is down, but do not ask it anything (internal)'
+    # remove_from_conf is for a configuration that does not exist any more, or that
+    # another broker has now: our modules forget its objects. But if no scheduler can
+    # run it, nobody else shows them: we do, with their last state, and we do not
+    # wait for a dead scheduler at each turn. We will get a new configuration.
+    def scheduler_is_down(self, sched_id):
+        try:
+            link = self.app.schedulers[int(sched_id)]
+        except (KeyError, ValueError):
+            logger.warning("The arbiter told me that the unknown scheduler %r is down", sched_id)
+            return
+        logger.warning("The scheduler %s is down, and there is no spare one: the modules keep the "
+                       "last state of its objects", link['name'])
+        link['active'] = False
+        link['con'] = None
+        # The arbiter sees with it that we know
+        link['push_flavor'] = 0
+    scheduler_is_down.doc = doc
 
 
 class IStats(Interface):
@@ -113,6 +137,7 @@ class Broker(BaseSatellite):
 
         self.timeout = 1.0
 
+        self.interface = IForArbiter(self)
         self.istats = IStats(self)
 
 

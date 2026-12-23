@@ -383,5 +383,81 @@ class TestSeveralBrokers(FakeSatellitesTest):
             self.assertEqual(1, len(self.daemons[name].confs))
 
 
+class TestSchedulerWithoutSpare(FakeSatellitesTest):
+    """Nobody can replace a dead scheduler: its hosts stay visible in the broker."""
+
+    objects = ''.join(FakeSatellitesTest.objects.split(daemon('scheduler', 'scheduler-spare', 7768,
+                                                              spare=1)))
+    second = (daemon('scheduler', 'scheduler-2', 7768)
+              + daemon('broker', 'broker-2', 7772, spare=1))
+
+    def setUp(self):
+        self.objects += self.second
+        super().setUp()
+        self.tick(5)
+        self.broker = self.daemons['broker-1']
+        self.poller = self.daemons['poller-1']
+        self.assertEqual({0, 1}, set(self.broker.managed))
+
+    def kill_scheduler(self, name):
+        self.kill(name)
+        self.tick_until(lambda: not self.link(name).alive, 70)
+        self.tick(30)
+
+    def conf_of(self, name):
+        return next(cfg.id for cfg in self.arbiter_conf.confs.values()
+                    if cfg.assigned_to is self.link(name))
+
+    def test_one_of_two(self):
+        lost, alive = self.conf_of('scheduler-2'), self.conf_of('scheduler-master')
+        self.kill_scheduler('scheduler-2')
+        self.assertEqual({lost: 0, alive: self.broker.managed[alive]}, self.broker.managed)
+        self.assertEqual([alive], list(self.poller.managed))
+        # It is told only once, and nothing is forgotten
+        self.assertEqual(1, self.broker.count('scheduler_is_down'))
+        self.assertEqual(0, self.broker.count('remove_from_conf'))
+
+        self.start('scheduler-2')
+        self.tick(70)
+        flavors = self.daemons['scheduler-2'].managed
+        self.assertEqual([lost], list(flavors))
+        self.assertEqual(flavors[lost], self.broker.managed[lost])
+
+    def test_the_arbiter_restarts_during_the_outage(self):
+        self.kill_scheduler('scheduler-2')
+        self.start_arbiter('arbiter-master')
+        self.tick(130)
+        # The configurations are the same ones, but it may be another one that waits
+        alive = self.conf_of('scheduler-master')
+        self.assertEqual({1 - alive: 0, alive: self.daemons['scheduler-master'].managed[alive]},
+                         self.broker.managed)
+        self.assertEqual(0, self.broker.count('remove_from_conf'))
+        self.assertEqual(0, self.broker.count('wait_new_conf'))
+
+    def test_all_of_them(self):
+        for name in ('scheduler-2', 'scheduler-master'):
+            self.kill_scheduler(name)
+        self.assertEqual({0: 0, 1: 0}, self.broker.managed)
+        self.assertEqual(0, self.broker.count('wait_new_conf'))
+        # The poller has nothing to do any more
+        self.assertEqual({}, self.poller.managed)
+        self.assertEqual(1, self.poller.count('wait_new_conf'))
+
+    def test_the_other_broker_has_the_job(self):
+        """The broker was only unreachable: it must forget what another one shows."""
+        lost, alive = self.conf_of('scheduler-2'), self.conf_of('scheduler-master')
+        self.broker.error = TIMEOUT
+        self.kill('scheduler-2')
+        self.tick(300)
+        self.assertEqual([alive], list(self.daemons['broker-2'].managed))
+        self.broker.error = None
+        self.tick(70)
+        self.assertEqual({lost: 0}, self.broker.managed)
+        self.start('scheduler-2')
+        self.tick(70)
+        self.assertEqual({lost}, set(self.broker.managed))
+        self.assertEqual({alive}, set(self.daemons['broker-2'].managed))
+
+
 if __name__ == '__main__':
     unittest.main()

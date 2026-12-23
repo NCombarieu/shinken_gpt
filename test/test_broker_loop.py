@@ -281,6 +281,33 @@ class TestInstances(unittest.TestCase):
         self.broker.interface.remove_from_conf('1')
         self.assertEqual([('clean_all_my_instance_id', 1)], self.turn())
 
+    def test_a_scheduler_that_is_down(self):
+        link = self.broker.schedulers[1]
+        self.broker.interface.scheduler_is_down('1')
+        self.assertEqual({0: 1234, 1: 0}, self.broker.what_i_managed())
+        # The modules keep its objects, and we do not wait for it
+        link['last_connection'] = 0
+        self.assertEqual([], self.turn())
+        self.assertIsNone(link['con'])
+        self.assertTrue(self.broker.have_modules)
+
+        self.configure({1: self.LEFT})
+        self.assertEqual({0: 1234, 1: 1234}, self.broker.what_i_managed())
+        self.schedulers.add_broks(self.LEFT, 1, 'program_status')
+        self.assertEqual([('program_status', 1)], self.turn())
+
+        # It comes from the URL
+        for unknown in ('7', 'junk'):
+            self.broker.interface.scheduler_is_down(unknown)
+        self.assertEqual({0, 1}, set(self.broker.schedulers))
+
+    def test_a_scheduler_removed_while_it_is_down(self):
+        self.turn()
+        self.broker.interface.scheduler_is_down('1')
+        self.assertEqual([], self.turn())
+        self.broker.interface.remove_from_conf('1')
+        self.assertEqual([('clean_all_my_instance_id', 1)], self.turn())
+
     def test_the_spare_continues_the_same_instance(self):
         self.configure({0: self.SPARE})
         self.schedulers.add_broks(self.SPARE, 0, 'program_status', 'initial_broks_done')

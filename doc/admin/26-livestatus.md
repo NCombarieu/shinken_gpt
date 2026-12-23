@@ -203,6 +203,9 @@ lui, une seule expression mal choisie peut bloquer le module.
   `WaitTimeout: <millisecondes>`.
 - `next_check` vaut 0 quand aucun check n'est prévu (checks actifs désactivés,
   période sans heure valide).
+- Quand un scheduler est mort et que personne ne le remplace, ses hôtes et services
+  restent dans les réponses, avec leur dernier état. `GET schedulers` donne `alive` à 0
+  pour lui, et le `last_check` des objets ne change plus.
 - Si le module s'arrête par erreur, le broker le relance. Il redemande ses données aux
   schedulers : pendant une quinzaine de secondes, les tables sont vides, sans erreur.
 
