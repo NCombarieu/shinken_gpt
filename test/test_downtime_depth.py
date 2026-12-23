@@ -203,6 +203,15 @@ class TestDowntimeDepth(ShinkenTest):
             self._assert_depth(item, 1)
             self.assertTrue(self._last_update(item, item.broks)['in_scheduled_downtime'])
 
+    def test_brok_of_a_downtime(self):
+        dt = self._schedule(self.host, 100)
+        brok = dt.get_initial_status_brok()
+        brok.prepare()
+        self.assertEqual('downtime_raise', brok.type)
+        self.assertEqual(
+            {'id': dt.id, 'entry_time': dt.entry_time, 'fixed': True, 'duration': 600,
+             'start_time': dt.start_time, 'end_time': dt.end_time, 'author': 'admin'}, brok.data)
+
     def test_unknown_trigger(self):
         self._schedule(self.host, 0, trigger_id=42)
         self.assert_any_log_match(

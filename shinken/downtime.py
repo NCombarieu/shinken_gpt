@@ -249,9 +249,8 @@ class Downtime:
         cls = self.__class__
         # Now config properties
         for prop, entry in cls.properties.items():
-            if hasattr(prop, 'fill_brok'):
-                if brok_type in entry['fill_brok']:
-                    data[prop] = getattr(self, prop)
+            if brok_type in entry.fill_brok:
+                data[prop] = getattr(self, prop)
 
 
     # Get a brok with initial status
