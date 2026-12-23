@@ -143,6 +143,33 @@ class TestOtherCommands(NagiosCommandsTest):
             self.assertEqual(6, item.current_notification_number)
             self.clear_logs()
 
+    def test_delay_notification(self):
+        for item, name, state in (
+                (self.svc, 'SVC_NOTIFICATION;test_host_0;test_ok_0',
+                 [[self.host, 0, 'UP'], [self.svc, 2, 'CRITICAL']]),
+                (self.host, 'HOST_NOTIFICATION;test_host_0', [[self.host, 2, 'DOWN']])):
+            delay = item.first_notification_delay
+            self.scheduler_loop(3, state, verbose=False)
+            self.assertEqual(1, item.current_notification_number)
+            interval = item.notification_interval * item.interval_length
+            self._cmd('DELAY_%s;%d' % (name, time.time() + interval + 600))
+            self.assertEqual(delay, item.first_notification_delay)
+            time.sleep(interval + 300)
+            self.scheduler_loop(1, state, verbose=False)
+            self.assertEqual(1, item.current_notification_number)
+            time.sleep(301)
+            self.scheduler_loop(1, state, verbose=False)
+            self.assertEqual(2, item.current_notification_number)
+            # Never sooner than planned, and not in the past
+            master = [n for n in item.notifications_in_progress.values() if not n.contact][0]
+            before = master.t_to_go
+            self._cmd('DELAY_%s;%d' % (name, time.time() + 10))
+            self.assertEqual(before, master.t_to_go)
+            self.sched.run_external_command('[1] DELAY_%s;%d' % (name, time.time() - 10))
+            self.assert_any_log_match('WARNING.*cannot be delayed')
+            self.assertEqual(before, master.t_to_go)
+            self.clear_logs()
+
     def test_global_event_handler(self):
         self.svc.event_handler = self.host.event_handler = None
         self.svc.event_handler_enabled = self.host.event_handler_enabled = True

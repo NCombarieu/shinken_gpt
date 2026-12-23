@@ -1211,15 +1211,26 @@ class ExternalCommandManager:
         service.notification_period = notification_timeperiod
         self.sched.get_and_register_status_brok(service)
 
+    @staticmethod
+    def delay_notification(item, notification_time):
+        """Do not send the next problem notification of ``item`` before ``notification_time``."""
+        if notification_time <= time.time():
+            logger.warning("The notifications of '%s' cannot be delayed to %d: it is in the past",
+                           item.get_full_name(), notification_time)
+            return
+        for n in item.notifications_in_progress.values():
+            # Only the "master" one, not the ones that already go to the contacts
+            if n.type == 'PROBLEM' and not n.contact and n.status == 'scheduled':
+                n.t_to_go = max(n.t_to_go, notification_time)
+
+
     # DELAY_HOST_NOTIFICATION;<host_name>;<notification_time>
     def DELAY_HOST_NOTIFICATION(self, host, notification_time):
-        host.first_notification_delay = notification_time
-        self.sched.get_and_register_status_brok(host)
+        self.delay_notification(host, notification_time)
 
     # DELAY_SVC_NOTIFICATION;<host_name>;<service_description>;<notification_time>
     def DELAY_SVC_NOTIFICATION(self, service, notification_time):
-        service.first_notification_delay = notification_time
-        self.sched.get_and_register_status_brok(service)
+        self.delay_notification(service, notification_time)
 
     # DEL_ALL_HOST_COMMENTS;<host_name>
     def DEL_ALL_HOST_COMMENTS(self, host):
