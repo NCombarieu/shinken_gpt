@@ -287,18 +287,42 @@ class TestSharedRetentionFile(unittest.TestCase):
                                       'b': None if path == other_path else 'acknowledged'},
                                      one.states)
 
+    def save_like_an_older_version(self, hosts):
+        """Or like the only scheduler of a configuration, before another one is added"""
+        FakeScheduler(self.path, hosts, schedulers=1).save()
+        self.assertNotIn('savers', self.content())
+
     def test_host_that_comes_back_in_an_old_file(self):
-        """An older version saved some hosts in the file of this scheduler"""
-        FakeScheduler(self.path, ['a', 'c']).save()
-        content = self.content()
-        del content['savers']
-        with open(self.path, 'wb') as handle:
-            pickle.dump(content, handle, 2)
-        for hosts in 'ab', 'a':
-            FakeScheduler(self.path, hosts).save()
-        sched = FakeScheduler(self.path, ['a', 'b', 'c'])
-        sched.load()
-        self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+        """Its scheduler had other hosts only once, with one save or more"""
+        for configurations in ['a'], ['ab'], ['ab', 'a']:
+            for saves in 1, 3:
+                with self.subTest(configurations, saves=saves):
+                    self.save_like_an_older_version(['a', 'c', 'removed'])
+                    for hosts in configurations:
+                        sched = FakeScheduler(self.path, hosts)
+                        sched.load()
+                        for _ in range(saves):
+                            sched.save()
+                        self.assertNotIn('removed', self.states())
+                    sched = FakeScheduler(self.path, ['a', 'b', 'c', 'removed'])
+                    sched.load()
+                    self.assertEqual({'a': 'new', 'b': None, 'c': None, 'removed': None},
+                                     sched.states)
+                    os.unlink(self.path)
+
+    def test_old_file_of_several_schedulers(self):
+        """The first one that saves does not know if the others have this file too: they do"""
+        self.save_like_an_older_version(['a', 'b'])
+        one = FakeScheduler(self.path, ['a'])
+        for _ in range(2):
+            one.save()
+            two = FakeScheduler(self.path, ['b'])
+            two.load()
+            self.assertEqual({'b': 'new'}, two.states)
+        two.save()
+        one = FakeScheduler(self.path, ['a', 'b'])
+        one.load()
+        self.assertEqual({'a': 'new', 'b': 'new'}, one.states)
 
     def test_host_that_comes_back_when_the_spare_works(self):
         """The active scheduler and its spare one have a file, the other scheduler has another"""

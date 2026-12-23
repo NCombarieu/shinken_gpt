@@ -344,7 +344,9 @@ class PickleRetentionFile(BaseModule):
         now = time.time()
         me = conf.instance_name, conf.instance_id
         savers = others.get('savers', {})
-        savers = {name: savers.get(name, (0, now, *me, False)) for name in others['hosts']}
+        # Without savers, the file is the one that we read when we received our configuration
+        savers = {name: savers.get(name, (0, min(now, self.since), *me, False))
+                  for name in others['hosts']}
         oldest = min(now, max([saver[1] for saver in savers.values()], default=now)) - MAX_AGE
         kept, newer = {}, 0
         for name, saver in savers.items():

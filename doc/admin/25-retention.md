@@ -160,7 +160,7 @@ premier : ce que celui-ci sait de lui est dépassé.
 | Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre : son dernier enregistrement date de moins de `retention_update_interval` plus un quart |
 | Un hôte est supprimé de la configuration ? | son état disparaît à l'enregistrement suivant |
 | Un scheduler est arrêté longtemps ? | l'état de ses hôtes reste 30 jours dans le fichier. Ce délai ne court pas quand tout est arrêté. |
-| Un scheduler ajouté est mort avant son premier enregistrement ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |
+| Un scheduler meurt avant son premier enregistrement, après son ajout ou après la mise à jour depuis une ancienne version ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |
 
 Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
 le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
