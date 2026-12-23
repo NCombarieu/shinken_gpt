@@ -184,9 +184,13 @@ class Dispatcher:
 
 
     # A configuration stays where it already runs, so nothing can move before each
-    # scheduler was asked, once at least: the silent ones make us wait some turns
+    # scheduler was asked, once at least: the silent ones make us wait some turns.
+    # When a machine boots, a scheduler can open its port after our start. A spare one
+    # would keep its configuration, so wait for it, some turns only: it is soon dead
     def are_schedulers_known(self):
-        return all(sched.last_check != 0 for sched in self.schedulers)
+        return all(sched.last_check != 0
+                   and (self.first_dispatch_done or not (sched.alive and sched.nobody_there))
+                   for sched in self.schedulers)
 
 
     # Check if all active items are still alive

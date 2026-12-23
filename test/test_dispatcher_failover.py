@@ -457,6 +457,28 @@ class TestDegradedCluster(FakeSatellitesTest):
         self.assertEqual(1, len(self.get_log_match('OK, all schedulers configurations')))
 
 
+class TestStart(FakeSatellitesTest):
+
+    def test_all_the_daemons_start_together(self):
+        """The nominal scheduler opens its port two seconds after the arbiter"""
+        self.kill('scheduler-master')
+        self.tick(2)
+        self.start('scheduler-master')
+        self.tick()
+        self.assertEqual('scheduler-master', self.manager())
+        self.assertEqual(0, len(self.daemons['scheduler-spare'].confs))
+
+    def test_nominal_scheduler_that_does_not_start(self):
+        self.kill('scheduler-master')
+        self.assertLessEqual(self.tick_until(
+            lambda: self.manager() == 'scheduler-spare', 10), 4)
+
+    def test_nominal_scheduler_that_is_silent(self):
+        self.daemons['scheduler-master'].error = TIMEOUT
+        self.assertLessEqual(self.tick_until(
+            lambda: self.manager() == 'scheduler-spare', 30), 10)
+
+
 class TestSeveralBrokers(FakeSatellitesTest):
 
     objects = FakeSatellitesTest.objects + daemon('broker', 'broker-2', 7772)
