@@ -380,8 +380,11 @@ class Broker(BaseSatellite):
                         links[sched_id]['con'] = None
                         continue
                     logger.debug("%s Broks get in %s", len(tmp_broks), time.time() - t0)
-                    for b in tmp_broks:
-                        b.instance_id = links[sched_id]['instance_id']
+                    if type == 'scheduler':
+                        tmp_broks = self.drop_old_objects(sched_id, tmp_broks)
+                    else:
+                        for b in tmp_broks:
+                            b.instance_id = links[sched_id]['instance_id']
                     # Ok, we can add theses broks to our queues
                     self.add_broks_to_queue(tmp_broks)
                 else:  # no con? make the connection
@@ -405,6 +408,23 @@ class Broker(BaseSatellite):
                 logger.error(str(x))
                 logger.error(traceback.format_exc())
                 sys.exit(1)
+
+
+    # There is only one instance id for the arbiter, the schedulers, us and our
+    # modules: the id of the configuration that a scheduler runs, whatever this
+    # scheduler is, a spare for example. The scheduler wrote it in its broks.
+    # But it can still run the previous configuration, when the arbiter has just
+    # given it another one: the objects of the previous one would replace the ones
+    # that another scheduler sends now. It will send its new ones by itself.
+    # The logs and the results are always useful.
+    def drop_old_objects(self, sched_id, broks):
+        uri = self.schedulers[sched_id]['uri']
+        # The arbiter may not have taken the previous configuration away from us yet
+        conf_ids = [i for i, link in self.schedulers.items() if link['uri'] == uri]
+        return [b for b in broks
+                if getattr(b, 'instance_id', None) in conf_ids
+                or not (b.type.startswith('initial_') or b.type in (
+                    'clean_all_my_instance_id', 'program_status', 'update_program_status'))]
 
 
     # Helper function for module, will give our broks
@@ -500,7 +520,6 @@ class Broker(BaseSatellite):
             self.schedulers[sched_id]['uri'] = uri
 
             self.schedulers[sched_id]['broks'] = broks
-            self.schedulers[sched_id]['instance_id'] = s['instance_id']
             self.schedulers[sched_id]['running_id'] = running_id
             self.schedulers[sched_id]['active'] = s['active']
             self.schedulers[sched_id]['last_connection'] = 0

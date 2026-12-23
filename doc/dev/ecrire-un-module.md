@@ -213,6 +213,10 @@ courants : `initial_host_status`, `initial_service_status`, `host_check_result`,
 `program_status`. Le même objet passe à tous les modules internes : ne pas modifier
 `brok.data`.
 
+`brok.data['instance_id']` est le numéro de la configuration dont vient le brok d'un
+scheduler. L'arbiter en donne une à chaque scheduler actif. Elle garde son numéro si un
+scheduler de secours la reprend. Les numéros peuvent changer à un rechargement.
+
 `shinken/misc/regenerator.py` reconstruit les hôtes, les services et les contacts à partir
 des broks. Livestatus s'en sert.
 

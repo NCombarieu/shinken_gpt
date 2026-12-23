@@ -17,9 +17,12 @@
 
 """Main loop of the broker, without any network."""
 
+import base64
+import pickle
 import threading
 import types
 import unittest
+import zlib
 from collections import deque
 from unittest import mock
 
@@ -27,6 +30,7 @@ from shinken.brok import Brok
 from shinken.daemons.brokerdaemon import Broker
 from shinken.external_command import ExternalCommand
 from shinken.log import logger
+from shinken.message import Message
 
 
 def make_broker():
@@ -192,6 +196,128 @@ class TestBrokerLoop(unittest.TestCase):
         self.assertEqual('http://198.51.100.7:17771/', broker.pollers[0]['uri'])
         self.assertEqual('http://192.0.2.1:7773/', broker.reactionners[0]['uri'])
         self.assertEqual('https://192.0.2.1:7774/', broker.receivers[0]['uri'])
+
+
+class FakeSchedulers:
+    """The HTTP clients of the broker: what it asks, and the broks that it gets."""
+
+    def __init__(self):
+        self.broks = {}
+        self.asked = []
+
+    def __call__(self, uri, **options):
+        client = mock.Mock()
+        client.get = lambda path, args=None, wait=None: self.answer(uri, path)
+        return client
+
+    def answer(self, uri, path):
+        if path == 'get_running_id':
+            return '1797772940.84'
+        if path == 'fill_initial_broks':
+            self.asked.append(uri)
+        if path == 'get_broks':
+            return base64.b64encode(zlib.compress(pickle.dumps(self.broks.pop(uri, []))))
+        return None
+
+    def add_broks(self, uri, conf_id, *types):
+        """Broks as a scheduler makes them: with the id of its configuration."""
+        for brok_type in types:
+            brok = Brok(brok_type, {'instance_id': conf_id})
+            brok.instance_id = conf_id
+            self.broks.setdefault(uri, []).append(brok)
+
+
+class TestInstances(unittest.TestCase):
+    """The id of a configuration is the only one that the broker uses.
+
+    The arbiter gives the configurations to the schedulers in any order: these ids
+    have nothing to do with the ranks of the schedulers in the configuration.
+    """
+
+    LEFT, RIGHT, SPARE = ('http://192.0.2.%d:7768/' % i for i in (1, 2, 3))
+    RANKS = {LEFT: 0, RIGHT: 1, SPARE: 2}
+
+    def setUp(self):
+        self.schedulers = FakeSchedulers()
+        patch = mock.patch('shinken.daemons.brokerdaemon.HTTPClient', self.schedulers)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.addCleanup(setattr, logger, 'name', logger.name)
+        self.broker = make_broker()
+        self.broker.aggressive_memory_management = False
+        module = mock.Mock()
+        self.received = []
+        module.manage_brok = self.received.append
+        self.broker.modules_manager.get_internal_instances.return_value = [module]
+        self.configure({0: self.RIGHT, 1: self.LEFT})
+
+    def configure(self, uris):
+        """The arbiter sends us the configurations of these schedulers."""
+        conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
+        conf.update(broker_name='broker-1', broks_batch=0, statsd_enabled=False, statsd_port=8125,
+                    statsd_interval=5, harakiri_threshold=None, use_timezone='NOTSET', modules=[],
+                    satellitemap={})
+        self.broker.new_conf = {
+            'global': conf, 'arbiters': {}, 'pollers': {}, 'reactionners': {}, 'receivers': {},
+            'schedulers': {conf_id: {
+                'name': 'scheduler-%d' % self.RANKS[uri], 'address': uri[7:-6], 'port': 7768,
+                'instance_id': self.RANKS[uri], 'active': True, 'push_flavor': 1234,
+                'use_ssl': False, 'hard_ssl_name_check': False, 'timeout': 3, 'data_timeout': 120,
+            } for conf_id, uri in uris.items()}}
+        self.broker.setup_new_conf()
+
+    def turn(self):
+        """What the modules get in one turn: the type and the instance of each brok."""
+        del self.received[:]
+        self.broker.do_loop_turn()
+        return [(brok.type, brok.data['instance_id']) for brok in self.received
+                if brok.type != 'log']
+
+    def test_the_broks_and_the_removal_have_the_same_id(self):
+        self.schedulers.add_broks(self.RIGHT, 0, 'program_status')
+        self.schedulers.add_broks(self.LEFT, 1, 'program_status')
+        self.assertEqual([('program_status', 0), ('program_status', 1)], self.turn())
+        self.broker.interface.remove_from_conf('1')
+        self.assertEqual([('clean_all_my_instance_id', 1)], self.turn())
+
+    def test_the_spare_continues_the_same_instance(self):
+        self.configure({0: self.SPARE})
+        self.schedulers.add_broks(self.SPARE, 0, 'program_status', 'initial_broks_done')
+        self.assertEqual([('program_status', 0), ('initial_broks_done', 0)], self.turn())
+
+    def test_a_module_asks_all_the_data_of_an_instance(self):
+        self.assertEqual([self.RIGHT, self.LEFT], self.schedulers.asked)
+        del self.schedulers.asked[:]
+        for link in self.broker.schedulers.values():
+            link['last_connection'] = 0
+        # It only knows the id that it finds in the broks
+        self.schedulers.add_broks(self.LEFT, 1, 'update_program_status')
+        ((_, instance_id),) = self.turn()
+        self.broker.add(Message(id=0, type='NeedData', data={'full_instance_id': instance_id}))
+        self.turn()
+        self.assertEqual([self.LEFT], self.schedulers.asked)
+
+    def test_a_scheduler_that_still_runs_its_previous_configuration(self):
+        """The arbiter exchanged the configurations of the two schedulers."""
+        self.configure({0: self.LEFT, 1: self.RIGHT})
+        self.schedulers.add_broks(self.RIGHT, 1, 'program_status', 'initial_host_status')
+        self.schedulers.add_broks(
+            self.LEFT, 1, 'clean_all_my_instance_id', 'program_status', 'initial_host_status',
+            'initial_broks_done', 'update_program_status', 'host_check_result')
+        self.schedulers.add_broks(self.LEFT, 0, 'program_status', 'initial_host_status')
+        self.assertEqual(
+            [('host_check_result', 1), ('program_status', 0), ('initial_host_status', 0),
+             ('program_status', 1), ('initial_host_status', 1)], self.turn())
+
+    def test_two_configurations_at_the_same_address(self):
+        """The previous configuration of a scheduler is not taken away from us yet."""
+        self.configure({0: self.LEFT})
+        self.assertEqual({self.LEFT}, {link['uri'] for link in self.broker.schedulers.values()})
+        # The first link that asks gets all the broks
+        self.broker.schedulers = dict(reversed(self.broker.schedulers.items()))
+        self.schedulers.add_broks(self.LEFT, 0, 'program_status', 'initial_host_status')
+        self.assertEqual([('program_status', 0), ('initial_host_status', 0)], self.turn())
 
 
 if __name__ == '__main__':
