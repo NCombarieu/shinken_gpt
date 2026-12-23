@@ -1518,10 +1518,6 @@ class Config(Item):
         self.escalations.explode(self.hosts, self.hostgroups,
                                  self.contactgroups)
 
-        # Now the architecture part
-        # print "Realms"
-        self.realms.explode()
-
 
     # Dependencies are important for scheduling
     # This function create dependencies linked between elements.
@@ -1949,7 +1945,7 @@ class Config(Item):
             r = False
             logger.error("Hosts: detected loop in parents ; conf incorrect")
 
-        for x in ('servicedependencies', 'hostdependencies', 'arbiters', 'schedulers',
+        for x in ('servicedependencies', 'hostdependencies', 'realms', 'arbiters', 'schedulers',
                   'reactionners', 'pollers', 'brokers', 'receivers', 'resultmodulations',
                   'discoveryrules', 'discoveryruns', 'businessimpactmodulations'):
             try:

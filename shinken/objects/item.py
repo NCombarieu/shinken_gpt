@@ -1064,13 +1064,28 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             self.linkify_item_templates(i)
+        # Before any walk through the templates: it would never end in a loop
+        self.cut_loops_in_templates()
         for i in self:
             i.tags = self.get_all_tags(i)
 
-        # Look if there are loop in our parents definition
-        if not self.no_loop_in_parents("self", "templates", templates=True):
-            err = '[items] There are loops in the %s templates definition.' % i.__class__.my_type
-            self.configuration_errors.append(err)
+
+    def cut_loops_in_templates(self):
+        """Report the templates that use themselves, directly or not.
+
+        Their links are removed, so the rest of the configuration can be
+        checked too.
+        """
+        graph = Graph()
+        graph.add_nodes(self.templates.values())
+        for tpl in self.templates.values():
+            for parent in tpl.templates:
+                graph.add_edge(tpl, parent)
+        for tpl in graph.loop_check():
+            self.configuration_errors.append(
+                "There is a loop in the templates used by the %s template '%s'%s" %
+                (self.inner_class.my_type, tpl.name, self.get_source(tpl)))
+            tpl.templates = []
 
 
     def is_correct(self):
@@ -1472,7 +1487,7 @@ class Items(object):
 
     # Parent graph: use to find quickly relations between all item, and loop
     # return True if there is a loop
-    def no_loop_in_parents(self, attr1, attr2, templates=False):
+    def no_loop_in_parents(self, attr1, attr2):
         """ Find loop in dependencies.
         For now, used with the following attributes :
         :(self, parents):
@@ -1488,12 +1503,8 @@ class Items(object):
         # Create parent graph
         parents = Graph()
 
-        elts_lst = self
-        if templates:
-            elts_lst = self.templates.values()
-
         # Start with all items as nodes
-        for item in elts_lst:
+        for item in self:
             # Hack to get self here. Used when looping on host and host parent's
             if attr1 == "self":
                 obj = item          # obj is a host/service [list]
@@ -1507,7 +1518,7 @@ class Items(object):
                     parents.add_node(obj)
 
         # And now fill edges
-        for item in elts_lst:
+        for item in self:
             if attr1 == "self":
                 obj1 = item
             else:

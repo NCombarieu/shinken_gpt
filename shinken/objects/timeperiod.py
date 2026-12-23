@@ -754,7 +754,10 @@ class Timeperiod(Item):
             return False
         self.rec_tag = True
         for tp in self.exclude:
-            tp.check_exclude_rec()
+            if not tp.check_exclude_rec():
+                return False
+        # Two periods can exclude a same one, it is not a loop
+        self.rec_tag = False
         return True
 
     def fill_data_brok_from(self, data, brok_type):

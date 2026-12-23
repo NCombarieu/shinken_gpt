@@ -1420,15 +1420,9 @@ class Services(Items):
 
 
     def linkify_templates(self):
-        # First we create a list of all templates
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            self.linkify_item_templates(i)
-
-        # Then we set the tags issued from the built templates
-        # for i in self:
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
+        super(Services, self).linkify_templates()
+        # The service templates can be turned into services: they need their tags too
+        for i in self.templates.values():
             i.tags = self.get_all_tags(i)
 
 
