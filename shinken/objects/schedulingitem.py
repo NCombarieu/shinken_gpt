@@ -1794,7 +1794,7 @@ class SchedulingItem(Item):
                 rule = m.resolve_simple_macros_in_string(rule, data)
                 prev = getattr(self, "processed_business_rule", "")
 
-                if rule == prev:
+                if self.business_rule is not None and rule == prev:
                     # Business rule did not change (no macro was modulated)
                     return
 

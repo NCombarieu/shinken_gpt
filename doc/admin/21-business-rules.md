@@ -45,9 +45,15 @@ l'état est calculé par le scheduler à partir de l'état **HARD** des
 | `A \| B` | OU : l'état le **moins grave** des deux |
 | `!A` | NON : inverse OK et CRITICAL (WARNING reste WARNING) |
 | `( … )` | regroupement |
-| `N of: A,B,C` | OK si au moins N éléments sont OK (ex. `2 of: srv-a,HTTP,srv-b,HTTP,srv-c,HTTP`) |
+| `N of: A & B & C` | OK si au moins N éléments sont OK (ex. `2 of: srv-a,HTTP & srv-b,HTTP & srv-c,HTTP`) |
 | `N% of: …` | idem en pourcentage |
 | `O,W,C of: …` | trois seuils : O éléments OK pour être OK, W éléments en problème pour passer WARNING, C éléments CRITICAL pour passer CRITICAL (ex. `3,1,2 of: …`) |
+
+La virgule sépare uniquement l'hôte du service : entre les éléments, il faut
+`&` ou `|` (dans une règle `N of:`, les deux ont le même sens). Hors de `N of:`,
+`&` et `|` ne se mélangent pas au même niveau : écrire `(A & B) | C`, et non
+`A & B | C`. Une règle mal écrite est une erreur de configuration : l'arbiter
+nomme l'hôte ou le service en cause et refuse de démarrer.
 
 ### Sélection d'éléments par groupe, motif ou étiquette
 
