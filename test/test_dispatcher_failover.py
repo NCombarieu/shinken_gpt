@@ -305,6 +305,23 @@ class TestConfigurationsThatRun(FakeSatellitesTest):
                 after = [cfg_id if i != dead and i < 3 else '-' for i, cfg_id in enumerate(before)]
                 self.check(arbiter, managed, after)
 
+    def test_scheduler_that_is_silent_when_the_configurations_are_given(self):
+        """All the machines restart. This one does not answer, but it is not dead yet, and it is
+        tried again: the living ones must keep their hosts, whose states they have"""
+        self.tick(5)
+        nominal = [next(iter(self.daemons[name].managed)) for name in self.names[:3]]
+        for silent in range(3):
+            for arbiter in ('arbiter-master', 'arbiter-spare'):
+                fake_daemon = self.daemons[self.names[silent]]
+                fake_daemon.answers['put_conf'] = TIMEOUT
+                after = [cfg_id if i != silent else '-' for i, cfg_id in enumerate(nominal)]
+                self.check(arbiter, ['-'] * 3 + [None] * 2, after + ['-'] * 2)
+                # Its machine works again
+                fake_daemon.answers.clear()
+                self.tick(70)
+                self.assertEqual(nominal, [next(iter(self.daemons[name].managed), None)
+                                           for name in self.names[:3]])
+
     def test_scheduler_that_refuses_its_configuration(self):
         """The others must not lose theirs"""
         self.daemons['scheduler-2'].answers['put_conf'] = HTTPException('error 500')

@@ -510,12 +510,16 @@ class Dispatcher:
                                    not s.managed_confs))
 
 
-    # This scheduler runs another configuration that is still to be given, and it can keep it.
-    # If it took this one, the hosts of the other one would not be checked any more, and
-    # their states would stay in its retention: the scheduler of this one is maybe only down
+    # Another configuration is still to be given to this scheduler: the one that it runs, or if
+    # there is none, the one that was made for it, if nobody runs it. If it took this one, the
+    # hosts of the other one would not be checked any more, and their states would stay in its
+    # retention: the scheduler of this one is maybe only down, or silent for a moment
     def must_keep_its_conf(self, sched, conf):
-        return any(self.can_keep(sched, cfg) and cfg is not conf and not cfg.is_assigned
-                   for r in self.realms for cfg in r.confs.values())
+        to_give = [cfg for r in self.realms for cfg in r.confs.values() if not cfg.is_assigned]
+        own = ([cfg for cfg in to_give if self.can_keep(sched, cfg)]
+               or [cfg for cfg in to_give if self.nominal_schedulers[cfg.id] is sched
+                   and not any(self.can_keep(s, cfg) for s in self.schedulers)])
+        return bool(own) and conf not in own
 
 
     # The order in which the configurations look for a scheduler: first the ones whose own
