@@ -744,16 +744,15 @@ class Satellite(BaseSatellite):
                    for a in list(sched['actions'].values()))
 
 
-    # Here we create new workers if the queue load (len of verifs) is too long
+    # Here we keep max_workers workers for each module, whatever the load is. The min_workers
+    # of the old configurations is accepted, but has no effect
     def adjust_worker_number_by_load(self):
         to_del = []
         logger.debug("[%s] Trying to adjust worker number."
-                     " Actual number : %d, min per module : %d, max per module : %d",
-                     self.name, len(self.workers), self.min_workers, self.max_workers)
+                     " Actual number : %d, wanted for each module : %d",
+                     self.name, len(self.workers), self.max_workers)
 
-        # I want at least min_workers by module then if I can, I add worker for load balancing
         for mod in self.q_by_mod:
-            # At least min_workers
             while len(self.q_by_mod[mod]) < self.max_workers:
                 try:
                     self.create_and_launch_worker(module_name=mod)
@@ -765,26 +764,11 @@ class Satellite(BaseSatellite):
             # A new configuration can ask for less of them
             for id in list(self.q_by_mod[mod])[self.max_workers:]:
                 self.retired_workers[id] = self.q_by_mod[mod].pop(id)
-            """
-            # Try to really adjust load if necessary
-            if self.get_max_q_len(mod) > self.max_q_size:
-                if len(self.q_by_mod[mod]) >= self.max_workers:
-                    logger.info("Cannot add a new %s worker, even if load is high. "
-                                "Consider changing your max_worker parameter") % mod
-                else:
-                    try:
-                        self.create_and_launch_worker(module_name=mod)
-                    # Maybe this modules is not a true worker one.
-                    # if so, just delete if from q_by_mod
-                    except NotWorkerMod:
-                        to_del.append(mod)
-            """
 
         for mod in to_del:
             logger.debug("[%s] The module %s is not a worker one, "
                          "I remove it from the worker list", self.name, mod)
             del self.q_by_mod[mod]
-        # TODO: if len(workers) > 2*wish, maybe we can kill a worker?
 
 
     # Get the Queue() from an action by looking at which module
@@ -1253,13 +1237,6 @@ class Satellite(BaseSatellite):
             except NotImplementedError:
                 self.max_workers = 4
         logger.info("[%s] Using max workers: %s", self.name, self.max_workers)
-        self.min_workers = g_conf['min_workers']
-        if self.min_workers == 0:
-            try:
-                self.min_workers = cpu_count()
-            except NotImplementedError:
-                self.min_workers = 4
-        logger.info("[%s] Using min workers: %s", self.name, self.min_workers)
 
         self.processes_by_worker = g_conf['processes_by_worker']
         self.max_q_size = g_conf['max_q_size']

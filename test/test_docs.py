@@ -57,8 +57,6 @@ KNOWN_USES = {
     "aggregation": {"objects/service.py"},
     # Livestatus reads the one of the host. Nothing copies the one of the hostextinfo
     "3d_coords": {"livestatus/mapping.py"},
-    # Only written in the log
-    "min_workers": {"shinken/satellite.py"},
     # The options below are only read for some of the daemons
     "manage_arbiters": {
         "daemons/arbiterdaemon.py", "shinken/dispatcher.py", "objects/config.py"},
