@@ -31,6 +31,7 @@ from shinken.safepickle import SafeUnpickler
 import zlib
 import base64
 
+from shinken.action import Action
 from shinken.scheduler import Scheduler
 from shinken.macroresolver import MacroResolver
 from shinken.external_command import ExternalCommandManager
@@ -230,6 +231,11 @@ class Shinken(BaseSatellite):
 
         BaseSatellite.__init__(self, 'scheduler', config_file, is_daemon, do_replace, debug,
                                debug_file)
+
+        # The satellites know the actions by their id only: do not give again the
+        # ids of the previous run, or a late result would go to another object.
+        # There is room for 100000 actions per second between two runs.
+        Action.assume_at_least_id(int(time.time()) * 100000)
 
         self.interface = IForArbiter(self)
         self.istats = IStats(self)

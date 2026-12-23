@@ -1160,6 +1160,7 @@ class Satellite(BaseSatellite):
                             self.name, sched_id, conf['schedulers'][sched_id]['name'])
                 wait_homerun = self.schedulers[sched_id]['wait_homerun']
                 actions = self.schedulers[sched_id]['actions']
+                running_id = self.schedulers[sched_id]['running_id']
 
             s = conf['schedulers'][sched_id]
             self.schedulers[sched_id] = s
@@ -1175,10 +1176,12 @@ class Satellite(BaseSatellite):
             if already_got:
                 self.schedulers[sched_id]['wait_homerun'] = wait_homerun
                 self.schedulers[sched_id]['actions'] = actions
+                # Needed to see at the next connection that it was restarted
+                self.schedulers[sched_id]['running_id'] = running_id
             else:
                 self.schedulers[sched_id]['wait_homerun'] = []
                 self.schedulers[sched_id]['actions'] = {}
-            self.schedulers[sched_id]['running_id'] = 0
+                self.schedulers[sched_id]['running_id'] = 0
             self.schedulers[sched_id]['active'] = s['active']
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']

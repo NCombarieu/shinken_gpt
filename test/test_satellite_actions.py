@@ -28,8 +28,10 @@ import unittest
 from queue import Queue
 from unittest import mock
 
+from shinken.action import Action
 from shinken.check import Check
 from shinken.daemons.reactionnerdaemon import Reactionner
+from shinken.daemons.schedulerdaemon import Shinken
 from shinken.eventhandler import EventHandler
 from shinken.notification import Notification
 
@@ -68,6 +70,7 @@ def make_satellite(max_workers=2):
     satellite.processes_by_worker = 10
     satellite.max_plugins_output_length = 8192
     satellite.results_batch = 0
+    satellite.aggressive_memory_management = False
     satellite.q_by_mod = {'fork': {}}
     satellite.schedulers[3] = {'name': 'scheduler-1', 'active': True, 'con': None,
                                'actions': {}, 'wait_homerun': []}
@@ -226,6 +229,47 @@ class TestSatelliteActions(unittest.TestCase):
         self.satellite.returns_queue.put(other)
         self.satellite.get_workers_results()
         self.assertEqual([], self.scheduler['wait_homerun'])
+
+    def get_conf(self):
+        """A configuration, as sent by the arbiter."""
+        conf = dict.fromkeys(('api_key', 'secret', 'http_proxy', 'statsd_host', 'statsd_prefix',
+                              'statsd_pattern', 'statsd_types'), '')
+        conf.update(reactionner_name='reactionner-1', statsd_enabled=False, statsd_port=8125,
+                    statsd_interval=5, harakiri_threshold=None, passive=False, satellitemap={},
+                    max_workers=1, min_workers=1, processes_by_worker=10, max_q_size=0,
+                    q_factor=0, results_batch=0, polling_interval=1, use_timezone='NOTSET',
+                    modules=[])
+        return {'global': conf, 'schedulers': {3: {
+            'name': 'scheduler-1', 'address': '192.0.2.1', 'port': 7768, 'use_ssl': False,
+            'hard_ssl_name_check': False, 'active': True, 'timeout': 3, 'data_timeout': 120,
+            'push_flavor': 1}}}
+
+    def test_scheduler_restarted_during_a_new_configuration(self):
+        """The new configuration of the arbiter must not hide the restart."""
+        satellite = self.satellite
+        satellite.schedulers.clear()
+        for running_id, expected in (('10.1', 1), ('10.1', 1), ('20.2', 0)):
+            satellite.new_conf = self.get_conf()
+            with mock.patch('shinken.satellite.HTTPClient') as http_client:
+                http_client.return_value.get.return_value = running_id
+                satellite.setup_new_conf()
+                satellite.pynag_con_init(3)
+            if running_id == '10.1' and not satellite.schedulers[3]['actions']:
+                satellite.add_actions([make_check(0)], 3)
+                satellite.schedulers[3]['wait_homerun'].append(make_check(1))
+            self.assertEqual(expected, len(satellite.schedulers[3]['wait_homerun']))
+            self.assertEqual(expected, len(satellite.schedulers[3]['actions']))
+
+    def test_two_runs_of_a_scheduler_do_not_give_the_same_ids(self):
+        first_ids = []
+        for start in (1700000000, 1700000060):
+            # A new process starts at 0
+            with mock.patch.object(Action, 'id', 0), \
+                    mock.patch('shinken.daemons.schedulerdaemon.time.time', return_value=start):
+                Shinken('', False, False, False, '', '')
+                first_ids.append(Check('scheduled', 'x', None, 0).id)
+        self.assertGreater(first_ids[0], 0)
+        self.assertGreater(first_ids[1], first_ids[0] + 1000 * 60)
 
 
 @unittest.skipUnless(hasattr(os, 'fork'), 'POSIX only')
