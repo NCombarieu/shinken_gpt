@@ -187,7 +187,11 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
     sans danger.
   - Le **reactionner** disparaît, ou le **scheduler** redémarre pendant l'envoi :
     personne ne dira plus rien. Le scheduler renvoie la notification après 5 minutes
-    (`time_to_orphanage`). Une alerte en double vaut mieux qu'une alerte perdue.
+    (`time_to_orphanage`), même si cette valeur est 0. Une alerte en double vaut mieux
+    qu'une alerte perdue.
+  - Le reactionner s'arrête **normalement** : il finit d'abord les commandes qu'il a
+    prises, pendant 10 secondes au plus. Sinon, chaque redémarrage pourrait envoyer un
+    mail en retard, ou deux fois.
 - **Conséquence.** Dans le second cas, un mail peut partir deux fois. Un event handler
   aussi, si c'est le reactionner qui a disparu ; il n'est pas gardé au redémarrage du
   scheduler.
@@ -204,12 +208,16 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   résultat suivant, même s'il ne vient jamais.
 - **Choix.** Si un check actif est prévu, Shinken attend son résultat, même un jour
   entier, et 30 minutes de plus au plus si le poller est perdu. Si aucun n'est prévu
-  (check passif, désactivé, hors de sa période), le problème est notifié 30 minutes
-  après la fin du blocage.
+  (check passif, désactivé, hors de sa période), le problème est notifié après 30 minutes
+  sans blocage. Plusieurs blocages courts ne font pas recommencer l'attente d'un message
+  déjà dû : le temps sans blocage est additionné.
 - **Conséquence.** Un service vérifié une fois par jour, qui reste en panne après son
-  hôte, est notifié au check du lendemain. En échange, le redémarrage d'un serveur ne
-  provoque pas une fausse alerte par service. Voir
+  hôte, est notifié au check du lendemain. Si son hôte perd souvent un ping, il n'a qu'un
+  rappel par jour, même avec un `notification_interval` plus court. En échange, le
+  redémarrage d'un serveur ne provoque pas une fausse alerte par service. Voir
   [quand une notification est bloquée](../admin/17-notifications.md#quand-une-notification-est-bloquée).
+- **Écarté.** Recommencer l'attente à chaque blocage : avec un hôte qui perd un ping
+  toutes les 15 minutes, un service passif n'était plus jamais notifié.
 - **Remplace** la première règle, qui notifiait toujours 30 minutes après la fin du
   blocage : un service vérifié rarement donnait une fausse alerte.
 

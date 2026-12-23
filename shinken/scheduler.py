@@ -50,6 +50,10 @@ from shinken.stats import statsmgr
 from shinken.misc.common import DICT_MODATTR, RateLimiter
 
 
+# Seconds to wait for the result of a notification, if the orphans are disabled for the checks
+LOST_NOTIFICATION_DELAY = 300
+
+
 def only_logs(broks):
     """The broks to keep for a broker that will get all the objects again.
 
@@ -669,14 +673,11 @@ class Scheduler(object):
 
 
     def look_for_blocked_problems(self):
-        """Remember what blocks the problems, even those that must be notified later.
-
-        A block can start and end between the last result and the message.
-        """
+        """Remember what blocks the problems, even those that must be notified later."""
         now = time.time()
         for a in self.actions.values():
             if a.is_a == 'notification' and a.type == 'PROBLEM' and not a.contact:
-                a.ref.look_for_block(a, now)
+                a.ref.watch_block(a, now)
 
 
     # Called by poller to get checks
@@ -1763,6 +1764,9 @@ class Scheduler(object):
                     worker_names[c.worker]["checks"] += 1
         for a in self.actions.values():
             time_to_orphanage = a.ref.get_time_to_orphanage()
+            # With 0, a lost check is only replaced by the next one. Nothing replaces an alert
+            if a.is_a == 'notification':
+                time_to_orphanage = time_to_orphanage or LOST_NOTIFICATION_DELAY
             if time_to_orphanage:
                 polled_at = getattr(a, 'polled_at', a.t_to_go)
                 if a.status == 'inpoller' and polled_at < now - time_to_orphanage:

@@ -90,6 +90,10 @@ class Notification(Action, metaclass=AutoSlots):
         # "Master" notification of a problem: when something blocked it for the last time.
         # 0 if nothing did, or if a result confirmed the problem since.
         'blocked_at':          IntegerProp(default=0),
+        # Since when nothing blocks it any more, 0 during a block, and how long nothing blocked it
+        # between the blocks before this one: see SchedulingItem.look_for_block()
+        'free_since':          IntegerProp(default=0),
+        'free_time':           IntegerProp(default=0),
     }
 
     # Bits of the options of a custom notification
@@ -180,7 +184,11 @@ class Notification(Action, metaclass=AutoSlots):
         self.comment = comment
         self.options = options
         self.due_at = t_to_go or 0
-        self.blocked_at = 0
+        self.forget_block()
+
+    def forget_block(self):
+        """Nothing blocks this "master" notification, and it has no result to wait for."""
+        self.blocked_at = self.free_since = self.free_time = 0
 
     # return a copy of the check but just what is important for execution
     # So we remove the ref and all
@@ -283,7 +291,8 @@ class Notification(Action, metaclass=AutoSlots):
                 setattr(self, prop, '')
         if not hasattr(self, 'options'):
             self.options = 0
-        if not hasattr(self, 'blocked_at'):
-            self.blocked_at = 0
+        for prop in ('blocked_at', 'free_since', 'free_time'):
+            if not hasattr(self, prop):
+                setattr(self, prop, 0)
         if not hasattr(self, 'due_at'):
             self.due_at = self.t_to_go or 0

@@ -95,6 +95,17 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         # It has no configuration to apply the global command to
         self.assertEqual(0, self.spare.count('run_external_commands'))
 
+    def test_unknown_host(self):
+        """Each command was called a passive check result"""
+        for line in ('SCHEDULE_FORCED_SVC_CHECK;other;web;1', 'DEL_ALL_HOST_COMMENTS;other',
+                     'PROCESS_SERVICE_CHECK_RESULT;other;web;2;It is down'):
+            self.clear_logs()
+            self.command(line)
+            self.tick()
+            self.assert_any_log_match("WARNING.*A command was received for host 'other', but the "
+                                      "host could not be found! It was %s$" % line.split(';')[0])
+        self.assertEqual([], self.master.applied)
+
     def test_scheduler_that_does_not_answer_for_a_while(self):
         lines = [self.command()]
         self.master.error = TIMEOUT

@@ -106,6 +106,32 @@ class TestOrphaned(ShinkenTest):
             self.sched.check_orphaned()
             self.assertEqual(['scheduled'] * 3, [a.status for a in (chk, ev, notif)])
 
+    def test_a_lost_alert_is_sent_again_even_without_orphans(self):
+        """time_to_orphanage is documented for the checks: with 0, the alerts that a dead
+        reactionner had taken were never sent"""
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        contact = self.sched.contacts.find_by_name('test_contact')
+        for disable in (lambda: setattr(svc, 'time_to_orphanage', 0),
+                        lambda: setattr(svc.__class__, 'check_for_orphaned', False)):
+            svc.time_to_orphanage = 300
+            svc.__class__.check_for_orphaned = True
+            disable()
+            now = time.time()
+            chk = Check('scheduled', 'x', svc, now)
+            ev = EventHandler('x', ref=svc)
+            notif = Notification('PROBLEM', 'scheduled', 'x', None, svc, contact, now)
+            self.sched.checks = {chk.id: chk}
+            self.sched.actions = {ev.id: ev, notif.id: notif}
+            self.assertEqual(3, len(self.sched.get_to_run_checks(True, True, worker_name='w1')))
+            time.sleep(299)
+            self.sched.check_orphaned()
+            self.assertEqual(['inpoller'] * 3, [a.status for a in (chk, ev, notif)])
+            time.sleep(2)
+            self.sched.check_orphaned()
+            self.assertEqual(['inpoller', 'inpoller', 'scheduled'],
+                             [a.status for a in (chk, ev, notif)])
+        svc.__class__.check_for_orphaned = True
+
 
 if __name__ == '__main__':
     unittest.main()

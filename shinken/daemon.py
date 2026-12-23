@@ -23,8 +23,8 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
-import errno
 import gc
+import glob
 import stat
 import sys
 import time
@@ -95,6 +95,9 @@ UMASK = 0o27
 # Time allowed to load a configuration, on top of what the health checks accept for an
 # ordinary turn of the main loop
 LOADING_TIME = 900
+
+# Seconds left to the daemon that --replace stops, as many as with systemd
+REPLACE_TIME = 60
 
 # Seconds left to the request in progress when the daemon has to stop
 REQUEST_GRACE = 5
@@ -658,23 +661,60 @@ class Daemon(object):
                              "to replace. Exiting." % pid)
 
         self.debug_output.append("Replacing previous instance %d" % pid)
-        try:
-            pgid = os.getpgid(pid)
-            if pgid == os.getpgrp():
-                # Both started by the same script
-                os.kill(pid, signal.SIGQUIT)
-            else:
-                os.killpg(pgid, signal.SIGQUIT)
-        except os.error as err:
-            if err.errno != errno.ESRCH:
-                raise
-
         self.fpid.close()
-        # TODO: give some time to wait that previous instance finishes?
-        time.sleep(1)
+        self.stop_previous_run(pid)
         # we must also reopen the pid file in write mode
         # because the previous instance should have deleted it!!
         self.__open_pidfile(write=True)
+
+
+    def stop_previous_run(self, pid):
+        """Stop the daemon that we replace: it saves its retention and gives its last results.
+
+        It stops its children itself. The others of its process group can be other daemons,
+        started by the same script. If it is frozen, its children are killed too: the ones of an
+        older version do not die with it, and keep its port.
+
+        :param int pid: see check_pid_of_previous_run()
+        :raise OSError: if we have no right to do it
+        """
+        # SIGQUIT is ignored by a daemon that a script started with &
+        for sig, delay in ((signal.SIGTERM, REPLACE_TIME), (signal.SIGKILL, 5)):
+            children = self.get_children(pid) if sig == signal.SIGKILL else []
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                return
+            for child in children:
+                try:
+                    os.kill(child, sig)
+                except OSError:
+                    # Already dead, with it for example, or the command of another user
+                    pass
+            end = time.monotonic() + delay
+            while time.monotonic() < end:
+                try:
+                    self.check_pid_of_previous_run(pid)
+                except (ValueError, OSError):
+                    # The port is free a little later, when its last children are dead too
+                    time.sleep(1)
+                    return
+                time.sleep(0.1)
+            logger.warning("The previous instance %d still runs after %d seconds and %s",
+                           pid, delay, sig.name)
+
+
+    def get_children(self, pid):
+        """Return the pids of the processes started by this one, none if there is no /proc."""
+        children = []
+        for path in glob.glob('/proc/%d/task/*/children' % pid):
+            try:
+                with open(path) as fd:
+                    children.extend(int(child) for child in fd.read().split())
+            except OSError:
+                # This thread is over
+                pass
+        return children
 
 
     def check_pid_of_previous_run(self, pid):
@@ -1183,9 +1223,12 @@ class Daemon(object):
         except Exception as exp:
             logger.error('The HTTP daemon failed with the error %s, exiting', str(exp))
             logger.error("Back trace of this error: %s", traceback.format_exc())
-            self.do_stop()
-            # Hard mode exit from a thread
-            os._exit(2)
+            try:
+                self.do_stop()
+            finally:
+                # Hard mode exit from a thread, even if the stop fails: a reactionner cannot wait
+                # for its last mails from here, the main thread holds the lock
+                os._exit(2)
 
 
     # Wait up to timeout to handle the pyro daemon requests.

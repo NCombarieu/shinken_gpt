@@ -349,8 +349,10 @@ class Shinken(BaseSatellite):
                     # And got a creation_time variable too
                     c.creation_time = c.creation_time + difference
                     c.due_at = max(0, c.due_at + difference)
-                    if c.blocked_at:
-                        c.blocked_at = max(1, c.blocked_at + difference)
+                    # 0 has another meaning, see Notification
+                    for prop in ('blocked_at', 'free_since'):
+                        if getattr(c, prop):
+                            setattr(c, prop, max(1, getattr(c, prop) + difference))
                 c.t_to_go = new_time(c.t_to_go, period)
 
     def manage_signal(self, sig, frame):

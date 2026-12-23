@@ -171,11 +171,14 @@ Shinken ChangeLog
              scheduler retiré.
         Fix: un daemon dont la boucle principale échoue se termine avec le code 1.
         Fix: un daemon s'arrête en quelques secondes même si un autre ne répond pas ; un
-             poller donne d'abord ses derniers résultats.
+             poller donne d'abord ses derniers résultats, un reactionner finit d'envoyer
+             ses mails (10 secondes au plus) au lieu de les envoyer en retard ou deux fois.
         Fix: quand l'heure du système change, les daemons, Livestatus et l'archive de
              l'historique continuent de travailler et s'arrêtent normalement.
         Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;
-             --replace ne tue plus le daemon qui démarre.
+             --replace ne tue plus le daemon qui démarre, arrête proprement l'ancien
+             (rétention comprise) et attend sa fin, 60 secondes au plus. Un daemon bloqué est
+             ensuite tué avec ses processus.
         Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
              décimales, et le receiver envoie ses files d'attente.
         Fix: --profile fonctionne dans les six daemons.
@@ -189,7 +192,8 @@ Shinken ChangeLog
              jamais notifié.
         Enh: après un downtime, un acquittement, un flapping ou une panne de l'hôte, Shinken
              attend le résultat du check prévu, pour ne pas notifier un problème déjà fini.
-             Sans check prévu, il attend 30 minutes au plus.
+             Sans check prévu, il attend 30 minutes, sans compter les blocages : un hôte
+             qui perd un ping de temps en temps ne retarde pas ses alertes sans fin.
         Fix: avec notification_interval 0, le passage de WARNING à CRITICAL est notifié,
              chaque échec d'un service volatile aussi, et un objet dont le retour à la
              normale n'avait pas été annoncé n'est plus muet pour toujours.
@@ -203,8 +207,9 @@ Shinken ChangeLog
              passif jamais vérifié est périmé après freshness_threshold, et non plus
              quelques secondes après sa création.
         Fix: first_notification_delay n'est plus repoussé par chaque nouveau résultat : un
-             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il est
-             aussi respecté sans notification_period.
+             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il
+             compte toujours depuis l'état HARD, même si la gravité a changé pendant les états
+             SOFT. Il est aussi respecté sans notification_period.
         Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
              pendant que l'objet est de nouveau en panne.
         Fix: une notification_period changée s'applique aussi aux problèmes en attente.
@@ -214,7 +219,8 @@ Shinken ChangeLog
         Fix: annuler un downtime futur ne rend plus l'objet muet ; une valeur fausse déjà
              enregistrée est réparée au redémarrage.
         Fix: une commande externe mal formée ne fait plus perdre les autres ni n'arrête
-             un daemon ; sept commandes qui échouaient toujours sont réparées.
+             un daemon ; sept commandes qui échouaient toujours sont réparées. Pour un hôte ou
+             un service inconnu, le journal donne le nom de la commande.
         Add: SEND_CUSTOM_*_NOTIFICATION, SCHEDULE_AND_PROPAGATE_*, notifications d'un hôte
              et de ses enfants, SET_*_NOTIFICATION_NUMBER, CHANGE_GLOBAL_*_EVENT_HANDLER
              et SAVE_STATE_INFORMATION. Les autres commandes sans effet le disent dans le
@@ -240,6 +246,9 @@ Shinken ChangeLog
              maintenance se termine quand plus aucun check ne la confirme.
         Fix: un downtime flexible démarre si l'objet est déjà en problème HARD ; un downtime
              déclenché démarre si l'autre est déjà en cours.
+        Fix: les notifications qu'un reactionner avait prises avant de disparaître sont
+             renvoyées même si time_to_orphanage ou check_for_orphaned_* vaut 0. Ce 0 ne
+             vaut que pour les checks et les event handlers.
         Fix: ocsp_command et ochp_command qui dépassent leur délai n'arrêtent plus le
              scheduler, et respectent reactionner_tag.
         Enh: l'échec d'un event handler, d'un snapshot, ou d'une commande de performance ou

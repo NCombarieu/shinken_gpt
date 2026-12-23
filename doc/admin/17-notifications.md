@@ -130,6 +130,17 @@ Il n'attend pas toujours :
 | aucun check actif n'est prévu : check passif, checks désactivés, hors de la `check_period` | 30 minutes après la fin du blocage (ou `notification_interval`, s'il est plus court) |
 | le check prévu ne donne rien : poller arrêté | 30 minutes après l'heure de ce check |
 
+Un hôte qui perd souvent un seul ping bloque ses services quelques secondes à chaque
+fois :
+
+- **sans check actif prévu**, l'attente ne recommence pas à chaque coupure. Pour un
+  message qui devrait déjà être parti, le temps passé sans blocage est additionné, et le
+  message part quand il atteint 30 minutes ;
+- **avec un check prévu**, le message attend son résultat. Un service vérifié
+  une fois par jour n'a alors qu'un rappel par jour, même avec
+  `notification_interval 60`. Pour des rappels plus fréquents, réduisez son
+  `check_interval`.
+
 > **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
 > 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre
 > **contact**. Celui-ci n'aura que le rappel suivant, s'il tombe dans sa période.
@@ -182,7 +193,7 @@ Il ne concerne que les objets dont `business_impact` vaut au moins 1
 | Directive (hôte ou service) | Effet |
 |---|---|
 | `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = ni rappel, ni escalade) |
-| `first_notification_delay` | minutes d'attente avant le premier message, comptées depuis l'état HARD (laisse le temps à une auto-réparation) |
+| `first_notification_delay` | minutes d'attente avant le premier message, comptées depuis l'état HARD, et non depuis le premier échec comme Nagios (laisse le temps à une auto-réparation) |
 | `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
 
 Un problème qui change de gravité (WARNING vers CRITICAL, ou l'inverse) est
