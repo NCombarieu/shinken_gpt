@@ -20,7 +20,7 @@ Cette déclaration est lue par l'arbiter, sauf mention contraire. Les options du
 | `max_check_attempts` | entier | `3` | Nombre de tests de vie manqués, à la suite, avant que le daemon soit déclaré mort. |
 | `modules` | liste |   | Modules chargés par le daemon : valeurs de `module_name`. |
 | `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |
-| `port` | entier | `7772` | Port TCP du daemon, le même que dans son fichier `.ini`. Attention : la valeur par défaut est celle du broker, alors que `receiverd.ini` écoute sur 7773. L'écrire dans la déclaration. |
+| `port` | entier | `7773` | Port TCP du daemon, le même que dans son fichier `.ini`. |
 | `realm` | texte |   | Realm du daemon. |
 | `receiver_name` | texte | **obligatoire** | Nom unique du daemon. |
 | `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |

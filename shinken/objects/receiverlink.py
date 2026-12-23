@@ -36,7 +36,7 @@ class ReceiverLink(SatelliteLink):
     properties = SatelliteLink.properties.copy()
     properties.update({
         'receiver_name':      StringProp(fill_brok=['full_status'], to_send=True),
-        'port':               IntegerProp(default=7772, fill_brok=['full_status']),
+        'port':               IntegerProp(default=7773, fill_brok=['full_status']),
         'manage_sub_realms':  BoolProp(default=True, fill_brok=['full_status']),
         'manage_arbiters':    BoolProp(default=False, fill_brok=['full_status'], to_send=True),
         'direct_routing':     BoolProp(default=False, fill_brok=['full_status'], to_send=True),

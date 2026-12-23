@@ -508,9 +508,6 @@ DESCRIPTIONS = {
     # daemons
     'port': "Port TCP du daemon, le même que dans son fichier `.ini`.",
     'port:arbiter': "Port TCP sur lequel l'arbiter écoute.",
-    'port:receiver': "Port TCP du daemon, le même que dans son fichier `.ini`. Attention : la "
-                     "valeur par défaut est celle du broker, alors que `receiverd.ini` écoute "
-                     "sur 7773. L'écrire dans la déclaration.",
     'realm:daemon': "Realm du daemon.",
     'spare': "1 = daemon de secours, utilisé quand un autre tombe. Voir "
              "[architecture distribuée](../20-architecture-distribuee.md).",

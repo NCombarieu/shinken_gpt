@@ -27,6 +27,12 @@ Test default values for item types.
 from __future__ import print_function
 from __future__ import absolute_import
 import __import_shinken
+from shinken.daemons.brokerdaemon import Broker
+from shinken.daemons.pollerdaemon import Poller
+from shinken.daemons.reactionnerdaemon import Reactionner
+from shinken.daemons.receiverdaemon import Receiver
+from shinken.daemons.schedulerdaemon import Shinken
+from shinken.objects.receiverlink import ReceiverLink
 from shinken.property import UnusedProp, none_object
 import shinken.daemon
 
@@ -968,6 +974,16 @@ class TestTrigger(PropertiesTester, ShinkenTest):
     def setUp(self):
         from shinken.objects.trigger import Trigger
         self.item = Trigger()
+
+
+class TestPorts(unittest.TestCase):
+
+    def test_a_declaration_has_the_default_port_of_its_daemon(self):
+        for link, daemon in ((SchedulerLink, Shinken), (PollerLink, Poller),
+                             (ReactionnerLink, Reactionner), (BrokerLink, Broker),
+                             (ReceiverLink, Receiver)):
+            self.assertEqual(daemon.properties['port'].default, link.properties['port'].default,
+                             link.my_type)
 
 
 if __name__ == '__main__':
