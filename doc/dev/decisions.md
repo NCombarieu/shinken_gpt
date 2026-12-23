@@ -212,8 +212,9 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   sans blocage. Plusieurs blocages courts ne font pas recommencer l'attente d'un message
   déjà dû : le temps sans blocage est additionné.
 - **Conséquence.** Un service vérifié une fois par jour, qui reste en panne après son
-  hôte, est notifié au check du lendemain. En échange, le redémarrage d'un serveur ne
-  provoque pas une fausse alerte par service. Voir
+  hôte, est notifié au check du lendemain. Si son hôte perd souvent un ping, il n'a qu'un
+  rappel par jour, même avec un `notification_interval` plus court. En échange, le
+  redémarrage d'un serveur ne provoque pas une fausse alerte par service. Voir
   [quand une notification est bloquée](../admin/17-notifications.md#quand-une-notification-est-bloquée).
 - **Écarté.** Recommencer l'attente à chaque blocage : avec un hôte qui perd un ping
   toutes les 15 minutes, un service passif n'était plus jamais notifié.

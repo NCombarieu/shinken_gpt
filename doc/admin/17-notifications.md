@@ -131,9 +131,15 @@ Il n'attend pas toujours :
 | le check prévu ne donne rien : poller arrêté | 30 minutes après l'heure de ce check |
 
 Un hôte qui perd souvent un seul ping bloque ses services quelques secondes à chaque
-fois. Pour un message qui devrait déjà être parti, l'attente ne recommence pas à chaque
-coupure : le temps passé sans blocage est additionné, et le message part quand il
-atteint 30 minutes.
+fois :
+
+- **sans check actif prévu**, l'attente ne recommence pas à chaque coupure. Pour un
+  message qui devrait déjà être parti, le temps passé sans blocage est additionné, et le
+  message part quand il atteint 30 minutes ;
+- **avec un check prévu**, le message attend son résultat. Un service vérifié
+  une fois par jour n'a alors qu'un rappel par jour, même avec
+  `notification_interval 60`. Pour des rappels plus fréquents, réduisez son
+  `check_interval`.
 
 > **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
 > 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre

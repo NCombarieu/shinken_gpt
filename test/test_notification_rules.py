@@ -978,6 +978,20 @@ define service{
                     self.assertIn(minute - previous - interval, range(0, 45), (name, every))
                 self.assertGreater(minutes[-1] + interval + 45, self.minute, (name, every))
 
+    def test_reminders_with_a_planned_check(self):
+        """They wait for its result: a service that is rarely checked has one for each check"""
+        for every in (0, 15):
+            self.start(self.HOST % 3 + self.SERVICE % ('web', 60, """
+    active_checks_enabled   1
+    check_interval          240"""))
+            web = self.service('web', 'flaky')
+            self.codes[web] = CRITICAL
+            web.schedule(force_time=time.time())
+            self.wait(5)
+            self.assertEqual(1, len(self.get_minutes('web')))
+            self.lose_pings(24 * 60, every)
+            self.assertIn(len(self.get_minutes('web')), (6, 7) if every else (24, 25), every)
+
     def test_active_service_out_of_its_check_period(self):
         """Told in the afternoon, and it stays CRITICAL during the night"""
         for every in (0, 15, 30):
