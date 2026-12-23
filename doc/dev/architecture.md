@@ -120,8 +120,12 @@ Broker ──► modules : manage_brok(brok)  (livestatus, status_webui, …)
 ```
 
 Le broker tire les broks des autres daemons ; l'arbiter lui pousse les
-siens. Chaque module du broker reçoit chaque brok (`BaseModule.manage_brok`
-appelle `manage_<type>_brok`).
+siens. À chaque tour de boucle il demande d'abord aux schedulers, puis aux pollers, aux
+reactionners et aux receivers, pendant une seconde au plus. Un daemon muet lui coûte
+3 secondes : un seul par tour, et de moins en moins souvent (de 10 secondes à 1 minute).
+
+Chaque module du broker reçoit chaque brok (`BaseModule.manage_brok` appelle
+`manage_<type>_brok`).
 
 ## Flux des commandes externes
 
