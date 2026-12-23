@@ -153,9 +153,10 @@ copiez-le dans le volume, conteneurs arrêtés, avant le premier démarrage.
 Procédure complète dans le
 [guide de migration](../migration-depuis-shinken-master.md).
 
-Le chemin inverse (relire dans Shinken 2.4 un fichier écrit par cette version)
-n'a **pas été vérifié**. En cas de retour arrière, repartez du fichier que
-vous avez sauvegardé avant la migration.
+Le chemin inverse (relire dans Shinken 2.4 un fichier écrit par cette version) a été
+essayé : états, acquittements, downtimes et commentaires sont repris. Voir le
+[retour arrière](../migration-depuis-shinken-master.md#retour-arrière), et gardez une copie
+du fichier d'avant la migration.
 
 ## Vérifier que la rétention fonctionne
 
