@@ -189,6 +189,9 @@ class Arbiter(Daemon):
     # Seconds given to the brokers at each turn, if they are slow
     MAX_PUSH_TIME = 3
 
+    # Seconds given to the schedulers to take the last external commands, when we stop
+    LAST_COMMANDS_TIME = 5
+
     # Seconds between two times when we give the state of all the daemons to the broker
     DAEMONS_INTERVAL = 60
 
@@ -226,6 +229,8 @@ class Arbiter(Daemon):
 
         # Used to work out if we must still be alive or not
         self.must_run = True
+        # When we stop, no request is waited for after this time.monotonic()
+        self.end_of_last_requests = 0
 
         self.interface = IForArbiter(self)
         self.conf = Config()
@@ -678,7 +683,7 @@ class Arbiter(Daemon):
             self.uri_arb = self.http_daemon.register(self.interface)
 
             # What we send can be sent again by the next arbiter
-            abandon_requests_if(lambda: self.interrupted)
+            abandon_requests_if(self.must_abandon_requests)
 
             # ok we are now fully daemonized (if requested)
             # now we can start our "external" modules (if any):
@@ -696,6 +701,10 @@ class Arbiter(Daemon):
         except Exception:
             self.print_unrecoverable(traceback.format_exc())
             raise
+
+
+    def must_abandon_requests(self):
+        return self.interrupted and time.monotonic() > self.end_of_last_requests
 
 
     def setup_new_conf(self):
@@ -788,8 +797,18 @@ class Arbiter(Daemon):
                         'external commands for the schedulers')
 
 
-    # Someone else leads now, or we stop: what we did not send would be run much
-    # too late
+    # We stop, for a reload most of the time, or someone else leads now. The commands of the
+    # last turn were not sent, as the requests are abandoned when we have to stop
+    def send_last_commands(self):
+        self.end_of_last_requests = time.monotonic() + self.LAST_COMMANDS_TIME
+        self.get_objects_from_from_queues()
+        # The batch whose answer did not come, then the other commands
+        for _ in range(2):
+            self.push_external_commands_to_schedulers()
+        self.forget_waiting_commands()
+
+
+    # What we could not send would be run much too late
     def forget_waiting_commands(self):
         nb_lost = 0
         for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
@@ -923,7 +942,7 @@ class Arbiter(Daemon):
                 self.dump_memory()
                 self.need_dump_memory = False
 
-        self.forget_waiting_commands()
+        self.send_last_commands()
 
 
     def get_daemons(self, daemon_type):

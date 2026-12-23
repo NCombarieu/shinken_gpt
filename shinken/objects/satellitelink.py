@@ -142,6 +142,10 @@ class SatelliteLink(Item):
             self.create_connection()
         try:
             yield self.con
+        except HTTPAbandoned:
+            # We stopped waiting for it: this tells nothing about it
+            self.con = None
+            raise
         except HTTPExceptions:
             self.con = None
             lost = time.monotonic() - start

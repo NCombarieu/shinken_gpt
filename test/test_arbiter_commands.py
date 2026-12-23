@@ -17,15 +17,19 @@
 
 """The external commands reach the scheduler, even if it dies: once, and in order."""
 
+import time
 import unittest
+from queue import Queue
 from unittest import mock
 
 import bottle
 from fake_satellites import TIMEOUT, FakeDaemon, FakeSatellitesTest
+from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.external_command import ExternalCommand, ExternalCommandManager
+from shinken.http_client import HTTPAbandoned
 
 
 class FakeScheduler(FakeDaemon):
@@ -165,6 +169,41 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
             self.start('scheduler-spare')
             self.tick(70)
         self.assertEqual(lines[-10:], self.spare.applied)
+
+    def stop(self):
+        """SIGTERM comes during the turn. Return the seconds used by the end of the arbiter"""
+        for scheduler in (self.master, self.spare):
+            def answer(path, args, real=scheduler.answer):
+                if self.arbiter.must_abandon_requests():
+                    time_hacker.time_warp(1)
+                    raise HTTPAbandoned()
+                return real(path, args)
+            scheduler.answer = answer
+        self.arbiter.interrupted = True
+        self.turn()
+        self.assertEqual([], self.master.applied)
+        self.clear_logs()
+        start = time.time()
+        self.arbiter.send_last_commands()
+        return time.time() - start
+
+    def test_reload_of_the_arbiter(self):
+        """The commands of its last turn, and the ones that its modules have just read"""
+        lines = [self.command()]
+        queue = Queue()
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [queue])
+        lines.append('[2] DISABLE_HOST_CHECK;host-2')
+        queue.put(ExternalCommand(lines[1]))
+        self.stop()
+        self.assertEqual(lines, self.master.applied)
+        self.assert_no_log_match('lost')
+
+    def test_stop_with_a_frozen_scheduler(self):
+        self.command()
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [])
+        self.master.error = TIMEOUT
+        self.assertLessEqual(self.stop(), 6)
+        self.assert_any_log_match('WARNING.* 1 external commands are lost')
 
     def test_end_of_the_lead(self):
         """A spare arbiter must not run them when it takes the lead again, days later"""
