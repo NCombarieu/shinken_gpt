@@ -44,9 +44,9 @@ import signal
 import traceback
 
 
-from shinken.log import logger, BrokHandler
+from shinken.log import logger
 from shinken.misc.common import setproctitle
-from shinken.util import die_with_parent, parent_is_gone
+from shinken.util import leave_parent_daemon, parent_is_gone
 
 class Worker(object):
     """This class is used for poller and reactionner to work.
@@ -100,17 +100,7 @@ class Worker(object):
         restarted on the same port.
         """
         if not is_android:
-            die_with_parent(self._parent_pid)
-            if self.http_daemon is not None:
-                try:
-                    self.http_daemon.close_listening_sockets()
-                except Exception as exp:
-                    logger.warning("[%d] cannot close the inherited HTTP socket: %s",
-                                   self.id, exp)
-        for handler in list(logger.handlers):
-            if isinstance(handler, BrokHandler):
-                logger.info("Cleaning BrokHandler %r from logger.handlers..", handler)
-                logger.removeHandler(handler)
+            leave_parent_daemon(self._parent_pid, self.http_daemon)
         real_work(*args)
 
     def is_mortal(self):
