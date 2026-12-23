@@ -14,8 +14,9 @@ define host{
 }
 """
 
-# Written for Python 2
-OLD_CODE = "try:\n    pass\nexcept Exception, e:\n    pass\n"
+# Written for Python 2. Not "except Exception, e:": it is valid again since Python 3.14, with
+# another meaning
+OLD_CODE = "# A comment\nif True:\n    print 'x'\n"
 
 
 class TestBadTriggers(ConfFromText):
