@@ -340,6 +340,8 @@ Shinken ChangeLog
         Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
              daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
              un scheduler.
+        Fix: un broker prend sa nouvelle configuration à la fin de sa boucle en cours. Il
+             pouvait faire attendre l'arbiter 10 secondes ou plus.
         Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
              envoyées à lui ou à son secours. Un rechargement ou un arrêt ne perd plus les
              dernières commandes de l'arbiter, du receiver et du broker, sauf si personne

@@ -211,6 +211,28 @@ class CherootBackend:
                 pass
 
 
+class FairLock:
+    """The lock that the main loop of a daemon and its HTTP requests share.
+
+    The main loop keeps it, except when it waits. The one of a broker releases it and takes it
+    again at once: with an ordinary lock, the request that waits for it is most often too late,
+    and tries again at the next turn, for ten turns or more. Here, the main loop does not take
+    it back before the request that waits.
+    """
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        # Held by the next one that will have the lock, until it has it
+        self.next = threading.Lock()
+
+    def acquire(self):
+        with self.next:
+            self.lock.acquire()
+
+    def release(self):
+        self.lock.release()
+
+
 class HTTPDaemon:
     # Endpoints open to anybody: the health checks only need to know that the
     # daemon answers, for how long its main loop has not, and that it can talk
@@ -255,7 +277,7 @@ class HTTPDaemon:
             daemon_thread_pool_size,
         )
         logger.debug("HTTP backend initialized: %s", self.srv)
-        self.lock = threading.RLock()
+        self.lock = FairLock()
 
     def get_sockets(self):
         if self.port == 0 or self.srv is None:
