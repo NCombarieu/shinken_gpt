@@ -24,15 +24,15 @@
 #     SHINKEN_MODULES_DIR (/usr/local/lib/shinken/modules), où l'image installe
 #     les modules.
 #  3. si SHINKEN_STATUS_WEBUI=1 : modules/status-webui.cfg est créé si ce
-#     module n'est pas défini (écoute 0.0.0.0:8080), et status-webui est ajouté
+#     module n'est pas défini (port 8080), et status-webui est ajouté
 #     aux « modules » des brokers à l'adresse locale, et de celui de
 #     brokers/broker-master.cfg.
-#  4. module livestatus : « host » local (localhost, 127.0.0.1 ou ::1) devient
-#     SHINKEN_LIVESTATUS_HOST (0.0.0.0 par défaut), sinon le port publié ne
-#     répondrait pas. Pour garder l'adresse locale, dans un pod par exemple :
-#     SHINKEN_LIVESTATUS_HOST=127.0.0.1 dans le conteneur de l'arbiter, car
-#     c'est lui qui envoie au broker la configuration de ses modules.
-#     Une autre adresse n'est pas touchée.
+#  4. modules livestatus et status_webui : « host » local (localhost, 127.0.0.1
+#     ou ::1) devient SHINKEN_LIVESTATUS_HOST ou SHINKEN_STATUS_WEBUI_HOST
+#     (0.0.0.0 par défaut), sinon le port publié ne répondrait pas. Pour garder
+#     l'adresse locale, dans un pod par exemple : SHINKEN_LIVESTATUS_HOST=127.0.0.1
+#     dans le conteneur de l'arbiter, car c'est lui qui envoie au broker la
+#     configuration de ses modules. Une autre adresse n'est pas touchée.
 #
 # Secret partagé : les daemons ne répondent qu'aux requêtes qui le portent.
 # Si rien n'est fourni (variable SHINKEN_SHARED_SECRET_FILE, ou fichier
@@ -181,23 +181,25 @@ rewrite_satellites() {
   '
 }
 
-rewrite_livestatus_host() {
-  # $1 = .cfg file, $2 = listen address which replaces a local one
-  edit "$1" -v address="$2" "$awk_library"'
+rewrite_listen_address() {
+  # $1 = .cfg file: replace a local listen address of the modules reached from outside
+  edit "$1" -v livestatus="${SHINKEN_LIVESTATUS_HOST:-0.0.0.0}" \
+    -v status_webui="${SHINKEN_STATUS_WEBUI_HOST:-0.0.0.0}" "$awk_library"'
     function flush(   i, words) {
       for (i = 1; i <= n; i++) {
         split(buf[i], words)
-        if (livestatus && words[1] == "host" && is_local(value_of(buf[i]))) {
+        if (address != "" && words[1] == "host" && is_local(value_of(buf[i]))) {
           buf[i] = replace_value(buf[i], address)
         }
         print buf[i]
       }
-      n = 0; livestatus = 0
+      n = 0; address = ""
     }
     /^[[:space:]]*define[[:space:]]/ { flush() }
     {
       buf[++n] = $0
-      if ($1 == "module_type" && value_of($0) == "livestatus") livestatus = 1
+      if ($1 == "module_type" && value_of($0) == "livestatus") address = livestatus
+      if ($1 == "module_type" && value_of($0) == "status_webui") address = status_webui
       if ($0 ~ /^[[:space:]]*\}/) flush()
     }
     END { flush() }
@@ -235,15 +237,15 @@ prepare_container_config() {
 define module {
     module_name     status-webui
     module_type     status_webui
-    host            0.0.0.0
+    host            127.0.0.1
     port            8080
 }
 EOF
   fi
 
-  # 4. Adresse d'écoute de Livestatus
+  # 4. Adresses d'écoute de Livestatus et de la mini interface web
   defining module | while IFS= read -r cfg; do
-    rewrite_livestatus_host "$cfg" "${SHINKEN_LIVESTATUS_HOST:-0.0.0.0}"
+    rewrite_listen_address "$cfg"
   done
 
   config_root="$runtime_root"

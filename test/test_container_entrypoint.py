@@ -106,6 +106,18 @@ def test_livestatus_listens_for_the_other_containers(container):
         module % ("::", "livestatus"))
 
 
+def test_status_page_listens_for_the_other_containers(container):
+    module = "define module {\n host %s\n module_type status_webui\n}\n"
+    assert container.rewrite(module % "127.0.0.1") == module % "0.0.0.0"
+    assert container.rewrite(module % "192.0.2.1") == module % "192.0.2.1"
+    assert container.rewrite(module % "localhost", SHINKEN_STATUS_WEBUI_HOST="::1",
+                             SHINKEN_LIVESTATUS_HOST="192.0.2.1") == module % "::1"
+    # The module that the entrypoint adds follows the same rule
+    container.run("true", SHINKEN_STATUS_WEBUI="1", SHINKEN_STATUS_WEBUI_HOST="192.0.2.2")
+    assert "host            192.0.2.2\n" in (
+        container.runtime / "modules" / "status-webui.cfg").read_text()
+
+
 BROKER = "define broker {\n broker_name %s\n address %s\n%s}\n"
 
 
@@ -210,6 +222,7 @@ def test_shipped_configuration(container):
                           capture_output=True, text=True, check=False).stdout
     added = [line[2:].split(";")[0].split() for line in diff.splitlines() if line[0] == ">"]
     modules_dir = "/usr/local/lib/shinken/modules"
-    assert sorted(added) == sorted(
-        [["address", role] for role in SATELLITES] + [["host", "0.0.0.0"]]
-        + [["modules_dir=" + modules_dir]] * 6), diff
+    # Livestatus, and the status page when it listens on a local address
+    assert ["host", "0.0.0.0"] in added
+    assert sorted(line for line in added if line[0] != "host") == sorted(
+        [["address", role] for role in SATELLITES] + [["modules_dir=" + modules_dir]] * 6), diff
