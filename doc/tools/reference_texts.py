@@ -326,13 +326,14 @@ DESCRIPTIONS = {
     'maintenance_check_command': "Commande qui dit si l'objet est en maintenance. Code retour "
                                  "0 = en production, 2 = en maintenance : un downtime est posé. "
                                  "Un autre code est signalé dans le journal.",
-    'maintenance_check_interval': "Minutes entre deux `maintenance_check_command`. Le downtime "
-                                  "posé dure 3 fois cet intervalle, sauf s'il est renouvelé.",
+    'maintenance_check_interval': "Minutes entre deux `maintenance_check_command`. 0 = 5 minutes. "
+                                  "Le downtime posé dure 3 fois cet intervalle, sauf s'il est "
+                                  "renouvelé.",
     'maintenance_retry_interval': "Minutes entre deux `maintenance_check_command` quand le "
                                   "dernier a dit « en maintenance ». 0 = comme "
                                   "`maintenance_check_interval`.",
     'maintenance_check_period': "Période pendant laquelle `maintenance_check_command` est "
-                                "lancée.",
+                                "lancée. Vide = toujours.",
     'maintenance_checks_enabled': "1 = lancer `maintenance_check_command`. Il faut aussi que les "
                                   "checks actifs de l'objet soient activés.",
     'poller_tag': "Tag des pollers qui exécutent les checks. Il passe avant celui de la "

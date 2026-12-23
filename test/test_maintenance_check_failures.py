@@ -133,5 +133,68 @@ class TestMaintenanceProgram(MaintenanceTest):
         self.assertEqual('DOWN', self.host.state)
 
 
+class TestMaintenanceConfiguration(MaintenanceTest):
+
+    def dates(self, item, count, state=0):
+        """The dates of the next maintenance checks."""
+        dates = []
+        for _ in range(count):
+            item.schedule()
+            self.assertEqual(1, len(item.get_checks_in_progress('maintenance')))
+            dates.append(item.next_maintenance_chk)
+            time.sleep(max(0, item.next_maintenance_chk - time.time()))
+            self.answer(state, [item])
+        return dates
+
+    def test_without_interval(self):
+        directives = ENABLED.replace('maintenance_check_interval  5', '')
+        self.load_with(directives, directives)
+        for name in ('host::h', 'service::h/s'):
+            self.assertRegex(self.logs(), r'WARNING.*\[%s\] maintenance_check_interval is not '
+                                          r'set' % name)
+        for item in self.items:
+            for state in (0, 2):
+                dates = self.dates(item, 4, state)
+                self.assertEqual([300, 300], [b - a for a, b in zip(dates[1:], dates[2:])])
+            self.assert_maintenance(True, [item])
+
+    def test_without_interval_and_disabled(self):
+        self.load_with('maintenance_check_command  maintenance', '')
+        self.assertNotIn('[host::h] maintenance', self.logs())
+
+    def test_with_intervals(self):
+        self.load_with(ENABLED + 'maintenance_retry_interval  2\n')
+        self.assertNotRegex(self.logs(), 'WARNING.*maintenance')
+        for state, interval in ((0, 300), (2, 120), (0, 300)):
+            # The first one was planned before the answer
+            self.dates(self.host, 1, state)
+            dates = self.dates(self.host, 3, state)
+            self.assertEqual([interval, interval],
+                             [b - a for a, b in zip(dates, dates[1:])])
+
+    def test_without_period(self):
+        """Like without a check_period: always."""
+        directives = ENABLED.replace('maintenance_check_period    24x7', '')
+        self.load_with(directives, directives)
+        self.assertIsNone(self.host.maintenance_check_period or None)
+        self.answer(2)
+        self.assert_maintenance(True)
+        self.answer(0)
+        self.assert_maintenance(False)
+
+    def test_without_command(self):
+        for command in ('', 'maintenance_check_command  unknown'):
+            with self.subTest(command=command):
+                directives = 'maintenance_checks_enabled  1\n' + command
+                self.load_with(directives, directives)
+                for name in ('host::h', 'service::h/s'):
+                    self.assertRegex(self.logs(), r'WARNING.*\[%s\] maintenance_checks_enabled '
+                                                  r'is set without a valid' % name)
+                self.sched.schedule()
+                for item in self.items:
+                    self.assertTrue(item.is_in_checking())
+                    self.assertFalse(item.is_in_checking('maintenance'))
+
+
 if __name__ == '__main__':
     unittest.main()

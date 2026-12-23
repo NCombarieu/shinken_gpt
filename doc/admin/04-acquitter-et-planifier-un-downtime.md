@@ -183,13 +183,14 @@ define service {
 | Directive | Rôle |
 |---|---|
 | `maintenance_checks_enabled` | `1` pour activer (défaut : `0`). |
-| `maintenance_check_command` | commande à lancer, exécutée par un poller comme un check normal. |
-| `maintenance_check_period` | période où la commande est lancée. **Obligatoire** : sans elle, aucun downtime n'est posé. |
-| `maintenance_check_interval` | minutes entre deux vérifications. **Obligatoire** : à 0 (défaut), la commande est relancée en permanence. |
+| `maintenance_check_command` | commande à lancer, exécutée par un poller comme un check normal. **Obligatoire** : sans elle, il n'y a pas de check de maintenance. |
+| `maintenance_check_period` | période où la commande est lancée. Absente = toujours. |
+| `maintenance_check_interval` | minutes entre deux vérifications ; 0 (défaut) = 5 minutes. |
 | `maintenance_retry_interval` | minutes entre deux vérifications pendant la maintenance ; 0 (défaut) = `maintenance_check_interval`. |
 
-L'arbiter ne vérifie pas ces deux directives obligatoires : relisez-les. Les
-checks actifs de l'objet doivent rester activés (`active_checks_enabled 1`).
+L'arbiter écrit un avertissement si la commande est absente ou inconnue, ou si
+l'intervalle manque. Les checks actifs de l'objet doivent rester activés
+(`active_checks_enabled 1`).
 
 Le code retour de la commande décide :
 

@@ -1358,14 +1358,14 @@ class Scheduler(object):
             end_time = period.get_next_invalid_time_from_t(start_time + 1) - 1
         elif elt.maintenance_state_id == 1:
             start_time = now
-            duration = elt.maintenance_check_interval * elt.interval_length
-            end_time = now + duration * 3
+            end_time = now + 3 * elt.get_standard_check_interval('maintenance')
         return start_time, end_time
 
     def update_maintenance_downtimes(self, now):
         # Check maintenance periods
         for elt in self.iter_hosts_and_services():
-            if elt.maintenance_period is None and elt.maintenance_check_period is None:
+            if elt.maintenance_period is None and elt.maintenance_state_id == 0 and \
+                    elt.in_maintenance is None:
                 continue
 
             if elt.in_maintenance is None:

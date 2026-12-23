@@ -774,6 +774,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                          "I've got notifications enabled", self.get_name())
             state = False
 
+        self.warn_maintenance_check_problems()
+
         # if no check_period, means 24x7, like for services
         if not hasattr(self, 'check_period'):
             self.check_period = None

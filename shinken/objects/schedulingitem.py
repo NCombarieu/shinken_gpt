@@ -666,16 +666,13 @@ class SchedulingItem(Item):
             return None
 
 
-        # Defines the check interval depending on the current state
-        check_interval = getattr(self, "%s_check_interval" % check_variant)
-        retr_interval = getattr(self, "%s_retry_interval" % check_variant)
-        state_id = getattr(self, "%s_state_id" % check_variant)
-        check_period = getattr(self, "%s_check_period" % check_variant)
+        # Nothing to launch: is_correct() gave a warning for it
+        command = getattr(self, "%s_check_command" % check_variant)
+        if not command or not command.is_valid():
+            return None
 
-        if state_id == 0 or retr_interval == 0:
-            interval = check_interval * cls.interval_length
-        else:
-            interval = retr_interval * cls.interval_length
+        check_period = getattr(self, "%s_check_period" % check_variant)
+        interval = self.get_standard_check_interval(check_variant)
 
         # Defines next check timestamp
         nchk_attr = "next_%s_chk" % check_variant
@@ -691,6 +688,15 @@ class SchedulingItem(Item):
 
         # Get the command to launch, and put it in queue
         self.launch_check(next_check, force=force, check_variant=check_variant)
+
+    def get_standard_check_interval(self, check_variant):
+        """Return the seconds between two checks of a variant, in its current state."""
+        interval = getattr(self, "%s_check_interval" % check_variant)
+        retry_interval = getattr(self, "%s_retry_interval" % check_variant)
+        if getattr(self, "%s_state_id" % check_variant) != 0 and retry_interval != 0:
+            interval = retry_interval
+        # Without an interval, the command would be launched again as soon as it ends
+        return interval * self.__class__.interval_length if interval > 0 else 300
 
     def get_next_check_time(self, interval, next_chk, chk_period=None,
                             force=False, force_time=None):
@@ -1383,6 +1389,20 @@ class SchedulingItem(Item):
 
         if c.status == 'waitconsume':
             c.status = 'zombie'
+
+    def warn_maintenance_check_problems(self):
+        """Say, when the configuration is checked, what is missing for the maintenance checks."""
+        if not self.maintenance_checks_enabled:
+            return
+        command = self.maintenance_check_command
+        if not command or not command.is_valid():
+            logger.warning("[%s::%s] maintenance_checks_enabled is set without a valid "
+                           "maintenance_check_command: there is no maintenance check",
+                           self.my_type, self.get_full_name())
+        elif self.maintenance_check_interval <= 0:
+            logger.warning("[%s::%s] maintenance_check_interval is not set: "
+                           "the maintenance check is launched every 5 minutes",
+                           self.my_type, self.get_full_name())
 
     def update_event_and_problem_id(self):
         OK_UP = self.__class__.ok_up  # OK for service, UP for host

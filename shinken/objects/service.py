@@ -749,6 +749,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             logger.error("The service '%s' got an unknown host_name '%s'.", desc, self.host_name)
             state = False
 
+        self.warn_maintenance_check_problems()
+
         if not hasattr(self, 'check_period'):
             self.check_period = None
         if hasattr(self, 'service_description'):
