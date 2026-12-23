@@ -39,5 +39,47 @@ class TestContactErrors(ConfFromText):
         self.assert_refused('checkmodulations conf incorrect')
 
 
+class TestServiceOverrides(ConfFromText):
+
+    def load_override(self, override):
+        self.load("""
+define host{
+    use                 gen-host
+    host_name           h1
+    service_overrides   %s
+}
+define service{
+    use                 gen-service
+    host_name           h1
+    service_description s1
+    _LEVEL              low
+}
+""" % override)
+        return self.conf.services.find_srv_by_name_and_hostname('h1', 's1')
+
+    def test_good_values(self):
+        for override, get in (('s1,_level high', lambda srv: srv.customs['_LEVEL']),
+                              ('r:^s,_other high', lambda srv: srv.customs['_OTHER'])):
+            service = self.load_override(override)
+            self.assert_correct()
+            self.assertEqual('high', get(service))
+        service = self.load_override('s1,retry_check_interval 7')
+        self.assert_correct()
+        self.assertEqual(7, service.retry_interval)
+
+    def test_unknown_property(self):
+        self.load_override('s1,retry_intervall 3')
+        self.assert_refused('[host::h1]', "'retry_intervall'", "'s1'")
+
+    def test_bad_values(self):
+        for prop, value in (('max_check_attempts', 'abc'), ('active_checks_enabled', 'maybe')):
+            self.load_override('s1,%s %s' % (prop, value))
+            self.assert_refused('[host::h1]', "'%s'" % prop, "'%s'" % value, "'s1'")
+
+    def test_bad_expression(self):
+        self.load_override('r:[a,max_check_attempts 3')
+        self.assert_refused('[host::h1]', "'r:[a'")
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -47,7 +47,7 @@ from shinken.util import strip_and_uniq, format_t_into_dhms_format, to_svc_hst_d
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
     is_complex_expr
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
-    CharProp, StringProp, ListProp, DictProp
+    CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
@@ -1496,17 +1496,38 @@ class Services(Items):
                     host.configuration_errors.append(err)
                     continue
                 # Looks for corresponding services
-                services = self.get_ovr_services_from_expression(host, sdescr)
+                try:
+                    services = self.get_ovr_services_from_expression(host, sdescr)
+                except re.error as exp:
+                    err = "Error: invalid expression '%s' in the service override '%s': %s" % \
+                          (sdescr, ovr, exp)
+                    host.configuration_errors.append(err)
+                    continue
                 if not services:
                     err = "Warn: trying to override property '%s' on " \
                           "service identified by '%s' " \
                           "but it's unknown for this host" % (prop, sdescr)
                     host.configuration_warnings.append(err)
                     continue
-                value = Service.properties[prop].pythonize(value)
+                if prop.startswith('_'):  # custom macro
+                    for service in services:
+                        service.customs[prop.upper()] = value
+                    continue
+                prop = Service.old_properties.get(prop, prop)
+                if prop not in Service.properties:
+                    err = "Error: trying to override '%s', an unknown property for service '%s'" % \
+                          (prop, sdescr)
+                    host.configuration_errors.append(err)
+                    continue
                 for service in services:
                     # Pythonize the value because here value is str.
-                    setattr(service, prop, value)
+                    try:
+                        setattr(service, prop, Service.properties[prop].pythonize(value))
+                    except (PythonizeError, ValueError) as exp:
+                        err = "Error: invalid value '%s' to override the property '%s' of the " \
+                              "service '%s': %s" % (value, prop, sdescr, exp)
+                        host.configuration_errors.append(err)
+                        break
 
     def get_ovr_services_from_expression(self, host, sdesc):
         hostname = getattr(host, "host_name", "")
