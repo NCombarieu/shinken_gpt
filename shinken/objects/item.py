@@ -120,12 +120,8 @@ class Item(object):
                 continue
 
             # checks for attribute value special syntax (+ or _)
-            # we can have '+param' or ['+template1' , 'template2']
-            if isinstance(val, str) and len(val) >= 1 and val[0] == '+':
-                err = "A + value for a single string is not handled"
-                self.configuration_errors.append(err)
-                continue
-
+            # we can have ['+template1' , 'template2']. In a single string, the +
+            # is a character like the others: +33123456789 is a phone number
             if (isinstance(val, list) and
                     len(val) >= 1 and
                     isinstance(val[0], basestring) and
