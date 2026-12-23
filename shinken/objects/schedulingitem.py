@@ -234,18 +234,17 @@ class SchedulingItem(Item):
         if not self.is_in_checking():
             if cls.global_check_freshness:
                 if self.check_freshness and self.freshness_threshold != 0:
-                    if self.last_state_update < now - (
-                            self.freshness_threshold + cls.additional_freshness_latency
-                    ):
+                    threshold = self.freshness_threshold + cls.additional_freshness_latency
+                    if self.last_state_update < now - threshold:
                         # Fred: Do not raise a check for passive
                         # only checked hosts when not in check period ...
                         if self.passive_checks_enabled and not self.active_checks_enabled:
                             if self.check_period is None or self.check_period.is_time_valid(now):
-                                # Raise a log
-                                self.raise_freshness_log_entry(
-                                    int(now - self.last_state_update),
-                                    int(now - self.freshness_threshold)
-                                )
+                                # Raise a log. 0 = there was never a result
+                                stale_by = None
+                                if self.last_state_update:
+                                    stale_by = int(now - self.last_state_update - threshold)
+                                self.raise_freshness_log_entry(stale_by, int(threshold))
                                 # And a new check
                                 return self.launch_check(now)
                             else:

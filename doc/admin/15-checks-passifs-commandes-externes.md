@@ -160,7 +160,9 @@ define service {
   passe CRITICAL avec un message explicite. Sans cela, un script de
   sauvegarde qui ne tourne plus du tout passerait inaperçu. La fraîcheur ne
   concerne que les objets sans checks actifs, et ne joue que pendant leur
-  `check_period`.
+  `check_period`. Le journal du scheduler contient alors `The results of … are
+  stale by <retard après le seuil> (threshold=<seuil>)`, ou `… has no result
+  yet`.
 
 > **Attention** — Un service qui n'a encore **jamais** reçu de résultat est
 > considéré comme périmé : quelques secondes après le chargement de la
