@@ -227,6 +227,8 @@ class PickleRetentionFile(BaseModule):
         self.path = getattr(modconf, 'path', DEFAULT_PATH) or DEFAULT_PATH
         # There is an instance for each configuration that the scheduler receives
         self.since = time.time()
+        # The same date, but later than the ones of the file. See load_retention_objects()
+        self.received = self.since
         # Who saved each host, in the file that we read or wrote the last. See merge()
         self.savers = {}
         try:
@@ -361,8 +363,8 @@ class PickleRetentionFile(BaseModule):
                     saver = (received, saved, *owner, True)
             else:
                 # The date alone is not enough: the main loop may have been blocked for long
-                keep = received > self.since and (saver != self.savers.get(name) or
-                                                  self.is_recent(saver, conf))
+                keep = received > self.received and (saver != self.savers.get(name) or
+                                                     self.is_recent(saver, conf))
                 newer += keep
             if keep:
                 kept[name] = saver
@@ -389,7 +391,7 @@ class PickleRetentionFile(BaseModule):
                 if shared:
                     given_back = self.gave_its_configuration_back(sched)
                     self.saved_hosts[self.path] = () if given_back else set(all_data['hosts'])
-                    since = 0 if given_back else self.since
+                    since = 0 if given_back else self.received
                     try:
                         all_data = self.merge(all_data, sched.conf, since)
                     except Exception as exp:
@@ -492,6 +494,11 @@ class PickleRetentionFile(BaseModule):
 
         self.savers = all_data.get('savers', {})
         if self.savers:
+            last = max([self.savers[host.host_name][0] for host in sched.hosts
+                        if host.host_name in self.savers], default=0)
+            if last > time.time():
+                # The clock was ahead. We received our hosts after the scheduler that saved them
+                self.received = last + 1
             self.forget_hosts_that_left(all_data, sched.conf)
         sched.restore_retention_data(all_data)
         logger.info("[PickleRetention] Retention data loaded from %s (%d hosts, %d services)",
