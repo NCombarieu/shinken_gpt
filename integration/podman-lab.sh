@@ -134,8 +134,8 @@ common_args=(
     -e SHINKEN_CONTAINER_DNS=1
     -e SHINKEN_STATUS_WEBUI=1
     -e TZ=Europe/Paris
-    -v "$CONFIG_DIR:/etc/shinken:ro,Z"
-    -v "$ROOT_DIR/integration:/opt/shinken-integration:ro,Z"
+    -v "$CONFIG_DIR:/etc/shinken:ro,z"
+    -v "$ROOT_DIR/integration:/opt/shinken-integration:ro,z"
     -v "$STATE_DIR/data:/var/lib/shinken:z"
 )
 
