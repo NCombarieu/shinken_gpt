@@ -16,6 +16,8 @@ x-shinken: &shinken
     args:
       SHINKEN_VERSION: ${SHINKEN_VERSION:-2.4.3}
       VCS_REF: ${SHINKEN_VCS_REF:-unknown}
+      # Date du commit, pour une wheel reproductible (git log -1 --format=%ct)
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-315532800}
   # Image versionnée : gardez l'ancienne version pour pouvoir revenir en arrière
   # (SHINKEN_VERSION=<ancienne> podman-compose up -d).
   image: localhost/shinken:${SHINKEN_VERSION:-2.4.3}

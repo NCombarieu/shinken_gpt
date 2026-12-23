@@ -80,6 +80,18 @@ jobs:
           shinken-healthcheck --help > /dev/null
           shinken-secret create --file "$RUNNER_TEMP/shared_secret"
           shinken-secret check --file "$RUNNER_TEMP/shared_secret"
+      - name: Build the wheel twice with the locked tools and compare
+        run: |
+          python -m pip install --require-hashes -r requirements-build.lock
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          for n in 1 2; do
+            git worktree add --detach "$RUNNER_TEMP/src$n"
+            python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/wheel$n" "$RUNNER_TEMP/src$n"
+            sleep 2
+          done
+          sha256sum "$RUNNER_TEMP"/wheel?/*.whl
+          cmp "$RUNNER_TEMP"/wheel1/*.whl "$RUNNER_TEMP"/wheel2/*.whl
 
   lint:
     runs-on: ubuntu-latest
@@ -92,6 +104,11 @@ jobs:
         run: python -m pip install ruff
       - name: Lint fatal errors
         run: ruff check shinken bin cli modules libexec integration test --select E9,F7,F82
+      - name: Lock files match the dependencies of pyproject.toml
+        run: |
+          python -m pip install uv==0.11.32
+          containers/lock-requirements.sh
+          git diff --exit-code -- requirements.lock requirements-build.lock
       - name: Inventory modernization debt (fails on files that do not parse)
         run: python integration/modernization_audit.py
       - name: Lint Containerfile

@@ -50,6 +50,8 @@ sqlite = ["pysqlite3>=2.6"]
 mysql = ["PyMySQL>=1.1"]
 oracle = ["cx_Oracle>=8.3"]
 setproctitle = ["setproctitle>=1.3"]
+# Time limit for the regular expressions of the Livestatus queries
+livestatus = ["regex>=2024.4.16"]
 
 [project.urls]
 Homepage = "https://github.com/shinken-monitoring/shinken"
