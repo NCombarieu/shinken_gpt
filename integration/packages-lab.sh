@@ -277,6 +277,8 @@ systemctl start shinken.target
 wait_until_healthy
 
 title "removal"
+# Root must not leave compiled files behind
+shinken-arbiter --version
 remove_packages
 expect "daemons after the removal" "$(find /proc -maxdepth 1 -user shinken 2>/dev/null)" ""
 for path in /usr/bin/shinken-arbiter /usr/lib/systemd/system/shinken-arbiter.service \

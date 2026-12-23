@@ -127,6 +127,12 @@ class TestUnits:
         assert [line for line in done.stderr.splitlines() if "shinken" in line] == []
 
 
+def test_no_library_beside_the_commands():
+    # Python looks there first. The lab checks that nothing is left after the removal
+    stage = read("packaging/stage.sh")
+    assert '    rm -f "$venv"/bin/*.py\n' in stage.partition("pip --python")[2]
+
+
 def test_account_is_the_same_in_the_rpm():
     # The scriptlet runs before the file is there
     line = re.search(r"(?m)^u shinken .*$", read("packaging/sysusers.d/shinken.conf")).group()
