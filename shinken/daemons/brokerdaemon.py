@@ -772,7 +772,7 @@ class Broker(BaseSatellite):
             #  We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:
-                return
+                self.request_stop()
 
             self.setup_new_conf()
 

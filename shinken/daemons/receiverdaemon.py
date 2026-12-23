@@ -414,7 +414,7 @@ class Receiver(Satellite):
             #  We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:
-                return
+                self.request_stop()
 
             self.setup_new_conf()
             self.modules_manager.set_modules(self.modules)

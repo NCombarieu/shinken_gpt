@@ -673,6 +673,9 @@ class Daemon(object):
         # We close all fd but what we need:
         self.close_fds(skip_close_fds + (self.fpid.fileno(), fdtemp))
 
+        # Standard input (0), the first free number: else the next socket that we open
+        # takes it, and our children read from it
+        os.open(REDIRECT_TO, os.O_RDONLY)
         os.dup2(fdtemp, 1)  # standard output (1)
         os.dup2(fdtemp, 2)  # standard error (2)
 

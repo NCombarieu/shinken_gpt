@@ -1340,7 +1340,7 @@ class Satellite(BaseSatellite):
             # We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:  # we must have either big problem or was requested to shutdown
-                return
+                self.request_stop()
             self.setup_new_conf()
 
             # We can load our modules now
