@@ -27,7 +27,9 @@
 #  4. module livestatus : « host 127.0.0.1 » (ou localhost) devient
 #     SHINKEN_LIVESTATUS_HOST (0.0.0.0 par défaut), sinon le port publié ne
 #     répondrait pas. Pour garder l'adresse locale, dans un pod par exemple :
-#     SHINKEN_LIVESTATUS_HOST=127.0.0.1. Une autre adresse n'est pas touchée.
+#     SHINKEN_LIVESTATUS_HOST=127.0.0.1 dans le conteneur de l'arbiter, car
+#     c'est lui qui envoie au broker la configuration de ses modules.
+#     Une autre adresse n'est pas touchée.
 #
 # Pour voir exactement ce qui tourne :
 #   podman exec <conteneur> diff -ru /etc/shinken /tmp/shinken-config
