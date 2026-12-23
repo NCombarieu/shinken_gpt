@@ -65,3 +65,23 @@ def test_no_key_newer_than_the_documented_podman(role):
     keys = {line.partition("=")[0] for line in text.splitlines()
             if "=" in line and not line.startswith("#")}
     assert keys.isdisjoint(newer)
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_container_is_read_only_and_limited(units, role):
+    command = units["shinken-" + role]
+    assert "--read-only" in command
+    # The user of the image is not root: a tmpfs is 0755 root without this mode
+    assert options(command, "--tmpfs") == ["/tmp:mode=1777", "/run/shinken:mode=1777"]
+    assert options(command, "--memory") == ["4g"]
+    # Up to 256 commands for each worker, each one with several processes
+    limit = 8192 if role in ("poller", "reactionner") else 1024
+    assert options(command, "--pids-limit") == [str(limit)]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_systemd_leaves_the_time_of_a_clean_stop(units, role):
+    text = (QUADLETS / ("shinken-%s.container" % role)).read_text(encoding="utf-8")
+    systemd = int(text.partition("\nTimeoutStopSec=")[2].split()[0])
+    assert options(units["shinken-" + role], "--stop-timeout") == ["60"]
+    assert systemd > 60

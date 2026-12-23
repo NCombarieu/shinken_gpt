@@ -4,6 +4,39 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+ROLES = ("arbiter", "scheduler", "poller", "reactionner", "broker", "receiver")
+
+
+def compose_blocks():
+    """First-level blocks of compose.yaml, and the ones of each service."""
+    text = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^\s*#.*\n", "", text)
+    blocks = dict(re.findall(r"(?ms)^([\w-]+):(.*?)(?=^\S|\Z)", text))
+    services = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", blocks["services"]))
+    return blocks, services
+
+
+def test_compose_services_are_read_only_and_limited():
+    blocks, services = compose_blocks()
+    common = blocks["x-shinken"]
+    assert common.startswith(" &shinken\n")
+    for option in ("read_only: true", "tmpfs:\n    - /tmp:mode=1777\n    - /run/shinken:mode=1777",
+                   "mem_limit: ${SHINKEN_MEM_LIMIT:-4g}",
+                   "pids_limit: ${SHINKEN_PIDS_LIMIT:-1024}", "stop_grace_period: 60s"):
+        assert "\n  %s\n" % option in common
+    for role in ROLES:
+        assert "<<: *shinken\n" in services[role]
+        assert "read_only" not in services[role]
+        assert ("pids_limit: *workers-pids-limit" in services[role]) == (
+            role in ("poller", "reactionner"))
+
+
+def test_env_example_gives_the_defaults_of_compose():
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    example = dict(re.findall(r"(?m)^(\w+)=(.*)$",
+                              (ROOT / ".env.example").read_text(encoding="utf-8")))
+    defaults = dict(re.findall(r"\$\{(\w+):-([^}]*)\}", compose))
+    assert {name: example.get(name) for name in defaults} == defaults
 
 
 def test_shared_mounts_have_a_shared_selinux_label():

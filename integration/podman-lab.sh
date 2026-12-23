@@ -1,4 +1,11 @@
 #!/bin/bash
+# Runs the six daemons in containers with the options of compose.yaml, and
+# checks that: real checks reach Livestatus and the status page, a reload with a
+# broken configuration changes nothing, a valid one restarts the arbiter, and
+# all containers stop with the exit code 0.
+#
+# SHINKEN_LAB_IMAGE: tag of the image. It is built first, unless
+# SHINKEN_LAB_BUILD=0 (image already there).
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -21,8 +28,8 @@ cleanup() {
             podman top "$container" >&2 || true
         done
         # The files of the daemons are closed to the other users of the host: read
-        # them with the user of the image. Not the shared secret.
-        podman run --rm -v "$STATE_DIR:/state:ro,z" "$IMAGE" \
+        # them as root of the container. Not the shared secret.
+        podman run --rm --user 0 -v "$STATE_DIR:/state:ro,z" "$IMAGE" \
             find /state -type f ! -name '*shared_secret*' -printf '--- %P ---\n' \
             -exec cat {} ';' >&2 || true
     fi
@@ -117,7 +124,9 @@ define service {
 EOF
 
 cd "$ROOT_DIR"
-podman build --format docker --tag "$IMAGE" --file Containerfile .
+if [[ ${SHINKEN_LAB_BUILD:-1} != 0 ]]; then
+    podman build --format docker --tag "$IMAGE" --file Containerfile .
+fi
 podman network create "$NETWORK" >/dev/null
 
 # One data directory for all, as the shinken-data volume of compose.yaml: the
@@ -131,6 +140,12 @@ common_args=(
     --network "$NETWORK"
     --security-opt no-new-privileges
     --cap-drop ALL
+    --read-only
+    --tmpfs /tmp:mode=1777
+    --tmpfs /run/shinken:mode=1777
+    --memory 1g
+    --pids-limit 1024
+    --stop-timeout 60
     -e SHINKEN_CONTAINER_DNS=1
     -e SHINKEN_STATUS_WEBUI=1
     -e TZ=Europe/Paris
@@ -142,7 +157,7 @@ common_args=(
 run_daemon() {
     local role=$1
     shift
-    podman run -d --name "lab-$role" --network-alias "$role" \
+    podman run -d --name "lab-$role" --network-alias "$role" --restart unless-stopped \
         "${common_args[@]}" \
         -v "$STATE_DIR/$role/log:/var/log/shinken:Z" \
         "$@" "$IMAGE" "$role" >/dev/null
@@ -182,57 +197,131 @@ if [[ -n $anonymous ]]; then
     exit 1
 fi
 
-deadline=$((SECONDS + 120))
-while (( SECONDS < deadline )); do
-    all_running=1
-    for container in lab-arbiter lab-scheduler lab-poller lab-reactionner lab-broker lab-receiver lab-http; do
-        if [[ $(podman inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true) != true ]]; then
-            all_running=0
-            break
+wait_until_ready() {
+    local deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+        all_running=1
+        for container in lab-arbiter lab-scheduler lab-poller lab-reactionner lab-broker lab-receiver lab-http; do
+            if [[ $(podman inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true) != true ]]; then
+                all_running=0
+                break
+            fi
+        done
+
+        markers=$(podman exec lab-poller cat /var/lib/shinken/integration-checks.log 2>/dev/null || true)
+        status_json=$(curl -fsS http://127.0.0.1:18080/api/status 2>/dev/null || true)
+        dashboard=$(curl -fsS http://127.0.0.1:18080/ 2>/dev/null || true)
+        livestatus=$(python3 "$ROOT_DIR/bin/shinken-healthcheck" --port 15000 --no-color 2>/dev/null || true)
+        healthy=1
+        unhealthy=""
+        for role in scheduler poller reactionner broker receiver arbiter; do
+            if ! health_output=$(podman exec "lab-$role" shinken-healthcheck --daemon auto 2>&1); then
+                healthy=0
+                unhealthy+="${role}(${health_output//[$'\n']/ }) "
+            fi
+        done
+
+        # Record every unmet condition, so a timeout says which one blocked.
+        pending=""
+        (( all_running )) || pending+=" not-all-running"
+        (( healthy )) || pending+=" healthcheck:${unhealthy}"
+        grep -Eq 'integration-http/Intentional critical +CRITICAL' <<<"$livestatus" \
+            || pending+=" livestatus-report"
+        grep -q '^host-ok lab-http ' <<<"$markers" || pending+=" marker:host-ok-lab-http"
+        grep -q '^host-ok broker ' <<<"$markers" || pending+=" marker:host-ok-broker"
+        grep -q '^http-ok lab-http 200$' <<<"$markers" || pending+=" marker:http-ok"
+        grep -q '^critical-seen lab-http$' <<<"$markers" || pending+=" marker:critical-seen"
+        for expected in integration-http integration-broker 'HTTP endpoint' 'DNS resolution' 'Intentional critical'; do
+            grep -q "$expected" <<<"$status_json" || pending+=" status:${expected// /_}"
+        done
+        grep -q '<title>Shinken Status</title>' <<<"$dashboard" || pending+=" dashboard-title"
+
+        if [[ -z $pending ]]; then
+            return 0
         fi
+        sleep 2
     done
 
-    markers=$(podman exec lab-poller cat /var/lib/shinken/integration-checks.log 2>/dev/null || true)
-    status_json=$(curl -fsS http://127.0.0.1:18080/api/status 2>/dev/null || true)
-    dashboard=$(curl -fsS http://127.0.0.1:18080/ 2>/dev/null || true)
-    livestatus=$(python3 "$ROOT_DIR/bin/shinken-healthcheck" --port 15000 --no-color 2>/dev/null || true)
-    healthy=1
-    unhealthy=""
-    for role in scheduler poller reactionner broker receiver arbiter; do
-        if ! health_output=$(podman exec "lab-$role" shinken-healthcheck --daemon auto 2>&1); then
-            healthy=0
-            unhealthy+="${role}(${health_output//[$'\n']/ }) "
+    echo "Integration checks and web status did not complete within 120 seconds." >&2
+    echo "Unmet conditions at the last round:${pending:- none recorded}" >&2
+    echo "--- livestatus report ---" >&2
+    echo "${livestatus:-empty}" >&2
+    echo "--- arbiter listening sockets (hex address:port, state 0A) ---" >&2
+    podman exec lab-arbiter sh -c 'grep " 0A " /proc/net/tcp /proc/net/tcp6' >&2 || true
+    return 1
+}
+
+send_command() {
+    # As Thruk does: an external command through Livestatus
+    python3 - "$1" <<'PYTHON'
+import socket, sys, time
+with socket.create_connection(("127.0.0.1", 15000), timeout=10) as sock:
+    sock.sendall(("COMMAND [%d] %s\n\n" % (time.time(), sys.argv[1])).encode())
+    sock.shutdown(socket.SHUT_WR)
+    sock.recv(1)
+PYTHON
+}
+
+arbiter_restarts() {
+    podman inspect -f '{{.RestartCount}}' lab-arbiter
+}
+
+wait_until_arbiter_restarts() {
+    local deadline=$((SECONDS + 60))
+    until [[ $(arbiter_restarts) != 0 ]]; do
+        if (( SECONDS > deadline )); then
+            echo "The arbiter did not restart with a valid configuration." >&2
+            return 1
         fi
+        sleep 1
     done
+}
 
-    # Record every unmet condition, so a timeout says which one blocked.
-    pending=""
-    (( all_running )) || pending+=" not-all-running"
-    (( healthy )) || pending+=" healthcheck:${unhealthy}"
-    grep -q 'integration-http' <<<"$livestatus" || pending+=" livestatus-report"
-    grep -q '^host-ok lab-http ' <<<"$markers" || pending+=" marker:host-ok-lab-http"
-    grep -q '^host-ok broker ' <<<"$markers" || pending+=" marker:host-ok-broker"
-    grep -q '^http-ok lab-http 200$' <<<"$markers" || pending+=" marker:http-ok"
-    grep -q '^critical-seen lab-http$' <<<"$markers" || pending+=" marker:critical-seen"
-    for expected in integration-http integration-broker 'HTTP endpoint' 'DNS resolution' 'Intentional critical'; do
-        grep -q "$expected" <<<"$status_json" || pending+=" status:${expected// /_}"
-    done
-    grep -q '<title>Shinken Status</title>' <<<"$dashboard" || pending+=" dashboard-title"
+wait_until_ready
+echo "Distributed Shinken integration and broker web UI succeeded."
+echo "$markers"
+echo "$status_json"
+podman ps --filter "network=${NETWORK}"
 
-    if [[ -z $pending ]]; then
-        echo "Distributed Shinken integration and broker web UI succeeded."
-        echo "$markers"
-        echo "$status_json"
-        podman ps --filter "network=${NETWORK}"
-        exit 0
+echo "--- reload with a broken configuration ---"
+cat >"$CONFIG_DIR/hosts/broken.cfg" <<'EOF'
+define host {
+    use                 no-such-template
+    host_name           broken-host
+    check_command       no-such-command
+}
+EOF
+send_command RELOAD_CONFIG
+# Time enough for the check and for a wrong restart to show
+sleep 20
+arbiter_log=$(podman logs lab-arbiter 2>&1)
+if [[ $(arbiter_restarts) != 0 ]]; then
+    echo "The arbiter restarted with a broken configuration." >&2
+    exit 1
+fi
+if ! grep -q 'the arbiter keeps the current one' <<<"$arbiter_log" \
+        || ! grep -q 'ERROR.*/etc/shinken/hosts/broken.cfg' <<<"$arbiter_log"; then
+    echo "The arbiter does not log why the reload was refused." >&2
+    exit 1
+fi
+
+echo "--- reload with a valid configuration ---"
+rm "$CONFIG_DIR/hosts/broken.cfg"
+send_command RELOAD_CONFIG
+wait_until_arbiter_restarts
+wait_until_ready
+if [[ $(arbiter_restarts) != 1 ]]; then
+    echo "The arbiter restarted $(arbiter_restarts) times instead of once." >&2
+    exit 1
+fi
+
+echo "--- clean stop ---"
+for role in arbiter receiver broker reactionner poller scheduler; do
+    podman stop "lab-$role" >/dev/null
+    code=$(podman inspect -f '{{.State.ExitCode}}' "lab-$role")
+    if [[ $code != 0 ]]; then
+        echo "lab-$role stopped with the exit code $code." >&2
+        exit 1
     fi
-    sleep 2
 done
-
-echo "Integration checks and web status did not complete within 120 seconds." >&2
-echo "Unmet conditions at the last round:${pending:- none recorded}" >&2
-echo "--- livestatus report ---" >&2
-echo "${livestatus:-empty}" >&2
-echo "--- arbiter listening sockets (hex address:port, state 0A) ---" >&2
-podman exec lab-arbiter sh -c 'grep " 0A " /proc/net/tcp /proc/net/tcp6' >&2 || true
-exit 1
+echo "Reload and stop succeeded."

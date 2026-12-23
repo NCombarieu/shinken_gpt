@@ -25,6 +25,15 @@ Volume=shinken-data.volume:/var/lib/shinken:z
 Volume=shinken-logs.volume:/var/log/shinken:z
 NoNewPrivileges=true
 DropCapability=ALL
+# Image en lecture seule ; ces répertoires sont en mémoire
+ReadOnly=true
+Tmpfs=/tmp:mode=1777
+Tmpfs=/run/shinken:mode=1777
+# Limites larges contre un emballement
+PidsLimit=1024
+PodmanArgs=--memory=4g
+# Temps d'arrêt propre (rétention), inférieur à TimeoutStopSec
+PodmanArgs=--stop-timeout=60
 # HEALTHCHECK de l'image (le daemon répond sur son port) ; l'unité n'est
 # considérée démarrée qu'une fois le conteneur sain.
 Notify=healthy
@@ -32,6 +41,7 @@ Notify=healthy
 [Service]
 Restart=always
 TimeoutStartSec=300
+TimeoutStopSec=90
 
 [Install]
 WantedBy=default.target
