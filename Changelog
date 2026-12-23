@@ -213,6 +213,8 @@ Shinken ChangeLog
         Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
              pendant que l'objet est de nouveau en panne.
         Fix: une notification_period changée s'applique aussi aux problèmes en attente.
+        Fix: la date de la dernière notification ne vient plus de l'horloge du reactionner,
+             qui peut être fausse.
         Enh: l'option s de service_notification_options d'un contact est lue.
 
         PLANIFICATION ET COMMANDES EXTERNES

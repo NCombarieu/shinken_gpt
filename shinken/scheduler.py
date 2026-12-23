@@ -768,7 +768,10 @@ class Scheduler(object):
                 item = self.actions[c.id].ref
                 item.remove_in_progress_notification(c)
                 self.actions[c.id].status = 'zombie'
-                item.last_notification = c.check_time
+                # c.check_time comes from the clock of the reactionner, that can be wrong: use
+                # the date when it took the notification
+                notification = self.actions[c.id]
+                item.last_notification = getattr(notification, 'polled_at', notification.t_to_go)
 
                 # And we ask the item to update it's state
                 self.get_and_register_status_brok(item)
