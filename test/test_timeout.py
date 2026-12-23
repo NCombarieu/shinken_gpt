@@ -104,8 +104,9 @@ class TestTimeout(ShinkenTest):
         self.sched.actions[n.id] = n
         self.sched.put_results(o)
         self.show_logs()
-        self.assert_any_log_match("The notification command 'sleep-command' for contact 'mr.schinken' "
-                                  "and service 'test_host_0/test_ok_0' timed out after 2 seconds")
+        self.assert_any_log_match("The notification command 'sleep-command' for contact "
+                                  "'mr.schinken' and service 'test_host_0/test_ok_0' "
+                                  "timed out after 2 seconds")
 
     def test_notification_timeout_on_command(self):
         #
