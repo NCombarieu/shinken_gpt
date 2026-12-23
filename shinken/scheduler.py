@@ -31,6 +31,7 @@ from shinken.safepickle import SafeUnpickler
 
 import threading
 
+from shinken.action import Action
 from shinken.external_command import ExternalCommand
 from shinken.check import Check
 from shinken.notification import Notification
@@ -843,58 +844,48 @@ class Scheduler(object):
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
 
+    # Give the links of the passive satellites we can call. For the other ones, only try to
+    # connect again.
+    def get_connected_passives(self, kind):
+        res = []
+        for p in self.get_links_from_type(kind).values():
+            if not p['passive']:
+                continue
+            if p.get('con') is None:
+                self.pynag_con_init(p['instance_id'], type=kind)
+            else:
+                res.append(p)
+        return res
+
+
     # We should push actions to our passives satellites
     def push_actions_to_passives_satellites(self):
-        # We loop for our passive pollers or reactionners
-        for p in filter(lambda p: p['passive'], self.pollers.values()):
-            logger.debug("I will send actions to the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(True, False, poller_tags, worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %s actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='poller')
+        for p in self.get_connected_passives('poller'):
+            lst = self.get_to_run_checks(True, False, p['poller_tags'], worker_name=p['name'])
+            self.push_actions(p, 'poller', lst, self.checks)
 
-        # TODO:factorize
-        # We loop for our passive reactionners
-        for p in filter(lambda p: p['passive'], self.reactionners.values()):
-            logger.debug("I will send actions to the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(False, True,
-                                             reactionner_tags=reactionner_tags,
-                                             worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %d actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+        for p in self.get_connected_passives('reactionner'):
+            lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
+                                         worker_name=p['name'])
+            self.push_actions(p, 'reactionner', lst, self.actions)
+
+
+    # Send the actions lst, that are copies of the ones in the queue, to the passive satellite p
+    def push_actions(self, p, kind, lst, queue):
+        logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
+        try:
+            p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
+        except (HTTPExceptions, KeyError) as exp:
+            logger.warning("Cannot send %d actions to the %s %s: %s", len(lst), kind, p['name'],
+                           exp)
+            p['con'] = None
+            # Nobody has them: without this they would wait for the check of the orphans
+            for a in lst:
+                if a.id in queue:
+                    queue[a.id].status = 'scheduled'
+                    queue[a.id].worker = 'none'
+        else:
+            self.nb_checks_send += len(lst)
 
 
     def get_actions_from_passives_satellites(self):
@@ -903,76 +894,43 @@ class Scheduler(object):
         Passive pollers and reactionners do not push their results: the
         scheduler pulls them with ``get_returns``, which answers with a raw
         pickle of the finished actions. They are unpickled with the
-        restricted unpickler and queued in ``waiting_results``.
+        restricted unpickler and queued in ``waiting_results``. A satellite
+        that fails does not prevent to look at the other ones.
         """
-        # We loop for our passive pollers
-        for p in [p for p in self.pollers.values() if p['passive']]:
-            logger.debug("I will get actions from the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    # The poller answers with the raw pickle bytes: give them
-                    # untouched to the restricted unpickler (converting them
-                    # to str would corrupt the payload)
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    try:
-                        results = SafeUnpickler.loads(results)
-                    except Exception as exp:
-                        logger.error('Cannot load passive results from satellite %s : %s',
-                                     p['name'], str(exp))
-                        continue
+        for kind in ('poller', 'reactionner'):
+            for p in self.get_connected_passives(kind):
+                self.get_results_from_passive(p, kind)
 
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='poller')
 
-        # We loop for our passive reactionners
-        for p in [p for p in self.reactionners.values() if p['passive']]:
-            logger.debug("I will get actions from the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    results = SafeUnpickler.loads(results)
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+    def get_results_from_passive(self, p, kind):
+        con = p['con']
+        try:
+            # Before ask a call that can be long, do a simple ping to be sure it is alive
+            con.get('ping')
+            # The satellite answers with the raw pickle bytes: give them
+            # untouched to the restricted unpickler (converting them
+            # to str would corrupt the payload)
+            payload = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
+        except (HTTPExceptions, KeyError) as exp:
+            logger.warning("Connection problem to the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        try:
+            results = SafeUnpickler.loads(payload)
+            if not isinstance(results, list) or not all(isinstance(r, Action) for r in results):
+                raise ValueError("it is not a list of actions")
+        except Exception as exp:
+            logger.error("Cannot load the passive results of the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        logger.debug("Received %d passive results from the %s %s", len(results), kind, p['name'])
+        self.nb_check_received += len(results)
+        for result in results:
+            result.set_type_passive()
+        with self.waiting_results_lock:
+            self.waiting_results.extend(results)
 
 
     # Some checks are purely internal, like business based one
