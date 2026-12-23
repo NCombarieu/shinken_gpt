@@ -7,7 +7,9 @@ its systemd unit (Restart=always) starts it again. The other daemons go on
 working meanwhile, and receive the new configuration.
 
 With errors in the configuration nothing is stopped, otherwise the arbiter
-would not come back: the errors are printed and the exit code is 1.
+would not come back: the errors are printed and the exit code is 1. The files
+checked are the ones that the arbiter was started with. Run by root, the check
+has the account of the arbiter, which may not be able to read all of them.
 
 Used by the commands reload-shinken and restart-shinken (RELOAD_CONFIG and
 RESTART_PROGRAM, sent by the buttons of Thruk) and by hand, on the machine or
@@ -31,21 +33,6 @@ import tempfile
 MAX_LINES = 20
 
 
-def check_command(config, folder):
-    """Return the command that checks the configuration, and its environment."""
-    env = dict(os.environ)
-    if config is None and shutil.which("shinken-entrypoint"):
-        # Container: check what the entrypoint will give to the arbiter, on
-        # another copy than the one in use
-        env["SHINKEN_RUNTIME_CONFIG"] = os.path.join(folder, "config")
-        return ["shinken-entrypoint", "check"], env
-    # The arbiter installed with this script, even when it is not in the PATH
-    arbiter = os.path.join(os.path.dirname(os.path.realpath(__file__)), "shinken-arbiter")
-    if not os.path.exists(arbiter):
-        arbiter = "shinken-arbiter"
-    return [arbiter, "-v", "-c", config or default_config()], env
-
-
 def config_folder():
     return os.environ.get("SHINKEN_CONFIG") or "/etc/shinken"
 
@@ -54,10 +41,104 @@ def default_config():
     return os.path.join(config_folder(), "shinken.cfg")
 
 
-def configuration_errors(config):
-    """Check the configuration; return None when valid, else the errors to show."""
+def in_container():
+    return shutil.which("shinken-entrypoint") is not None
+
+
+def container_copy():
+    """Return the folder where the entrypoint copies the configuration, to adapt it."""
+    return os.environ.get("SHINKEN_RUNTIME_CONFIG") or "/tmp/shinken-config"
+
+
+def move(path, source, target):
+    """Return the same file in another folder, or path if it is not in source."""
+    return target + path[len(source):] if path.startswith(source + "/") else path
+
+
+def mounted(path):
+    """Return the file of the configuration that the entrypoint copied there, else path."""
+    if in_container():
+        path = move(path, container_copy(), config_folder())
+    return os.path.realpath(path)
+
+
+def find_arbiter(config):
+    """Return the pid and the arguments of the running arbiter.
+
+    Its pid is in the lock_file of its configuration. Raise OSError or ValueError when
+    it does not run.
+    """
+    pidfile = "/var/run/shinken/arbiterd.pid"
+    if os.path.exists(config):
+        with open(config, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                key, _, value = line.partition(";")[0].partition("=")
+                if key.strip() == "lock_file":
+                    pidfile = value.strip()
+    try:
+        with open(pidfile, encoding="ascii") as handle:
+            pid = int(handle.read())
+        with open("/proc/%d/cmdline" % pid, "rb") as handle:
+            command = os.fsdecode(handle.read()).rstrip("\0").split("\0")
+        for index, word in enumerate(command):
+            if "shinken-arbiter" in word:
+                return pid, command[index + 1:]
+        # After a crash, the number may be the one of any other process
+        raise ValueError("process %d is not an arbiter" % pid)
+    except (OSError, ValueError) as exp:
+        raise ValueError("The arbiter does not run here (%s): %s" % (pidfile, exp)) from exp
+
+
+def main_files(arguments):
+    """Return the main files that the arbiter reads, those that it will read again."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-c", "--config", action="append", default=[])
+    # The options that can be joined to it, as in -dc
+    parser.add_argument("-d", "--daemon", "-r", "--replace", action="store_true")
+    files = parser.parse_known_args(arguments)[0].config
+    # Unknown when setproctitle hides the arguments, or when they depend on a folder
+    # that the arbiter left since
+    return files if all(map(os.path.isabs, files)) else []
+
+
+def become_user_of(pid, proc="/proc"):
+    """As root, take the account of the arbiter: it may not read what root reads."""
+    with open("%s/%d/status" % (proc, pid), encoding="utf-8") as handle:
+        status = dict(line.split(":", 1) for line in handle)
+    uid, gid = (int(status[name].split()[0]) for name in ("Uid", "Gid"))
+    if os.geteuid() != 0 or uid == 0:
+        return
+    try:
+        os.setgroups([int(group) for group in status["Groups"].split()])
+        os.setgid(gid)
+        os.setuid(uid)
+    except OSError as exp:
+        sys.exit("Cannot check the configuration as the arbiter reads it: %s. Run this "
+                 "command with its account (uid %d) instead of root" % (exp, uid))
+
+
+def configuration_errors(files):
+    """Check the main files, the usual one if there is none.
+
+    Return None when they are valid, else the errors to show.
+    """
     with tempfile.TemporaryDirectory(prefix="shinken-reload-") as folder:
-        command, env = check_command(config, folder)
+        copy = os.path.join(folder, "config")
+        env = dict(os.environ)
+        if in_container():
+            # Check what the entrypoint will give to the arbiter: a new copy, since
+            # the one in use dates from the last start
+            files = [move(path, container_copy(), copy) for path in files]
+            env["SHINKEN_RUNTIME_CONFIG"] = copy
+            command = ["shinken-entrypoint", "check"]
+        else:
+            # The arbiter installed with this script, even when it is not in the PATH
+            arbiter = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                   "shinken-arbiter")
+            command = [arbiter if os.path.exists(arbiter) else "shinken-arbiter", "-v"]
+            files = files or [default_config()]
+        for path in files:
+            command += ["-c", path]
         try:
             result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -67,36 +148,16 @@ def configuration_errors(config):
     if result.returncode == 0:
         return None
     # The files to correct are in the configuration, not in the copy of the entrypoint
-    lines = [line.replace(os.path.join(folder, "config"), config_folder())
+    lines = [line.replace(copy, config_folder())
              for line in result.stdout.decode("utf-8", "replace").splitlines()]
     errors = [line for line in lines if re.search("ERROR|CRITICAL", line)]
     # No such line when the check itself crashed: the reason is at the end
     return "\n".join(errors[:MAX_LINES] or lines[-MAX_LINES:])
 
 
-def find_arbiter(config):
-    """Return the pid of the running arbiter, from the lock_file of its configuration."""
-    pidfile = "/var/run/shinken/arbiterd.pid"
-    with open(config, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            key, _, value = line.partition(";")[0].partition("=")
-            if key.strip() == "lock_file":
-                pidfile = value.strip()
-    try:
-        with open(pidfile, encoding="ascii") as handle:
-            pid = int(handle.read())
-        with open("/proc/%d/cmdline" % pid, encoding="utf-8", errors="replace") as handle:
-            # After a crash, the number may be the one of any other process
-            if "shinken-arbiter" not in handle.read():
-                raise ValueError("process %d is not an arbiter" % pid)
-    except (OSError, ValueError) as exp:
-        sys.exit("The arbiter does not run here (%s): %s" % (pidfile, exp))
-    return pid
-
-
 def is_restarted(pid, proc="/proc"):
     """Whether something starts the arbiter again after its end."""
-    if shutil.which("shinken-entrypoint"):
+    if in_container():
         return True
     with open("%s/%d/cgroup" % (proc, pid), encoding="utf-8") as handle:
         return any(line.rstrip().endswith(".service") for line in handle)
@@ -106,17 +167,32 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", "--config", metavar="FILE",
-                        help="main configuration file (default: shinken.cfg in "
-                             "$SHINKEN_CONFIG, else in /etc/shinken)")
+                        help="main configuration file of the running arbiter, to find it by "
+                             "its lock_file (default: shinken.cfg in $SHINKEN_CONFIG, else "
+                             "in /etc/shinken)")
     parser.add_argument("--force", action="store_true",
                         help="stop the arbiter even if neither a container nor a systemd "
                              "service starts it again. The configuration is checked anyway")
     args = parser.parse_args()
 
-    errors = configuration_errors(args.config)
+    given = [os.path.abspath(args.config)] if args.config else []
+    pid, files = None, []
+    try:
+        pid, arguments = find_arbiter(given[0] if given else default_config())
+        files = main_files(arguments)
+        become_user_of(pid)
+    except (OSError, ValueError) as exp:
+        problem = exp
+    if given and files and mounted(given[0]) not in map(mounted, files):
+        sys.exit("The arbiter (pid %d) does not read %s, but %s" % (
+            pid, args.config, ", ".join(files)))
+
+    errors = configuration_errors(files or given)
+    if pid is None:
+        sys.exit("%s\nThe configuration has errors:\n%s" % (problem, errors) if errors
+                 else str(problem))
     if errors is not None:
         sys.exit("The configuration has errors, the arbiter keeps the current one:\n" + errors)
-    pid = find_arbiter(args.config or default_config())
     if not args.force and not is_restarted(pid):
         sys.exit("The configuration is valid, but the arbiter (pid %d) is not in a systemd "
                  "service: nothing would start it again. Restart it yourself, or use --force "

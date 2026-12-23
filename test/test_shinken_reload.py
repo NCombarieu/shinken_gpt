@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -33,20 +34,37 @@ define host {
 
 
 @pytest.fixture
-def arbiter(tmp_path):
-    """A process that looks like the running arbiter, with its pid file."""
-    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
-                                "shinken-arbiter"])
-    (tmp_path / "arbiterd.pid").write_text(str(process.pid))
-    yield process
-    process.kill()
-    process.wait()
+def start_arbiter(tmp_path):
+    """Start a process that looks like the running arbiter, with its pid file."""
+    processes = []
+
+    def start(*args):
+        processes.append(subprocess.Popen([
+            sys.executable, "-c", "import time; time.sleep(60)", "/usr/bin/shinken-arbiter",
+            *map(str, args)]))
+        # The kernel shows the arguments a little after the start
+        command = Path("/proc/%d/cmdline" % processes[-1].pid)
+        while b"shinken-arbiter" not in command.read_bytes():
+            time.sleep(0.01)
+        (tmp_path / "arbiterd.pid").write_text(str(processes[-1].pid))
+        return processes[-1]
+
+    yield start
+    for process in processes:
+        process.kill()
+        process.wait()
 
 
-def write_config(tmp_path, *parts):
+@pytest.fixture
+def arbiter(start_arbiter):
+    return start_arbiter()
+
+
+def write_config(tmp_path, *parts, name="shinken.cfg"):
     text = "".join(parts) % {"root": ROOT, "tmp": tmp_path}
-    (tmp_path / "shinken.cfg").write_text(text)
-    return str(tmp_path / "shinken.cfg")
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text(text)
+    return str(tmp_path / name)
 
 
 def reload(*args, **env):
@@ -88,6 +106,15 @@ def test_unreadable_configuration_keeps_the_arbiter(tmp_path, arbiter):
     assert arbiter.poll() is None
 
 
+def test_errors_are_shown_when_the_arbiter_is_stopped(tmp_path):
+    # They may be the reason
+    write_config(tmp_path, VALID, INVALID)
+    lines = reload(SHINKEN_CONFIG=str(tmp_path)).stderr.splitlines()
+    assert lines[0].startswith("The arbiter does not run here (%s/arbiterd.pid)" % tmp_path)
+    assert lines[1] == "The configuration has errors:"
+    assert "broken-host" in lines[2]
+
+
 def test_in_a_container_the_entrypoint_checks_the_configuration(tmp_path, arbiter):
     write_config(tmp_path, VALID)
     entrypoint = tmp_path / "bin" / "shinken-entrypoint"
@@ -114,6 +141,100 @@ def test_in_a_container_the_entrypoint_checks_the_configuration(tmp_path, arbite
         assert command == "check"
         assert folder.startswith(str(tmp_path / "shinken-reload-"))
         assert not os.path.exists(folder)
+
+
+@pytest.fixture
+def container(tmp_path):
+    """The environment of a container: its entrypoint, and the arbiter of the image."""
+    (tmp_path / "bin").mkdir()
+    entrypoint = tmp_path / "bin" / "shinken-entrypoint"
+    entrypoint.write_text('#!/bin/sh\nexec sh "%s" "$@"\n' % (ROOT / "containers/entrypoint.sh"))
+    entrypoint.chmod(0o755)
+    (tmp_path / "bin" / "shinken-arbiter").symlink_to(ROOT / "bin" / "shinken-arbiter")
+    return {"PATH": "%s:%s" % (tmp_path / "bin", os.environ["PATH"]), "TMPDIR": str(tmp_path),
+            "SHINKEN_CONFIG": str(tmp_path / "etc"),
+            "SHINKEN_RUNTIME_CONFIG": str(tmp_path / "copy"), "SHINKEN_CONTAINER_DNS": "1",
+            "SHINKEN_MODULES_DIR": str(ROOT / "modules")}
+
+
+@pytest.mark.parametrize("given", ["copy/prod.cfg", "etc/prod.cfg"])
+def test_another_main_file_is_read_in_the_mounted_configuration(
+        tmp_path, start_arbiter, container, given):
+    # Not in the copy that the entrypoint made at the last start, always valid
+    write_config(tmp_path, VALID, name="copy/prod.cfg")
+    write_config(tmp_path, VALID, INVALID, name="etc/prod.cfg")
+    arbiter = start_arbiter("-c", tmp_path / "copy" / "prod.cfg")
+    result = reload("-c", str(tmp_path / given), **container)
+    assert result.returncode == 1
+    assert "%s/etc/prod.cfg" % tmp_path in result.stderr
+    assert "broken-host" in result.stderr
+    assert arbiter.poll() is None
+    write_config(tmp_path, VALID, name="etc/prod.cfg")
+    result = reload("-c", str(tmp_path / given), **container)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert arbiter.wait(10) == -signal.SIGTERM
+
+
+def test_pid_file_of_an_arbiter_with_another_main_file(tmp_path):
+    # "podman exec ... shinken-reload", when the container has no shinken.cfg
+    with pytest.raises(ValueError, match=r"\(/var/run/shinken/arbiterd\.pid\)"):
+        load_script().find_arbiter(str(tmp_path / "shinken.cfg"))
+
+
+def test_the_files_of_the_running_arbiter_are_checked(tmp_path, start_arbiter):
+    first = write_config(tmp_path, VALID)
+    second = write_config(tmp_path, INVALID, name="more.cfg")
+    arbiter = start_arbiter("-d", "-c", first, "--config=" + second)
+    for args in ([], ["-c", first]):
+        result = reload("--force", *args, SHINKEN_CONFIG=str(tmp_path))
+        assert result.returncode == 1
+        assert "broken-host" in result.stderr
+    # The one of another arbiter, valid: this one would not read it
+    other = write_config(tmp_path, VALID, name="other.cfg")
+    result = reload("--force", "-c", other)
+    assert (result.returncode, result.stderr) == (
+        1, "The arbiter (pid %d) does not read %s, but %s, %s\n" % (
+            arbiter.pid, other, first, second))
+    assert arbiter.poll() is None
+
+
+@pytest.mark.parametrize("arguments, files", [
+    (["-c", "/a.cfg"], ["/a.cfg"]),
+    (["-dc", "/a.cfg", "-n", "one", "-c/b.cfg"], ["/a.cfg", "/b.cfg"]),
+    (["--debugfile", "/x", "--config=/a.cfg", "--json-logs"], ["/a.cfg"]),
+    # Relative to a folder that is no longer the one of the daemon
+    (["-c", "etc/a.cfg"], []),
+    ([], []),
+])
+def test_main_files_of_a_command_line(arguments, files):
+    assert load_script().main_files(arguments) == files
+
+
+def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
+    # A file that only root can read is valid for root, and stops the arbiter
+    script = load_script()
+    calls = []
+    for name in ("setgroups", "setgid", "setuid"):
+        monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
+    (tmp_path / "42").mkdir()
+    status = "Name:\tshinken-arbiter\nUid:\t%d\t1\t1\t1\nGid:\t7\t1\t1\t1\nGroups:\t7 8 \n"
+    (tmp_path / "42" / "status").write_text(status % 996)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    script.become_user_of(42, str(tmp_path))
+    assert calls == []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    script.become_user_of(42, str(tmp_path))
+    assert calls == [("setgroups", [7, 8]), ("setgid", 7), ("setuid", 996)]
+
+    # Root of a container without this capability
+    def refused(_value):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "setgroups", refused)
+    with pytest.raises(SystemExit, match=r"Operation not permitted.*\(uid 996\) instead of root"):
+        script.become_user_of(42, str(tmp_path))
+    (tmp_path / "42" / "status").write_text(status % 0)
+    script.become_user_of(42, str(tmp_path))
 
 
 @pytest.mark.parametrize("pid", ["", "pid", "4194999", None])

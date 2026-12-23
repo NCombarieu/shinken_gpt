@@ -212,16 +212,33 @@ else
     echo "sudo is not installed: not checked"
 fi
 sed -i -E 's/^(max_(service|host)_check_spread)=.*/\1=0/' /etc/shinken/shinken.cfg
-arbiter=$(systemctl show -P MainPID shinken-arbiter)
+main_pid() { systemctl show -P MainPID shinken-arbiter; }
+reload_with() {
+    # The given command stops the arbiter, and systemd starts it again
+    local before now i
+    before=$(main_pid)
+    "$@"
+    for (( i = 0; i < 30; i++ )); do
+        now=$(main_pid)
+        [[ $now == 0 || $now == "$before" ]] || return 0
+        sleep 1
+    done
+    fail "the arbiter did not restart"
+}
 # As the reload command does, in the sandbox of the arbiter
-as_shinken shinken-reload
-for (( i = 0; i < 30; i++ )); do
-    now=$(systemctl show -P MainPID shinken-arbiter)
-    [[ $now == 0 || $now == "$arbiter" ]] || break
-    sleep 1
-done
-[[ $now != 0 && $now != "$arbiter" ]] || fail "the arbiter did not restart"
+reload_with as_shinken shinken-reload
 wait_for_checks "${services[@]}"
+
+title "a reload by root"
+# Valid for root, but the arbiter would not start with this file
+install -m 600 /dev/null /etc/shinken/hosts/private.cfg
+arbiter=$(main_pid)
+if output=$(shinken-reload 2>&1) || [[ $output != *private.cfg* ]]; then
+    fail "shinken-reload accepts a file that the arbiter cannot read: $output"
+fi
+expect "arbiter after a refused reload" "$(main_pid)" "$arbiter"
+rm /etc/shinken/hosts/private.cfg
+reload_with shinken-reload
 
 files_kept() {
     # What an upgrade must not change
