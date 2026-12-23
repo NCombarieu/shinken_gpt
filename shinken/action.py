@@ -80,7 +80,6 @@ class __Action(object):
         self._execution_start_monotonic = time.monotonic()
         self.wait_time = 0.0001
         self.last_poll = self.check_time
-        self.local_env = self.get_local_environnement()
         self.output = ''
         self.long_output = ''
         self.perf_data = ''
@@ -283,8 +282,11 @@ if os.name != 'nt':
                     self.abort('The command is empty')
                     return
             try:
+                # The environment is not kept on the action: it would go back to
+                # the scheduler with the result, with the secrets of the daemon
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                close_fds=True, shell=force_shell, env=self.local_env,
+                                                close_fds=True, shell=force_shell,
+                                                env=self.get_local_environnement(),
                                                 start_new_session=True)
                 self._start_output_collector()
             except OSError as exp:
@@ -325,7 +327,7 @@ else:
                 return
             try:
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                env=self.local_env, shell=True)
+                                                env=self.get_local_environnement(), shell=True)
                 self._start_output_collector()
             except OSError as exp:
                 logger.info("We kill the process: %s %s", exp, self.command)

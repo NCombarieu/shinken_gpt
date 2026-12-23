@@ -25,6 +25,7 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import os
+import pickle
 import resource
 import shlex
 import sys
@@ -35,6 +36,7 @@ from unittest import mock
 
 from shinken_test import ShinkenTest, unittest, time_hacker
 from shinken.action import Action
+from shinken.check import Check
 from shinken.worker import Worker
 
 
@@ -344,6 +346,20 @@ class TestActionCollection(unittest.TestCase):
         self.assertEqual('OK', actions[3].output)
         self.assertEqual('Internal error: broken', actions[1].output)
         self.assertEqual(4, w.returns_queue.qsize())
+
+    def test_environment_of_the_daemon_is_not_sent_back(self):
+        with mock.patch.dict(os.environ, {'POLLER_SECRET_TOKEN': 'do-not-send-me'}):
+            for command in ('/bin/sh -c "echo $POLLER_SECRET_TOKEN | wc -c"', '/missing/plugin'):
+                c = Check('scheduled', command, None, 0)
+                c.env = {'NAGIOS_X': 'x'}
+                c.execute()
+                while c.status == 'launched':
+                    c.check_finished(8192)
+                    time_hacker.original_time_sleep(0.01)
+                self.assertEqual('done', c.status)
+                sent = pickle.dumps(c)
+                self.assertNotIn(b'do-not-send-me', sent)
+                self.assertNotIn(b'POLLER_SECRET_TOKEN', sent.replace(command.encode(), b''))
 
     def test_endless_output_is_bounded(self):
         before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
