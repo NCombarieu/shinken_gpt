@@ -32,9 +32,14 @@ Une commande externe (Thruk, `nagios.cmd`) peut changer :
   ses macros personnalisées.
 
 La rétention garde ce choix. Tant qu'il existe, changer la même directive dans
-`etc/` n'a **aucun effet**. Pour revenir à la configuration, refaites l'action
-inverse dans Thruk. Un réglage qu'aucune commande n'a changé suit toujours la
-configuration.
+`etc/` n'a **aucun effet**. Un réglage qu'aucune commande n'a changé suit
+toujours la configuration.
+
+Pour annuler tous les changements d'un objet et revenir à la configuration,
+envoyez `CHANGE_HOST_MODATTR;<hôte>;0` ou
+`CHANGE_SVC_MODATTR;<hôte>;<service>;0` (voir
+[envoyer une commande](15-checks-passifs-commandes-externes.md)). Il n'y a pas
+d'équivalent pour un contact : refaites l'action inverse.
 
 Une commande ou une période est gardée par son nom. Si ce nom n'existe plus
 dans la configuration, Shinken reprend la valeur de `etc/` et écrit

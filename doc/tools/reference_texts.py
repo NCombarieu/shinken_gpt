@@ -1284,12 +1284,14 @@ COMMANDS = [
         'CHANGE_CUSTOM_HOST_VAR': "Change une macro personnalisée de l'hôte.",
         'CHANGE_CUSTOM_SVC_VAR': "Change une macro personnalisée du service.",
         'CHANGE_CUSTOM_CONTACT_VAR': "Change une macro personnalisée du contact.",
-        'CHANGE_SVC_MODATTR': "Inverse les réglages dont le bit change dans `<valeur>` : `1` "
+        'CHANGE_SVC_MODATTR': "Change `modified_attributes`. `0` annule tout ce que les commandes "
+                              "externes ont changé : le service retrouve sa configuration. Plus "
+                              "finement, un bit remis à 0 rend au réglage sa valeur de la "
+                              "configuration, un bit mis à 1 inverse le réglage : `1` "
                               "notifications, `2` checks actifs, `4` résultats passifs, `8` event "
                               "handler, `16` flapping, `64` données de performance, `128` "
                               "`obsess_over_service`, `8192` fraîcheur.",
-        'CHANGE_HOST_MODATTR': "Change seulement la valeur affichée par Livestatus "
-                               "(`modified_attributes`). Aucun réglage de l'hôte ne change.",
+        'CHANGE_HOST_MODATTR': "De même pour l'hôte (`128` : `obsess_over_host`).",
         'CHANGE_CONTACT_MODATTR': "Change seulement la valeur enregistrée. Aucun réglage du "
                                   "contact ne change.",
         'CHANGE_CONTACT_MODHATTR': "Change seulement la valeur enregistrée. Aucun réglage du "

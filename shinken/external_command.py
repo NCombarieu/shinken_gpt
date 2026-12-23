@@ -1060,13 +1060,13 @@ class ExternalCommandManager:
 
     # CHANGE_CUSTOM_HOST_VAR;<host_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_HOST_VAR(self, host, varname, varvalue):
-        host.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
+        host.set_modified("MODATTR_CUSTOM_VARIABLE")
         host.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_CUSTOM_SVC_VAR;<host_name>;<service_description>;<varname>;<varvalue>
     def CHANGE_CUSTOM_SVC_VAR(self, service, varname, varvalue):
-        service.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
+        service.set_modified("MODATTR_CUSTOM_VARIABLE")
         service.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
         self.sched.get_and_register_status_brok(service)
 
@@ -1086,33 +1086,55 @@ class ExternalCommandManager:
 
     # CHANGE_HOST_CHECK_COMMAND;<host_name>;<check_command>
     def CHANGE_HOST_CHECK_COMMAND(self, host, check_command):
-        host.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_COMMAND"].value
+        host.set_modified("MODATTR_CHECK_COMMAND")
         host.check_command = self.hosts.create_commandcall(host, self.commands, check_command)
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_HOST_CHECK_TIMEPERIOD;<host_name>;<timeperiod>
     def CHANGE_HOST_CHECK_TIMEPERIOD(self, host, timeperiod):
         # TODO is timeperiod a string or a Timeperiod object?
-        host.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_TIMEPERIOD"].value
+        host.set_modified("MODATTR_CHECK_TIMEPERIOD")
         host.check_period = timeperiod
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_HOST_EVENT_HANDLER;<host_name>;<event_handler_command>
     def CHANGE_HOST_EVENT_HANDLER(self, host, event_handler_command):
-        host.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        host.set_modified("MODATTR_EVENT_HANDLER_COMMAND")
         host.event_handler = self.hosts.create_commandcall(host, self.commands,
                                                           event_handler_command)
         self.sched.get_and_register_status_brok(host)
 
+    def change_modified_attributes(self, item, value):
+        """Give a value to ``modified_attributes`` of a host or a service.
+
+        A bit that goes back to 0 cancels the change of an external command: the property has
+        the value of the configuration again. A new bit changes the value of a switch.
+        """
+        changes = item.modified_attributes ^ value
+        for name, modattr in DICT_MODATTR.items():
+            if not name.startswith('MODATTR_') or not changes & modattr.value:
+                continue
+            if not value & modattr.value:
+                logger.info("[%s] %s: back to the configuration", item.get_full_name(), name)
+                item.reset_modified(name)
+            else:
+                item.set_modified(name)
+                prop = item.get_modattr_property(name)
+                if isinstance(getattr(item, prop, None), bool):
+                    logger.info("[%s] %s: changed", item.get_full_name(), name)
+                    setattr(item, prop, not getattr(item, prop))
+        item.modified_attributes = value
+        self.sched.get_and_register_status_brok(item)
+
     # CHANGE_HOST_MODATTR;<host_name>;<value>
     def CHANGE_HOST_MODATTR(self, host, value):
-        host.modified_attributes = value
+        self.change_modified_attributes(host, value)
 
     # CHANGE_MAX_HOST_CHECK_ATTEMPTS;<host_name>;<check_attempts>
     def CHANGE_MAX_HOST_CHECK_ATTEMPTS(self, host, check_attempts):
         if self.is_below(check_attempts, 1, "maximum number of check attempts", host):
             return
-        host.modified_attributes |= DICT_MODATTR["MODATTR_MAX_CHECK_ATTEMPTS"].value
+        host.set_modified("MODATTR_MAX_CHECK_ATTEMPTS")
         host.max_check_attempts = check_attempts
         if host.state_type == 'HARD' and host.state == 'UP' and host.attempt > 1:
             host.attempt = host.max_check_attempts
@@ -1122,7 +1144,7 @@ class ExternalCommandManager:
     def CHANGE_MAX_SVC_CHECK_ATTEMPTS(self, service, check_attempts):
         if self.is_below(check_attempts, 1, "maximum number of check attempts", service):
             return
-        service.modified_attributes |= DICT_MODATTR["MODATTR_MAX_CHECK_ATTEMPTS"].value
+        service.set_modified("MODATTR_MAX_CHECK_ATTEMPTS")
         service.max_check_attempts = check_attempts
         if service.state_type == 'HARD' and service.state == 'OK' and service.attempt > 1:
             service.attempt = service.max_check_attempts
@@ -1132,7 +1154,7 @@ class ExternalCommandManager:
     def CHANGE_NORMAL_HOST_CHECK_INTERVAL(self, host, check_interval):
         if self.is_below(check_interval, 0, "check interval", host):
             return
-        host.modified_attributes |= DICT_MODATTR["MODATTR_NORMAL_CHECK_INTERVAL"].value
+        host.set_modified("MODATTR_NORMAL_CHECK_INTERVAL")
         old_interval = host.check_interval
         host.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
@@ -1145,7 +1167,7 @@ class ExternalCommandManager:
     def CHANGE_NORMAL_SVC_CHECK_INTERVAL(self, service, check_interval):
         if self.is_below(check_interval, 0, "check interval", service):
             return
-        service.modified_attributes |= DICT_MODATTR["MODATTR_NORMAL_CHECK_INTERVAL"].value
+        service.set_modified("MODATTR_NORMAL_CHECK_INTERVAL")
         old_interval = service.check_interval
         service.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
@@ -1158,7 +1180,7 @@ class ExternalCommandManager:
     def CHANGE_RETRY_HOST_CHECK_INTERVAL(self, host, check_interval):
         if self.is_below(check_interval, 0, "retry interval", host):
             return
-        host.modified_attributes |= DICT_MODATTR["MODATTR_RETRY_CHECK_INTERVAL"].value
+        host.set_modified("MODATTR_RETRY_CHECK_INTERVAL")
         host.retry_interval = check_interval
         self.sched.get_and_register_status_brok(host)
 
@@ -1166,64 +1188,38 @@ class ExternalCommandManager:
     def CHANGE_RETRY_SVC_CHECK_INTERVAL(self, service, check_interval):
         if self.is_below(check_interval, 0, "retry interval", service):
             return
-        service.modified_attributes |= DICT_MODATTR["MODATTR_RETRY_CHECK_INTERVAL"].value
+        service.set_modified("MODATTR_RETRY_CHECK_INTERVAL")
         service.retry_interval = check_interval
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_CHECK_COMMAND;<host_name>;<service_description>;<check_command>
     def CHANGE_SVC_CHECK_COMMAND(self, service, check_command):
-        service.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_COMMAND"].value
+        service.set_modified("MODATTR_CHECK_COMMAND")
         service.check_command = self.services.create_commandcall(service, self.commands,
                                                                  check_command)
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_CHECK_TIMEPERIOD;<host_name>;<service_description>;<check_timeperiod>
     def CHANGE_SVC_CHECK_TIMEPERIOD(self, service, check_timeperiod):
-        service.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_TIMEPERIOD"].value
+        service.set_modified("MODATTR_CHECK_TIMEPERIOD")
         service.check_period = check_timeperiod
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_EVENT_HANDLER;<host_name>;<service_description>;<event_handler_command>
     def CHANGE_SVC_EVENT_HANDLER(self, service, event_handler_command):
-        service.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        service.set_modified("MODATTR_EVENT_HANDLER_COMMAND")
         service.event_handler = self.services.create_commandcall(service, self.commands,
                                                                  event_handler_command)
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_MODATTR;<host_name>;<service_description>;<value>
     def CHANGE_SVC_MODATTR(self, service, value):
-        # This is not enough.
-        # We need to also change each of the needed attributes.
-        previous_value = service.modified_attributes
-        future_value = value
-        changes = future_value ^ previous_value
-
-        for modattr in [
-                "MODATTR_NOTIFICATIONS_ENABLED", "MODATTR_ACTIVE_CHECKS_ENABLED",
-                "MODATTR_PASSIVE_CHECKS_ENABLED", "MODATTR_EVENT_HANDLER_ENABLED",
-                "MODATTR_FLAP_DETECTION_ENABLED", "MODATTR_PERFORMANCE_DATA_ENABLED",
-                "MODATTR_OBSESSIVE_HANDLER_ENABLED", "MODATTR_FRESHNESS_CHECKS_ENABLED"]:
-            if changes & DICT_MODATTR[modattr].value:
-                logger.info("[CHANGE_SVC_MODATTR] Reset %s", modattr)
-                setattr(service, DICT_MODATTR[modattr].attribute, not
-                        getattr(service, DICT_MODATTR[modattr].attribute))
-
-        # TODO : Handle not boolean attributes.
-        # ["MODATTR_EVENT_HANDLER_COMMAND",
-        # "MODATTR_CHECK_COMMAND", "MODATTR_NORMAL_CHECK_INTERVAL",
-        # "MODATTR_RETRY_CHECK_INTERVAL",
-        # "MODATTR_MAX_CHECK_ATTEMPTS", "MODATTR_FRESHNESS_CHECKS_ENABLED",
-        # "MODATTR_CHECK_TIMEPERIOD", "MODATTR_CUSTOM_VARIABLE", "MODATTR_NOTIFICATION_TIMEPERIOD"]
-
-        service.modified_attributes = future_value
-
-        # And we need to push the information to the scheduler.
-        self.sched.get_and_register_status_brok(service)
+        self.change_modified_attributes(service, value)
 
     # CHANGE_SVC_NOTIFICATION_TIMEPERIOD;<host_name>;
     # <service_description>;<notification_timeperiod>
     def CHANGE_SVC_NOTIFICATION_TIMEPERIOD(self, service, notification_timeperiod):
-        service.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
+        service.set_modified("MODATTR_NOTIFICATION_TIMEPERIOD")
         service.notification_period = notification_timeperiod
         self.sched.get_and_register_status_brok(service)
 
@@ -1395,21 +1391,21 @@ class ExternalCommandManager:
     # DISABLE_HOST_CHECK;<host_name>
     def DISABLE_HOST_CHECK(self, host):
         if host.active_checks_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_ACTIVE_CHECKS_ENABLED"].value
+            host.set_modified("MODATTR_ACTIVE_CHECKS_ENABLED")
             host.disable_active_checks()
             self.sched.get_and_register_status_brok(host)
 
     # DISABLE_HOST_EVENT_HANDLER;<host_name>
     def DISABLE_HOST_EVENT_HANDLER(self, host):
         if host.event_handler_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
+            host.set_modified("MODATTR_EVENT_HANDLER_ENABLED")
             host.event_handler_enabled = False
             self.sched.get_and_register_status_brok(host)
 
     # DISABLE_HOST_FLAP_DETECTION;<host_name>
     def DISABLE_HOST_FLAP_DETECTION(self, host):
         if host.flap_detection_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_FLAP_DETECTION_ENABLED"].value
+            host.set_modified("MODATTR_FLAP_DETECTION_ENABLED")
             host.flap_detection_enabled = False
             # Maybe the host was flapping, if so, stop flapping
             if host.is_flapping:
@@ -1428,7 +1424,7 @@ class ExternalCommandManager:
     # DISABLE_HOST_NOTIFICATIONS;<host_name>
     def DISABLE_HOST_NOTIFICATIONS(self, host):
         if host.notifications_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            host.set_modified("MODATTR_NOTIFICATIONS_ENABLED")
             host.notifications_enabled = False
             self.sched.get_and_register_status_brok(host)
 
@@ -1454,14 +1450,14 @@ class ExternalCommandManager:
     # DISABLE_PASSIVE_HOST_CHECKS;<host_name>
     def DISABLE_PASSIVE_HOST_CHECKS(self, host):
         if host.passive_checks_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_PASSIVE_CHECKS_ENABLED"].value
+            host.set_modified("MODATTR_PASSIVE_CHECKS_ENABLED")
             host.passive_checks_enabled = False
             self.sched.get_and_register_status_brok(host)
 
     # DISABLE_PASSIVE_SVC_CHECKS;<host_name>;<service_description>
     def DISABLE_PASSIVE_SVC_CHECKS(self, service):
         if service.passive_checks_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_PASSIVE_CHECKS_ENABLED"].value
+            service.set_modified("MODATTR_PASSIVE_CHECKS_ENABLED")
             service.passive_checks_enabled = False
             self.sched.get_and_register_status_brok(service)
 
@@ -1506,7 +1502,7 @@ class ExternalCommandManager:
     # DISABLE_SERVICE_FLAP_DETECTION;<host_name>;<service_description>
     def DISABLE_SERVICE_FLAP_DETECTION(self, service):
         if service.flap_detection_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_FLAP_DETECTION_ENABLED"].value
+            service.set_modified("MODATTR_FLAP_DETECTION_ENABLED")
             service.flap_detection_enabled = False
             # Maybe the service was flapping, if so, stop flapping
             if service.is_flapping:
@@ -1525,14 +1521,14 @@ class ExternalCommandManager:
     # DISABLE_SVC_CHECK;<host_name>;<service_description>
     def DISABLE_SVC_CHECK(self, service):
         if service.active_checks_enabled:
+            service.set_modified("MODATTR_ACTIVE_CHECKS_ENABLED")
             service.disable_active_checks()
-            service.modified_attributes |= DICT_MODATTR["MODATTR_ACTIVE_CHECKS_ENABLED"].value
             self.sched.get_and_register_status_brok(service)
 
     # DISABLE_SVC_EVENT_HANDLER;<host_name>;<service_description>
     def DISABLE_SVC_EVENT_HANDLER(self, service):
         if service.event_handler_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
+            service.set_modified("MODATTR_EVENT_HANDLER_ENABLED")
             service.event_handler_enabled = False
             self.sched.get_and_register_status_brok(service)
 
@@ -1543,7 +1539,7 @@ class ExternalCommandManager:
     # DISABLE_SVC_NOTIFICATIONS;<host_name>;<service_description>
     def DISABLE_SVC_NOTIFICATIONS(self, service):
         if service.notifications_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            service.set_modified("MODATTR_NOTIFICATIONS_ENABLED")
             service.notifications_enabled = False
             self.sched.get_and_register_status_brok(service)
 
@@ -1638,21 +1634,21 @@ class ExternalCommandManager:
     # ENABLE_HOST_CHECK;<host_name>
     def ENABLE_HOST_CHECK(self, host):
         if not host.active_checks_enabled:
+            host.set_modified("MODATTR_ACTIVE_CHECKS_ENABLED")
             host.active_checks_enabled = True
-            host.modified_attributes |= DICT_MODATTR["MODATTR_ACTIVE_CHECKS_ENABLED"].value
             self.sched.get_and_register_status_brok(host)
 
     # ENABLE_HOST_EVENT_HANDLER;<host_name>
     def ENABLE_HOST_EVENT_HANDLER(self, host):
         if not host.event_handler_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
+            host.set_modified("MODATTR_EVENT_HANDLER_ENABLED")
             host.event_handler_enabled = True
             self.sched.get_and_register_status_brok(host)
 
     # ENABLE_HOST_FLAP_DETECTION;<host_name>
     def ENABLE_HOST_FLAP_DETECTION(self, host):
         if not host.flap_detection_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_FLAP_DETECTION_ENABLED"].value
+            host.set_modified("MODATTR_FLAP_DETECTION_ENABLED")
             host.flap_detection_enabled = True
             self.sched.get_and_register_status_brok(host)
 
@@ -1667,7 +1663,7 @@ class ExternalCommandManager:
     # ENABLE_HOST_NOTIFICATIONS;<host_name>
     def ENABLE_HOST_NOTIFICATIONS(self, host):
         if not host.notifications_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            host.set_modified("MODATTR_NOTIFICATIONS_ENABLED")
             host.notifications_enabled = True
             self.sched.get_and_register_status_brok(host)
 
@@ -1693,14 +1689,14 @@ class ExternalCommandManager:
     # ENABLE_PASSIVE_HOST_CHECKS;<host_name>
     def ENABLE_PASSIVE_HOST_CHECKS(self, host):
         if not host.passive_checks_enabled:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_PASSIVE_CHECKS_ENABLED"].value
+            host.set_modified("MODATTR_PASSIVE_CHECKS_ENABLED")
             host.passive_checks_enabled = True
             self.sched.get_and_register_status_brok(host)
 
     # ENABLE_PASSIVE_SVC_CHECKS;<host_name>;<service_description>
     def ENABLE_PASSIVE_SVC_CHECKS(self, service):
         if not service.passive_checks_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_PASSIVE_CHECKS_ENABLED"].value
+            service.set_modified("MODATTR_PASSIVE_CHECKS_ENABLED")
             service.passive_checks_enabled = True
             self.sched.get_and_register_status_brok(service)
 
@@ -1753,28 +1749,28 @@ class ExternalCommandManager:
     # ENABLE_SVC_CHECK;<host_name>;<service_description>
     def ENABLE_SVC_CHECK(self, service):
         if not service.active_checks_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_ACTIVE_CHECKS_ENABLED"].value
+            service.set_modified("MODATTR_ACTIVE_CHECKS_ENABLED")
             service.active_checks_enabled = True
             self.sched.get_and_register_status_brok(service)
 
     # ENABLE_SVC_EVENT_HANDLER;<host_name>;<service_description>
     def ENABLE_SVC_EVENT_HANDLER(self, service):
         if not service.event_handler_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
+            service.set_modified("MODATTR_EVENT_HANDLER_ENABLED")
             service.event_handler_enabled = True
             self.sched.get_and_register_status_brok(service)
 
     # ENABLE_SVC_FLAP_DETECTION;<host_name>;<service_description>
     def ENABLE_SVC_FLAP_DETECTION(self, service):
         if not service.flap_detection_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_FLAP_DETECTION_ENABLED"].value
+            service.set_modified("MODATTR_FLAP_DETECTION_ENABLED")
             service.flap_detection_enabled = True
             self.sched.get_and_register_status_brok(service)
 
     # ENABLE_SVC_NOTIFICATIONS;<host_name>;<service_description>
     def ENABLE_SVC_NOTIFICATIONS(self, service):
         if not service.notifications_enabled:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            service.set_modified("MODATTR_NOTIFICATIONS_ENABLED")
             service.notifications_enabled = True
             self.sched.get_and_register_status_brok(service)
 
@@ -2146,7 +2142,7 @@ class ExternalCommandManager:
     # START_OBSESSING_OVER_HOST;<host_name>
     def START_OBSESSING_OVER_HOST(self, host):
         if not host.obsess_over_host:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_OBSESSIVE_HANDLER_ENABLED"].value
+            host.set_modified("MODATTR_OBSESSIVE_HANDLER_ENABLED")
             host.obsess_over_host = True
             self.sched.get_and_register_status_brok(host)
 
@@ -2161,7 +2157,7 @@ class ExternalCommandManager:
     # START_OBSESSING_OVER_SVC;<host_name>;<service_description>
     def START_OBSESSING_OVER_SVC(self, service):
         if not service.obsess_over_service:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_OBSESSIVE_HANDLER_ENABLED"].value
+            service.set_modified("MODATTR_OBSESSIVE_HANDLER_ENABLED")
             service.obsess_over_service = True
             self.sched.get_and_register_status_brok(service)
 
@@ -2208,7 +2204,7 @@ class ExternalCommandManager:
     # STOP_OBSESSING_OVER_HOST;<host_name>
     def STOP_OBSESSING_OVER_HOST(self, host):
         if host.obsess_over_host:
-            host.modified_attributes |= DICT_MODATTR["MODATTR_OBSESSIVE_HANDLER_ENABLED"].value
+            host.set_modified("MODATTR_OBSESSIVE_HANDLER_ENABLED")
             host.obsess_over_host = False
             self.sched.get_and_register_status_brok(host)
 
@@ -2223,7 +2219,7 @@ class ExternalCommandManager:
     # STOP_OBSESSING_OVER_SVC;<host_name>;<service_description>
     def STOP_OBSESSING_OVER_SVC(self, service):
         if service.obsess_over_service:
-            service.modified_attributes |= DICT_MODATTR["MODATTR_OBSESSIVE_HANDLER_ENABLED"].value
+            service.set_modified("MODATTR_OBSESSIVE_HANDLER_ENABLED")
             service.obsess_over_service = False
             self.sched.get_and_register_status_brok(service)
 

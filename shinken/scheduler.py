@@ -1158,7 +1158,11 @@ class Scheduler(object):
         # The older versions saved these ones for each host, even if they were not modified
         for prop, entry in o.__class__.properties.items():
             if entry.retention and prop in data and self.is_modified_property(o, prop):
+                if o.my_type != 'contact':
+                    o.set_modified(prop)
                 setattr(o, prop, data[prop])
+        if 'modified_customs' in data and o.my_type != 'contact':
+            o.set_modified('custom_variable')
         for (name, value) in data.get('modified_customs', {}).items():
             o.set_custom(name, value)
 

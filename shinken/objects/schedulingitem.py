@@ -44,6 +44,7 @@ from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.dependencynode import DependencyNodeFactory
 from shinken.log import logger
+from shinken.misc.common import DICT_MODATTR
 from shinken.util import format_date
 
 # on system time change just reevaluate the following attributes:
@@ -778,6 +779,38 @@ class SchedulingItem(Item):
             # Do not go below 1970 :)
             val = max(0, val + difference)  # diff may be negative
             setattr(self, p, val)
+
+
+    # What the configuration says for the properties that an external command changed. Never
+    # change this dict, give another one to the item
+    configuration_values = {}
+
+    def get_modattr_property(self, modattr):
+        """Return the name of the property for a key of DICT_MODATTR."""
+        prop = DICT_MODATTR[modattr].attribute
+        if prop.startswith('obsess_over_'):
+            return 'obsess_over_%s' % self.my_type
+        return prop
+
+    def set_modified(self, modattr):
+        """Set a bit of ``modified_attributes``, just before the change of its property."""
+        prop = self.get_modattr_property(modattr)
+        if prop not in self.configuration_values:
+            value = getattr(self, prop, None)
+            self.configuration_values = dict(self.configuration_values, **{
+                prop: dict(value) if prop == 'customs' else value})
+        self.modified_attributes |= DICT_MODATTR[modattr].value
+
+    def reset_modified(self, modattr):
+        """Remove a bit of ``modified_attributes``: the configuration is used again."""
+        prop = self.get_modattr_property(modattr)
+        if prop in self.configuration_values:
+            values = dict(self.configuration_values)
+            setattr(self, prop, values.pop(prop))
+            self.configuration_values = values
+        if prop == 'customs':
+            self.modified_customs = {}
+        self.modified_attributes &= ~DICT_MODATTR[modattr].value
 
 
     # For disabling active checks, we need to set active_checks_enabled

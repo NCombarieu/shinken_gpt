@@ -101,7 +101,7 @@ class TestRetentionChanges(ConfFromText):
                 self.command(line % {'kind': kind, 'name': name})
         # There is no command for this one: like the command for a service
         if self.host.notification_period.get_name() != 'work':
-            self.host.modified_attributes |= 65536
+            self.host.set_modified('notification_period')
             self.host.notification_period = self.sched.timeperiods.find_by_name('work')
 
     def values(self, item):
