@@ -1,10 +1,17 @@
 # Revue de la branche `modernize/podman-python3` — synthèse
 
-> **Note — État après corrections : voir le [Changelog](../../Changelog).**
-> Ces rapports décrivent la branche telle qu'elle était au moment de la revue
-> (31/10/2026). Ils sont conservés comme historique ; les corrections
-> apportées depuis sont listées dans le Changelog et la documentation à jour
-> se trouve dans [doc/README.md](../README.md).
+> **Cette page et les rapports 01 à 05 sont datés : ils décrivent la branche au
+> 31/10/2026.** Ne vous en servez pas pour décider aujourd'hui.
+>
+> - État actuel, preuves et limites : **[06, état des lieux](06-etat-des-lieux.md)**.
+> - Différences avec l'autre portage en Python 3 :
+>   [07, comparaison](07-comparaison-fork-python3.md).
+> - Avant une mise à jour : [Changelog](../../Changelog).
+> - Documentation à jour : [doc/README.md](../README.md).
+>
+> Une revue plus large, en décembre 2026, a trouvé des défauts que celle-ci
+> n'avait pas vus. Par exemple, une configuration de plus de 100 Ko n'arrivait pas
+> aux daemons.
 
 ## État après corrections (vérifié le 31/10/2026)
 

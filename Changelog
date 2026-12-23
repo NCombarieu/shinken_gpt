@@ -5,58 +5,303 @@ Shinken ChangeLog
 
 2.4.3-py3 - Python 3 / Podman (en cours, non publiée)
 -----------------------------------------------------
-        Version dérivée de Shinken 2.4, portée en Python 3 et déployée par conteneurs.
+        Version dérivée de Shinken 2.4, portée en Python 3 et déployée par conteneurs
+        ou par paquets. Elle contient ce que Shinken 2.4.4 a ajouté.
+        Attention au numéro : 2.4.3 est aussi celui d'une ancienne version du projet
+        d'origine, et les étiquettes git 2.4* désignent ce projet, en Python 2. Le
+        numéro de la prochaine version n'est pas choisi.
         Les entrées « 3.0.03 » et antérieures ci-dessous sont l'historique du projet
-        d'origine. Guide de migration : doc/migration-depuis-shinken-master.md.
+        d'origine. Venir de Shinken 2.4 : doc/migration-depuis-shinken-master.md.
+        État avant et après, preuves et limites : doc/revue/06-etat-des-lieux.md.
+
+        À LIRE AVANT UNE MISE À JOUR
+
+        À faire, dans cet ordre :
+        1. Mettez à jour tous les daemons ensemble, sur toutes les machines. Un
+             mélange de versions n'est pas essayé.
+        2. Créez le secret partagé (rien à faire avec un seul hôte de conteneurs ou
+             une seule machine installée par paquets : il est créé tout seul) :
+               shinken-secret create --group shinken
+             puis copiez le fichier affiché, à l'identique, sur chaque machine qui
+             porte un daemon. Sans lui, un daemon démarre mais refuse tout échange,
+             et l'écrit au niveau CRITICAL. S'il faut poser le secret machine par
+             machine : http_allow_unauthenticated=1 dans shinken.cfg et dans les
+             fichiers .ini, le temps de l'opération seulement.
+        3. Vérifiez votre configuration avec la nouvelle version, avant d'arrêter
+             l'ancienne : shinken-arbiter -v -c /etc/shinken/shinken.cfg
+             Des erreurs autrefois tues bloquent maintenant le démarrage :
+             - une valeur fausse dans un contact, un modèle utilisé, une escalade,
+               un groupe, un royaume, une commande, shinken.cfg ou un fichier .ini ;
+             - un objet sans son nom, une dépendance vers un hôte, un groupe ou une
+               période inconnus, un service_overrides sur une propriété inconnue ;
+             - une période avec une heure ou une date impossible. « 22:00-06:00 » se
+               coupe en deux : 22:00-24:00 ce jour-là, 00:00-06:00 le lendemain ;
+             - une règle métier ou une expression de groupes mal écrite, par exemple
+               « & » et « | » mêlés sans parenthèses ;
+             - une plage de duplicate_foreach invalide.
+        4. Avec use_ssl=1 : ca_cert doit être la vraie autorité qui a signé les
+             certificats, elle est maintenant vérifiée (deploy/gen-certs.sh en crée
+             une). use_ssl de shinken.cfg vaut aussi pour les daemons déclarés :
+             écrivez use_ssl 0 dans ceux qui restent en HTTP.
+        5. Un daemon refuse de tourner en root : donnez user et group dans son
+             fichier .ini, ou idontcareaboutsecurity=1.
+        6. Un script qui appelle le port HTTP d'un daemon doit envoyer l'en-tête
+             X-Shinken-Token, sauf pour /ping et /main_loop_age.
+        7. Un client Livestatus qui envoie plusieurs requêtes sur une connexion doit
+             ajouter « KeepAlive: on ». Hors conteneur, si Thruk est sur une autre
+             machine, mettez host et allowed_hosts dans livestatus.cfg.
+
+        Ce qui change dans une installation qui marche :
+        - Les caractères ` ~ \ $ & | ' " < > ; disparaissent des sorties de plugins
+             placées dans une commande : les mails perdent leurs apostrophes. Voir
+             illegal_macro_output_chars.
+        - Les journaux et les fichiers d'état ne sont plus lisibles par tous (0640) :
+             mettez un collecteur de journaux dans le groupe des daemons.
+        - Un réglage d'hôte changé dans la configuration remplace celui de la
+             rétention, sauf s'il avait été modifié par une commande externe.
+        - « !hôte » dans une règle métier donne maintenant l'inverse de l'état.
+        - Le 1er mai et le 1er novembre deviennent fériés pour la période workhours
+             fournie. Un jour écrit dans une période remplace celui de son modèle au
+             lieu de s'y ajouter, et exclude est hérité.
+        - Des hôtes ayant une hostdependency mais pas de parent envoient des
+             notifications qu'ils n'envoyaient pas.
+        - Des commandes externes ignorées jusqu'ici agissent, comme
+             SEND_CUSTOM_SVC_NOTIFICATION. ADD_SIMPLE_POLLER est refusée.
+        - Des hôtes changent de scheduler une fois. Un fichier de rétention propre à
+             chaque scheduler ne les suit pas.
+        - Livestatus : last_state et last_hard_state sont des nombres, une requête
+             fausse reçoit une erreur 45x au lieu d'être ignorée, GET log contient
+             plus de lignes, le socket Unix est en 0660.
+        - Les conteneurs sont en lecture seule, limités à 4 Go et 1024 processus
+             (8192 pour le poller et le reactionner) : voir .env.example.
+        - Le test de santé échoue si un daemon est bloqué depuis 180 s
+             (SHINKEN_MAX_LOOP_AGE, 0 pour l'éviter).
+        - Les journaux des pollers et des reactionners grossissent plus vite ; la
+             console suit log_level (WARNING). Plusieurs textes de messages ont
+             changé : vérifiez une surveillance fondée sur eux.
+        - Un module tiers qui importe shinken.db*, shinken.memoized, shinken.webui ou
+             Pyro5 doit être adapté.
+        Le fichier de rétention se lit dans les deux sens avec la version précédente :
+        un retour en arrière reste possible.
 
         PORTAGE PYTHON 3
-        Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.13 (sans six).
+        Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.14 (sans six).
         Enh: transport HTTP Cheroot (serveur) et pycurl (client) ; arguments POST
              base64(zlib(pickle)), incompatible avec les daemons Python 2 (bascule
              de tous les daemons en une fois).
         Fix: désérialisation réseau systématiquement filtrée par SafeUnpickler.
+        Fix: Python 3.14 : les daemons démarrent (méthode « fork » conservée).
         Fix: commandes externes de Livestatus perdues (broker sans
              get_external_commands, bytes/str), alias RESTART_PROCESS pour Thruk.
         Fix: blocage des modules externes au fork, Host.display_name vide.
-        Enh: options de journalisation --verbose, --debug, --json-logs, --logfile.
 
-        MODULES
+        ÉCHANGES ENTRE DAEMONS ET SÉCURITÉ
+        Fix: les configurations de plus de 100 Ko passent entre l'arbiter et les autres
+             daemons : la limite est de 1 Gio, un refus (413) est expliqué dans le journal.
+        Add: secret partagé entre daemons (shared_secret_file, http_allow_unauthenticated)
+             et commande shinken-secret (create, check).
+        Add: deploy/gen-certs.sh, qui crée l'autorité et les certificats des daemons.
+        Enh: avec use_ssl=1, le certificat des autres daemons est vérifié avec ca_cert ;
+             TLS 1.2 au minimum ; un ca_cert vide désactive la vérification.
+        Enh: les échanges ne suivent plus de redirection et ignorent http_proxy.
+        Enh: get_objects_properties ne donne que six tables, sans mots de passe ni
+             communautés SNMP ; moins de classes sont acceptées dans un pickle.
+        Enh: configurations envoyées en pickle binaire : plus petites, plus rapides.
+        Fix: idontcareaboutsecurity était inversé ; fichiers des daemons en 0640.
+        Fix: erreurs des appels HTTP écrites dans le journal ; un argument illisible
+             répond 400 et non 500 ; un certificat illisible n'est plus signalé comme
+             « port is not free ».
+        Fix: les fichiers de diagnostic (SIGUSR2) sont privés et complets.
+        Del: appel HTTP get_config, qui ne pouvait pas fonctionner.
+
+        EXÉCUTION DES CHECKS ET DAEMONS
+        Fix: une commande qui laisse un processus en arrière-plan ne bloque plus le
+             worker ; sa sortie n'est plus perdue.
+        Fix: la sortie d'un plugin est limitée en mémoire (1 Mio par flux, ou 4 fois
+             max_plugins_output_length) ; une commande vide ou mal écrite donne UNKNOWN.
+        Fix: les accents des plugins qui n'écrivent pas en UTF-8 sont gardés.
+        Fix: les actions d'un worker mort sont reprises : un check est relancé une fois ;
+             une notification n'est jamais envoyée deux fois.
+        Fix: poller_tags, reactionner_tags et module_types sont comparés exactement.
+        Fix: une réponse illisible, un scheduler en panne ou un module en erreur
+             n'arrêtent plus un poller, un reactionner ou un broker.
+        Fix: après un rechargement, le broker garde les broks des satellites et oublie un
+             scheduler retiré.
+        Fix: un daemon dont la boucle principale échoue se termine avec le code 1.
+        Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;
+             --replace ne tue plus le daemon qui démarre.
+        Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
+             décimales, et le receiver envoie ses files d'attente.
+        Fix: --profile fonctionne dans les six daemons.
+        Enh: lancer un check consomme environ 8 fois moins de processeur.
+
+        PLANIFICATION ET COMMANDES EXTERNES
+        Fix: annuler un downtime futur ne rend plus l'objet muet ; une valeur fausse déjà
+             enregistrée est réparée au redémarrage.
+        Fix: une commande externe mal formée ne fait plus perdre les autres ni n'arrête
+             un daemon ; sept commandes qui échouaient toujours sont réparées.
+        Add: SEND_CUSTOM_*_NOTIFICATION, SCHEDULE_AND_PROPAGATE_*, notifications d'un hôte
+             et de ses enfants, SET_*_NOTIFICATION_NUMBER, CHANGE_GLOBAL_*_EVENT_HANDLER
+             et SAVE_STATE_INFORMATION. Les autres commandes sans effet le disent dans le
+             journal.
+        Add: macros NOTIFICATIONAUTHOR, NOTIFICATIONAUTHORNAME, NOTIFICATIONAUTHORALIAS et
+             NOTIFICATIONCOMMENT renseignées.
+        Add: allow_add_simple_poller (0 par défaut) pour ADD_SIMPLE_POLLER.
+        Add: les downtimes des contacts et ce que les commandes externes ont changé sur
+             eux survivent au redémarrage du scheduler.
+        Fix: receiver avec direct_routing : plus de commande perdue sur les contacts, les
+             groupes et les commandes globales.
+        Fix: DELAY_*_NOTIFICATION décale la prochaine notification, pas toutes.
+        Fix: START_OBSESSING_* sans commande ocsp ou ochp, files pleines, actions prises
+             deux fois ou vues comme orphelines après une coupure, mauvais use_ssl d'un
+             reactionner, réponse illisible d'un satellite passif.
+        Fix: rétention : DISABLE_HOST_EVENT_HANDLER est gardée ; les commentaires d'un
+             downtime ou d'un acquittement terminé sont supprimés.
+
+        PÉRIODES DE TEMPS
+        Fix: une période sans horaire valide dans l'année n'arrête plus le scheduler ;
+             l'objet n'est pas planifié et le journal le dit.
+        Fix: toutes les lignes d'une période sont gardées, même plusieurs du même mois.
+        Fix: les dates sans année restent justes après le Nouvel An, les intervalles à
+             cheval sur deux mois ou deux ans aussi, et la semaine du changement d'heure.
+        Fix: les exclusions sont respectées dans tous les cas ; exclude est hérité des
+             modèles (+ pour ajouter, null pour refuser).
+        Add: l'intervalle des dates de Nagios : « 2026-01-01 / 7 », « day 1 - 15 / 5 ».
+
+        CONFIGURATION, MACROS ET RÈGLES MÉTIER
+        Fix: les objets d'un même modèle ne partagent plus leurs listes (contacts,
+             groupes) ; le chargement d'une grosse configuration est bien plus rapide.
+        Fix: les boucles entre modèles, royaumes ou exclusions sont signalées.
+        Fix: les erreurs nomment l'objet, la directive et le fichier.
+        Fix: cfg_dir est lu dans l'ordre alphabétique ; les listes gardent l'ordre écrit.
+        Fix: duplicate_foreach développe toutes les plages ; null annule aussi l'héritage
+             des listes ; une valeur peut commencer par + ; plusieurs serviceextinfo d'un
+             hôte sont pris en compte ; les groupes sans alias prennent leur nom.
+        Add: conflict_policy (loose ou strict) et
+             enable_problem_impacts_states_reprocessing.
+        Add: shinken-arbiter --dump_conf FICHIER écrit la configuration résolue en JSON,
+             avec les mots de passe : fichier lisible par son seul propriétaire.
+        Enh: les hôtes sont répartis entre schedulers selon leur charge et leur poids.
+        Fix: sécurité, les sorties des plugins, auteurs et commentaires sont filtrés dans
+             les commandes, et une macro écrite dans une sortie n'est jamais résolue.
+        Fix: un service avec checkmodulations ne plante plus le scheduler ; address0 à
+             address31 arrivent aux schedulers.
+        Fix: règles métier : « !hôte », règle mal écrite, barre oblique inverse et
+             modulations de macros.
+        Fix: triggers, resultmodulation sans période, macros à la demande, macros des
+             groupes et compteurs, enable_environment_macros 0.
+        Fix: notify_by_email.py : -S hôte:port, en-têtes d'envoi automatique, mode sombre.
+        Del: use_multiprocesses_serializer, qui arrêtait l'arbiter avec deux royaumes
+             (ignorée si elle est présente), et l'option --migrate, qui plantait.
+
+        ARBITER ET HAUTE DISPONIBILITÉ
+        Fix: l'arbiter de secours charge la configuration du maître, prend et rend la
+             main, y compris une deuxième fois.
+        Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
+             daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
+             un scheduler.
+        Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
+             envoyées à lui ou à son secours.
+        Enh: un daemon revenu est vu en 5 secondes.
+        Fix: SIGTERM est pris en compte pendant une requête ; à l'arrêt, rien n'est relancé.
+
+        JOURNAUX
+        Enh: options --verbose, --debug, --json-logs et --logfile ; elles gagnent sur
+             log_level, et set_log_level prend effet.
+        Add: log_backup_count, nombre de jours gardés (5 par défaut, 0 = tous).
+        Fix: après minuit, tous les processus écrivent dans le nouveau journal.
+        Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG.
+        Add: shinken-healthcheck --max-loop-age et appel HTTP /main_loop_age : une boucle
+             principale bloquée est vue par le test de santé.
+        Del: envoi vers shinken.io ; api_key, secret et http_proxy sont sans effet.
+
+        MODULES ET DÉCOUVERTE
         Add: Livestatus porté en Python 3 (modules/livestatus).
-        Add: page d'état minimale du broker (status_webui : /, /api/status, /healthz).
         Add: logstore-sqlite (historique Livestatus), retention-pickle (rétention du
              scheduler, relit les fichiers Shinken 2.4), named-pipe (nagios.cmd).
+        Add: page d'état minimale du broker (status_webui : /, /api/status, /healthz). Elle
+             publie une liste fixe de champs, sans macros ni contacts.
+        Add: Livestatus : allow_commands, allowed_hosts en IPv4 et IPv6, socket_mode,
+             require_authuser, max_connections, max_request_size, max_regex_length,
+             idle_timeout, max_wait_time ; format wrapped_json, StatsNegate,
+             WaitConditionNegate, suminv et avginv.
+        Enh: Livestatus : écoute sur 127.0.0.1 dans la configuration fournie ; chaque
+             commande reçue est tracée avec l'adresse du client.
+        Fix: Livestatus : un séparateur Unicode dans un commentaire ne permet plus
+             d'injecter une commande externe.
+        Fix: Livestatus : réponses complètes pendant un rechargement et avec des accents ;
+             délais, attentes, cache, « Or », « Stats: avg » et « std », Filter et Limit
+             sur toutes les tables ; AuthUser limite aussi commentaires, downtimes et
+             historique.
+        Fix: un fichier de rétention illisible n'est plus écrasé (.corrupt-<date>, .bak) ;
+             une base d'historique endommagée est mise de côté.
+        Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
+        Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
+             le plus ancien se chargent à plusieurs.
+        Fix: shinken-discovery fonctionne de nouveau et filtre ce qu'il lit sur le réseau.
+        Enh: shinken install --local et update --local : dossier ou archive tar ou zip.
+        Add: --authfile (VMware), --password-file et SHINKEN_XEN_PASSWORD (Xen) : le mot de
+             passe n'apparaît plus dans la liste des processus.
+        Del: commandes shinken publish, search, doc-serve et doc-compile ; modules
+             shinken.db*, pyro_wrapper, memoized, easter, webui et timeseries_adapter ;
+             dépendance Pyro5 ; extras sqlite, mysql et oracle.
 
         DÉPLOIEMENT
         Add: image conteneur unique (Containerfile), compose.yaml, quadlets Podman
              (deploy/), point d'entrée avec rôle « check », shinken-healthcheck.
+        Add: paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), unités systemd :
+             packaging/README.md.
+        Add: shinken-reload vérifie la configuration avant de recharger. Une configuration
+             fausse n'arrête plus l'arbiter.
+        Add: requirements.lock et requirements-build.lock, dépendances vérifiées par
+             sha256 ; image de base désignée par son empreinte.
+        Add: variables SHINKEN_LIVESTATUS_HOST, SHINKEN_STATUS_WEBUI_HOST,
+             SHINKEN_MEM_LIMIT, SHINKEN_PIDS_LIMIT, SHINKEN_WORKERS_PIDS_LIMIT,
+             SHINKEN_LOG_DRIVER et SHINKEN_LOG_SIZE.
         Add: dossier plugins-local/ pour les scripts de check de l'administrateur
              ($LOCALPLUGINSDIR$), relais SMTP paramétrable pour notify_by_email.py.
+        Enh: conteneurs en lecture seule, 60 s pour s'arrêter proprement.
+        Fix: quadlets lus correctement à partir de Podman 5.0 ; shinken-healthcheck suit
+             l'adresse, le port et le TLS du daemon.
+        Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
+             bin/shinken-*.py et external_commands/.
 
         CONFIGURATION D'EXEMPLE ET DOCUMENTATION
         Fix: etc/ remplacé par une configuration d'exemple neutre (un hôte localhost,
              contact admin@example.com, exemples commentés en 192.0.2.0/24), commentaires
              en français corrigés, PKI de démonstration et données personnelles retirées.
         Add: commandes HTTP/TLS, DNS, SNMP, bases de données, SSH, check_dummy ;
-             jours fériés français ; rechargement par signal au conteneur arbiter.
-        Add: documentation française complète dans doc/ (administrateur simple,
-             avancé et expert, recettes, référence générée depuis le code,
-             exploitation, migration, développeur).
-        Del: DEPLOYMENT.md et pages de documentation inexactes (ARCHITECTURE,
-             DATABASE, LOGGING, METRICS anglais).
+             jours fériés français.
         Add: libexec/check_api_json.py (check d'API JSON : valeur attendue, seuils
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
-        Add: documentation de l'exécution des checks (actifs, passifs), des checks
-             à distance (comptes, clés SSH, secrets), recette API REST, partie
-             Thruk (conteneur, connexion Livestatus, droits, dépannage), processus
-             et ressources, déploiement géré par Puppet.
+        Add: documentation française complète dans doc/ : administrateur (simple, avancé,
+             expert), recettes, référence générée depuis le code, exploitation, Thruk,
+             migration, développeur, journal des décisions.
+        Del: DEPLOYMENT.md et pages de documentation inexactes (ARCHITECTURE,
+             DATABASE, LOGGING, METRICS anglais).
+
+        TESTS
+        Enh: suite complète sur Python 3.11 à 3.14, même résultat dans n'importe quel
+             ordre ; un test ignoré sans raison connue est un échec.
+        Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
+             (haute disponibilité, neuf daemons), integration/packages-lab.sh (paquets).
 
         LIMITES CONNUES
         - Modules tiers de Shinken 2.4 non portés : webui, graphite, mongodb,
           ws-arbiter, nsca, simple-log…
-        - Directives 2.4.4 conflict_policy et enable_problem_impacts_states_reprocessing,
-          option --dump_conf de l'arbiter : non prises en charge.
-        - Échanges entre daemons sans authentification : réseau privé obligatoire.
+        - Livestatus n'a pas d'authentification : AuthUser est déclaré par le client.
+          Limitez l'accès à son port. Sort et Offset n'existent pas.
+        - Le secret partagé ne chiffre rien : sans TLS, gardez les daemons sur un réseau
+          privé.
+        - Pas d'essai avec un vrai Thruk ou NagVis, ni de TLS ou de haute disponibilité
+          entre plusieurs machines. Les deux schedulers d'un secours doivent partager
+          leur fichier de rétention.
+        - Ce que des commandes externes ont changé sur un hôte ou un service (variables,
+          commande, intervalles, check_period) est perdu au redémarrage du scheduler.
+        - Une commande externe peut être exécutée deux fois si un scheduler meurt juste
+          après l'avoir exécutée.
+        - Images et paquets non signés ; rpm non essayé sur AlmaLinux 9.
 
 
 3.0.03 - X/X/2017
