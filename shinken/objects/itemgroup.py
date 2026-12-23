@@ -132,6 +132,10 @@ class Itemgroup(Item):
     def is_correct(self):
         res = True
 
+        # The interfaces show the alias
+        if getattr(self, 'alias', '') == '':
+            self.alias = self.get_name()
+
         if self.unknown_members:
             for m in self.unknown_members:
                 logger.error("[itemgroup::%s] as %s, got unknown member %s",

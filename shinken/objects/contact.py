@@ -204,6 +204,10 @@ class Contact(Item):
             if hasattr(self, 'alias'):  # take the alias if we miss the contact_name
                 self.contact_name = self.alias
 
+        # Set display_name if need
+        if getattr(self, 'display_name', '') == '':
+            self.display_name = self.get_name()
+
         return state
 
     # Raise a log entry when a downtime begins

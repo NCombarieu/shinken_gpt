@@ -75,13 +75,6 @@ class Servicegroup(Itemgroup):
     def get_name(self):
         return self.servicegroup_name
 
-    def is_correct(self):
-        r = super(Servicegroup, self).is_correct()
-        # Set display_name if need
-        if getattr(self, 'alias', '') == '':
-            self.alias = getattr(self, 'servicegroup_name', '')
-        return r
-
 class Servicegroups(Itemgroups):
     name_property = "servicegroup_name"  # is used for finding servicegroup
     inner_class = Servicegroup
