@@ -357,6 +357,8 @@ class Daemon(object):
 
 
     def request_stop(self):
+        # After a graceful reload too: no request must last longer than what do_stop() gives it
+        self.interrupted = True
         self.unlink()
         self.do_stop()
         logger.info("Stopping daemon. Exiting")

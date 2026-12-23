@@ -190,6 +190,7 @@ class Receiver(Satellite):
 
 
     def do_stop(self):
+        self.give_last_commands()
         act = active_children()
         for a in act:
             a.terminate()
@@ -314,26 +315,44 @@ class Receiver(Satellite):
     # Take all external commands, make packs and send them to
     # the schedulers
     def push_external_commands_to_schedulers(self):
-        # If we are not in a direct routing mode, just bailout after
-        # faking resolving the commands
-        if not self.direct_routing:
-            self.external_commands.extend(self.unprocessed_external_commands)
-            self.unprocessed_external_commands = []
-            return
-
         commands_to_process = self.unprocessed_external_commands
         self.unprocessed_external_commands = []
 
-        # Now get all external commands and put them into the
-        # good schedulers
-        for ext_cmd in commands_to_process:
-            self.external_command.resolve_command(ext_cmd)
+        # The arbiter takes self.external_commands without the global lock
+        with self.external_commands_lock:
+            # If we are not in a direct routing mode, just bailout after
+            # faking resolving the commands
+            if not self.direct_routing:
+                self.external_commands.extend(commands_to_process)
+                return
+
+            # Now get all external commands and put them into the
+            # good schedulers
+            for ext_cmd in commands_to_process:
+                self.external_command.resolve_command(ext_cmd)
 
         for sched_id, sched in list(self.schedulers.items()):
             self.waiting_commands.setdefault(sched_id, []).extend(sched['external_commands'])
             sched['external_commands'] = []
         for sched_id in list(self.waiting_commands):
             if not self.send_waiting_commands(sched_id):
+                _, commands = self.commands_batches.pop(sched_id, (None, []))
+                commands = commands + self.waiting_commands.pop(sched_id)
+                with self.external_commands_lock:
+                    self.external_commands.extend(commands)
+
+
+    # We stop: one more try for each scheduler, even if it did not answer some seconds ago
+    def route_last_commands(self):
+        for sched in self.schedulers.values():
+            sched['commands_retry_at'] = 0
+        # The batch whose answer did not come, then the other commands
+        for _ in range(2):
+            self.push_external_commands_to_schedulers()
+        # The arbiter does the rest. If a scheduler only did not answer in time, it runs them
+        # twice: a passive result must not be lost
+        with self.external_commands_lock:
+            for sched_id in list(self.waiting_commands):
                 _, commands = self.commands_batches.pop(sched_id, (None, []))
                 self.external_commands.extend(commands + self.waiting_commands.pop(sched_id))
 

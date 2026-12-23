@@ -506,6 +506,8 @@ class Broker(BaseSatellite):
 
 
     def do_stop(self):
+        # The ones of Livestatus
+        self.give_last_commands()
         act = active_children()
         for a in act:
             a.terminate()

@@ -18,7 +18,9 @@ from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
-from shinken.http_client import abandon_requests_if
+from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPException, HTTPNobodyThere, abandon_requests_if
+from shinken.safepickle import SafeUnpickler
 from shinken.satellite import Satellite
 
 
@@ -184,6 +186,89 @@ def test_receiver_has_no_results():
     receiver.unlink = mock.Mock()
     with pytest.raises(SystemExit):
         receiver.request_stop()
+
+
+class LastCommands:
+    """A receiver or a broker that stops while its module receives external commands."""
+
+    def __init__(self, daemon_class, monkeypatch):
+        monkeypatch.setattr("shinken.satellite.LAST_COMMANDS_TIME", 1)
+        self.daemon = daemon_class(None, False, False, False, None, None)
+        self.daemon.unlink = mock.Mock()
+        self.daemon.direct_routing = False
+        self.queue = queue.Queue()
+        self.module = mock.Mock(is_external=True)
+        # What the module does when it is asked to stop
+        self.module.process.terminate = lambda: self.receive("[3] DISABLE_NOTIFICATIONS")
+        self.daemon.modules_manager = mock.Mock(instances=[self.module], **{
+            "get_external_from_queues.return_value": [self.queue]})
+
+    def receive(self, *lines):
+        for line in lines:
+            self.queue.put(ExternalCommand(line))
+
+    def stop(self):
+        start = time.monotonic()
+        with pytest.raises(SystemExit):
+            self.daemon.request_stop()
+        return time.monotonic() - start
+
+
+@pytest.mark.parametrize("daemon_class", [Broker, Receiver])
+def test_last_commands_are_for_the_arbiter(daemon_class, monkeypatch, caplog):
+    """Its results were lost if they came during the last second."""
+    stopped = LastCommands(daemon_class, monkeypatch)
+    stopped.receive("[1] DISABLE_HOST_CHECK;srv-1", "[2] DISABLE_HOST_CHECK;srv-2")
+    received = []
+
+    def arbiter():
+        # One turn of its loop. It takes nothing before the daemon stops
+        while not stopped.daemon.interrupted:
+            time.sleep(0.05)
+        for _ in range(10):
+            time.sleep(0.1)
+            answer = SafeUnpickler.loads(stopped.daemon.interface.get_external_commands())
+            received.extend(command.cmd_line for command in answer)
+
+    thread = threading.Thread(target=arbiter)
+    thread.start()
+    duration = stopped.stop()
+    thread.join()
+    assert received == ["[1] DISABLE_HOST_CHECK;srv-1", "[2] DISABLE_HOST_CHECK;srv-2",
+                        "[3] DISABLE_NOTIFICATIONS"]
+    assert duration < 0.9
+    assert "lost" not in caplog.text
+
+
+@pytest.mark.parametrize("daemon_class", [Broker, Receiver])
+def test_last_commands_without_any_arbiter(daemon_class, monkeypatch, caplog):
+    stopped = LastCommands(daemon_class, monkeypatch)
+    assert 0.9 < stopped.stop() < 3
+    assert "1 external commands are lost: the arbiter did not take them" in caplog.text
+
+
+def test_last_commands_with_direct_routing(monkeypatch, caplog):
+    stopped = LastCommands(Receiver, monkeypatch)
+    receiver = stopped.daemon
+    receiver.direct_routing = True
+    receiver.pynag_con_init = mock.Mock()
+    schedulers = {name: mock.Mock() for name in ("good", "silent", "dead")}
+    schedulers["silent"].post.side_effect = HTTPException("timeout")
+    schedulers["dead"].post.side_effect = HTTPNobodyThere("refused")
+    for sched_id, name in enumerate(schedulers):
+        receiver.schedulers[sched_id] = {"name": name, "con": schedulers[name], "active": True,
+                                         "external_commands": [],
+                                         "commands_retry_at": time.monotonic() + 5}
+        receiver.push_host_names(sched_id, [name])
+        stopped.receive("[1] DISABLE_HOST_CHECK;" + name)
+    assert stopped.stop() < 3
+    (_, sent), _ = schedulers["good"].post.call_args
+    assert sent["cmds"] == ["[1] DISABLE_HOST_CHECK;good"]
+    # The arbiter has the others, even if the silent one may have run its command
+    assert [command.cmd_line for command in receiver.external_commands] == [
+        "[3] DISABLE_NOTIFICATIONS", "[1] DISABLE_HOST_CHECK;dead",
+        "[1] DISABLE_HOST_CHECK;silent"]
+    assert "3 external commands are lost: the arbiter did not take them" in caplog.text
 
 
 def test_time_left_to_a_request_in_progress():

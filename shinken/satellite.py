@@ -68,6 +68,9 @@ LOST_ACTION_DELAY = 300
 # Seconds left to give the last results when we stop. systemd and compose wait for 60 seconds
 LAST_RESULTS_TIME = 10
 
+# Same thing for the last external commands, that the arbiter asks at each turn of its loop
+LAST_COMMANDS_TIME = 5
+
 
 # For the logs: the names and addresses of the daemons only. The links hold
 # everything we got from these daemons, and the configuration holds passwords
@@ -325,6 +328,34 @@ class BaseSatellite(Daemon):
         res = self.external_commands
         self.external_commands = []
         return res
+
+
+    # We stop: nobody will have after us the commands that our modules have just received. The
+    # modules go first, so that they do not take more of them
+    def give_last_commands(self):
+        if not getattr(self, 'modules_manager', None):
+            return
+        # They have some more time to stop well: see do_stop()
+        processes = [inst.process for inst in self.modules_manager.instances
+                     if inst.is_external and inst.process]
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            process.join(1)
+        self.get_objects_from_from_queues()
+        self.end_of_requests = time.monotonic() + LAST_COMMANDS_TIME
+        self.route_last_commands()
+        end = time.monotonic() + LAST_COMMANDS_TIME
+        while self.external_commands and time.monotonic() < end:
+            time.sleep(0.05)
+        if self.external_commands:
+            logger.warning("%d external commands are lost: the arbiter did not take them",
+                           len(self.external_commands))
+
+
+    # Only the receiver has something to do: with direct_routing, it sends them by itself
+    def route_last_commands(self):
+        pass
 
 
 
