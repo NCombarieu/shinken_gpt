@@ -56,6 +56,13 @@ def test_versions_are_the_same():
     assert re.search(r"(?s)%changelog\n\*.*? - (\S+)-\d+\n", spec).group(1) == version
 
 
+def test_notes_for_packagers_name_every_command():
+    notes = read("FOR_PACKAGERS")
+    listed = re.search(r"et les commandes ([^.;]*)\.\n", notes).group(1)
+    assert set(re.findall(r"shinken[\w-]*", listed)) == {
+        path.name for path in (ROOT / "bin").glob("shinken*")}
+
+
 def test_another_version_stops_the_build(tmp_path):
     done = subprocess.run([PACKAGING / "stage.sh", "--root", tmp_path, "--without-python",
                            "--version", "0.1"], capture_output=True, text=True, timeout=60)
