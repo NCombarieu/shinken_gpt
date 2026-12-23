@@ -33,6 +33,7 @@ import string
 import os
 import socket
 import time
+import itertools
 import random
 import tempfile
 import json
@@ -1955,6 +1956,47 @@ class Config(Item):
         return r
 
 
+    def warn_about_commands_tags(self):
+        """Warn about the commands that no poller or no reactionner launches.
+
+        The poller_tag of the hosts and of the services is already checked: this is about the
+        ones of the commands, and about all the reactionner_tag. There is one warning for each
+        tag.
+        """
+        tags = {'poller': {tag for link in self.pollers for tag in link.poller_tags},
+                'reactionner': {tag for link in self.reactionners
+                                for tag in link.reactionner_tags}}
+        warned = set()
+
+        def check(kind, command, user, user_tag='None'):
+            tag = getattr(command, kind + '_tag', None)
+            if tag is None or tag in tags[kind] or (kind, tag) in warned:
+                return
+            if kind == 'poller' and tag == user_tag:
+                return
+            warned.add((kind, tag))
+            logger.warning("[config] the command '%s' of %s has the %s_tag %s but no %s got this "
+                           "tag: it will never be launched", command.get_command_name(), user,
+                           kind, tag, kind)
+
+        for item in itertools.chain(self.hosts, self.services):
+            user = "the %s '%s'" % (item.my_type, item.get_full_name())
+            for prop in ('check_command', 'maintenance_check_command'):
+                check('poller', getattr(item, prop, None), user, item.poller_tag)
+            for modulation in item.checkmodulations:
+                check('poller', getattr(modulation, 'check_command', None), user)
+            for prop in ('event_handler', 'snapshot_command'):
+                check('reactionner', getattr(item, prop, None), user)
+        for contact in self.contacts:
+            for way in contact.notificationways:
+                for prop in ('host_notification_commands', 'service_notification_commands'):
+                    for command in getattr(way, prop, []):
+                        check('reactionner', command, "the contact '%s'" % contact.get_name())
+        for prop in ('global_host_event_handler', 'global_service_event_handler',
+                     'host_perfdata_command', 'service_perfdata_command'):
+            check('reactionner', getattr(self, prop, None), prop)
+
+
     # check if elements are correct or not (fill with defaults, etc)
     # Warning: this function call be called from a Arbiter AND
     # from and scheduler. The first one got everything, the second
@@ -2061,6 +2103,7 @@ class Config(Item):
                 self.add_error("Error: services exist with poller_tag %s but no poller "
                                "got this tag" % tag)
                 r = False
+        self.warn_about_commands_tags()
 
 
         # Check that all hosts involved in business_rules are from the same realm

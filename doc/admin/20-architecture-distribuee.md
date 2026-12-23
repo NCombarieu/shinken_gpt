@@ -84,12 +84,13 @@ Un poller sans `poller_tags` ne traite que les objets **sans** tag (valeur
 Les **reactionners** fonctionnent de même avec `reactionner_tag` (sur les
 commandes de notification ou d'event handler, ou les objets) et
 `reactionner_tags` : par exemple un reactionner qui dispose d'un modem SMS.
-Vérifiez vous-même qu'un reactionner traite chaque tag : ce cas n'est pas
-contrôlé, et la notification ne part pas.
+Si aucun reactionner ne traite un tag, la notification ne part pas.
+`shinken-arbiter -v` ne donne alors qu'un avertissement :
+`the command … has the reactionner_tag … but no reactionner got this tag`.
 
 Un `poller_tag` peut aussi être posé sur une **commande** : tous les checks
 qui l'utilisent partent vers le poller dédié (une commande qui exige un
-logiciel installé sur un seul poller).
+logiciel installé sur un seul poller). Le même avertissement existe pour lui.
 
 ## Realms : supervision multi-sites
 
