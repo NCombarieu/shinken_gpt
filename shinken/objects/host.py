@@ -949,6 +949,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
         :type service: shinken.objects.service.Service
         '''
+        # A service without description is reported when it is checked
+        if not hasattr(service, 'service_description'):
+            return False
         return self.is_excluded_for_sdesc(service.service_description, service.is_tpl())
 
     def is_excluded_for_sdesc(self, sdesc, is_tpl=False):

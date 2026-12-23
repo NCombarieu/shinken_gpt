@@ -1159,9 +1159,36 @@ class Config(Item):
             o = cls(obj_cfg)
             # Change Nagios2 names to Nagios3 ones (before using them)
             o.old_properties_names_to_new()
+            # A dependency has no name, and a service no single one: they are
+            # checked later
+            name_property = getattr(clss, 'name_property', '')
+            if initial_index and name_property and not o.is_tpl() and \
+                    not getattr(o, name_property, ''):
+                # The alias of a contact can be its name
+                if t == 'contact' and getattr(o, 'alias', ''):
+                    o.contact_name = o.alias
+                else:
+                    self.report_nameless(o, name_property)
+                    continue
             lst.append(o)
         # we create the objects Class and we set it in prop
         setattr(self, prop, clss(lst, initial_index))
+
+
+    def report_nameless(self, item, name_property):
+        """Report an object defined without its name.
+
+        Nothing can use it, and the code that looks for its name would fail: it
+        is ignored.
+        """
+        mesg = "a %s has been defined without %s in %s" % \
+               (item.my_type, name_property, getattr(item, 'imported_from', 'unknown'))
+        # It was never an error for these ones
+        if item.my_type in ('hostextinfo', 'module', 'timeperiod'):
+            logger.warning("[config] %s, it is ignored", mesg)
+        else:
+            self.conf_is_correct = False
+            logger.error("[config] %s", mesg)
 
 
     # Here arbiter and modules objects should be prepare and link
@@ -2476,7 +2503,7 @@ class Config(Item):
             container = getattr(self, category)
             if category == "services":
                 objs = sorted(objs, key=lambda o: "%s/%s" %
-                              (o["host_name"], o["service_description"]))
+                              (o.get("host_name", ""), o.get("service_description", "")))
             elif hasattr(container, "name_property"):
                 np = container.name_property
                 objs = sorted(objs, key=lambda o: getattr(o, np, ''))

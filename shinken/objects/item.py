@@ -923,6 +923,8 @@ class Items(object):
         name = getattr(item, name_property, '')
         if not name:
             objcls = self.inner_class.my_type
+            if name_property == 'unique_key':  # only a service, and its host is known here
+                name_property = 'service_description'
             mesg = "a %s item has been defined without %s%s" % \
                    (objcls, name_property, self.get_source(item))
             item.configuration_errors.append(mesg)
