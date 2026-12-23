@@ -27,7 +27,9 @@ check_command    check_local_disk!20%!10%!/var
 #                                 ARG1 ARG2 ARG3
 ```
 
-Pour mettre un `!` littéral dans un argument, écrivez `\!`.
+Pour mettre un `!` littéral dans un argument, écrivez `\!`. Pour un `;`,
+écrivez `\;` : un `;` seul commence un commentaire, dans tous les fichiers de
+configuration.
 
 ## Macros standard
 
@@ -44,6 +46,10 @@ Les plus utilisées :
 | `$NOTIFICATIONTYPE$` | PROBLEM, RECOVERY, ACKNOWLEDGEMENT, FLAPPINGSTART, DOWNTIMESTART… |
 | `$LONGDATETIME$`, `$TIMET$` | date lisible, horodatage Unix |
 
+Les dates sont au format `jj-mm-aaaa` (`$SHORTDATETIME$` : `23-12-2026
+09:47:03`) et `$LONGDATETIME$` est en anglais (`Wed 23 Dec 09:47:03 UTC 2026`).
+Les deux suivent le fuseau horaire du scheduler.
+
 La liste exhaustive, générée depuis le code, est dans la
 [référence des macros](reference/macros.md).
 
@@ -59,7 +65,13 @@ $MYSQLUSER$=supervision
 $MYSQLPASSWORD$=un-mot-de-passe-long
 ```
 
-Macros de chemins fournies (`etc/resource.d/paths.cfg`) :
+Une valeur avec un `;` s'écrit `\;`. Le mot de passe se retrouve dans la ligne
+de commande du plugin : il est lisible par qui peut lister les processus du
+poller, et dans les journaux des daemons quand `log_level` vaut `DEBUG`.
+Préférez un plugin qui lit un fichier de mot de passe quand il existe.
+
+Macros de chemins fournies (`etc/resource.d/paths.cfg`). Les paquets deb et rpm
+y mettent leurs propres dossiers :
 
 | Macro | Dossier (dans les conteneurs) | Contenu |
 |---|---|---|
@@ -121,21 +133,55 @@ define service {
 ## Macros « à la demande »
 
 On peut lire la valeur d'un **autre** objet en ajoutant son nom :
-`$HOSTSTATE:srv-bdd-01$`, `$SERVICESTATE:srv-bdd-01:MySQL$`. Utile dans un
+`$HOSTSTATE:srv-bdd-01$`, `$SERVICESTATE:srv-bdd-01:MySQL$`. Les macros
+personnalisées s'écrivent de même : `$_HOSTSITE:srv-bdd-01$`. Utile dans un
 message de notification ou un event handler.
 
 ## Points d'attention
 
-- Une macro inconnue (faute de frappe, macro personnalisée absente) est
+- Une macro inconnue (faute de frappe, macro personnalisée absente, hôte
+  inconnu dans une macro à la demande) est
   remplacée par une **chaîne vide**, sans erreur : le plugin reçoit alors un
   argument manquant. Vérifiez la ligne finale dans Thruk (page du service,
   *Check Command*) ou en lançant la commande à la main (voir
   [écrire un plugin](16-ecrire-un-plugin.md)).
 - `$$` produit un `$` littéral.
-- Les caractères listés dans `illegal_macro_output_chars` (`shinken.cfg`,
-  vide par défaut) sont retirés des macros de sortie (`$SERVICEOUTPUT$`…)
-  avant leur usage dans une commande. Renseignez-la (par exemple
-  `` illegal_macro_output_chars=`~$&|'"<> ``) si des sorties de plugins sont
-  réinjectées dans des commandes shell.
-- `enable_environment_macros=0` (par défaut) : les macros ne sont **pas**
-  exportées en variables d'environnement vers les plugins.
+- `enable_environment_macros=0` dans le `shinken.cfg` fourni : les macros ne
+  sont **pas** exportées en variables d'environnement (`NAGIOS_HOSTNAME`…) vers
+  les plugins, notifications et event handlers. Si la ligne est absente, elles
+  le sont, ce qui coûte du temps à chaque commande. Leur contenu est brut : le
+  filtre décrit ci-dessous ne s'y applique pas.
+
+## Sorties de plugins et sécurité
+
+Une machine supervisée écrit ce qu'elle veut dans la sortie de ses plugins. Si
+cette sortie arrive dans une commande (`$SERVICEOUTPUT$` dans une
+notification), elle pourrait y faire exécuter un programme. Shinken la filtre
+donc :
+
+- les caractères listés dans `illegal_macro_output_chars` (`shinken.cfg`,
+  `` `~\$&|'"<>; `` par défaut) sont **retirés** ;
+- un retour à la ligne devient un espace, ou les deux caractères `\n` dans
+  `$LONGSERVICEOUTPUT$` et `$LONGHOSTOUTPUT$` ;
+- une macro écrite par un plugin n'est jamais remplacée par sa valeur ;
+- dans les données de performance, les `;` et `~` des seuils sont conservés.
+
+| Filtré | Pas filtré |
+|---|---|
+| `$HOSTOUTPUT$`, `$SERVICEOUTPUT$`, `$LONG…OUTPUT$`, `$…PERFDATA$` | noms, adresses, alias, macros de ressource : ils viennent de vos fichiers |
+| auteurs et commentaires (`$NOTIFICATIONCOMMENT$`, `$SERVICEACKCOMMENT$`…) | macros personnalisées écrites dans vos fichiers |
+| macros personnalisées changées par une commande externe (`CHANGE_CUSTOM_HOST_VAR`…) | |
+
+Conséquence visible : un message de notification perd les guillemets, `$` ou
+`<` de la sortie d'origine. L'interface web, elle, montre la sortie complète.
+
+Dans `shinken.cfg`, le `;` s'écrit `\;` :
+
+```
+illegal_macro_output_chars=`~\$&|'"<>\;
+```
+
+Une valeur vide désactive tout le filtre (`shinken-arbiter -v` affiche un
+avertissement) : ne le faites pas. Le filtre ne dispense pas de protéger vos
+commandes : mettez les macros entre guillemets doubles (`"$SERVICEOUTPUT$"`),
+une sortie contenant des espaces est sinon découpée en plusieurs arguments.

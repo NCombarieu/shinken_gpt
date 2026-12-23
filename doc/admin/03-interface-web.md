@@ -18,7 +18,12 @@ conteneur broker) :
 |---|---|
 | `/` | tableau HTML des hôtes et services |
 | `/api/status` | le même contenu en JSON, pour des scripts |
-| `/healthz` | répond `ok` : sert au test de vie du conteneur |
+| `/healthz` | code 200 et `ok` si le broker a reçu une configuration et des données de moins de 5 minutes ; sinon code 503 et la raison |
+
+Elle ne publie que l'état et quelques champs des hôtes et services : ni macros
+personnalisées, ni commandes, ni contacts. Elle n'a **aucune
+authentification** : qui atteint le port voit tous les hôtes, leur adresse et
+les sorties des plugins.
 
 Pour la consulter depuis votre poste, passez par un tunnel SSH
 (`ssh -L 8081:127.0.0.1:8081 serveur-supervision`) ou par un reverse proxy
@@ -38,10 +43,11 @@ pour Debian, Ubuntu et RHEL (voir le site de Thruk), ou image conteneur.
 ### 1. Vérifier que Livestatus répond
 
 ```bash
-printf 'GET status\nColumns: program_version\n\n' | nc 127.0.0.1 50000
+printf 'GET status\nColumns: program_version\n\n' | nc -N 127.0.0.1 50000
 ```
 
-ou, sans `nc` :
+(`-N` dépend de la version de `nc` : voir
+[Livestatus](26-livestatus.md#interroger-à-la-main).) Sans `nc` :
 
 ```bash
 podman-compose exec broker shinken-healthcheck --quiet
@@ -120,7 +126,10 @@ Depuis la page d'un hôte ou d'un service, le panneau *Commands* permet de :
 
 Le bouton *Restart the monitoring process* (page *Process Info*) recharge la
 configuration : il exécute la commande `restart-shinken`
-(`etc/commands/restart-shinken.cfg`), qui redémarre l'arbiter.
+(`etc/commands/restart-shinken.cfg`). Elle vérifie d'abord la configuration.
+Si elle contient une erreur, rien n'est redémarré et l'ancienne reste en
+service : Thruk n'affiche rien, les erreurs sont dans le journal de l'arbiter
+(`podman-compose exec arbiter tail -30 /var/log/shinken/arbiterd.log`).
 
 > **Note** — Thruk masque la ligne de commande exacte des checks aux
 > utilisateurs sans rôle de configuration. Pour l'afficher à tous :
