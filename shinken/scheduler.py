@@ -408,7 +408,8 @@ class Scheduler(object):
 
         max_checks = 5 * (len(self.hosts) + len(self.services))
         max_broks = 5 * (len(self.hosts) + len(self.services))
-        max_actions = 5 * len(self.contacts) * (len(self.hosts) + len(self.services))
+        # NB: without any contact there are still the event handlers
+        max_actions = 5 * max(1, len(self.contacts)) * (len(self.hosts) + len(self.services))
 
         # For checks, it's not very simple:
         # For checks, they may be referred to their host/service

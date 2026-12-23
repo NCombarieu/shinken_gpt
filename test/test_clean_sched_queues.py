@@ -92,6 +92,17 @@ class TestSchedCleanQueues(ShinkenTest):
         print("LEn broks", len(self.sched.broks))
         self.assertLess(len(self.sched.broks), 30)
 
+    def test_event_handlers_without_contact(self):
+        """The limit was 0 action without contact: the pending event handlers were lost"""
+        self.sched.contacts = self.sched.contacts.__class__([])
+        host = self.sched.hosts.find_by_name("test_host_0")
+        for i in range(3):
+            host.get_obsessive_compulsive_processor_command()
+        self.sched.get_new_actions()
+        self.assertEqual(3, len(self.sched.actions))
+        self.sched.clean_queues()
+        self.assertEqual(3, len(self.sched.actions))
+
     def test_newest_broks_are_kept(self):
         """The broker must have the last states, and be told about the lost ones"""
         broks = [Brok('update', {'nb': i}) for i in range(100)]
