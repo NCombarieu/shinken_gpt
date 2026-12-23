@@ -299,9 +299,6 @@ class Daemon(object):
         self.last_turn = time.monotonic()
         self.loading = True
 
-        # Keep a trace of the local_log file desc if needed
-        self.local_log_fd = None
-
         # Put in queue some debug output we will raise
         # when we will be in daemon
         self.debug_output = []
@@ -560,8 +557,7 @@ class Daemon(object):
         # The arbiter doesn't have such attribute
         if hasattr(self, 'use_local_log') and self.use_local_log:
             try:
-                # self.local_log_fd = self.log.register_local_log(self.local_log)
-                self.local_log_fd = logger.register_local_log(self.local_log)
+                logger.register_local_log(self.local_log)
             except IOError as exp:
                 logger.error("Opening the log file '%s' failed with '%s'", self.local_log, exp)
                 sys.exit(2)
@@ -846,13 +842,13 @@ class Daemon(object):
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
-            socket_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
-            # Do not close the local_log file too if it's open
-            if self.local_log_fd:
-                socket_fds.append(self.local_log_fd)
-
-            socket_fds = tuple(socket_fds)
-            self.daemonize(skip_close_fds=socket_fds)
+            kept_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
+            # The log files too, the one of --logfile included. The number of a closed one is
+            # given to the next socket, and the rotation at midnight closes this number
+            kept_fds += [handler.stream.fileno()
+                         for handler in logger.handlers + logging.getLogger().handlers
+                         if isinstance(handler, logging.FileHandler)]
+            self.daemonize(skip_close_fds=tuple(kept_fds))
         else:
             self.write_pid()
 
