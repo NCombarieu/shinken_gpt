@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import copy
 import time
 
 # Import all objects we will need
@@ -48,6 +49,15 @@ from shinken.log import logger
 # Class for a Regenerator. It will get broks, and "regenerate" real objects
 # from them :)
 class Regenerator(object):
+
+    # What all_done_linking() builds aside, then publishes at once
+    rebuilt = ('hosts', 'services', 'hostgroups', 'servicegroups', 'contactgroups',
+               'tags', 'services_tags')
+
+    # Useless values of the contacts: the notification ways hold them
+    skipped_contact_props = ('host_notification_commands', 'service_notification_commands',
+                             'host_notification_period', 'service_notification_period')
+
     def __init__(self):
 
         # Our Real datas
@@ -163,6 +173,14 @@ class Regenerator(object):
             setattr(e, prop, data[prop])
 
 
+    # The groups, contacts, commands and timeperiods are found by name and live
+    # from one configuration to the next, but the arbiter numbers them again
+    # each time: with these ids, a new one could take the place of another one
+    # in our containers. So they keep the id they got here.
+    def update_shared_element(self, e, data):
+        self.update_element(e, {prop: value for prop, value in data.items() if prop != 'id'})
+
+
     # Now we get all data about an instance, link all this stuff :)
     def all_done_linking(self, inst_id):
 
@@ -191,6 +209,85 @@ class Regenerator(object):
             logger.error("[Regen] Warning all done: %s" % exp)
             return
 
+        # Other threads read our objects while we link the new ones. So work on
+        # a copy of ourselves, with containers of its own: the readers have the
+        # previous version, complete, until the new one is.
+        new = copy.copy(self)
+        kept_hosts, kept_services = new._link_instance(
+            inst_id, inp_hosts, inp_hostgroups, inp_contactgroups, inp_services, inp_servicegroups)
+        new.before_publish()
+
+        # One dict.update() from a dict: no other thread can see only a part of it
+        self.__dict__.update({name: getattr(new, name) for name in self.rebuilt})
+
+        # The objects of the other instances go on, in the new groups
+        for h in kept_hosts:
+            h.hostgroups = self._same_groups(self.hostgroups, h.hostgroups)
+        for s in kept_services:
+            s.servicegroups = self._same_groups(self.servicegroups, s.servicegroups)
+
+        logger.debug("[Regen] ALL LINKING TIME %s" % (time.time() - start))
+
+        # clean old objects
+        del self.inp_hosts[inst_id]
+        del self.inp_hostgroups[inst_id]
+        del self.inp_contactgroups[inst_id]
+        del self.inp_services[inst_id]
+        del self.inp_servicegroups[inst_id]
+
+
+    def before_publish(self):
+        """
+        Called on the new version of our objects, linked but not visible yet.
+        Derived classes can add here what they need on the containers.
+        """
+        pass
+
+
+    def _same_groups(self, groups, old_groups):
+        """The current version of some groups"""
+        found = [groups.find_by_name(group.get_name()) for group in old_groups]
+        return [group for group in found if group]
+
+
+    def _merge_groups(self, groups, inp_groups, inst_id, kept=None):
+        """
+        New version of a container of groups: the ones that this instance has
+        just sent, plus the ones that only the others know. No group is changed
+        in place. ``kept`` holds the members that stay, from the other instances.
+        """
+        merged = groups.__class__([])
+        for group in inp_groups:
+            old = groups.find_by_name(group.get_name())
+            if old and kept is not None:
+                group.members = [m for m in old.members if m.id in kept] + group.members
+            merged.add_item(group)
+        for old in groups:
+            # Every instance sends all the groups: when the last one which sent
+            # this group does not know it any more, the group was deleted.
+            if old.instance_id == inst_id or merged.find_by_name(old.get_name()):
+                continue
+            group = copy.copy(old)
+            if kept is not None:
+                group.members = [m for m in old.members if m.id in kept]
+            merged.add_item(group)
+        return merged
+
+
+    def _link_instance(self, inst_id, inp_hosts, inp_hostgroups, inp_contactgroups,
+                       inp_services, inp_servicegroups):
+        """
+        Replace our containers by new ones, with the new objects of this
+        instance and the current ones of the others, which are returned.
+        """
+        # The hosts of the other instances stay, unless they moved to this one
+        kept_hosts = [h for h in self.hosts if h.instance_id != inst_id
+                      and not inp_hosts.find_by_name(h.get_name())]
+        self.hosts = Hosts(kept_hosts)
+        kept_services = [s for s in self.services if s.instance_id != inst_id
+                         and (s.host is None or s.host.id in self.hosts)]
+        self.services = Services(kept_services)
+
         # Link HOSTGROUPS with hosts
         for hg in inp_hostgroups:
             new_members = []
@@ -201,15 +298,7 @@ class Regenerator(object):
             hg.members = new_members
 
         # Merge HOSTGROUPS with real ones
-        for inphg in inp_hostgroups:
-            hgname = inphg.hostgroup_name
-            hg = self.hostgroups.find_by_name(hgname)
-            # If hte hostgroup already exist, just add the new
-            # hosts into it
-            if hg:
-                hg.members.extend(inphg.members)
-            else:  # else take the new one
-                self.hostgroups.add_item(inphg)
+        self.hostgroups = self._merge_groups(self.hostgroups, inp_hostgroups, inst_id, self.hosts)
 
         # Now link HOSTS with hostgroups, and commands
         for h in inp_hosts:
@@ -234,17 +323,14 @@ class Regenerator(object):
             # And link contacts too
             self.linkify_contacts(h, 'contacts')
 
-            # Linkify tags
-            for t in h.tags:
-                if t not in self.tags:
-                    self.tags[t] = 0
-                self.tags[t] += 1
-
             # We can really declare this host OK now
-            old_h = self.hosts.find_by_name(h.get_name())
-            if old_h is not None:
-                self.hosts.remove_item(old_h)
             self.hosts.add_item(h)
+
+        # Count the tags
+        self.tags = {}
+        for h in self.hosts:
+            for t in h.tags:
+                self.tags[t] = self.tags.get(t, 0) + 1
 
         # Link SERVICEGROUPS with services
         for sg in inp_servicegroups:
@@ -258,15 +344,8 @@ class Regenerator(object):
 
 
         # Merge SERVICEGROUPS with real ones
-        for inpsg in inp_servicegroups:
-            sgname = inpsg.servicegroup_name
-            sg = self.servicegroups.find_by_name(sgname)
-            # If the servicegroup already exist, just add the new
-            # services into it
-            if sg:
-                sg.members.extend(inpsg.members)
-            else:  # else take the new one
-                self.servicegroups.add_item(inpsg)
+        self.servicegroups = self._merge_groups(self.servicegroups, inp_servicegroups, inst_id,
+                                                self.services)
 
         # Now link SERVICES with hosts, servicesgroups, and commands
         for s in inp_services:
@@ -282,9 +361,6 @@ class Regenerator(object):
             hname = s.host_name
             s.host = self.hosts.find_by_name(hname)
             if s.host:
-                old_s = s.host.find_service_by_name(s.service_description)
-                if old_s is not None:
-                    s.host.services.remove(old_s)
                 s.host.services.append(s)
 
             # Now link Command() objects
@@ -299,16 +375,14 @@ class Regenerator(object):
             # And link contacts too
             self.linkify_contacts(s, 'contacts')
 
-            # Linkify services tags
-            for t in s.tags:
-                if t not in self.services_tags:
-                    self.services_tags[t] = 0
-                self.services_tags[t] += 1
-
-            # We can really declare this host OK now
+            # We can really declare this service OK now
             self.services.add_item(s, index=True)
 
-
+        # Count the tags
+        self.services_tags = {}
+        for s in self.services:
+            for t in s.tags:
+                self.services_tags[t] = self.services_tags.get(t, 0) + 1
 
         # Add realm of theses hosts. Only the first is useful
         for h in inp_hosts:
@@ -352,26 +426,10 @@ class Regenerator(object):
                     new_members.append(c)
             cg.members = new_members
 
-        # Merge contactgroups with real ones
-        for inpcg in inp_contactgroups:
-            cgname = inpcg.contactgroup_name
-            cg = self.contactgroups.find_by_name(cgname)
-            # If the contactgroup already exist, just add the new
-            # contacts into it
-            if cg:
-                cg.members.extend(inpcg.members)
-                cg.members = list(set(cg.members))
-            else:  # else take the new one
-                self.contactgroups.add_item(inpcg)
+        # The contacts are the same for all the instances: the last list is the good one
+        self.contactgroups = self._merge_groups(self.contactgroups, inp_contactgroups, inst_id)
 
-        logger.debug("[Regen] ALL LINKING TIME %s" % (time.time() - start))
-
-        # clean old objects
-        del self.inp_hosts[inst_id]
-        del self.inp_hostgroups[inst_id]
-        del self.inp_contactgroups[inst_id]
-        del self.inp_services[inst_id]
-        del self.inp_servicegroups[inst_id]
+        return kept_hosts, kept_services
 
 
     # We look for o.prop (CommandCall) and we link the inner
@@ -436,40 +494,29 @@ class Regenerator(object):
 
     # We got a service/host dict, we want to get back to a
     # flat list
-    def linkify_dict_srv_and_hosts(self, o, prop):
-        v = getattr(o, prop)
-
-        if not v:
-            setattr(o, prop, [])
-
-        new_v = []
-        # print "Linkify Dict SRV/Host", v, o.get_name(), prop
-        for name in v['services']:
+    def find_srv_and_hosts(self, names):
+        if not names:
+            return []
+        found = []
+        for name in names['services']:
             elts = name.split('/')
-            hname = elts[0]
-            sdesc = elts[1]
-            s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
-            if s:
-                new_v.append(s)
-        for hname in v['hosts']:
-            h = self.hosts.find_by_name(hname)
-            if h:
-                new_v.append(h)
-        setattr(o, prop, new_v)
+            found.append(self.services.find_srv_by_name_and_hostname(elts[0], elts[1]))
+        for hname in names['hosts']:
+            found.append(self.hosts.find_by_name(hname))
+        return [o for o in found if o]
+
+
+    def linkify_dict_srv_and_hosts(self, o, prop):
+        setattr(o, prop, self.find_srv_and_hosts(getattr(o, prop)))
+
+
+    def find_hosts(self, names):
+        found = [self.hosts.find_by_name(hname) for hname in names or []]
+        return [h for h in found if h]
 
 
     def linkify_host_and_hosts(self, o, prop):
-        v = getattr(o, prop)
-
-        if not v:
-            setattr(o, prop, [])
-
-        new_v = []
-        for hname in v:
-            h = self.hosts.find_by_name(hname)
-            if h:
-                new_v.append(h)
-        setattr(o, prop, new_v)
+        setattr(o, prop, self.find_hosts(getattr(o, prop)))
 
 ###############
 # Brok management part
@@ -508,33 +555,8 @@ class Regenerator(object):
         # And we save it
         self.configs[c_id] = c
 
-        # Clean the old "hard" objects
-
-        # We should clean all previously added hosts and services
-        logger.debug("Clean hosts/service of %s" % c_id)
-        to_del_h = [h for h in self.hosts if h.instance_id == c_id]
-        to_del_srv = [s for s in self.services if s.instance_id == c_id]
-
-        logger.debug("Cleaning host:%d srv:%d" % (len(to_del_h), len(to_del_srv)))
-        # Clean hosts from hosts and hostgroups
-        for h in to_del_h:
-            logger.debug("Deleting %s" % h.get_name())
-            self.hosts.remove_item(h)
-
-        # Now clean all hostgroups too
-        for hg in self.hostgroups:
-            logger.debug("Cleaning hostgroup %s:%d" % (hg.get_name(), len(hg.members)))
-            # Exclude from members the hosts with this inst_id
-            hg.members = [h for h in hg.members if h.instance_id != c_id]
-            logger.debug("Len after clean %s" % len(hg.members))
-
-        for s in to_del_srv:
-            logger.debug("Deleting %s" % s.get_full_name())
-            self.services.remove_item(s)
-
-        # Now clean service groups
-        for sg in self.servicegroups:
-            sg.members = [s for s in sg.members if s.instance_id != c_id]
+        # The previous objects of this instance stay until all_done_linking():
+        # the new ones are not there yet.
 
 
     # Get a new host. Add in in in progress tab
@@ -582,7 +604,7 @@ class Regenerator(object):
         hg = Hostgroup([])
 
         # populate data
-        self.update_element(hg, data)
+        self.update_shared_element(hg, data)
 
         # We will link hosts into hostgroups later
         # so now only save it
@@ -634,7 +656,7 @@ class Regenerator(object):
         sg = Servicegroup([])
 
         # populate data
-        self.update_element(sg, data)
+        self.update_shared_element(sg, data)
 
         # We will link hosts into hostgroups later
         # so now only save it
@@ -649,48 +671,44 @@ class Regenerator(object):
         data = b.data
         cname = data['contact_name']
 
-        c = self.contacts.find_by_name(cname)
-        if c:
-            self.update_element(c, data)
-        else:
-            c = Contact({})
-            self.update_element(c, data)
-            self.contacts.add_item(c)
-
-        # Delete some useless contact values
-        del c.host_notification_commands
-        del c.service_notification_commands
-        del c.host_notification_period
-        del c.service_notification_period
+        for prop in self.skipped_contact_props:
+            del data[prop]
 
         # Now manage notification ways too
         # Same than for contacts. We create or
-        # update
-        nws = c.notificationways
+        # update. The contact only gets linked ones: other threads read it.
         new_notifways = []
-        for cnw in nws:
+        for cnw in data['notificationways']:
+            # Linking the notification way
+            # With commands
+            self.linkify_commands(cnw, 'host_notification_commands')
+            self.linkify_commands(cnw, 'service_notification_commands')
+
+            # Now link timeperiods
+            self.linkify_a_timeperiod(cnw, 'host_notification_period')
+            self.linkify_a_timeperiod(cnw, 'service_notification_period')
+
             nwname = cnw.notificationway_name
             nw = self.notificationways.find_by_name(nwname)
             if not nw:
                 logger.debug("Creating notif way %s" % nwname)
                 nw = NotificationWay([])
+                nw.notificationway_name = nwname
                 self.notificationways.add_item(nw)
             # Now update it
             for prop in NotificationWay.properties:
                 if hasattr(cnw, prop):
                     setattr(nw, prop, getattr(cnw, prop))
             new_notifways.append(nw)
+        data['notificationways'] = new_notifways
 
-            # Linking the notification way
-            # With commands
-            self.linkify_commands(nw, 'host_notification_commands')
-            self.linkify_commands(nw, 'service_notification_commands')
-
-            # Now link timeperiods
-            self.linkify_a_timeperiod(nw, 'host_notification_period')
-            self.linkify_a_timeperiod(nw, 'service_notification_period')
-
-        c.notificationways = new_notifways
+        c = self.contacts.find_by_name(cname)
+        if c:
+            self.update_shared_element(c, data)
+        else:
+            c = Contact({})
+            self.update_shared_element(c, data)
+            self.contacts.add_item(c)
 
 
     # From now we only create a hostgroup with unlink data in the
@@ -713,7 +731,7 @@ class Regenerator(object):
         cg = Contactgroup([])
 
         # populate data
-        self.update_element(cg, data)
+        self.update_shared_element(cg, data)
 
         # We will link contacts into contactgroups later
         # so now only save it
@@ -731,11 +749,11 @@ class Regenerator(object):
         tp = self.timeperiods.find_by_name(tpname)
         if tp:
             # print "Already existing timeperiod", tpname
-            self.update_element(tp, data)
+            self.update_shared_element(tp, data)
         else:
             # print "Creating Timeperiod:", tpname
             tp = Timeperiod({})
-            self.update_element(tp, data)
+            self.update_shared_element(tp, data)
             self.timeperiods.add_item(tp)
 
 
@@ -749,11 +767,11 @@ class Regenerator(object):
         c = self.commands.find_by_name(cname)
         if c:
             # print "Already existing command", cname, "updating it"
-            self.update_element(c, data)
+            self.update_shared_element(c, data)
         else:
             # print "Creating a new command", cname
             c = Command({})
-            self.update_element(c, data)
+            self.update_shared_element(c, data)
             self.commands.add_item(c)
 
 
@@ -865,23 +883,25 @@ class Regenerator(object):
 
         if h:
             self.before_after_hook(b, h)
-            self.update_element(h, data)
 
+            # Link the data before the host gets them: other threads read it.
             # We can have some change in our impacts and source problems.
-            self.linkify_dict_srv_and_hosts(h, 'impacts')
-            self.linkify_dict_srv_and_hosts(h, 'source_problems')
+            to_link = ['impacts', 'source_problems']
 
             # If the topology change, update it
             if toplogy_change:
                 logger.debug("Topology change for %s %s"  % (h.get_name(), h.parent_dependencies))
-                self.linkify_host_and_hosts(h, 'parents')
-                self.linkify_host_and_hosts(h, 'childs')
-                self.linkify_dict_srv_and_hosts(h, 'parent_dependencies')
-                self.linkify_dict_srv_and_hosts(h, 'child_dependencies')
+                data['parents'] = self.find_hosts(data['parents'])
+                data['childs'] = self.find_hosts(data['childs'])
+                to_link.extend(['parent_dependencies', 'child_dependencies'])
+            for prop in to_link:
+                data[prop] = self.find_srv_and_hosts(data[prop])
 
             # Relink downtimes and comments
-            for dtc in h.downtimes + h.comments:
+            for dtc in data['downtimes'] + data['comments']:
                 dtc.ref = h
+
+            self.update_element(h, data)
 
 
     # In fact, an update of a service is like a check return
@@ -908,20 +928,22 @@ class Regenerator(object):
         s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
         if s:
             self.before_after_hook(b, s)
-            self.update_element(s, data)
 
+            # Link the data before the service gets them: other threads read it.
             # We can have some change in our impacts and source problems.
-            self.linkify_dict_srv_and_hosts(s, 'impacts')
-            self.linkify_dict_srv_and_hosts(s, 'source_problems')
+            to_link = ['impacts', 'source_problems']
 
             # If the topology change, update it
             if toplogy_change:
-                self.linkify_dict_srv_and_hosts(s, 'parent_dependencies')
-                self.linkify_dict_srv_and_hosts(s, 'child_dependencies')
+                to_link.extend(['parent_dependencies', 'child_dependencies'])
+            for prop in to_link:
+                data[prop] = self.find_srv_and_hosts(data[prop])
 
             # Relink downtimes and comments with the service
-            for dtc in s.downtimes + s.comments:
+            for dtc in data['downtimes'] + data['comments']:
                 dtc.ref = s
+
+            self.update_element(s, data)
 
 
     def manage_update_broker_status_brok(self, b):
