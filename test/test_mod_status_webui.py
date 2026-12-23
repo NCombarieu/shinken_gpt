@@ -14,10 +14,12 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULES_DIR = os.path.join(REPO, 'modules')
@@ -276,6 +278,88 @@ class TestDeletedObjects(WebUITest):
         self.brok('host_check_result', {'instance_id': 1, 'host_name': 'srv-1'})
         self.brok('initial_broks_done', {'instance_id': 1})
         self.assertEqual(['srv-1'], sorted(self.status()['hosts']))
+
+
+class TestBoundedServer(WebUITest):
+
+    def setUp(self):
+        for name, value in (('max_clients', 4), ('idle_timeout', 1), ('max_duration', 3)):
+            patcher = mock.patch.object(webui_mod.StatusServer, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def connect(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+        self.addCleanup(client.close)
+        return client
+
+    def request(self, data):
+        client = self.connect()
+        client.sendall(data)
+        answer = b''
+        while True:
+            received = client.recv(65536)
+            if not received:
+                return answer.decode()
+            answer += received
+
+    def test_default_limits(self):
+        mock.patch.stopall()
+        self.assertLessEqual(webui_mod.StatusServer.idle_timeout, 30)
+        self.assertLessEqual(webui_mod.StatusServer.max_clients, 64)
+
+    def test_idle_clients(self):
+        self.brok('initial_broks_done', {'instance_id': 0})
+        threads = threading.active_count()
+        start = time.monotonic()
+        with self.assertLogs('Shinken', 'WARNING') as logs:
+            clients = [self.connect() for _ in range(12)]
+            # The ones above the limit are closed at once
+            for client in clients[4:]:
+                self.assertEqual(b'', client.recv(1))
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(1, len(logs.output), logs.output)
+        self.assertLessEqual(threading.active_count(), threads + 4)
+        # And the others after the timeout: the server answers again
+        for client in clients[:4]:
+            self.assertEqual(b'', client.recv(1))
+        self.assertEqual((200, 'ok\n'), self.get())
+
+    def test_slow_client(self):
+        """A byte from time to time does not keep a connection for ever."""
+        client = self.connect()
+        start = time.monotonic()
+        with self.assertRaises(OSError):
+            while time.monotonic() - start < 10:
+                client.sendall(b'G')
+                time.sleep(0.3)
+        self.assertLess(time.monotonic() - start, 6)
+
+    def test_paths(self):
+        self.brok('initial_broks_done', {'instance_id': 0})
+        for path in ('/healthz', '/healthz/', '/healthz?probe=1'):
+            self.assertEqual((200, 'ok\n'), self.get(path), path)
+        for path in ('/api/status?x=1', '/api/status/', '/?x=1', '//'):
+            self.assertEqual(200, self.get(path)[0], path)
+        for path in ('/healthzz', '/api', '/..//etc/passwd'):
+            self.assertEqual(404, self.get(path)[0], path)
+
+    def test_head(self):
+        for path in ('/', '/api/status'):
+            head = self.request(b'HEAD %s HTTP/1.0\r\n\r\n' % path.encode())
+            headers, _, body = head.partition('\r\n\r\n')
+            self.assertIn(' 200 OK', headers.splitlines()[0])
+            self.assertIn('Content-Length: ', headers)
+            self.assertEqual('', body)
+
+    def test_headers(self):
+        headers = self.request(b'GET / HTTP/1.0\r\n\r\n').partition('\r\n\r\n')[0]
+        self.assertIn('Server: ShinkenStatus\r\n', headers)
+        self.assertNotIn('Python', headers)
+        self.assertIn('X-Frame-Options: DENY', headers)
+        self.assertIn("frame-ancestors 'none'", headers)
+        self.assertIn('Referrer-Policy: no-referrer', headers)
 
 
 if __name__ == '__main__':

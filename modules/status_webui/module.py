@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import html
 import json
+import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -74,8 +76,65 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
+def _shutdown_socket(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # already closed by the other side
+
+
 def get_instance(mod_conf):
     return StatusWebUI(mod_conf)
+
+
+class StatusServer(ThreadingHTTPServer):
+    """HTTP server with a limited number of clients, each for a limited time.
+
+    It runs in the broker: clients that stay connected must not use its memory,
+    nor prevent it from answering the others for ever.
+    """
+
+    daemon_threads = True
+    max_clients = 32
+    # Seconds without data from a client, and total time for its request
+    idle_timeout = 10
+    max_duration = 60
+
+    def __init__(self, *args):
+        self._clients: dict[Any, float] = {}
+        self._clients_lock = threading.Lock()
+        self._saturated = False
+        super().__init__(*args)
+
+    def verify_request(self, request, client_address):
+        with self._clients_lock:
+            accepted = len(self._clients) < self.max_clients
+            if accepted:
+                self._clients[request] = time.monotonic() + self.max_duration
+            elif not self._saturated:  # one line, not one for each connection
+                logger.warning("[status-webui] already %d clients: the connections, like the one "
+                               "of %s, are refused", self.max_clients, client_address[0])
+            self._saturated = not accepted
+        return accepted
+
+    def shutdown_request(self, request):
+        with self._clients_lock:
+            self._clients.pop(request, None)
+        super().shutdown_request(request)
+
+    def service_actions(self):
+        """Called by serve_forever() twice a second."""
+        now = time.monotonic()
+        with self._clients_lock:
+            for request, deadline in self._clients.items():
+                if deadline < now:
+                    # Its thread gets an error, and then closes the socket
+                    _shutdown_socket(request)
+
+    def handle_error(self, request, client_address):
+        # Not on stderr, and a client that leaves is not an error of the broker
+        logger.debug("[status-webui] request of %s failed: %s", client_address[0],
+                     sys.exc_info()[1])
 
 
 class StatusWebUI(BaseModule):
@@ -94,7 +153,7 @@ class StatusWebUI(BaseModule):
         self._owners: dict[tuple[str, str], Any] = {}
         self._received: dict[Any, set[tuple[str, str]]] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=200)
-        self._server: ThreadingHTTPServer | None = None
+        self._server: StatusServer | None = None
         self._server_thread: threading.Thread | None = None
         self.started_at = time.time()
         # Health tracking: /healthz answers 200 only when the broker gave us
@@ -107,37 +166,49 @@ class StatusWebUI(BaseModule):
         module = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "ShinkenStatus/1"
+            timeout = StatusServer.idle_timeout
+
+            def version_string(self):
+                return "ShinkenStatus"
 
             def log_message(self, fmt, *args):
                 logger.debug("[status-webui] " + fmt, *args)
 
             def do_GET(self):
-                if self.path == "/healthz":
+                path = self.path.partition("?")[0].rstrip("/") or "/"
+                if path == "/healthz":
                     healthy, reason = module.health()
                     self._send(200 if healthy else 503, (reason + "\n").encode("utf-8"),
                                "text/plain; charset=utf-8")
-                elif self.path == "/api/status":
+                elif path == "/api/status":
                     payload = json.dumps(module.snapshot(), sort_keys=True).encode("utf-8")
                     self._send(200, payload, "application/json; charset=utf-8")
-                elif self.path == "/" or self.path.startswith("/?"):
+                elif path == "/":
                     payload = module.render_html().encode("utf-8")
                     self._send(200, payload, "text/html; charset=utf-8")
                 else:
                     self._send(404, b"not found\n", "text/plain; charset=utf-8")
 
+            do_HEAD = do_GET
+
             def _send(self, status, payload, content_type):
+                # A big page can take more time than a request
+                self.connection.settimeout(self.server.max_duration)
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'self'; style-src 'unsafe-inline'; "
+                                 "frame-ancestors 'none'")
                 self.end_headers()
-                self.wfile.write(payload)
+                if self.command != "HEAD":
+                    self.wfile.write(payload)
 
-        self._server = ThreadingHTTPServer((self.bind_host, self.port), Handler)
-        self._server.daemon_threads = True
+        self._server = StatusServer((self.bind_host, self.port), Handler)
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
             name="shinken-status-webui",
