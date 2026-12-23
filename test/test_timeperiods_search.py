@@ -70,18 +70,28 @@ PERIODS = {
          datetime.date(2026, 10, 26), '00:00-24:00'),
         ('2026-12-31 - 2027-01-01', lambda d: d in (datetime.date(2026, 12, 31),
                                                     datetime.date(2027, 1, 1)), '20:00-24:00')],
+    'rotations': [
+        ('2026-10-01 / 7', lambda d: (d - datetime.date(2026, 10, 1)).days % 7 == 0,
+         '00:00-24:00'),
+        ('2026-10-26 - 2027-03-29 / 2', lambda d: datetime.date(2026, 10, 26) <= d <=
+         datetime.date(2027, 3, 29) and (d - datetime.date(2026, 10, 26)).days % 2 == 0,
+         '09:00-12:00'),
+        # From the 20th of this month or of the previous one
+        ('day 20 - 10 / 3', lambda d: d.day >= 20 and (d.day - 20) % 3 == 0 or d.day <= 10 and
+         (d - (d - datetime.timedelta(10)).replace(day=20)).days % 3 == 0, '20:00-24:00')],
 }
 
 # Periods (made of the ones above) with their excludes
 EXCLUDES = {
     'workhours': (['dates'], ['dates', 'one_shot', 'weekdays_of_month'], ['half_days'],
                   ['winter_break', 'sunday_morning']),
-    '24x7': ([], ['nights'], ['workhours', 'nights'], ['one_shot', 'winter_break', 'dates'],
+    '24x7': ([], ['workhours', 'nights'], ['one_shot', 'winter_break', 'dates'],
              ['weekdays_of_month', 'days_of_month', 'sunday_morning']),
-    'half_days': (['sunday_morning'], ['nights', 'winter_break']),
-    'nights': ([], ['half_days', 'one_shot'], ['weekdays_of_month', 'dates']),
+    'half_days': (['nights', 'winter_break'],),
+    'nights': (['rotations'], ['half_days', 'one_shot'], ['weekdays_of_month', 'dates']),
     'days_of_month': (['workhours'], ['nights', 'dates']),
     'one_shot': (['nights', 'days_of_month'],),
+    'rotations': (['dates', 'nights'],),
 }
 
 # First day (included) and last day (excluded)

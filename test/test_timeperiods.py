@@ -514,6 +514,29 @@ class TestTimeperiods(ShinkenTest):
         self.assertGreater(full.get_next_invalid_time_from_t(now), now + 365 * 86400)
         self.assertLess(len(calls), 2000)
 
+    def test_one_day_out_of_several(self):
+        def get_valid_days(entry, year, month):
+            t = Timeperiod()
+            t.timeperiod_name = entry
+            t.resolve_daterange(t.dateranges, entry + ' 00:00-24:00')
+            days = [time.localtime(time.mktime((year, month, n, 12, 0, 0, 0, 0, -1)))
+                    for n in range(1, 32)]
+            return [d.tm_mday for d in days if d.tm_mon == month and
+                    t.is_time_valid(time.mktime(d))]
+
+        # Without an end date, it goes on for ever
+        self.assertEqual([1, 8, 15, 22, 29], get_valid_days('2026-01-01 / 7', 2026, 1))
+        self.assertEqual([5, 12, 19, 26], get_valid_days('2026-01-01 / 7', 2026, 2))
+        self.assertEqual([], get_valid_days('2026-01-01 / 7', 2025, 12))
+        self.assertEqual([1, 3, 5], get_valid_days('2026-01-01 - 2026-01-06 / 2', 2026, 1))
+        self.assertEqual([1, 6, 11], get_valid_days('day 1 - 15 / 5', 2026, 2))
+        self.assertEqual([10, 12, 14], get_valid_days('july 10 - 15 / 2', 2026, 7))
+        # From Monday 6th to Thursday 23rd
+        self.assertEqual([6, 13, 20], get_valid_days('monday 1 - thursday 4 / 7', 2026, 7))
+        # Every day
+        self.assertEqual([1, 2, 3], get_valid_days('day 1 - 3 / 1', 2026, 2))
+        self.assertEqual([1], get_valid_days('2026-01-01 / 1', 2026, 1))
+
     def test_issue_1385(self):
         '''
         https://github.com/naparuba/shinken/issues/1385

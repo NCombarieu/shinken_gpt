@@ -24,6 +24,7 @@
 
 import time
 import calendar
+import datetime
 import re
 
 from shinken.util import get_sec_from_morning, get_day, get_next_day, get_start_of_day
@@ -145,6 +146,9 @@ class Daterange(object):
     rev_weekdays = dict((v, k) for k, v in weekdays.items())
     rev_months = dict((v, k) for k, v in months.items())
 
+    # One day out of N from the start of the range: "day 1 - 15 / 5" is the 1st, 6th and 11th
+    skip_interval = 0
+
     def __init__(self, syear, smon, smday, swday, swday_offset,
                  eyear, emon, emday, ewday, ewday_offset, skip_interval, other):
         self.syear = int(syear)
@@ -240,7 +244,12 @@ class Daterange(object):
     def is_time_day_valid(self, t):
         now = time.localtime(t)
         days = self.get_days(now)
-        return days is not None and days[0] <= now[:3] <= days[1]
+        if days is None or not days[0] <= now[:3] <= days[1]:
+            return False
+        if self.skip_interval > 1:
+            since_start = datetime.date(*now[:3]) - datetime.date(*days[0])
+            return since_start.days % self.skip_interval == 0
+        return True
 
     def get_valid_times(self, t):
         """The (first second, last second) couples valid in the day of ``t``, in order"""
@@ -299,7 +308,7 @@ class Daterange(object):
         for _ in range(MAX_SEARCH_DAYS):
             if not self.is_time_valid(t):
                 return t
-            if self.is_full_day():
+            if self.is_full_day() and self.skip_interval <= 1:
                 # Nothing invalid before the end of the last day
                 t = self.get_start_and_end_time(t)[1] + 1
             else:

@@ -381,9 +381,11 @@ class Timeperiod(Item):
         if res is not None:
             # print "Good catch 2"
             (syear, smon, smday, skip_interval, other) = res.groups()
-            eyear = syear
-            emon = smon
-            emday = smday
+            if int(skip_interval) > 1:
+                # Like in Nagios, "2026-01-01 / 7" has no end: it is every week from this day
+                eyear, emon, emday = 9999, 12, 31
+            else:
+                eyear, emon, emday = syear, smon, smday
             dateranges.append(
                 CalendarDaterange(syear, smon, smday, 0, 0, eyear,
                                   emon, emday, 0, 0, skip_interval, other)
