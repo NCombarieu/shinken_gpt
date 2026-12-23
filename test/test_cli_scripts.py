@@ -2,6 +2,7 @@
 
 import os
 import re
+import runpy
 import subprocess
 import sys
 import warnings
@@ -325,3 +326,13 @@ def test_modernization_audit_fails_on_syntax_error(tmp_path, capsys):
     assert report["counts"]["syntax_warnings"] == 1
     (tmp_path / "bin" / "tool").write_text("#!/usr/bin/env python3\nprint('py3')\n")
     assert audit.main() == 0
+
+
+def test_shinken_command_finds_the_files_of_the_packages(monkeypatch):
+    real = os.path.isdir
+    monkeypatch.setattr(os.path, "isdir",
+                        lambda path: path == "/usr/lib/shinken/cli" or (
+                            not str(path).startswith("/usr/local/lib/shinken") and real(path)))
+    values = runpy.run_path(str(ROOT / "bin/shinken"), run_name="shinken_command")
+    assert "/usr/lib/shinken/cli" in values["CLI_DIR_CANDIDATES"]
+    assert values["LIB_DIR"] == "/usr/lib/shinken"

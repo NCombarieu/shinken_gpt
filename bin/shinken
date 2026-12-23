@@ -79,11 +79,14 @@ signal.signal(signal.SIGINT, sig_handler)
 CONFIG = {}
 DEFAULT_CFG = os.path.expanduser("~/.shinken.ini")
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# cli/, modules/ and libexec/ of the container image, or else of the deb and rpm packages
+LIB_DIR = next((path for path in ("/usr/local/lib/shinken", "/usr/lib/shinken")
+                if os.path.isdir(os.path.join(path, "cli"))), "/usr/local/lib/shinken")
 # Where the cli/ plugins may live when ~/.shinken.ini does not say otherwise:
-# source checkout first, then the container image layout.
+# source checkout first, then the installed ones.
 CLI_DIR_CANDIDATES = (
     os.path.join(os.path.dirname(_SCRIPT_DIR), "cli"),
-    "/usr/local/lib/shinken/cli",
+    os.path.join(LIB_DIR, "cli"),
     "/var/lib/shinken/cli",
 )
 
@@ -144,9 +147,9 @@ class CLICommander:
                 "values": [
                     ("etc", "/etc/shinken"), ("lib", "/var/lib/shinken"),
                     ("share", "%(lib)s/share"), ("cli", default_cli_dir()),
-                    ("packs", "%(etc)s/packs"), ("modules", "/usr/local/lib/shinken/modules"),
+                    ("packs", "%(etc)s/packs"), ("modules", os.path.join(LIB_DIR, "modules")),
                     ("doc", "%(lib)s/doc"), ("inventory", "%(lib)s/inventory"),
-                    ("libexec", "/usr/local/lib/shinken/libexec"),
+                    ("libexec", os.path.join(LIB_DIR, "libexec")),
                 ],
             },
             "shinken.io": {
