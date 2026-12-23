@@ -43,7 +43,8 @@ PODMAN_ARGS="-v /srv/wheels:/wheels:ro,z -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS=/wh
 
 Une nouvelle version se change à trois endroits, comparés par la construction
 et par `test/test_packaging.py` : `pyproject.toml`, `debian/changelog` et
-`packaging/rpm/shinken.spec`.
+`packaging/rpm/shinken.spec`. La liste complète des fichiers à modifier est dans
+[publier une version](../doc/dev/publier-une-version.md).
 
 ## Essayer
 

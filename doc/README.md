@@ -35,6 +35,8 @@ nécessaire. → [Guide de l'administrateur](admin/README.md)
 [dépannage](exploitation/11-depannage.md),
 [processus et ressources](exploitation/12-processus-et-ressources.md),
 [déploiement par Puppet](exploitation/13-deploiement-puppet.md),
+[installation native](exploitation/14-installation-native.md),
+[haute disponibilité](exploitation/15-haute-disponibilite.md),
 [paquets deb et rpm](../packaging/README.md).
 
 ## J'installe et j'administre l'interface web (Thruk)

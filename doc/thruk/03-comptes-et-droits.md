@@ -52,7 +52,7 @@ login est **contact**, directement ou via un groupe de contacts.
 # etc/contacts/alice.cfg
 define contact {
     use             generic-contact
-    contact_name    alice              # = login Thruk, à la lettre près
+    contact_name    alice              ; = login Thruk, à la lettre près
     alias           Alice Martin
     email           alice@example.com
     contactgroups   admins

@@ -304,7 +304,7 @@ Les actions GitHub sont données par leur commit, pas par une étiquette :
 - Aucune donnée réelle dans un exemple : `example.com`, `192.0.2.0/24`,
   `198.51.100.0/24`.
 - Ne pas changer le numéro de version dans une contribution : il est écrit à plusieurs
-  endroits. `doc/dev/publier-une-version.md` en donne la liste.
+  endroits. [Publier une version](doc/dev/publier-une-version.md) en donne la liste.
 
 ## Proposer une modification
 

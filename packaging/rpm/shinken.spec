@@ -160,7 +160,7 @@ fi
 
 %files -f shinken.files
 %license COPYING
-%doc packaging/README.md
+%doc packaging/README.md doc/exploitation/14-installation-native.md
 # The configuration contains passwords: for root and the daemons only
 %dir %attr(0750,root,shinken) /etc/shinken
 %dir %attr(0750,root,shinken) /etc/shinken/certs

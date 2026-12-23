@@ -54,6 +54,9 @@ les plugins) se lancent directement sur la machine.
 
 - [Référence de la configuration](reference/README.md) : toutes les
   directives de chaque objet, les macros et les commandes externes,
-  générées depuis le code.
+  générées depuis le code ; aussi les
+  [options des daemons](reference/options-daemons-ini.md), les
+  [paramètres des modules](reference/parametres-modules.md) et les
+  [variables d'environnement](reference/variables-environnement.md).
 - [Glossaire](../glossaire.md) et [FAQ](../faq.md).
 - [Migrer depuis Shinken master](../migration-depuis-shinken-master.md).

@@ -62,6 +62,11 @@ rapport) : utile pour un broker secondaire ou des tests. Si `logstore-sqlite`
 ne peut pas être chargé, Livestatus se rabat sur `logstore-null` et le
 signale dans le journal du broker.
 
+Les autres paramètres sont dans la
+[référence des modules](reference/parametres-modules.md). Une base endommagée est mise
+de côté sous le nom `<database_file>.corrupt-AAAAMMJJ-HHMMSS`, et une base neuve est
+créée.
+
 ## Le langage (LQL)
 
 Une requête est un bloc de lignes terminé par une **ligne vide** :
