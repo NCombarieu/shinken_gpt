@@ -69,10 +69,6 @@ pycurl==7.49.1 \
     --hash=sha256:f76c724dc7f503ca36581657121f39b41e7732bfb08014c1ab5783a5bd77163a \
     --hash=sha256:fe3f369163718c226ba42fb4c494bf2ab0bb55dc6060d8b17f29ce94a6b85d1c
     # via shinken (pyproject.toml)
-pyro5==5.17 \
-    --hash=sha256:0e08866d46fe4e315fd1a6403c66e354a6bc75c5cc3d19cd3495bb292ece4eaa \
-    --hash=sha256:cfac69638d80943aff9cc5f1466755dd0fef8aed0bb4bda41b5eb045818ce6fc
-    # via shinken (pyproject.toml)
 regex==2026.12.19 \
     --hash=sha256:00bd66c95f97ad8c153a4eff20345e8c954b40ce8c299df3738f808fe1c82bd4 \
     --hash=sha256:0190ba68c97a6db7dd69622069a7fc719ffc1297c8ebcc8fd38cb1f6fda49842 \
@@ -189,7 +185,3 @@ regex==2026.12.19 \
     --hash=sha256:fcf58c8eaaa38451e9152c1d1a5a627393b58ac863bffcda207fb07474af4dea \
     --hash=sha256:ff24f62a45bc1b52954efed970ec59547e1d9aff3ec563f333d941e479d51776
     # via shinken (pyproject.toml)
-serpent==1.43 \
-    --hash=sha256:62dc242fd4ea2a50339f4f5aaaf6ecc55605ee74770d7eb2031e760d90a0d114 \
-    --hash=sha256:7907f40151da126d57bbd675364d23898efa6b6601d79379cbae800236586b54
-    # via pyro5
