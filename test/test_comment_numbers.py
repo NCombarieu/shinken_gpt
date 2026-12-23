@@ -153,11 +153,13 @@ class TestNumbers(ConfFromText):
                 sched.hosts.find_by_name('h%d' % number).comments[0].id = 1
             scheds.append(sched)
         for sched in scheds:
-            for number in range(2):
-                host = sched.hosts.find_by_name('h%d' % number)
+            for name in 'h0', 'h1':
                 self.command('SCHEDULE_HOST_DOWNTIME;%s;1;%d;1;0;0;admin;old' % (
-                    host.get_name(), time.time() + 600), scheds=[sched])
-                host.downtimes[0].id = 1700000000000000
+                    name, time.time() + 600), scheds=[sched])
+            for name in 'h0', 'h1':
+                host = sched.hosts.find_by_name(name)
+                # All the ones of a maintenance_period start together too
+                host.downtimes[0].id = host.in_maintenance = 1700000000000000
 
         sched = self.restart_with_the_retention(scheds, 0)
         hosts = [sched.hosts.find_by_name(name) for name in ('h0', 'h1')]
@@ -167,6 +169,10 @@ class TestNumbers(ConfFromText):
         self.assertEqual({c.id: c for host in hosts for c in host.comments}, sched.comments)
         self.assertEqual({dt.id: dt for host in hosts for dt in host.downtimes}, sched.downtimes)
         self.assertEqual((4, 2), (len(sched.comments), len(sched.downtimes)))
+        self.assertEqual([host.downtimes[0].id for host in hosts],
+                         [host.in_maintenance for host in hosts])
+        # These hosts have no maintenance_period: it would end them
+        hosts[0].in_maintenance = hosts[1].in_maintenance = None
         self.command('DEL_HOST_COMMENT;1', 'DEL_HOST_DOWNTIME;1700000000000000')
         self.assertEqual(['old'], [c.comment for c in hosts[1].comments if c.entry_type == 1])
         self.assertEqual(([], 1), (hosts[0].downtimes, len(hosts[1].downtimes)))

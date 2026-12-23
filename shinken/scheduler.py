@@ -1273,7 +1273,9 @@ class Scheduler(object):
         for dt in o.downtimes:
             dt.ref = o
             if self.is_id_of_another(self.downtimes, dt):
-                dt.id = new_id(Downtime, o)
+                old_id, dt.id = dt.id, new_id(Downtime, o)
+                if o.in_maintenance == old_id:
+                    o.in_maintenance = dt.id
             # It will be deleted with the downtime
             dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
             if dt.extra_comment:

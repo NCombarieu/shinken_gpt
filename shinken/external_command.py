@@ -72,7 +72,7 @@ from shinken.misc.common import DICT_MODATTR, RateLimiter
 
 # Limits of the integers accepted in a command. A date after the year 9999 breaks the time
 # functions, later and far from here, in the main loop of the scheduler. The ids of the
-# downtimes are dates in microseconds, and to_int() is exact up to 2^53.
+# comments and downtimes are dates in microseconds, and to_int() is exact up to 2^53.
 MAX_INT = 253402300799
 MAX_ID = 2 ** 53
 
