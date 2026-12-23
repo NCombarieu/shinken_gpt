@@ -24,7 +24,7 @@
 
 from __future__ import absolute_import, division, print_function, unicode_literals
 
-from shinken_test import unittest, ShinkenTest, time
+from shinken_test import unittest, ShinkenTest, time, time_hacker
 from shinken.objects.timeperiod import Timeperiod
 import re
 
@@ -32,6 +32,12 @@ import re
 class TestMaintenaceCheck(ShinkenTest):
 
     def setUp(self):
+        # Just before 12:01, always: some tests build a period with the minutes to come, and
+        # it can not go over midnight
+        now = time.time()
+        noon = time.mktime(time.localtime(now)[:3] + (12, 0, 50, 0, 0, -1))
+        time_hacker.time_warp(noon - now)
+        self.addCleanup(time_hacker.time_warp, now - noon)
         self.setup_with_file("etc/shinken_maintenance_check.cfg")
 
     def check_object_status(self, obj, wanted_downtime, wanted_notifications):

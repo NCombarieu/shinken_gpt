@@ -98,6 +98,16 @@ from shinken.property import IntegerProp, StringProp, ListProp, BoolProp
 from shinken.log import logger, naglog_result
 
 
+# The searches give up after one year (and one minute, to see the same time again)
+MAX_SEARCH_TIME = 366 * 86400 + 60
+
+
+# The day of an entry of a timeperiod: "monday 1 september" for
+# "monday 1 september     00:00-24:00"
+def get_entry_day(entry):
+    return ' '.join(re.split(r'\d+:\d', entry, maxsplit=1)[0].split())
+
+
 class Timeperiod(Item):
     id = 1
     my_type = 'timeperiod'
@@ -121,32 +131,37 @@ class Timeperiod(Item):
         Timeperiod.id = Timeperiod.id + 1
         self.unresolved = []
         self.dateranges = []
-        self.exclude = ''
+        self.exclude = []
         self.customs = {}
         self.plus = {}
         self.invalid_entries = []
+        self.configuration_errors = []
+        self.configuration_warnings = []
         for key in params:
-            # timeperiod objects are too complicated to support multi valued
-            # attributes. we do as usual, last set value wins.
-            if isinstance(params[key], list):
-                if params[key]:
-                    params[key] = params[key][-1]
-                else:
-                    params[key] = ''
+            values = params[key]
+            if not isinstance(values, list):
+                values = [values]
 
+            # A property can be set only once: as usual, last set value wins.
+            value = values[-1] if values else ''
             if key in [
                     'name', 'alias', 'timeperiod_name', 'exclude',
                     'use', 'register', 'imported_from', 'is_active', 'dateranges']:
-                setattr(self, key, self.properties[key].pythonize(params[key]))
+                value = self.properties[key].pythonize(value)
+                if key == 'exclude' and value and value[0].startswith('+'):
+                    # Will be added to the ones of the templates
+                    self.plus[key] = [value[0][1:].strip()] + value[1:]
+                else:
+                    setattr(self, key, value)
             elif key.startswith('_'):
-                self.customs[key.upper()] = params[key]
+                self.customs[key.upper()] = value
             else:
-                self.unresolved.append(key + ' ' + params[key])
+                # The key is only the first word of the entry: "may" for "may 1" and "may 8".
+                # So every value of the list is an entry on its own.
+                self.add_unresolved(key + ' ' + value for value in values)
 
         self.cache = {}  # For tunning purpose only
         self.invalid_cache = {}  # same but for invalid search
-        self.configuration_errors = []
-        self.configuration_warnings = []
         # By default the tp is None so we know we just start
         self.is_active = None
         self.tags = set()
@@ -154,13 +169,34 @@ class Timeperiod(Item):
     def get_name(self):
         return getattr(self, 'timeperiod_name', 'unknown_timeperiod')
 
+    # Entries about the same days are all valid, except for the plain weekdays: like in
+    # Nagios, the last line for a weekday replaces the previous ones.
+    def add_unresolved(self, entries):
+        for entry in entries:
+            day = get_entry_day(entry)
+            if day in Daterange.weekdays:
+                for other in [e for e in self.unresolved if get_entry_day(e) == day]:
+                    self.unresolved.remove(other)
+                    self.configuration_warnings.append(
+                        "'%s' is ignored, replaced by '%s': write all the hours of a day on the "
+                        "same line, like 09:00-12:00,14:00-18:00" % (other, entry))
+            self.unresolved.append(entry)
+
     # We fillfull properties with template ones if need
     # for the unresolved values (like sunday ETCETC)
     def get_unresolved_properties_by_inheritance(self, items):
-        # Ok, I do not have prop, Maybe my templates do?
-        # Same story for plus
-        for i in self.templates:
-            self.unresolved.extend(i.unresolved)
+        # From the nearest template to the farthest one: each template is followed by its own
+        # ones. Like in Nagios, the first entry found for a day (or for the same dates) wins.
+        templates = list(self.templates)
+        seen = [self]
+        while templates:
+            tpl = templates.pop(0)
+            if tpl in seen:
+                continue
+            seen.append(tpl)
+            days = [get_entry_day(entry) for entry in self.unresolved]
+            self.unresolved.extend(e for e in tpl.unresolved if get_entry_day(e) not in days)
+            templates = tpl.templates + templates
 
     # Ok timeperiods are a bit different from classic items, because we do not have a real list
     # of our raw properties, like if we got february 1 - 15 / 3 for example
@@ -198,18 +234,6 @@ class Timeperiod(Item):
     # will give the first time > t which is not valid
     def get_not_in_min_from_t(self, f):
         pass
-
-    def find_next_valid_time_from_cache(self, t):
-        try:
-            return self.cache[t]
-        except KeyError:
-            return None
-
-    def find_next_invalid_time_from_cache(self, t):
-        try:
-            return self.invalid_cache[t]
-        except KeyError:
-            return None
 
     # will look for active/un-active change. And log it
     # [1327392000] TIMEPERIOD TRANSITION: <name>;<from>;<to>
@@ -261,179 +285,57 @@ class Timeperiod(Item):
             del self.invalid_cache[t]
 
     def get_next_valid_time_from_t(self, t):
-        # first find from cache
+        """Return the first timestamp >= ``t`` inside this period and outside all its excludes,
+        or ``None`` if there is none in the year after ``t``"""
         t = int(t)
+        if t in self.cache:
+            return self.cache[t]
+
         original_t = t
-
-        # logger.debug("[%s] Check valid time for %s" %
-        #  ( self.get_name(), time.asctime(time.localtime(t)))
-
-        res_from_cache = self.find_next_valid_time_from_cache(t)
-        if res_from_cache is not None:
-            return res_from_cache
-
-        still_loop = True
-
-        # Loop for all minutes...
-        while still_loop:
-            local_min = None
-
-            # Ok, not in cache...
-            dr_mins = []
-            s_dr_mins = []
-
-            for dr in self.dateranges:
-                dr_mins.append(dr.get_next_valid_time_from_t(t))
-
-            s_dr_mins = sorted([d for d in dr_mins if d is not None])
-
-            for t1 in s_dr_mins:
-                if not self.exclude and still_loop is True:
-                    # No Exclude so we are good
-                    local_min = t1
-                    still_loop = False
-                else:
-                    for tp in self.exclude:
-                        if not tp.is_time_valid(t1) and still_loop is True:
-                            # OK we found a date that is not valid in any exclude timeperiod
-                            local_min = t1
-                            still_loop = False
-
-            if local_min is None:
-                # print "Looking for next valid date"
-                exc_mins = []
-                if s_dr_mins != []:
-                    for tp in self.exclude:
-                        exc_mins.append(tp.get_next_invalid_time_from_t(s_dr_mins[0]))
-
-                s_exc_mins = sorted([d for d in exc_mins if d is not None])
-
-                if s_exc_mins != []:
-                    local_min = s_exc_mins[0]
-
-            if local_min is None:
-                still_loop = False
-            else:
-                t = local_min
-                # No loop more than one year
-                if t > original_t + 3600 * 24 * 366 + 1:
-                    still_loop = False
-                    local_min = None
+        res = None
+        while t <= original_t + MAX_SEARCH_TIME:
+            if not any(dr.is_time_valid(t) for dr in self.dateranges):
+                next_times = [dr.get_next_valid_time_from_t(t) for dr in self.dateranges]
+                next_times = [next_t for next_t in next_times if next_t is not None]
+                if not next_times:
+                    break
+                t = min(next_times)
+                continue
+            excludes = [tp for tp in self.exclude if tp.is_time_valid(t)]
+            if not excludes:
+                res = t
+                break
+            # Nothing is valid before the end of all of them
+            t = max(tp.get_next_invalid_time_from_t(t) for tp in excludes)
 
         # Ok, we update the cache...
-        self.cache[original_t] = local_min
-        return local_min
+        self.cache[original_t] = res
+        return res
 
     def get_next_invalid_time_from_t(self, t):
-        # print '\n\n', self.get_name(), 'Search for next invalid from',
-        # time.asctime(time.localtime(t)), t
+        """Return the first timestamp >= ``t`` outside this period or inside one of its excludes.
+        If the period is always valid, it is a timestamp one year after ``t``."""
         t = int(t)
+        if t in self.invalid_cache:
+            return self.invalid_cache[t]
+
         original_t = t
-        still_loop = True
+        if self.is_time_valid(t):
+            # It is over when an exclude starts...
+            starts = [tp.get_next_valid_time_from_t(t) for tp in self.exclude]
+            limit = min([start for start in starts if start is not None] + [t + MAX_SEARCH_TIME])
+            # ... or before it, when we are out of all the dateranges
+            while t < limit:
+                ends = [dr.get_next_invalid_time_from_t(t) for dr in self.dateranges
+                        if dr.is_time_valid(t)]
+                if not ends:
+                    break
+                t = max(ends)
+            t = min(t, limit)
 
-        # First try to find in cache
-        res_from_cache = self.find_next_invalid_time_from_cache(t)
-        if res_from_cache is not None:
-            return res_from_cache
-
-        # Then look, maybe t is already invalid
-        if not self.is_time_valid(t):
-            return t
-
-        local_min = t
-        res = None
-        # Loop for all minutes...
-        while still_loop:
-            # print "Invalid loop with", time.asctime(time.localtime(local_min))
-
-            dr_mins = []
-            # val_valids = []
-            # val_inval = []
-            # But maybe we can find a better solution with next invalid of standard dateranges
-            # print self.get_name(),
-            # "After valid of exclude, local_min =", time.asctime(time.localtime(local_min))
-            for dr in self.dateranges:
-                # print self.get_name(),
-                # "Search a next invalid from DR", time.asctime(time.localtime(local_min))
-                # print dr.__dict__
-                m = dr.get_next_invalid_time_from_t(local_min)
-
-                # print self.get_name(), "Dr", dr.__dict__,
-                # "give me next invalid", time.asctime(time.localtime(m))
-                if m is not None:
-                    # But maybe it's invalid for this dr, but valid for other ones.
-                    # if not self.is_time_valid(m):
-                    #     print "Final: Got a next invalid at", time.asctime(time.localtime(m))
-                    dr_mins.append(m)
-                    # if not self.is_time_valid(m):
-                    #    val_inval.append(m)
-                    # else:
-                    #    val_valids.append(m)
-                    #    print "Add a m", time.asctime(time.localtime(m))
-                    # else:
-                    #     print dr.__dict__
-                    #     print "FUCK bad result\n\n\n"
-            # print "Inval"
-            # for v in val_inval:
-            #    print "\t", time.asctime(time.localtime(v))
-            # print "Valid"
-            # for v in val_valids:
-            #    print "\t", time.asctime(time.localtime(v))
-
-            if dr_mins != []:
-                local_min = min(dr_mins)
-                # Take the minimum valid as lower for next search
-                # local_min_valid = 0
-                # if val_valids != []:
-                #    local_min_valid = min(val_valids)
-                # if local_min_valid != 0:
-                #    local_min = local_min_valid
-                # else:
-                #    local_min = min(dr_mins)
-                # print "UPDATE After dr: found invalid local min:",
-                #  time.asctime(time.localtime(local_min)),
-                #  "is valid", self.is_time_valid(local_min)
-
-            # print self.get_name(),
-            # 'Invalid: local min', local_min #time.asctime(time.localtime(local_min))
-            # We do not loop unless the local_min is not valid
-            if not self.is_time_valid(local_min):
-                still_loop = False
-            else:  # continue until we reach too far..., in one minute
-                # After one month, go quicker...
-                if local_min > original_t + 3600 * 24 * 30:
-                    local_min += 3600
-                else:  # else search for 1min precision
-                    local_min += 60
-                # after one year, stop.
-                if local_min > original_t + 3600 * 24 * 366 + 1:  # 60*24*366 + 1:
-                    still_loop = False
-            # print "Loop?", still_loop
-            # if we've got a real value, we check it with the exclude
-            if local_min is not None:
-                # Now check if local_min is not valid
-                for tp in self.exclude:
-                    # print self.get_name(),
-                    # "we check for invalid",
-                    # time.asctime(time.localtime(local_min)), 'with tp', tp.name
-                    if tp.is_time_valid(local_min):
-                        still_loop = True
-                        # local_min + 60
-                        local_min = tp.get_next_invalid_time_from_t(local_min + 60)
-                        # No loop more than one year
-                        if local_min > original_t + 60 * 24 * 366 + 1:
-                            still_loop = False
-                            res = None
-
-            if not still_loop:  # We find a possible value
-                # We take the result the minimal possible
-                if res is None or local_min < res:
-                    res = local_min
-
-        # print "Finished Return the next invalid", time.asctime(time.localtime(local_min))
         # Ok, we update the cache...
-        self.invalid_cache[original_t] = local_min
-        return local_min
+        self.invalid_cache[original_t] = t
+        return t
 
     def has(self, prop):
         return hasattr(self, prop)
@@ -445,8 +347,12 @@ class Timeperiod(Item):
         for dr in self.dateranges:
             d = dr.is_correct()
             if not d:
-                logger.error("[timeperiod::%s] invalid daterange ", self.get_name())
+                logger.error("[timeperiod::%s] invalid daterange with the hours '%s'",
+                             self.get_name(), dr.other)
             b &= d
+
+        for w in self.configuration_warnings:
+            logger.warning("[timeperiod::%s] %s", self.get_name(), w)
 
         # Warn about non correct entries
         for e in self.invalid_entries:
@@ -489,9 +395,11 @@ class Timeperiod(Item):
         if res is not None:
             # print "Good catch 2"
             (syear, smon, smday, skip_interval, other) = res.groups()
-            eyear = syear
-            emon = smon
-            emday = smday
+            if int(skip_interval) > 1:
+                # Like in Nagios, "2026-01-01 / 7" has no end: it is every week from this day
+                eyear, emon, emday = 9999, 12, 31
+            else:
+                eyear, emon, emday = syear, smon, smday
             dateranges.append(
                 CalendarDaterange(syear, smon, smday, 0, 0, eyear,
                                   emon, emday, 0, 0, skip_interval, other)
@@ -522,7 +430,7 @@ class Timeperiod(Item):
             return
 
         res = re.search(
-            r'([a-z]*) ([\d-]+) ([a-z]*) - ([a-z]*) ([\d-]+) ([a-z]*) / (\d+)[\s\t]*([0-9:, -]+)',
+            r'([a-z]*) (-?\d+) ([a-z]*) - ([a-z]*) (-?\d+) ([a-z]*) / (\d+)[\s\t]*([0-9:, -]+)',
             entry
         )
         if res is not None:
@@ -535,7 +443,7 @@ class Timeperiod(Item):
             )
             return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([a-z]*) ([\d-]+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 6"
             (t0, smday, t1, emday, skip_interval, other) = res.groups()
@@ -564,7 +472,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([\d-]+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 7"
             (t0, smday, emday, skip_interval, other) = res.groups()
@@ -594,7 +502,7 @@ class Timeperiod(Item):
                 return
 
         res = re.search(
-            r'([a-z]*) ([\d-]+) ([a-z]*) - ([a-z]*) ([\d-]+) ([a-z]*) [\s\t]*([0-9:, -]+)', entry
+            r'([a-z]*) (-?\d+) ([a-z]*) - ([a-z]*) (-?\d+) ([a-z]*) [\s\t]*([0-9:, -]+)', entry
         )
         if res is not None:
             # print "Good catch 8"
@@ -606,7 +514,7 @@ class Timeperiod(Item):
             )
             return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([\d-]+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 9"
             (t0, smday, emday, other) = res.groups()
@@ -636,7 +544,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([a-z]*) ([\d-]+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 10"
             (t0, smday, t1, emday, other) = res.groups()
@@ -665,7 +573,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) ([a-z]*)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) ([a-z]*)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 11"
             (t0, swday_offset, t1, other) = res.groups()
@@ -681,7 +589,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+)[\s\t]+([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+)[\s\t]+([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 12"
             (t0, smday, other) = res.groups()
@@ -787,7 +695,16 @@ class Timeperiods(Items):
 
     def apply_inheritance(self):
         # The only interesting property to inherit is exclude
+        all_tps = list(self.items.values()) + list(self.templates.values())
+        for tp in all_tps:
+            # An attribute, even empty, would hide the one of the templates
+            if not tp.exclude:
+                del tp.exclude
         self.apply_partial_inheritance('exclude')
+        for tp in all_tps:
+            # "exclude null" is the way to refuse the one of the templates
+            if getattr(tp, 'exclude', ['null']) == ['null']:
+                tp.exclude = []
         for i in self:
             i.get_customs_properties_by_inheritance(0)
 
@@ -799,6 +716,10 @@ class Timeperiods(Items):
     # check for loop in definition
     def is_correct(self):
         r = True
+        # An unknown template for example
+        for w in self.configuration_warnings:
+            logger.warning("[items] %s", w)
+
         # We do not want a same hg to be explode again and again
         # so we tag it
         for tp in self.items.values():

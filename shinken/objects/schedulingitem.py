@@ -696,6 +696,7 @@ class SchedulingItem(Item):
                             force=False, force_time=None):
         cls = self.__class__
         now = time.time()
+        was_scheduled = next_chk is not None
 
         # Determine when a new check (randomize and distribute next check time)
         # or recurring check should happen.
@@ -733,7 +734,7 @@ class SchedulingItem(Item):
             # Maybe we load next_chk from retention and  the
             # value of the next_chk is still the past even
             # after add an interval
-            if next_chk < now:
+            if next_chk is not None and next_chk < now:
                 interval = min(interval, cls.max_check_spread *
                                cls.interval_length)
                 time_add = interval * random.uniform(0.0, 1.0)
@@ -745,6 +746,14 @@ class SchedulingItem(Item):
                 else:
                     next_chk = int(now + time_add)
             # else: keep the next_chk value in the future
+
+            # The period has no future valid time: there is nothing to schedule. Say it once,
+            # not at each result. An empty period (like "none") is a choice, not a problem.
+            if next_chk is None and was_scheduled:
+                log = logger.warning if chk_period.dateranges else logger.info
+                log("[%s::%s] no valid time within a year in the period '%s', "
+                    "no check is scheduled",
+                    self.my_type, self.get_full_name(), chk_period.get_name())
         else:
             next_chk = int(force_time)
 
@@ -1533,6 +1542,15 @@ class SchedulingItem(Item):
         else:
             # downtime/flap/etc do not change the notification number
             next_notif_nb = self.current_notification_number
+
+        # The notification period has no future valid time: this notification can never be
+        # sent. An empty period (like "none") is a choice, nothing to say about it.
+        if t is None:
+            if type == 'PROBLEM' and self.notification_period.dateranges:
+                logger.warning("[%s::%s] no valid time within a year in the notification "
+                               "period '%s', this problem is not notified", self.my_type,
+                               self.get_full_name(), self.notification_period.get_name())
+            return
 
         n = Notification(type, 'scheduled', 'VOID', None, self, None, t,
                          timeout=cls.notification_timeout,

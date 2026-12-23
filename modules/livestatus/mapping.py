@@ -518,7 +518,7 @@ livestatus_attribute_map = {
         },
         'next_check': {
             'description': 'Scheduled time for the next check (Unix timestamp)',
-            'function': lambda item, req: int(item.next_chk),
+            'function': lambda item, req: int(item.next_chk or 0),
             'datatype': int,
         },
         'next_notification': {
@@ -1372,7 +1372,7 @@ livestatus_attribute_map = {
         },
         'next_check': {
             'description': 'The scheduled time of the next check (Unix timestamp)',
-            'function': lambda item, req: int(item.next_chk),
+            'function': lambda item, req: int(item.next_chk or 0),
             'datatype': int,
         },
         'next_notification': {
