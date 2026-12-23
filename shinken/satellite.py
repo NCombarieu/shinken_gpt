@@ -184,20 +184,25 @@ class ISchedulers(Interface):
 
     doc = 'Push new actions to the scheduler (internal)'
     # A Scheduler send me actions to do
-    def push_actions(self, actions, sched_id):
+    def push_actions(self, actions, sched_id, push_flavor=None):
         # The scheduler keeps them, to give them later or to someone else. We do not know it
-        # when we have just started: the arbiter did not send us the configuration yet
-        if self.app.interrupted or int(sched_id) not in self.app.schedulers:
+        # when we have just started: the arbiter did not send us the configuration yet, or
+        # the first worker does not exist
+        if self.app.interrupted or not self.app.is_my_scheduler(sched_id, push_flavor):
             raise bottle.HTTPError(503, 'I am stopping, or I do not know this scheduler')
+        if not all(self.app.q_by_mod.get(getattr(a, 'module_type', 'fork')) for a in actions):
+            raise bottle.HTTPError(503, 'I have no worker for these actions')
         self.app.add_actions(actions, int(sched_id))
     push_actions.method = 'post'
     push_actions.doc = doc
 
     doc = 'Get the returns of the actions (internal)'
     # A scheduler ask us the action return value
-    def get_returns(self, sched_id):
+    def get_returns(self, sched_id, push_flavor=None):
         # print "A scheduler ask me the returns", sched_id
-        ret = self.app.get_return_for_passive(int(sched_id))
+        ret = []
+        if self.app.is_my_scheduler(sched_id, push_flavor):
+            ret = self.app.get_return_for_passive(int(sched_id))
         # print "Send mack", len(ret), "returns"
         return pickle.dumps(ret)
     get_returns.encode = 'raw'
@@ -425,13 +430,15 @@ class Satellite(BaseSatellite):
 
         # And we remove it from the actions of the scheduler too. If it is not
         # there nobody waits for it any more: the scheduler was restarted, or the
-        # action was already given back (see check_and_del_zombie_workers)
-        try:
-            del self.schedulers[sched_id]['actions'][action.get_id()]
-        except KeyError:
+        # action was already given back (see check_and_del_zombie_workers). It can also be
+        # another one: two schedulers started in the same second use the same ids
+        actions = self.schedulers.get(sched_id, {}).get('actions', {})
+        known = actions.get(action.get_id())
+        if known is None or getattr(action, 'queued_at', known.queued_at) != known.queued_at:
             logger.debug("[%s] Nobody waits for the result of the action %s of the scheduler %s",
                          self.name, action.get_id(), sched_id)
             return
+        del actions[action.get_id()]
         # We tag it as "return wanted", and move it in the wait return queue
         # Stop, if it is "timeout" we need this information later
         # in the scheduler
@@ -493,6 +500,16 @@ class Satellite(BaseSatellite):
                 logger.warning("Sent failed!")
         _type = self.__class__.my_type
         statsmgr.incr('core.%s.results.out' % _type, count, 'queue')
+
+
+    # We know a scheduler by the id of its configuration, but the one that was replaced by a
+    # spare, or removed from the configuration of the arbiter, has the same id when it comes
+    # back. The flavor tells which one the arbiter wants. Old schedulers do not send it
+    def is_my_scheduler(self, sched_id, push_flavor):
+        sched = self.schedulers.get(int(sched_id))
+        if sched is None:
+            return False
+        return push_flavor is None or int(push_flavor) == sched['push_flavor']
 
 
     # Get all returning actions for a call from a

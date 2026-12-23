@@ -191,7 +191,8 @@ class TestPassiveSatelliteReturns(ShinkenTest):
         chk = Check('scheduled', "echo 'CRITICAL - données'; exit 2", svc, 0)
         self.sched.checks = {chk.id: chk}
         poller = Poller('', False, False, False, '', profile='')
-        poller.schedulers = {self.sched.instance_id: {'actions': {}, 'wait_homerun': []}}
+        poller.schedulers = {self.sched.instance_id: {'actions': {}, 'wait_homerun': [],
+                                                      'push_flavor': 41}}
         poller.q_by_mod = {'fork': {0: queue.Queue()}}
         poller.results_batch = 0
         with http_daemon_serving(ISchedulers(poller)) as port:
@@ -199,6 +200,12 @@ class TestPassiveSatelliteReturns(ShinkenTest):
             link['con'] = HTTPClient('127.0.0.1', port, timeout=3)
             self.sched.pollers = {0: link}
             self.sched.reactionners = {}
+            self.sched.push_flavor = 40
+            self.sched.push_actions_to_passives_satellites()
+            self.assertEqual(('scheduled', 'none'), (chk.status, chk.worker))
+            self.assertIsNotNone(link['con'])
+            self.sched.push_flavor = 41
+            del link['refuses_until']
             self.sched.push_actions_to_passives_satellites()
             self.assertEqual(('inpoller', 'passive-sat'), (chk.status, chk.worker))
 

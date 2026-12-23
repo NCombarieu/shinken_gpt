@@ -89,9 +89,13 @@ retient les 100 derniers. Un receiver n'en envoie pas. Les conséquences sont da
 |---|---|---|---|---|
 | `/get_checks` | GET | scheduler | poller, reactionner | travail à faire |
 | `/put_results` | POST | scheduler | poller, reactionner | résultats |
-| `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif |
+| `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif (voir `push_flavor` ci-dessous) |
 | `/fill_initial_broks` | GET | scheduler | broker | demander l'état complet |
 | `/get_broks` | GET | scheduler, poller, reactionner, receiver | broker | broks en attente |
+
+En mode passif, le scheduler envoie aussi `push_flavor` : le numéro que l'arbiter a donné à
+cette répartition. Un scheduler bloqué puis réveillé, ou retiré de la configuration, a le
+même `sched_id` que son remplaçant. Le satellite ne lui prend rien et ne lui donne rien.
 
 ### Pour les outils
 
@@ -142,7 +146,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | 413 | `Request too large` | corps au-delà de la limite |
 | 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
 | 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
-| 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête, qui vient de démarrer, ou de secours. Le scheduler garde les actions, et réessaie après 5 secondes. |
+| 503 | `I am stopping, or I do not know this scheduler`, `I have no worker for these actions` | `push_actions` sur un satellite qui s'arrête, qui vient de démarrer, ou de secours. Le scheduler garde les actions, et réessaie après 5 secondes. |
 
 Côté client, tout échec lève `HTTPException`. `HTTPNobodyThere` (nom inconnu ou
 connexion refusée) permet à l'arbiter de réessayer aussitôt, et `HTTPAbandoned` dit que

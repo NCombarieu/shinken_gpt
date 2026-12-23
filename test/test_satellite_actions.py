@@ -79,6 +79,7 @@ def make_satellite(max_workers=2):
     satellite.aggressive_memory_management = False
     satellite.q_by_mod = {'fork': {}}
     satellite.schedulers[3] = {'name': 'scheduler-1', 'active': True, 'con': None,
+                               'push_flavor': 41,
                                'actions': {}, 'wait_homerun': []}
     return satellite
 
@@ -280,10 +281,47 @@ class TestSatelliteActions(unittest.TestCase):
         """It has just started, and the scheduler already sends actions"""
         self.satellite.schedulers.clear()
         interface = self.satellite.scheduler_interface
-        with self.assertRaises(bottle.HTTPError) as error:
-            interface.push_actions(self.make_actions(), '3')
-        self.assertEqual(503, error.exception.status_code)
+        self.assert_not_taken('3')
         self.assertEqual([], pickle.loads(interface.get_returns('3')))
+
+    def assert_not_taken(self, *args):
+        with self.assertRaises(bottle.HTTPError) as error:
+            self.satellite.scheduler_interface.push_actions(self.make_actions(), *args)
+        self.assertEqual(503, error.exception.status_code)
+
+    def test_passive_satellite_with_the_previous_scheduler(self):
+        """It was frozen, or it is no longer in the configuration, but it still runs"""
+        interface = self.satellite.scheduler_interface
+        self.assert_not_taken('3', 40)
+        self.assertEqual({}, self.scheduler['actions'])
+        # The one that replaced it
+        interface.push_actions([make_check(0)], '3', 41)
+        action, = self.take(self.scheduler['actions'][0].worker_id)
+        self.satellite.manage_action_return(action)
+        # The arguments of a GET are texts
+        self.assertEqual([], pickle.loads(interface.get_returns('3', '40')))
+        self.assertEqual([0], [a.id for a in pickle.loads(interface.get_returns('3', '41'))])
+
+    def test_passive_satellite_without_worker(self):
+        """The scheduler keeps the actions, and gives them once the workers are launched"""
+        self.satellite.q_by_mod = {'fork': {}}
+        self.assert_not_taken('3', 41)
+        self.assertEqual({}, self.scheduler['actions'])
+        self.satellite.adjust_worker_number_by_load()
+        self.satellite.scheduler_interface.push_actions(self.make_actions(), '3', 41)
+        self.assertEqual(set(range(6)), set(self.scheduler['actions']))
+
+    def test_result_for_the_previous_scheduler(self):
+        """Two schedulers started in the same second give the same ids"""
+        self.satellite.add_actions([make_check(0)], 3)
+        old, = self.take(self.scheduler['actions'][0].worker_id)
+        self.scheduler['actions'].clear()
+        self.satellite.add_actions([make_check(0)], 3)
+        new, = self.take(self.scheduler['actions'][0].worker_id)
+        self.satellite.manage_action_return(old)
+        self.assertEqual([], self.scheduler['wait_homerun'])
+        self.satellite.manage_action_return(new)
+        self.assertEqual([new], self.scheduler['wait_homerun'])
 
     def test_statistics_for_debug_are_not_computed_for_nothing(self):
         satellite = self.satellite

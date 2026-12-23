@@ -888,7 +888,8 @@ class Scheduler(object):
             return
         logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
         try:
-            p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
+            p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id,
+                                           'push_flavor': self.push_flavor})
         except (HTTPExceptions, KeyError) as exp:
             if isinstance(exp, HTTPNotReady):
                 # Said once: a spare one that waits for the death of the others is not a problem
@@ -933,7 +934,8 @@ class Scheduler(object):
             # The satellite answers with the raw pickle bytes: give them
             # untouched to the restricted unpickler (converting them
             # to str would corrupt the payload)
-            payload = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
+            payload = con.get('get_returns', {'sched_id': self.instance_id,
+                                              'push_flavor': self.push_flavor}, wait='long')
         except (HTTPExceptions, KeyError) as exp:
             logger.warning("Connection problem to the %s %s: %s", kind, p['name'], exp)
             p['con'] = None
