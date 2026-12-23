@@ -508,7 +508,7 @@ class LiveStatusQuery(object):
             items = list(items)
             self.total_count = len(items)
         # The limit is for the lines of the answer, not for what the Stats count
-        if self.limit and not self.stats_query:
+        if self.limit is not None and not self.stats_query:
             items = islice(items, self.limit)
         return items
 

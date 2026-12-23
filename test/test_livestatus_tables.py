@@ -336,6 +336,7 @@ class TestLivestatusTables(SmallConfigTest):
                 if table != 'services':  # there is only one
                     self.assertLess(1, len(rows))
                 self.assertEqual(rows[:1], self.rows(request + 'Limit: 1\n'))
+                self.assertEqual([], self.rows(request + 'Limit: 0\n'))
                 expected = [row for row in rows if row == [value]]
                 self.assertTrue(expected)
                 if table != 'services':

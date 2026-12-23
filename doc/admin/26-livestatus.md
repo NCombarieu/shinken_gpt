@@ -197,6 +197,7 @@ lui, une seule expression mal choisie peut bloquer le module.
 
 - `Sort:` et `Offset:` ne sont pas pris en charge : l'en-tête est ignoré. Triez
   du côté du client.
+- `Limit: 0` ne renvoie aucune ligne. Pour les avoir toutes, n'envoyez pas `Limit:`.
 - Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur : des clients
   comme Multisite en demandent, et ont besoin des autres colonnes.
 - Une attente (`WaitCondition`) sans `WaitTimeout` s'arrête, sans réponse, dès
