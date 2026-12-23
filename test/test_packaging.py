@@ -56,6 +56,35 @@ def test_versions_are_the_same():
     assert re.search(r"(?s)%changelog\n\*.*? - (\S+)-\d+\n", spec).group(1) == version
 
 
+@pytest.mark.parametrize("files, pattern", [
+    ("shinken/bin/__init__.py", r'(?m)^VERSION = "(.*)"$'),
+    ("Containerfile", r"(?m)^ARG SHINKEN_VERSION=(.*)$"),
+    ("compose.yaml", r"\$\{SHINKEN_VERSION:-(.*?)\}"),
+    (".env.example", r"(?m)^SHINKEN_VERSION=(.*)$"),
+    ("deploy/quadlet/*.container", r"(?m)^Image=localhost/shinken:(.*)$"),
+    ("manpages/sources/*.rst", r"(?m)^:Version: +(.*)$"),
+    ("manpages/manpages/*.8", r'(?m)^\.TH "\S+" "8" "\S+" "(.*?)" '),
+])
+def test_version_in_the_other_files(files, pattern):
+    """The table of doc/dev/publier-une-version.md."""
+    version = re.search(r'(?m)^version = "(.*)"$', read("pyproject.toml")).group(1)
+    paths = list(ROOT.glob(files))
+    assert paths
+    for path in paths:
+        assert set(re.findall(pattern, path.read_text(encoding="utf-8"))) == {version}, path
+
+
+def test_version_of_the_image_in_the_examples():
+    """A command with the tag of another version would not find the image."""
+    version = re.search(r'(?m)^version = "(.*)"$', read("pyproject.toml")).group(1)
+    paths = [ROOT / "Containerfile", *ROOT.glob("*.md"), *ROOT.glob("*.rst")]
+    for name in ("deploy", "doc", "etc", "integration", "plugins-local"):
+        paths += [path for path in (ROOT / name).rglob("*") if path.suffix in (".md", ".sh")]
+    found = {(path.relative_to(ROOT).as_posix(), tag) for path in paths
+             for tag in re.findall(r"localhost/shinken:(\d+\.[\w.]*\w)", path.read_text("utf-8"))}
+    assert {tag for _path, tag in found} == {version}, found
+
+
 def test_notes_for_packagers_name_every_command():
     notes = read("FOR_PACKAGERS")
     listed = re.search(r"et les commandes ([^.;]*)\.\n", notes).group(1)

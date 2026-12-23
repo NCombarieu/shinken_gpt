@@ -35,7 +35,7 @@ trois premiers ; les autres se vérifient avec la dernière commande de cette é
 | `Containerfile` | `ARG SHINKEN_VERSION` et l'exemple en tête |
 | `compose.yaml`, `.env.example` | valeur de `SHINKEN_VERSION` |
 | `deploy/quadlet/*.container` | `Image=`, six fichiers |
-| `deploy/README.md`, `plugins-local/README.md` | exemples |
+| `deploy/README.md`, `plugins-local/README.md`, `doc/exploitation/04-demarrage-au-boot.md` | exemples avec le nom de l'image |
 | `manpages/sources/*.rst` | `:Version:`, puis pages à régénérer |
 | `README.rst` | partie « Statut du projet » |
 | `Changelog` | titre de la section, avec la date |
@@ -47,6 +47,7 @@ ancienne=2.4.3
 nouvelle=<numéro>
 git grep -lF "$ancienne" -- pyproject.toml shinken/bin/__init__.py Containerfile \
     compose.yaml .env.example deploy plugins-local manpages/sources \
+    doc/exploitation/04-demarrage-au-boot.md \
     | xargs sed -i "s/${ancienne//./\\.}/$nouvelle/g"
 ```
 
@@ -58,7 +59,8 @@ python3 -m venv /tmp/manpages && /tmp/manpages/bin/pip install docutils
 /tmp/manpages/bin/python manpages/generate_manpages.py
 ```
 
-Puis cherchez les oublis. Seuls le `Changelog`, les pages de `doc/` et l'ancienne
+Un oubli fait échouer `test/test_packaging.py`, sauf dans `README.rst` et le
+`Changelog`. Cherchez les autres mentions. Seuls le `Changelog`, les pages de `doc/` et l'ancienne
 entrée des paquets doivent rester :
 
 ```bash
