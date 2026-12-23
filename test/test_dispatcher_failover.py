@@ -174,5 +174,33 @@ class TestDegradedCluster(FakeSatellitesTest):
         self.assertEqual(1, len(self.get_log_match('OK, all schedulers configurations')))
 
 
+class TestSeveralBrokers(FakeSatellitesTest):
+
+    objects = FakeSatellitesTest.objects + daemon('broker', 'broker-2', 7772)
+
+    def test_one_broker_is_enough_for_a_configuration(self):
+        self.log.load_obj(self.sched)
+        self.tick(3)
+        self.assertTrue(self.dispatcher.dispatch_ok)
+        self.assertEqual([], self.get_log_match('Missing satellite'))
+        brokers = [self.daemons[name] for name in ('broker-1', 'broker-2')]
+        self.assertEqual([0, 1], sorted(len(broker.confs) for broker in brokers))
+        # The other one can replace it
+        owner, other = sorted(brokers, key=lambda broker: len(broker.confs), reverse=True)
+        self.kill(owner.name)
+        self.tick(63)
+        self.assertEqual(1, len(other.confs))
+        self.tick()
+        self.assertTrue(self.dispatcher.dispatch_ok)
+
+    def test_complete_links(self):
+        """Each broker gets all the configurations"""
+        self.arbiter_conf.realms.find_by_name('Default').broker_complete_links = True
+        self.tick(3)
+        self.assertTrue(self.dispatcher.dispatch_ok)
+        for name in ('broker-1', 'broker-2'):
+            self.assertEqual(1, len(self.daemons[name].confs))
+
+
 if __name__ == '__main__':
     unittest.main()

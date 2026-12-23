@@ -156,6 +156,9 @@ class Realm(Itemgroup):
     # Return the list of potentials satellites of a certain type
     # like reactionner -> self.nb_reactionners
     def get_nb_of_must_have_satellites(self, type):
+        # Each configuration goes to only one broker, unless they all want everything
+        if type == 'broker' and not self.broker_complete_links:
+            return min(1, self.nb_brokers)
         if hasattr(self, 'nb_' + type + 's'):
             return getattr(self, 'nb_' + type + 's')
         else:
