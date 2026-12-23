@@ -428,25 +428,30 @@ class Scheduler(object):
                 elt.remove_in_progress_check(c)
                 # Then in dependent checks (I depend on, or check
                 # depend on me)
-                for dependent_checks in c.depend_on_me:
-                    dependent_checks.depend_on.remove(c.id)
-                for c_temp in c.depend_on:
-                    c_temp.depen_on_me.remove(c)
+                # NB: depend_on has the ids of the checks, depend_on_me has the checks
+                for dependent_check in c.depend_on_me:
+                    if i in dependent_check.depend_on:
+                        dependent_check.depend_on.remove(i)
+                for c_id in c.depend_on:
+                    c_temp = self.checks.get(c_id)
+                    if c_temp is not None and c in c_temp.depend_on_me:
+                        c_temp.depend_on_me.remove(c)
                 del self.checks[i]  # Final Bye bye ...
         else:
             nb_checks_drops = 0
 
         # For broks and actions, it's more simple
         # or brosk, manage global but also all brokers queue
-        b_lists = [self.broks]
-        for (bname, e) in self.brokers.items():
-            b_lists.append(e['broks'])
-        nb_broks_drops = 0
-        for broks in b_lists:
-            if len(broks) > max_broks:
-                count = len(broks) - max_broks
-                del broks[-count:]
+        # The oldest ones are dropped: the last states are the good ones
+        nb_broks_drops = max(0, len(self.broks) - max_broks)
+        del self.broks[:nb_broks_drops]
+        for e in self.brokers.values():
+            count = max(0, len(e['broks']) - max_broks)
+            if count > 0:
+                del e['broks'][:count]
                 nb_broks_drops += count
+                # See get_broks()
+                e['lost_broks'] = True
 
         if len(self.actions) > max_actions:
             id_max = max(self.actions.keys())
@@ -949,6 +954,10 @@ class Scheduler(object):
     # Call by brokers to have broks
     # We give them, and clean them!
     def get_broks(self, bname, broks_batch=0):
+        # The queue was too long and some broks were dropped: the last states of some objects
+        # may be in them, so send all the states again
+        if self.brokers[bname].get('lost_broks', False):
+            self.fill_initial_broks(bname)
         res = []
         count = len(self.broks)
         if broks_batch > 0:
@@ -1157,6 +1166,7 @@ class Scheduler(object):
     # Fill the self.broks with broks of self (process id, and co)
     # broks of service and hosts (initial status)
     def fill_initial_broks(self, bname, with_logs=False):
+        self.brokers[bname]['lost_broks'] = False
         # First a Brok for delete all from my instance_id
         b = Brok('clean_all_my_instance_id', {'instance_id': self.instance_id})
         self.add_Brok(b, bname)
