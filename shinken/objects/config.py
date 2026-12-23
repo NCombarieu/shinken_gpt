@@ -941,9 +941,11 @@ class Config(Item):
                     # Look for .pack file into it :)
                     self.packs_dirs.append(cfg_dir_name)
 
-                    # Now walk for it.
+                    # Now walk for it. Always in the same order: when an object is
+                    # defined twice, the last definition is used
                     for root, dirs, files in os.walk(cfg_dir_name, followlinks=True):
-                        for file in files:
+                        dirs.sort()
+                        for file in sorted(files):
                             if re.search(r"\.cfg$", file):
                                 if self.read_config_silent == 0:
                                     logger.info("Processing object config file '%s'",
@@ -998,7 +1000,7 @@ class Config(Item):
         line_nb = 0  # Keep the line number for the file path
         for line in lines:
             if line.startswith("# IMPORTEDFROM="):
-                filefrom = line.split('=')[1]
+                filefrom = line.split('=', 1)[1]
                 line_nb = 0  # reset the line number too
                 continue
 
