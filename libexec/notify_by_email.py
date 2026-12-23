@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     shinken.add_argument("-o", "--objectmacros",
                          help='service: "$SERVICEDESC$,,$SERVICESTATE$,,$SERVICEOUTPUT$,,'
                               '$SERVICEDURATION$" ; host: "$HOSTSTATE$,,$HOSTDURATION$"')
-    shinken.add_argument("-d", "--detailleddesc", help="$_SERVICEDETAILLEDESC$ custom macro")
+    shinken.add_argument("-d", "--detailleddesc", help="$_SERVICEDETAILLEDDESC$ custom macro")
     shinken.add_argument("-i", "--impact", help="$_SERVICEIMPACT$ custom macro")
     shinken.add_argument("-a", "--action", dest="fixaction",
                          help="$_SERVICEFIXACTIONS$ custom macro")

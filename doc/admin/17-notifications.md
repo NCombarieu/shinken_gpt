@@ -141,14 +141,17 @@ define contact {
 ```
 
 Le mode `detailled-email` ajoute au message des macros personnalisées de
-l'objet (procédure de résolution, impact métier). Attention à l'orthographe,
-différente pour les hôtes et les services :
+l'objet (procédure de résolution, impact métier) :
 
 | Texte | Hôte | Service |
 |---|---|---|
-| Description | `_DETAILLEDDESC` | `_DETAILLEDESC` |
+| Description | `_DETAILLEDDESC` | `_DETAILLEDDESC` |
 | Impact | `_IMPACT` | `_IMPACT` |
 | Actions à mener | — | `_FIXACTIONS` |
+
+Avant, la description d'un service s'appelait `_DETAILLEDESC`, avec un seul « D » au
+milieu. Les deux noms fonctionnent, pour les hôtes comme pour les services :
+définissez l'un ou l'autre.
 
 Il ne concerne que les objets dont `business_impact` vaut au moins 1
 (`min_business_impact` du mode ; un hôte ou un service vaut 2 par défaut).
