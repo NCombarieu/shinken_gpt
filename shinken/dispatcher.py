@@ -177,8 +177,10 @@ class Dispatcher:
                         sched.conf = None
                     # Maybe the scheduler restarts, so is alive but without
                     # the conf we think it was managing so ask it what it is
-                    # really managing, and if not, put the conf unassigned
-                    if not sched.do_i_manage(cfg_id, push_flavor):
+                    # really managing, and if not, put the conf unassigned.
+                    # But if it does not answer, we do not know: it will soon
+                    # be dead, or it is only busy
+                    elif sched.reachable and not sched.do_i_manage(cfg_id, push_flavor):
                         self.dispatch_ok = False  # so we ask a new dispatching
                         logger.warning("Scheduler %s did not managed its configuration %d, "
                                        "I am not happy.", sched.get_name(), cfg_id)

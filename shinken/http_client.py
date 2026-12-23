@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import base64
+import errno
 from io import BytesIO
 
 import pickle
@@ -49,6 +50,11 @@ PYCURL_VERSION = pycurl.version_info()[1]
 
 class HTTPException(Exception):
     pass
+
+
+class HTTPNobodyThere(HTTPException):
+    """The connection is refused, or the host has no address like a container that is
+    stopped: the daemon is not only slow to answer, it does not run."""
 
 
 # Keep this alias for callers while exposing an exception class.  A tuple here
@@ -168,10 +174,15 @@ class HTTPClient(object):
         response = BytesIO()
         con.setopt(pycurl.WRITEFUNCTION, response.write)
         error = None
+        exception_class = HTTPException
         try:
             con.perform()
         except pycurl.error as exp:
             error = exp
+            if exp.args[0] == pycurl.E_COULDNT_RESOLVE_HOST \
+                    or exp.args[0] == pycurl.E_COULDNT_CONNECT \
+                    and con.getinfo(pycurl.OS_ERRNO) == errno.ECONNREFUSED:
+                exception_class = HTTPNobodyThere
         # Do NOT close the connection, we want a keep alive
         code = con.getinfo(pycurl.HTTP_CODE)
         if code == 200 and error is None:
@@ -187,7 +198,7 @@ class HTTPClient(object):
             logger.error("There was a critical error : %s",
                          response.getvalue().decode("utf-8", "replace"))
             error = code
-        raise HTTPException('Connection error to %s : %s' % (self.uri, error))
+        raise exception_class('Connection error to %s : %s' % (self.uri, error))
 
 
     # Try to get an URI path

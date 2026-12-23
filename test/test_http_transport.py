@@ -1,9 +1,11 @@
 import base64
+import socket
 from types import SimpleNamespace
 
-from http_test_server import http_daemon_serving
+import pytest
+from http_test_server import http_daemon_serving, unused_local_port
 
-from shinken.http_client import HTTPClient, HTTPException, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPException, HTTPExceptions, HTTPNobodyThere
 from shinken.satellite import Satellite
 from shinken.scheduler import Scheduler
 
@@ -77,6 +79,23 @@ def test_http_exception_alias_can_be_combined_with_other_exceptions():
         raise HTTPException("network failure")
     except (HTTPExceptions, KeyError):
         pass
+
+
+def test_daemon_that_does_not_run_is_not_a_slow_daemon():
+    """The arbiter waits before it declares dead a daemon that is only busy"""
+    def failure(host, port):
+        with pytest.raises(HTTPException) as info:
+            HTTPClient(host, port, timeout=1).get("ping")
+        return type(info.value)
+
+    port = unused_local_port()
+    assert failure("127.0.0.1", port) is HTTPNobodyThere
+    assert failure("no-such-host.invalid", port) is HTTPNobodyThere
+    with socket.socket() as sock:
+        # The system accepts the connection, the daemon does not answer
+        sock.bind(("127.0.0.1", port))
+        sock.listen()
+        assert failure("127.0.0.1", port) is HTTPException
 
 
 def test_satellite_round_robin_can_index_python3_dict_items():

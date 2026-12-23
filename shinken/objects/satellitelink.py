@@ -29,7 +29,7 @@ from shinken.util import get_obj_name_two_args_and_void
 from shinken.objects.item import Item, Items
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp, DictProp, AddrProp
 from shinken.log import logger
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, HTTPNobodyThere
 
 
 
@@ -40,6 +40,9 @@ class SatelliteLink(Item):
 
     """
     # id = 0 each Class will have it's own id
+
+    # The last ping was refused: nobody listens. Not sent to the other daemons
+    nobody_there = False
 
     properties = Item.properties.copy()
     properties.update({
@@ -156,6 +159,8 @@ class SatelliteLink(Item):
         was_alive = self.alive
         self.alive = False
         self.con = None
+        # Someone else will manage them
+        self.managed_confs = {}
 
         # We are dead now. Must raise
         # a brok to say it
@@ -183,19 +188,22 @@ class SatelliteLink(Item):
 
     # Update satellite info each self.check_interval seconds
     # so we smooth arbiter actions for just useful actions
-    # and not cry for a little timeout
+    # and not cry for a little timeout.
+    # But if nobody listens on its port, it is dead or it restarts: the next
+    # attempts are done at once, there is no slow answer to wait for.
     def update_infos(self):
         # First look if it's not too early to ping
         now = time.time()
         since_last_check = now - self.last_check
-        if since_last_check < self.check_interval:
+        if since_last_check < self.check_interval and not (self.alive and self.nobody_there):
             return
 
         self.last_check = now
 
         # We ping and update the managed list
         self.ping()
-        self.update_managed_list()
+        if self.reachable:
+            self.update_managed_list()
 
         # Update the state of this element
         b = self.get_update_status_brok()
@@ -220,6 +228,7 @@ class SatelliteLink(Item):
                 self.add_failed_check_attempt()
                 return
 
+            self.nobody_there = False
             r = self.con.get('ping')
 
             # Should return us pong string
@@ -228,6 +237,7 @@ class SatelliteLink(Item):
             else:
                 self.add_failed_check_attempt()
         except HTTPExceptions as exp:
+            self.nobody_there = isinstance(exp, HTTPNobodyThere)
             self.add_failed_check_attempt(reason=str(exp))
 
 
@@ -302,40 +312,31 @@ class SatelliteLink(Item):
             return False
 
 
+    # Ask what the satellite really manages. If we do not know, we keep what we
+    # knew: a timeout or a strange answer is not a reason to give its job to
+    # someone else. If it lasts, the ping will tell that it is dead.
     def update_managed_list(self):
         if self.con is None:
             self.create_connection()
 
         # If the connection failed to initialize, bail out
         if self.con is None:
-            self.managed_confs = {}
             return
 
         try:
             tab = self.con.get('what_i_managed')
-            print("[%s]What i managed raw value is %s" % (self.get_name(), tab))
-
-            # Protect against bad return
-            if not isinstance(tab, dict):
-                self.con = None
-                self.managed_confs = {}
-                return
-
-            # Ok protect against json that is chaning keys as string instead of int
-            tab_cleaned = {}
-            for (k, v) in tab.items():
-                try:
-                    tab_cleaned[int(k)] = v
-                except ValueError:
-                    print("[%s]What i managed: Got exception: bad what_i_managed returns" %
-                          self.get_name(), tab)
-            # We can update our list now
-            self.managed_confs = tab_cleaned
         except HTTPExceptions as exp:
-            # A timeout is not a crime, put this case aside
-            # TODO : fix the timeout part?
+            logger.debug("[%s] No answer to what_i_managed: %s", self.get_name(), exp)
             self.con = None
-            self.managed_confs = {}
+            return
+
+        try:
+            # Ok protect against json that is changing keys as string instead of int
+            self.managed_confs = {int(k): v for (k, v) in tab.items()}
+        except (AttributeError, ValueError):
+            logger.warning("[%s] Malformed answer to what_i_managed, I ignore it: %.200r",
+                           self.get_name(), tab)
+            self.con = None
 
 
     # Return True if the satellite said to managed a configuration

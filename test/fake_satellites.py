@@ -4,12 +4,17 @@ Only the HTTP client is replaced: the links, the dispatcher and the arbiter are 
 """
 
 import pickle
+import time
 from unittest import mock
 
 from conf_from_text import ConfFromText
+from shinken_test import time_hacker
 
 from shinken.dispatcher import Dispatcher
-from shinken.http_client import HTTPException
+from shinken.http_client import HTTPException, HTTPNobodyThere
+
+TIMEOUT = HTTPException('Operation timed out after 3000 milliseconds')
+REFUSED = HTTPNobodyThere('Connection refused')
 
 HOSTS = ''.join("define host{\n use gen-host\n host_name host-%d\n contacts admin\n}\n" % i
                 for i in range(4))
@@ -62,7 +67,9 @@ class FakeDaemon:
         if path == 'put_conf':
             conf = args['conf']
             self.confs.append(conf)
-            if 'instance_name' in conf:  # a scheduler has only one
+            if isinstance(conf, bytes):  # the whole configuration, for a spare arbiter
+                self.managed = {0: None}
+            elif 'instance_name' in conf:  # a scheduler has only one
                 self.managed = {0: conf['push_flavor']}
             else:
                 self.managed.update({cfg_id: sched['push_flavor']
@@ -100,6 +107,9 @@ class FakeSatellitesTest(ConfFromText):
         patcher = mock.patch('shinken.objects.satellitelink.HTTPClient', side_effect=connect)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch('time.monotonic', lambda: time.time())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.arbiter_conf = self.dispatcher.conf
         self.dispatcher = Dispatcher(self.arbiter_conf, self.link('arbiter-master'))
@@ -115,17 +125,32 @@ class FakeSatellitesTest(ConfFromText):
     def link(self, name):
         return next(link for link in self.links() if link.get_name() == name)
 
-    def stop(self, name):
-        self.daemons[name].error = HTTPException('Connection refused')
-
-    def restart(self, name):
-        """The daemon answers again, it lost its configuration"""
-        self.daemons[name].error = None
+    def kill(self, name):
+        """The process of the daemon dies: its port is closed"""
+        self.daemons[name].error = REFUSED
         self.daemons[name].managed = {}
 
-    def tick(self):
+    def start(self, name):
+        self.daemons[name].error = None
+
+    def tick(self, seconds=1):
         """What the main loop of the arbiter does each second for the dispatch"""
-        self.dispatcher.check_alive()
-        self.dispatcher.check_dispatch()
-        self.dispatcher.dispatch()
-        self.dispatcher.check_bad_dispatch()
+        for _ in range(seconds):
+            time_hacker.time_warp(1)
+            self.dispatcher.check_alive()
+            self.dispatcher.check_dispatch()
+            self.dispatcher.dispatch()
+            self.dispatcher.check_bad_dispatch()
+
+    def tick_until(self, condition, seconds):
+        """Return the number of seconds before the condition is true"""
+        for elapsed in range(1, seconds + 1):
+            self.tick()
+            if condition():
+                return elapsed
+        self.fail('not done after %d seconds' % seconds)
+
+    def manager(self):
+        """The name of the scheduler that has the configuration, for the arbiter"""
+        sched = self.arbiter_conf.confs[0].assigned_to
+        return sched and sched.get_name()
