@@ -11,7 +11,8 @@ Pull=never
 Exec=poller
 Network=shinken.network
 # Nom DNS attendu par la configuration réécrite par l'entrypoint
-NetworkAlias=poller
+# (PodmanArgs : la clé NetworkAlias= n'existe que depuis Podman 5.2)
+PodmanArgs=--network-alias=poller
 Environment=TZ=Europe/Paris
 Environment=SHINKEN_CONTAINER_DNS=1
 Environment=SHINKEN_STATUS_WEBUI=1
@@ -24,7 +25,8 @@ DropCapability=ALL
 Volume=%h/shinken/plugins-local:/usr/local/lib/shinken/plugins-local:ro,z
 # check_icmp (socket brute) et ping (sockets ICMP non privilégiées)
 AddCapability=NET_RAW
-Sysctl=net.ipv4.ping_group_range=0 2147483647
+# Guillemets obligatoires : sans eux, la valeur est coupée à l'espace
+Sysctl="net.ipv4.ping_group_range=0 2147483647"
 # HEALTHCHECK de l'image (le daemon répond sur son port) ; l'unité n'est
 # considérée démarrée qu'une fois le conteneur sain.
 Notify=healthy

@@ -54,7 +54,8 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
   ne publiez jamais Livestatus sur une interface publique).
 - **Daemons supplémentaires** (par exemple `poller-2`) : copiez
   `shinken-poller.container` en `shinken-poller-2.container` et mettez
-  `ContainerName=shinken-poller-2` et `NetworkAlias=poller-2` : l'entrypoint
+  `ContainerName=shinken-poller-2` et `PodmanArgs=--network-alias=poller-2` :
+  l'entrypoint
   remplace l'adresse `localhost` d'un daemon par son nom.
 
 ## Secret partagé
