@@ -16,6 +16,8 @@ import unittest
 
 import livestatus_testlib as lib
 
+from livestatus.mapping import table_class_map
+
 
 class TestRequestReading(lib.LivestatusTest):
     """Where a request ends."""
@@ -79,6 +81,62 @@ class TestRequestReading(lib.LivestatusTest):
         broker = self.make_broker(max_request_size='60')
         request = 'GET contacts\nColumns: name\nKeepAlive: on\n\n'
         self.assertEqual('test_contact\n' * 10, self.ask(broker, request * 10))
+
+
+class TestAnswers(lib.LivestatusTest):
+    """Length and format of the answers."""
+
+    TEXT = '\u00c9t\u00e9 \u20ac'  # 5 characters, 9 bytes
+
+    def make_accented_broker(self):
+        now = int(time.time())
+        host = self.sched.hosts.find_by_name('test_host_0')
+        service = self.sched.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
+        host.alias = service.display_name = host.output = service.output = self.TEXT
+        for command in ('ADD_HOST_COMMENT;test_host_0;1;me;' + self.TEXT,
+                        'ADD_SVC_COMMENT;test_host_0;test_ok_0;1;me;' + self.TEXT,
+                        'SCHEDULE_HOST_DOWNTIME;test_host_0;%d;%d;1;0;600;me;%s'
+                        % (now, now + 600, self.TEXT)):
+            self.sched.run_external_command('[%d] %s' % (now, command))
+        store = lib.sqlite_store(self.tmpdir)
+        broker = self.make_broker(store=store)
+        store.load(broker)
+        store.open()
+        store.prepare_log_db_table()
+        store.manage_log_brok(lib.log_brok('[%d] HOST ALERT: test_host_0;DOWN;HARD;1;%s'
+                                           % (now, self.TEXT)))
+        store.commit()
+        return broker
+
+    def test_fixed16_length_is_in_bytes(self):
+        broker = self.make_accented_broker()
+        accented = set()
+        for table in sorted(table for table in table_class_map if table):
+            for outputformat in ('csv', 'json', 'python'):
+                request = ('GET %s\nOutputFormat: %s\nResponseHeader: fixed16\nKeepAlive: on\n\n'
+                           % (table, outputformat)).encode()
+                _, sock = self.connect(broker)
+                sock.sendall(request * 2 + b'GET contacts\nColumns: name\n\n')
+                first = lib.read_fixed16(sock)
+                self.assertEqual(first, lib.read_fixed16(sock), (table, outputformat))
+                if self.TEXT in first[1].decode('utf-8'):
+                    accented.add((table, outputformat))
+                # Nothing left between the answers
+                sock.shutdown(socket.SHUT_WR)
+                self.assertEqual(b'test_contact\n', lib.read_all(sock), (table, outputformat))
+        for table in ('hosts', 'services', 'comments', 'downtimes', 'log', 'hostsbygroup'):
+            self.assertIn((table, 'csv'), accented)
+            self.assertIn((table, 'python'), accented)
+
+    def test_fixed16_length_of_an_error(self):
+        broker = self.make_broker()
+        _, sock = self.connect(broker)
+        sock.sendall('GET h\u00f4tes\nResponseHeader: fixed16\n\n'.encode('utf-8'))
+        sock.shutdown(socket.SHUT_WR)
+        code, body = lib.read_fixed16(sock)
+        self.assertEqual(404, code)
+        self.assertIn("'h\u00f4tes'", body.decode('utf-8'))
+        self.assertEqual(b'', lib.read_all(sock))
 
 
 if __name__ == '__main__':

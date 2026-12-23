@@ -55,6 +55,13 @@ Separators = namedtuple('Separators',
                         ('line', 'field', 'list', 'pipe')) # pipe is used within livestatus_broker.mapping 
 
 
+def encode_part(part):
+    ''' The bytes sent to the client for one part of a response.
+    :param part: str or bytes
+    '''
+    return part if isinstance(part, bytes) else part.encode('utf-8', 'replace')
+
+
 class LiveStatusListResponse(list):
     ''' A class to be able to recognize list of data/bytes to be sent vs plain data/bytes. '''
 
@@ -70,7 +77,7 @@ recursively iter of the values of eventual sub-LiveStatusListResponse. '''
 
     def total_len(self):
         '''
-        :return: The total "len" of what's contained in this LiveStatusListResponse instance.
+        :return: The total size, in bytes once encoded, of what's contained in this LiveStatusListResponse instance.
 If this instance contains others LiveStatusListResponse instances then their total_len() will also be summed
 If this instance contains generators then they will be exhausted and their generated data will replace the
 generator value at its index in this list.
@@ -82,12 +89,12 @@ generator value at its index in this list.
                 newlist = LiveStatusListResponse()
                 for generated_data in value:
                     newlist.append(generated_data)
-                    tot += len(generated_data)
+                    tot += len(encode_part(generated_data))
                 self[idx] = newlist
             elif isinstance(value, LiveStatusListResponse):
                 tot += value.total_len()
             else:
-                tot += len(value)
+                tot += len(encode_part(value))
         return tot
 
     def clean(self):
@@ -140,7 +147,7 @@ class LiveStatusResponse:
             rsp = self.output
         return ( rsp.total_len()
                  if isinstance(rsp, LiveStatusListResponse)
-                 else len(rsp) )
+                 else len(encode_part(rsp)) )
 
     def respond(self):
         if self.responseheader == 'fixed16':

@@ -25,10 +25,12 @@ MODULES_DIR = os.path.join(REPO, 'modules')
 if MODULES_DIR not in sys.path:
     sys.path.append(MODULES_DIR)
 
+from shinken.brok import Brok  # noqa: E402
 from shinken.misc.datamanager import datamgr  # noqa: E402
 from shinken.objects.module import Module  # noqa: E402
 
 import livestatus.module as livestatus_mod  # noqa: E402
+import logstore_sqlite.module as logstore_sqlite  # noqa: E402
 from livestatus.livestatus_client_thread import LiveStatusClientThread  # noqa: E402
 from livestatus.livestatus_obj import LiveStatus  # noqa: E402
 from livestatus.livestatus_query_cache import LiveStatusQueryCache  # noqa: E402
@@ -44,6 +46,23 @@ def livestatus_conf(**options):
     conf.properties = livestatus_mod.properties.copy()
     conf.modules = []
     return conf
+
+
+def sqlite_store(directory, **options):
+    """A log store in ``directory``, not opened."""
+    params = {'module_name': 'logstore-sqlite', 'module_type': 'logstore_sqlite',
+              'database_file': os.path.join(directory, 'livestatus.db')}
+    params.update(options)
+    conf = Module(params)
+    conf.properties = logstore_sqlite.properties.copy()
+    return logstore_sqlite.get_instance(conf)
+
+
+def log_brok(line):
+    """The brok of one monitoring log line."""
+    brok = Brok('log', {'log': line + '\n'})
+    brok.prepare()
+    return brok
 
 
 def wait_until(condition, timeout=10):

@@ -14,7 +14,7 @@ import traceback
 from shinken.log import logger
 
 from .livestatus_obj import LiveStatus
-from .livestatus_response import LiveStatusListResponse
+from .livestatus_response import LiveStatusListResponse, encode_part
 from .livestatus_query_error import LiveStatusQueryError
 from .livestatus_response import LiveStatusResponse
 
@@ -191,11 +191,9 @@ class LiveStatusClientThread(threading.Thread):
     def _send_data(self, data):
         if not data:
             return
-        # Response building stays in str (like the rest of this Python
-        # 2-era pipeline); encode to bytes only right before the socket
-        # write, which is all Python 3 sockets accept.
-        if isinstance(data, str):
-            data = data.encode('utf-8', 'replace')
+        # Responses are built with str: encode them only here, like the
+        # response does to compute its length.
+        data = encode_part(data)
         fds = [self.client_sock]
         total_sent = 0
         len_data = len(data)
