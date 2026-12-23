@@ -98,6 +98,30 @@ def detect_role(cmdline_path="/proc/1/cmdline"):
     return None
 
 
+def ping_daemon(host, port, timeout, use_ssl=False):
+    """Call /ping on a daemon; return None when healthy, else an error string."""
+    scheme = "https" if use_ssl else "http"
+    url = "%s://%s:%d/ping" % (scheme, host, port)
+    context = None
+    if use_ssl:
+        # Daemons usually run with a private CA: only liveness matters here.
+        context = ssl._create_unverified_context()  # noqa: S323
+    # Never through a proxy; "localhost" is tried on every address it resolves
+    # to (a daemon whose address is "localhost" may listen on ::1 only).
+    handlers = [urllib.request.ProxyHandler({})]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            body = resp.read(256).decode("utf-8", "replace")
+    except (OSError, urllib.error.URLError) as exp:
+        return "%s unreachable: %s" % (url, getattr(exp, "reason", exp))
+    if "pong" not in body:
+        return "%s answered %r instead of pong" % (url, body[:80])
+    return None
+
+
 def config_file(role, cmdline_path="/proc/1/cmdline"):
     """Return the configuration file that the daemon uses, or None."""
     if detect_role(cmdline_path) == role:
@@ -191,30 +215,6 @@ def daemon_settings(role, cmdline_path="/proc/1/cmdline"):
             settings.get("use_ssl", "0").lower() in ("1", "yes", "true", "on"))
 
 
-def ping_daemon(host, port, timeout, use_ssl=False):
-    """Call /ping on a daemon; return None when healthy, else an error string."""
-    scheme = "https" if use_ssl else "http"
-    url = "%s://%s:%d/ping" % (scheme, "[%s]" % host if ":" in host else host, port)
-    context = None
-    if use_ssl:
-        # Daemons usually run with a private CA: only liveness matters here.
-        context = ssl._create_unverified_context()  # noqa: S323
-    # Never through a proxy; "localhost" is tried on every address it resolves
-    # to (a daemon whose address is "localhost" may listen on ::1 only).
-    handlers = [urllib.request.ProxyHandler({})]
-    if context is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=context))
-    opener = urllib.request.build_opener(*handlers)
-    try:
-        with opener.open(url, timeout=timeout) as resp:
-            body = resp.read(256).decode("utf-8", "replace")
-    except (OSError, urllib.error.URLError) as exp:
-        return "%s unreachable: %s" % (url, getattr(exp, "reason", exp))
-    if "pong" not in body:
-        return "%s answered %r instead of pong" % (url, body[:80])
-    return None
-
-
 def check_livestatus(host, port, timeout):
     """Send GET status to Livestatus; return None when healthy, else an error."""
     try:
@@ -235,13 +235,15 @@ def probe(args):
         if role is None:
             print("UNKNOWN - cannot detect the daemon role, use --daemon ROLE")
             return 1
-    if args.daemon_host:
-        host, port, use_ssl = args.daemon_host, DAEMON_PORTS[role], False
-    else:
-        host, port, use_ssl = daemon_settings(role)
-    port = args.daemon_port or port
+    if not args.daemon_host:
+        args.daemon_host, port, use_ssl = daemon_settings(role)
+        args.daemon_port = args.daemon_port or port
+        args.ssl = args.ssl or use_ssl
+    if ":" in args.daemon_host:
+        args.daemon_host = "[%s]" % args.daemon_host
+    port = args.daemon_port or DAEMON_PORTS[role]
     errors = []
-    error = ping_daemon(host, port, args.timeout, args.ssl or use_ssl)
+    error = ping_daemon(args.daemon_host, port, args.timeout, args.ssl)
     if error:
         errors.append(error)
     if args.livestatus:

@@ -197,7 +197,7 @@ def test_healthcheck_probes_a_tls_daemon_without_option(container):
 
     class Pong(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            self.send_response(200)
+            self.send_response(200 if self.path == "/ping" else 404)
             self.end_headers()
             self.wfile.write(b'"pong"')
 
