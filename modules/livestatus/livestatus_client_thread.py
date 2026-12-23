@@ -282,9 +282,9 @@ class LiveStatusClientThread(threading.Thread):
 
     def run(self):
         assert isinstance(self.livestatus, LiveStatus)
-        self.livestatus.db.open()
         idle_timeout = self.idle_timeout
         try:
+            self.livestatus.db.open()
             while not self.stop_requested:
                 # note: self.stop_requested is(SHOULD BE) checked in all our inner loops
                 request_bytes = self.read_request(idle_timeout)

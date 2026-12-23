@@ -48,7 +48,7 @@ def get_instance(plugin):
 #############################################################################
 
 import errno
-import select
+import selectors
 import socket
 import os
 import time
@@ -185,6 +185,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(ips))
             logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(self.allowed_hosts))
             raise
+        self.max_connections = get_int_option(modconf, 'max_connections', 200)
         self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
         self.idle_timeout = get_int_option(modconf, 'idle_timeout', IDLE_TIMEOUT)
         self.pnp_path = getattr(modconf, 'pnp_path', '')
@@ -219,6 +220,7 @@ class LiveStatus_broker(BaseModule, Daemon):
 
         self.db = None
         self.listeners = []
+        self._next_refusal_log = 0  # monotonic time, see _log_refusal()
         self._listening_thread = threading.Thread(target=self._listening_thread_run)
 
     @staticmethod
@@ -495,42 +497,82 @@ class LiveStatus_broker(BaseModule, Daemon):
             logger.info("[Livestatus Broker] listening on unix socket: %s" % str(self.socket))
 
     def _listening_thread_run(self):
-        while not self.interrupted:
-            # Check for pending livestatus new connection..
-            inputready, _, exceptready = select.select(self.listeners, [], [], 1)
+        with selectors.PollSelector() as selector:
+            for listener in self.listeners:
+                selector.register(listener, selectors.EVENT_READ)
+            while not self.interrupted:
+                # Whatever happens to one connection, go on with the others
+                try:
+                    for key, _ in selector.select(1):
+                        self._accept_client(key.fileobj)
+                    self._forget_finished_clients()
+                except Exception:
+                    logger.exception("[Livestatus Broker] Error in the listening thread")
+                    time.sleep(1)
 
-            if len(exceptready) > 0:
-                pass  # TODO ?
+    def _accept_client(self, listener):
+        """Accept one connection and start its thread."""
+        try:
+            sock, address = listener.accept()
+        except (BlockingIOError, ConnectionAbortedError):
+            return  # the client has already left
+        except OSError as err:
+            # Too many open files, for example. The connection stays in the
+            # queue of the listener: give the clients some time to leave.
+            self._log_refusal("Cannot accept a connection: %s", err)
+            time.sleep(0.5)
+            return
 
-            for s in inputready:
-                # handle the server socket
-                sock, address = s.accept()
-                if isinstance(address, tuple):
-                    client_ip, _ = address
-                    if self.allowed_hosts and client_ip not in self.allowed_hosts:
-                        logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s" % str(client_ip))
-                        full_safe_close(sock)
-                        continue
+        if isinstance(address, tuple):
+            client_ip, _ = address
+            if self.allowed_hosts and client_ip not in self.allowed_hosts:
+                logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s" % str(client_ip))
+                full_safe_close(sock)
+                return
 
-                new_client = self.client_connections[sock] = LiveStatusClientThread(sock, address, self)
-                new_client.start()
-                self.livestatus.count_event('connections')
-            # end for s in inputready:
+        self._forget_finished_clients()
+        if len(self.client_connections) >= self.max_connections:
+            self._log_refusal("Connection refused: there are already %d connections "
+                              "(max_connections)", self.max_connections)
+            full_safe_close(sock)
+            return
 
-            # At the end of this loop we probably will discard connections
-            kick_connections = []
-            for sock, client in list(self.client_connections.items()):
-                assert isinstance(client, LiveStatusClientThread)
-                if not client.is_alive():
-                    kick_connections.append(sock)
+        try:
+            new_client = LiveStatusClientThread(sock, address, self)
+            new_client.start()
+        except Exception as err:  # no thread available, for example
+            self._log_refusal("Cannot start the thread of a connection: %s", err)
+            sock.close()
+            return
+        self.client_connections[sock] = new_client
+        self.livestatus.count_event('connections')
 
-            for sock in kick_connections:
+    def _forget_finished_clients(self):
+        for sock, client in list(self.client_connections.items()):
+            if not client.is_alive():
                 del self.client_connections[sock]
+
+    def _log_refusal(self, message, *args):
+        """Log an error of the listening thread, once per minute at most: the
+        clients try again as fast as they can."""
+        now = time.monotonic()
+        if now >= self._next_refusal_log:
+            self._next_refusal_log = now + 60
+            logger.error("[Livestatus Broker] " + message, *args)
+
+    def main_thread_run(self):
+        try:
+            self._main_loop()
+        finally:
+            # Also after an error: a remaining thread would keep the process
+            # alive, and the broker would not start the module again.
+            self.interrupted = True
+            self.do_stop()
 
     # It's the thread function that will get broks
     # and update data. Will lock the whole thing
     # while updating
-    def main_thread_run(self):
+    def _main_loop(self):
         logger.info("[Livestatus Broker] Livestatus query thread started")
         self.db.open()  # make sure to open the db in this thread..
         # This is the main object of this broker where the action takes place
@@ -541,6 +583,9 @@ class LiveStatus_broker(BaseModule, Daemon):
         db_commit_next_time = time.time()
 
         while not self.interrupted:
+            if not self._listening_thread.is_alive() and not self.interrupted:
+                # Leave: the broker starts the module again
+                raise RuntimeError('the listening thread is dead')
             now = time.time()
 
             self.livestatus.counters.calc_rate()
@@ -573,6 +618,3 @@ class LiveStatus_broker(BaseModule, Daemon):
                 # just to have eventually more broks accumulated
                 # in our input queue:
                 time.sleep(0.1)
-
-        # end: while not self.interrupted:
-        self.do_stop()

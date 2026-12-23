@@ -48,6 +48,12 @@ def livestatus_conf(**options):
     return conf
 
 
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
 def sqlite_store(directory, **options):
     """A log store in ``directory``, not opened."""
     params = {'module_name': 'logstore-sqlite', 'module_type': 'logstore_sqlite',

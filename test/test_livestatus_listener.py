@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+"""The listening side of the Livestatus module: sockets, access, limits, stop."""
+
+import errno
+import socket
+import threading
+import time
+import unittest
+from unittest import mock
+
+import livestatus_testlib as lib
+
+QUERY = b'GET contacts\nColumns: name\nKeepAlive: on\n\n'
+ANSWER = b'test_contact\n'
+
+
+class ListenerTest(lib.LivestatusTest):
+    """Run the main loop of the module in a thread of the test."""
+
+    def setUp(self):
+        super().setUp()
+        self.brokers = []
+        self.sockets = []
+
+    def tearDown(self):
+        for sock in self.sockets:
+            sock.close()
+        for broker, thread in self.brokers:
+            broker.interrupted = True
+            thread.join(15)
+            self.assertFalse(thread.is_alive())
+        super().tearDown()
+
+    def run_broker(self, broker):
+        """Start the module like do_main() does; return its thread."""
+        broker.modules_manager = mock.Mock(**{'get_internal_instances.return_value': []})
+        broker.errors = []
+
+        def main():
+            try:
+                broker.main_thread_run()
+            except Exception as err:
+                broker.errors.append(err)
+
+        thread = threading.Thread(target=main, daemon=True)
+        self.brokers.append((broker, thread))
+        thread.start()
+        self.assertTrue(lib.wait_until(broker._listening_thread.is_alive), broker.errors)
+        return thread
+
+    def client(self, broker, index=0):
+        """A client connected to one of the listeners."""
+        address = broker.listeners[index].getsockname()
+        sock = socket.socket(broker.listeners[index].family, socket.SOCK_STREAM)
+        self.sockets.append(sock)
+        sock.settimeout(10)
+        sock.connect(address)
+        return sock
+
+    def assert_answers(self, sock):
+        sock.sendall(QUERY)
+        self.assertEqual(ANSWER, lib.read_exactly(sock, len(ANSWER)))
+
+
+class TestListeningThread(ListenerTest):
+    """The listening thread survives, and its death is noticed."""
+
+    def test_accept_error(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        errors = [OSError(errno.EMFILE, 'Too many open files'),
+                  OSError(errno.ENFILE, 'Too many open files in system'),
+                  ConnectionAbortedError(errno.ECONNABORTED, 'aborted'),
+                  BlockingIOError(errno.EAGAIN, 'nobody'),
+                  ValueError('unexpected')]
+
+        class Listener(socket.socket):
+            def accept(self):
+                if errors:
+                    raise errors.pop(0)
+                return super().accept()
+
+        broker.create_listeners()
+        broker.listeners[0] = Listener(fileno=broker.listeners[0].detach())
+        with mock.patch.object(broker, 'create_listeners'), \
+                self.assertLogs('Shinken', 'ERROR') as logs:
+            self.run_broker(broker)
+            self.assert_answers(self.client(broker))
+        self.assertEqual([], errors)
+        # One line for the two first errors, one for the unexpected one
+        self.assertEqual(2, len(logs.output), logs.output)
+        self.assertIn('Too many open files', logs.output[0])
+
+    def test_thread_start_error(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        self.run_broker(broker)
+        start = threading.Thread.start
+        with mock.patch.object(threading.Thread, 'start', autospec=True,
+                               side_effect=RuntimeError("can't start new thread")), \
+                self.assertLogs('Shinken', 'ERROR'):
+            self.assertEqual(b'', lib.read_all(self.client(broker)))
+        self.assertIs(start, threading.Thread.start)
+        self.assertEqual({}, broker.client_connections)
+        self.assert_answers(self.client(broker))
+
+    def test_max_connections(self):
+        self.assertEqual(200, self.make_broker().max_connections)
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()),
+                                  max_connections='2')
+        self.run_broker(broker)
+        first, second = self.client(broker), self.client(broker)
+        self.assert_answers(first)
+        self.assert_answers(second)
+        with self.assertLogs('Shinken', 'ERROR') as logs:
+            for _ in range(5):
+                self.assertEqual(b'', lib.read_all(self.client(broker)))
+        self.assertEqual(1, len(logs.output))
+        self.assertIn('max_connections', logs.output[0])
+        self.assert_answers(first)
+        # A client leaves: there is room for another one
+        first.close()
+        self.assertTrue(lib.wait_until(lambda: len(broker.client_connections) < 2))
+        self.assert_answers(self.client(broker))
+
+    def test_death_of_the_listening_thread(self):
+        """The main loop ends, with every other thread: the process of the
+        module stops and the broker starts it again."""
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        with mock.patch.object(broker, '_listening_thread', threading.Thread(target=time.sleep,
+                                                                             args=(1,))):
+            thread = self.run_broker(broker)
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+        self.assertIn('listening thread', str(broker.errors[0]))
+
+    def test_error_in_the_main_loop(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        thread = self.run_broker(broker)
+        client = self.client(broker)
+        self.assert_answers(client)
+        broker.to_q.put([None])  # not a brok
+        thread.join(15)
+        self.assertEqual(1, len(broker.errors))
+        self.assertFalse(broker._listening_thread.is_alive())
+        self.assertEqual(b'', lib.read_all(client))
+
+    def test_log_store_error_closes_the_connection(self):
+        store = lib.sqlite_store(self.tmpdir)
+        broker = self.make_broker(store=store)
+        store.load(broker)
+        with mock.patch.object(type(store), 'open', side_effect=OSError('no space')), \
+                self.assertLogs('Shinken', 'ERROR') as logs:
+            thread, sock = self.connect(broker)
+            self.assertEqual(b'', lib.read_all(sock, timeout=5))
+            thread.join(5)
+        self.assertIn('no space', logs.output[0])
+
+    def test_invalid_limits(self):
+        for name in ('max_connections', 'max_request_size', 'idle_timeout'):
+            for value in ('many', '-1', '0', ''):
+                with self.assertRaisesRegex(ValueError, name):
+                    self.make_broker(**{name: value})
+
+
+if __name__ == '__main__':
+    unittest.main()
