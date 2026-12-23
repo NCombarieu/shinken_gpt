@@ -295,6 +295,7 @@ Like temporary attributes such as "imported_from", etc.. """
         for i in self.templates:
             value = i.get_property_by_inheritance(prop, deep_level + 1)
 
+            # Not just "if value:", because 0 and False are values of the template
             if value is not None and value != []:
                 # If our template give us a '+' value, we should continue to loop
                 still_loop = False
