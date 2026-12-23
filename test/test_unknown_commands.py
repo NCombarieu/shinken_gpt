@@ -119,7 +119,7 @@ class TestUnknownOptionalCommands(ConfFromText):
         options = ('snapshot_command nothing!secret\n snapshot_enabled 1\n'
                    ' snapshot_period 24x7\n snapshot_criteria ')
         self.run_checks(host=options + 'd', service=options + 'c')
-        for name in ('host::h1', 'service::s1'):
+        for name in ('host::h1', 'service::h1/s1'):
             self.assertIn("[%s] the snapshot_command 'nothing' is ignored" % name, self.logs())
         self.assertNotIn('secret', self.logs())
 
