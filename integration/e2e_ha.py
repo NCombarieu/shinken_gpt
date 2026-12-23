@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""End-to-end test of the high availability: run nine real Shinken daemons and
-kill the ones that lead.
+"""End-to-end test of the high availability: run real Shinken daemons and kill the ones
+that lead, then a whole machine.
 
-Two arbiters and two schedulers (one spare of each), two pollers (one is passive,
-the scheduler connects to it), a passive reactionner, a broker and a receiver. All
-of them listen on free ports of 127.0.0.1, with short timeouts.
+All of them listen on free ports of 127.0.0.1, with short timeouts. Each check is
+reported PASS/FAIL, and the exit code is 1 if any fails.
 
-Checks (each reported PASS/FAIL, exit code 1 if any fails):
+First with nine daemons: two arbiters and two schedulers (one spare of each), two
+pollers (one is passive, the scheduler connects to it), a passive reactionner, a
+broker and a receiver.
 
 1. start      the masters lead, the spares wait, the checks and the notifications run
 2. scheduler  kill -9 the active scheduler: the spare takes over, with the retention;
@@ -16,8 +17,19 @@ Checks (each reported PASS/FAIL, exit code 1 if any fails):
 5. master     the master is back with a new configuration: it is loaded by the running
               daemons, and the spare arbiter goes back to sleep
 6. hang       a poller that does not answer any more does not block the arbiter
-7. stop       SIGTERM stops all the daemons in a few seconds, as systemd sends it
-8. logs       no error and no traceback in the logs
+7. secret     the active scheduler is restarted without the right shared secret: the
+              other one takes over
+8. stop       SIGTERM stops all the daemons in a few seconds, as systemd sends it
+9. logs       no error and no traceback in the logs
+
+Then with the two machines of doc/exploitation/15-haute-disponibilite.md, ten daemons:
+
+1. before     the machine a leads, a problem is notified
+2. during     the machine a does not answer any more, all its daemons are frozen: the
+              machine b does everything, and notifies a new problem
+3. after      the machine a restarts: it leads again, and notifies a new problem
+4. once       each of these problems was notified exactly once
+5. stop, logs as above
 
 Usage (from a source checkout or with Shinken installed)::
 
@@ -30,6 +42,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import signal
 import socket
 import sys
@@ -37,16 +50,6 @@ import time
 import urllib.request
 
 from e2e_smoke import E2E, ROOT, Smoke
-
-# Name of each daemon -> its kind. It is the order of the start
-DAEMONS = {
-    "scheduler-master": "scheduler", "scheduler-spare": "scheduler",
-    "poller-active": "poller", "poller-passive": "poller",
-    "reactionner-passive": "reactionner", "broker-master": "broker",
-    "receiver-master": "receiver",
-    "arbiter-master": "arbiter", "arbiter-spare": "arbiter",
-}
-SPARES = ("scheduler-spare", "arbiter-spare")
 
 # A daemon is dead after 6 seconds without an answer, or at once if it is killed. A
 # spare arbiter waits the same time
@@ -62,10 +65,12 @@ LINK = """
 
 PROPERTIES = {
     "scheduler": "modules retention-pickle",
-    "poller-active": "min_workers 1\n max_workers 2",
+    "poller": "min_workers 1\n max_workers 2",
     "poller-passive": "min_workers 1\n max_workers 2\n passive 1\n poller_tags passive",
-    "reactionner": "min_workers 1\n max_workers 2\n passive 1",
+    "reactionner": "min_workers 1\n max_workers 2",
+    "reactionner-passive": "min_workers 1\n max_workers 2\n passive 1",
     "broker": "manage_arbiters 1\n modules livestatus",
+    "broker-b": "manage_arbiters 1\n modules livestatus-b",
     "receiver": "direct_routing 1\n modules named-pipe-receiver",
     # The host name would make each arbiter recognize itself in the first one
     "arbiter": "host_name {name}.example.com\n modules named-pipe",
@@ -94,6 +99,13 @@ define module{{
     module_type     livestatus
     host            127.0.0.1
     port            {livestatus}
+    modules         logstore-null
+}}
+define module{{
+    module_name     livestatus-b
+    module_type     livestatus
+    host            127.0.0.1
+    port            {livestatus_b}
     modules         logstore-null
 }}
 define module{{
@@ -172,42 +184,65 @@ define service{{
     {options}
 }}
 """
-SERVICES = {"Flip": "", "Remote": "poller_tag passive", "Passive": "active_checks_enabled 0"}
-
 DAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
 
 
 def free_ports(count):
-    socks = [socket.create_server(("127.0.0.1", 0)) for _ in range(count)]
-    ports = [sock.getsockname()[1] for sock in socks]
-    for sock in socks:
-        sock.close()
-    return ports
+    """Below the ones that the system chooses itself: between now and the start of a daemon,
+    it could give its port to another one, for a connection or a queue"""
+    ports = []
+    for port in random.sample(range(10000, 32000), 1000):
+        try:
+            socket.create_server(("127.0.0.1", port)).close()
+        except OSError:
+            continue
+        ports.append(port)
+        if len(ports) == count:
+            return ports
+    raise RuntimeError("no free port")
 
 
 class HighAvailability(Smoke):
     title = "high availability"
+    # Name of each daemon -> its kind. It is the order of the start
+    daemons = {
+        "scheduler-master": "scheduler", "scheduler-spare": "scheduler",
+        "poller-active": "poller", "poller-passive": "poller",
+        "reactionner-passive": "reactionner", "broker-master": "broker",
+        "receiver-master": "receiver",
+        "arbiter-master": "arbiter", "arbiter-spare": "arbiter",
+    }
+    spares = ("scheduler-spare", "arbiter-spare")
+    # The services, with their options
+    monitored = {"Flip": "", "Remote": "poller_tag passive", "Passive": "active_checks_enabled 0"}
 
     def __init__(self, args):
         args.port_offset, args.tls = 0, False
         super().__init__(args)
-        self.ports = dict(zip([*DAEMONS, "livestatus"], free_ports(len(DAEMONS) + 1)))
+        names = [*self.daemons, "livestatus", "livestatus_b"]
+        self.ports = dict(zip(names, free_ports(len(names))))
+        # The commands that were already sent, see applied
+        self.sent = set()
+        # The daemons that do not answer
+        self.lost = set()
+        self.secret_file = "shared_secret"
 
     # ------------------------------------------------------------------ setup
     def render(self):
-        for directory in ("etc", "log", "out", "var", *("run/" + name for name in DAEMONS)):
+        for directory in ("etc", "log", "out", "var", *("run/" + name for name in self.daemons)):
             (self.work / directory).mkdir(parents=True, exist_ok=True)
         values = {"work": self.work, "livestatus": self.ports["livestatus"],
+                  "livestatus_b": self.ports["livestatus_b"],
                   "plugins": E2E / "plugins",
                   "modules": self.args.modules_dir or ROOT / "modules",
                   "days": "\n    ".join("%s 00:00-24:00" % day for day in DAYS)}
         links = ["define realm{\n realm_name All\n default 1\n}\n"]
         template = (E2E / "etc" / "daemons" / "daemon.ini.in").read_text(encoding="utf-8")
-        for name, kind in DAEMONS.items():
+        for name, kind in self.daemons.items():
             properties = PROPERTIES.get(name) or PROPERTIES[kind]
+            link = LINK.format(port=self.ports[name], spare=int(name in self.spares))
             links.append("define %s{\n    %s_name %s%s    %s\n}\n" % (
-                kind, kind, name, LINK.format(port=self.ports[name], spare=int(name in SPARES)),
-                properties.format(name=name)))
+                kind, kind, name, link, properties.format(name=name)))
             if kind == "arbiter":
                 self.write("etc/%s.cfg" % name, MAIN.format(name=name, **values))
                 continue
@@ -221,7 +256,7 @@ class HighAvailability(Smoke):
         self.write("etc/daemons.cfg", "".join(links))
         self.write("etc/modules.cfg", MODULES.format(**values))
         self.objects = OBJECTS.format(**values)
-        self.render_services(SERVICES)
+        self.render_services(self.monitored)
         self.create_secret()
 
     def render_services(self, services):
@@ -232,10 +267,13 @@ class HighAvailability(Smoke):
         (self.work / path).write_text(text, encoding="utf-8")
 
     def command(self, name):
-        exe = self.program("shinken-" + DAEMONS[name])
-        if DAEMONS[name] == "arbiter":
+        exe = self.program("shinken-" + self.daemons[name])
+        if self.daemons[name] == "arbiter":
             return exe + ["-c", "%s/%s.cfg" % (self.etc, name), "-n", name]
         return exe + ["-c", "%s/%s.ini" % (self.etc, name)]
+
+    def env(self):
+        return {**super().env(), "SHINKEN_SHARED_SECRET_FILE": str(self.work / self.secret_file)}
 
     # ---------------------------------------------------------------- helpers
     def kill(self, name):
@@ -243,6 +281,13 @@ class HighAvailability(Smoke):
         os.killpg(self.procs[name].pid, signal.SIGKILL)
         self.procs[name].wait(10)
         return time.monotonic()
+
+    def freeze(self, *names):
+        """They do not answer any more, as if their machine was lost"""
+        self.log("SIGSTOP %s" % ", ".join(names))
+        for name in names:
+            os.killpg(self.procs[name].pid, signal.SIGSTOP)
+        self.lost.update(names)
 
     def read(self, path):
         path = self.work / path
@@ -264,18 +309,24 @@ class HighAvailability(Smoke):
 
     def leader(self):
         """The scheduler that has the configuration. The satellites must follow it"""
-        leaders = [name for name in ("scheduler-master", "scheduler-spare")
-                   if self.running(name) and self.managed(name)]
+        managed = {name: self.managed(name) for name, kind in self.daemons.items()
+                   if kind != "arbiter" and self.running(name) and name not in self.lost}
+        leaders = [name for name, confs in managed.items() if confs and "scheduler" in name]
         if len(leaders) != 1:
             return None
-        flavors = self.managed(leaders[0])
-        for name, kind in DAEMONS.items():
-            if kind not in ("scheduler", "arbiter") and self.managed(name) != flavors:
-                return None
-        return leaders[0]
+        workers = [name for name, confs in managed.items() if confs == managed[leaders[0]]]
+        # A single broker works, it can be the spare one
+        nb_brokers = len([name for name in workers if "broker" in name])
+        idle = [name for name in managed
+                if name not in workers and "scheduler" not in name and "broker" not in name]
+        return leaders[0] if nb_brokers == 1 and not idle else None
 
     def running(self, name):
         return self.procs[name].poll() is None
+
+    def notified(self, name):
+        """The number of notifications for the problem of a service"""
+        return self.read("out/notify.log").splitlines().count("PROBLEM %s CRITICAL" % name)
 
     def checks_since(self, date, *names):
         """The checks of these services ran after this date, a few times"""
@@ -317,11 +368,11 @@ class HighAvailability(Smoke):
 
     # ----------------------------------------------------------------- checks
     def check_start(self):
-        for name in DAEMONS:
+        for name in self.daemons:
             self.start(name)
         if not self.check(
                 "start",
-                ("the daemons answer", lambda: all(map(self.ping, DAEMONS)), 30),
+                ("the daemons answer", lambda: all(map(self.ping, self.daemons)), 30),
                 ("scheduler-master leads", lambda: self.leader() == "scheduler-master", 20),
                 ("the checks run", lambda: self.checks_since(0, "host", "Flip", "Remote"), 20),
                 ("the broker shows them", lambda: self.service("Remote").get("checked"), 20),
@@ -407,7 +458,7 @@ class HighAvailability(Smoke):
             ("the checks run", lambda: self.checks_run("host", "Flip", "Remote"), 20))
 
     def check_master(self):
-        self.render_services({**SERVICES, "Added": ""})
+        self.render_services({**self.monitored, "Added": ""})
         waits = self.log_count("arbiter-spare", "Waiting for master death")
         self.start("arbiter-master")
         self.check(
@@ -426,8 +477,7 @@ class HighAvailability(Smoke):
                 "arbiter-spare", "take the lead") == 1, 1))
 
     def check_hang(self):
-        self.log("SIGSTOP poller-active")
-        os.killpg(self.procs["poller-active"].pid, signal.SIGSTOP)
+        self.freeze("poller-active")
         try:
             time.sleep(3)
             ok = self.check(
@@ -437,21 +487,46 @@ class HighAvailability(Smoke):
                 ("the other poller too", lambda: self.checks_run("Remote"), 20))
         finally:
             os.killpg(self.procs["poller-active"].pid, signal.SIGCONT)
+            self.lost.clear()
         if ok:
             self.check("recovery", ("the poller works again",
                                     lambda: self.checks_run("host", "Flip"), 40))
 
+    def check_secret(self):
+        """It answers to the ping, but nobody can work with it"""
+        name = self.leader()
+        other = ({"scheduler-master", "scheduler-spare"} - {name}).pop()
+        self.stop(name, 10)
+        self.write("other_secret", "another-secret-of-the-same-length\n")
+        (self.work / "other_secret").chmod(0o600)
+        self.secret_file = "other_secret"
+        self.start(name)
+        self.secret_file = "shared_secret"
+        self.lost.add(name)
+        self.check(
+            "secret",
+            ("the scheduler is back without the right secret", lambda: self.ping(name), 20),
+            ("the other one leads", lambda: self.leader() == other, 30),
+            ("the checks run", lambda: self.checks_run("host", "Flip", "Remote"), 20))
+        self.stop(name, 10)
+        self.lost.clear()
+        self.start(name)
+        self.check(
+            "repaired",
+            ("the scheduler answers", lambda: self.ping(name), 20),
+            ("it waits", lambda: self.leader() == other, 20))
+
     def check_stop(self):
         # As systemd: all the processes of the daemons, workers and modules included
         start = time.monotonic()
-        for name in DAEMONS:
+        for name in self.daemons:
             os.killpg(self.procs[name].pid, signal.SIGTERM)
-        self.wait_for(lambda: not any(map(self.running, DAEMONS)), 15, 0.1)
+        self.wait_for(lambda: not any(map(self.running, self.daemons)), 15, 0.1)
         duration = time.monotonic() - start
-        wrong = ["%s: status %s" % (name, self.procs[name].poll()) for name in DAEMONS
+        wrong = ["%s: status %s" % (name, self.procs[name].poll()) for name in self.daemons
                  if self.procs[name].poll() != 0]
         self.record("stop", not wrong, "; ".join(wrong) or
-                    "SIGTERM stops the nine daemons, in %.1f s" % duration)
+                    "SIGTERM stops the %d daemons, in %.1f s" % (len(self.daemons), duration))
 
     def check_logs(self):
         problems = []
@@ -459,8 +534,10 @@ class HighAvailability(Smoke):
             lines = path.read_text(errors="replace").splitlines()
             problems += ["%s: %s" % (path.stem, line) for line in lines
                          if ("ERROR" in line or "Traceback" in line or "CRITICAL:" in line)
-                         # A request to a daemon that we have just killed
-                         and "Connection error to" not in line]
+                         # A request to a daemon that we have just killed, or that has
+                         # another secret
+                         and "Connection error to" not in line
+                         and "our shared secret" not in line]
             if len(lines) > 1000:
                 problems.append("%s: %d lines" % (path.stem, len(lines)))
         for problem in problems[:20]:
@@ -469,24 +546,79 @@ class HighAvailability(Smoke):
 
     # ------------------------------------------------------------------- main
     def run(self):
-        self.log("workdir %s" % self.work)
-        self.sent = set()
+        self.log("%s, workdir %s" % (self.title, self.work))
         self.render()
         start = time.monotonic()
         try:
             if self.check_start():
-                self.check_scheduler()
-                self.check_return()
-                self.check_arbiter()
-                self.check_master()
-                self.check_hang()
+                self.check_failovers()
                 self.check_stop()
                 self.check_logs()
         finally:
-            for name in reversed(DAEMONS):
+            for name in reversed(self.daemons):
                 self.stop(name, 10)
         self.log("done in %d s" % (time.monotonic() - start))
         return self.report()
+
+    def check_failovers(self):
+        self.check_scheduler()
+        self.check_return()
+        self.check_arbiter()
+        self.check_master()
+        self.check_hang()
+        self.check_secret()
+
+
+class TwoMachines(HighAvailability):
+    title = "two machines"
+    daemons = {"%s-%s" % (kind, machine): kind for kind in (
+        "scheduler", "poller", "reactionner", "broker", "arbiter") for machine in "ab"}
+    spares = ("scheduler-b", "broker-b", "arbiter-b")
+    monitored = {"Before": "", "During": "", "After": ""}
+
+    def check_problem(self, name, *steps):
+        """The service has a problem from now on: it is notified, after these steps"""
+        self.state(name, 2)
+        return self.check(name.lower(), *steps, ("the checks run", lambda: self.checks_run(
+            "host", *self.monitored), 20), (
+                "the problem is notified", lambda: self.notified(name), 20))
+
+    def check_start(self):
+        for name in self.daemons:
+            self.start(name)
+        return self.check_problem(
+            "Before",
+            ("the daemons answer", lambda: all(map(self.ping, self.daemons)), 30),
+            ("the machine a leads", lambda: self.leader() == "scheduler-a", 20))
+
+    def check_failovers(self):
+        # The spare scheduler must know that the first problem was notified
+        date, retention = time.time(), self.work / "var" / "retention.dat"
+        self.send("arbiter-a", "SAVE_STATE_INFORMATION")
+        if not self.wait_for(lambda: retention.stat().st_mtime > date, 20, 0.3):
+            self.record("retention", False, "not saved")
+            return
+        machine_a = [name for name in self.daemons if name.endswith("-a")]
+        self.freeze(*machine_a)
+        self.ports["livestatus"], port = self.ports["livestatus_b"], self.ports["livestatus"]
+        self.check_problem(
+            "During",
+            ("the spare arbiter leads", lambda: self.log_count("arbiter-b", "take the lead"), 20),
+            ("the machine b does everything", lambda: self.leader() == "scheduler-b", 60),
+            ("its broker shows the services", lambda: self.service("During")["checked"], 40))
+        for name in machine_a:
+            self.kill(name)
+            self.start(name)
+        self.lost.clear()
+        self.ports["livestatus"] = port
+        self.check_problem(
+            "After",
+            ("the machine a leads", lambda: self.leader() == "scheduler-a", 40),
+            ("its broker shows the services", lambda: self.service("During")["checked"], 20))
+        # The time to notify a problem again
+        time.sleep(10)
+        counts = {name: self.notified(name) for name in self.monitored}
+        self.record("once", set(counts.values()) == {1}, "notifications: %s" % counts)
 
 
 def main(argv=None):
@@ -497,7 +629,11 @@ def main(argv=None):
     parser.add_argument("--installed", action="store_true",
                         help="Run the shinken-* commands from PATH instead of bin/")
     parser.add_argument("--keep", action="store_true", help="Keep the workdir on success")
-    return HighAvailability(parser.parse_args(argv)).run()
+    args = parser.parse_args(argv)
+    status = HighAvailability(args).run()
+    if args.workdir:
+        args.workdir += "/two-machines"
+    return TwoMachines(args).run() or status
 
 
 if __name__ == "__main__":
