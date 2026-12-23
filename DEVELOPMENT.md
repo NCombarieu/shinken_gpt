@@ -185,6 +185,7 @@ def test_accents():
 | `python integration/e2e_smoke.py` | six daemons : checks, Livestatus, mail, `nagios.cmd`, rétention | une minute |
 | `python integration/e2e_smoke.py --tls` | la même chose en HTTPS, certificats vérifiés | une minute |
 | `python integration/e2e_ha.py` | neuf daemons : panne et retour d'un scheduler et d'un arbiter | deux minutes |
+| `python integration/e2e_broker.py` | six daemons : Livestatus et la page d'état quand un scheduler tombe, revient ou disparaît de la configuration | deux minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 
@@ -192,8 +193,9 @@ def test_accents():
   ajouter `--port-offset 10000`.
 - `--keep` garde le dossier de travail, avec les journaux. Il est toujours gardé après
   un échec.
-- **La CI ne lance pas `e2e_ha.py`.** Le lancer après une modification du dispatcher,
-  de la rétention ou des liens entre daemons.
+- **La CI ne lance ni `e2e_ha.py` ni `e2e_broker.py`.** Lancer le premier après une
+  modification du dispatcher, de la rétention ou des liens entre daemons, et le second
+  après une modification du broker, du régénérateur ou de la page d'état.
 
 ### Lancer les daemons à la main
 

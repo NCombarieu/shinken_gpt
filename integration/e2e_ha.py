@@ -187,6 +187,8 @@ def free_ports(count):
 
 class HighAvailability(Smoke):
     title = "high availability"
+    # Texts of the errors that this test makes: a request to a daemon that we have just killed
+    expected_errors = ("Connection error to",)
 
     def __init__(self, args):
         args.port_offset, args.tls = 0, False
@@ -459,8 +461,7 @@ class HighAvailability(Smoke):
             lines = path.read_text(errors="replace").splitlines()
             problems += ["%s: %s" % (path.stem, line) for line in lines
                          if ("ERROR" in line or "Traceback" in line or "CRITICAL:" in line)
-                         # A request to a daemon that we have just killed
-                         and "Connection error to" not in line]
+                         and not any(text in line for text in self.expected_errors)]
             if len(lines) > 1000:
                 problems.append("%s: %d lines" % (path.stem, len(lines)))
         for problem in problems[:20]:
