@@ -801,6 +801,12 @@ class ExternalCommandManager:
                            "nothing", command)
             return None
 
+        # A receiver only knows the host names: the arbiter takes care of the commands that
+        # do not name a host or a service. It collects them in the receiver.
+        if self.mode == 'receiver' and entry['global']:
+            self.receiver.external_commands.append(extcmd)
+            return None
+
         # Look if the command is purely internal or not
         internal = False
         if 'internal' in entry and entry['internal']:

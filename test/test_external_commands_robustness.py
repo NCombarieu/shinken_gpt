@@ -82,6 +82,20 @@ def fuzz(name):
     return lines
 
 
+class FakeReceiver:
+    def __init__(self):
+        self.sched = {'external_commands': []}
+        self.external_commands = []
+        self.broks = []
+
+    def get_sched_from_hname(self, hname):
+        return self.sched if hname == 'test_host_0' else None
+
+    def add(self, elt):
+        assert elt is not None
+        self.broks.append(elt)
+
+
 class TestExternalCommandsRobustness(ShinkenTest):
 
     def setUp(self):
@@ -158,25 +172,38 @@ class TestExternalCommandsRobustness(ShinkenTest):
             self.clear_logs()
             self._assert_next_command_applied(self.sched.run_external_command)
 
+    def _fuzz(self, manager, daemon):
+        """Give every bad command to a manager that only dispatches them"""
+        lines = list(MALFORMED)
+        for name in sorted(COMMANDS):
+            if not (manager.mode == 'dispatcher' and COMMANDS[name].get('internal')):
+                lines.extend(fuzz(name))
+        for i, line in enumerate(lines):
+            daemon.accept_passive_unknown_check_results = i % 2 == 0
+            manager.resolve_command(ExternalCommand(line))
+        self.assert_no_log_match('failed, it is ignored')
+
     def test_fuzz_arbiter(self):
         sched = list(self.conf.schedulers)[0]
         sched.alive = True
         self.conf.is_assigned = True
         self.conf.assigned_to = sched
-        self.external_command_dispatcher.confs = {0: self.conf}
-        for accept in (False, True):
-            self.accept_passive_unknown_check_results = accept
-            lines = list(MALFORMED)
-            for name in sorted(COMMANDS):
-                if not COMMANDS[name].get('internal'):
-                    lines.extend(fuzz(name))
-            for line in lines:
-                self.external_command_dispatcher.resolve_command(ExternalCommand(line))
-            self.assert_no_log_match('failed, it is ignored')
+        manager = self.external_command_dispatcher
+        manager.confs = {0: self.conf}
+        self._fuzz(manager, self)
         sched.external_commands = []
-        self.external_command_dispatcher.resolve_command(
-            ExternalCommand('[1] DISABLE_HOST_CHECK;test_host_0'))
+        manager.resolve_command(ExternalCommand('[1] DISABLE_HOST_CHECK;test_host_0'))
         self.assertEqual(['[1] DISABLE_HOST_CHECK;test_host_0'], sched.external_commands)
+
+    def test_fuzz_receiver(self):
+        receiver = FakeReceiver()
+        manager = ExternalCommandManager(None, 'receiver')
+        manager.load_receiver(receiver)
+        self._fuzz(manager, receiver)
+        receiver.sched['external_commands'] = []
+        valid = ExternalCommand('[1] DISABLE_HOST_CHECK;test_host_0')
+        manager.resolve_command(valid)
+        self.assertEqual([valid], receiver.sched['external_commands'])
 
 
 if __name__ == '__main__':
