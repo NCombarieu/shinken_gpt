@@ -128,6 +128,9 @@ class LiveStatusRegenerator(Regenerator):
     # The contacts table shows them all
     skipped_contact_props = ()
 
+    # Option of the module: refuse the queries without an AuthUser header
+    require_authuser = False
+
     def __init__(self, service_authorization_strict=False, group_authorization_strict=True):
         super(LiveStatusRegenerator, self).__init__()
         self.service_authorization_strict = service_authorization_strict

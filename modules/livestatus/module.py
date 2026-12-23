@@ -199,6 +199,8 @@ class LiveStatus_broker(BaseModule, Daemon):
         # We need to have our regenerator now because it will need to load
         # data from scheduler before main() if in scheduler of course
         self.rg = LiveStatusRegenerator(self.service_authorization_strict, self.group_authorization_strict)
+        self.rg.require_authuser = str(getattr(modconf, 'require_authuser', '0')).lower() in (
+            '1', 'true', 'yes', 'on')
 
         self.client_connections = {}  # keys will be socket of client,
         # values are LiveStatusClientThread instances

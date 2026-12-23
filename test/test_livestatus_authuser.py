@@ -23,6 +23,10 @@ adm: adm1 adm2 adm3, winadm: bill steve, oradba: oradba1 oradba2,
 mydba: mydba1 mydba2, web: web1 web2, cc: cc1 cc2 cc3
 """
 
+import time
+
+from shinken.brok import Brok
+
 from shinken_modules import LivestatusTest
 from shinken_test import unittest
 
@@ -102,6 +106,70 @@ class TestLooseServices(AuthUserTest):
                           for host in hosts for service in ORACLE],
                          self.visible('oradba1', 'servicesbyhostgroup',
                                       'hostgroup_name host_name service_description'))
+
+    def test_comments_and_downtimes(self):
+        now = int(time.time())
+        for host, service in (('dbsrv1', ''), ('dbsrv3', ''), ('www2', ''),
+                              ('dbsrv1', ORACLE[0]), ('dbsrv1', ORACLE[1]),
+                              ('www2', 'os_windows_check_autosvc')):
+            kind, name = ('SVC', host + ';' + service) if service else ('HOST', host)
+            self.command('[%d] ADD_%s_COMMENT;%s;1;admin;text' % (now, kind, name))
+            self.command('[%d] SCHEDULE_%s_DOWNTIME;%s;%d;%d;1;0;3600;admin;text' % (
+                now, kind, name, now + 3600, now + 7200))
+        self.checks(1)
+        for contact, visible in (
+                ('oradba1', [['dbsrv1', ORACLE[0]], ['dbsrv1', ORACLE[1]], ['dbsrv3', '']]),
+                ('bill', [['dbsrv3', ''], ['www2', ''], ['www2', 'os_windows_check_autosvc']]),
+                ('cc1', [['dbsrv1', ORACLE[1]]]),
+                ('nobody', [])):
+            for table in ('comments', 'downtimes'):
+                with self.subTest(contact=contact, table=table):
+                    rows = self.visible(contact, table, 'host_name service_description')
+                    # A downtime adds a comment too
+                    self.assertEqual(
+                        sorted(visible * 2) if table == 'comments' else visible, rows)
+                    self.assertEqual([[len(rows)]], self.rows(
+                        'GET %s\nAuthUser: %s\nStats: host_name !=\n' % (table, contact)))
+        self.assertEqual(6, len(self.rows('GET downtimes\nColumns: id\n')))
+        self.assertEqual([['dbsrv3']], self.rows(
+            'GET downtimes\nAuthUser: oradba1\nColumns: host_name\n'
+            'Filter: service_description =\n'))
+
+    def test_log(self):
+        now = int(time.time())
+        lines = [
+            'HOST ALERT: dbsrv1;DOWN;HARD;1;down',
+            'HOST ALERT: dbsrv3;DOWN;HARD;1;down',
+            'SERVICE ALERT: dbsrv1;%s;CRITICAL;HARD;1;no connection' % ORACLE[1],
+            'SERVICE ALERT: www2;os_windows_check_autosvc;WARNING;HARD;1;stopped',
+            'HOST ALERT: removed;DOWN;HARD;1;down',
+            'HOST NOTIFICATION: cc1;removed;DOWN;notify-host;down',
+            'EXTERNAL COMMAND: [%d] DISABLE_NOTIFICATIONS;dbsrv3' % now,
+        ]
+        for line in lines:
+            self.livestatus_broker.manage_brok(Brok('log', {'log': '[%d] %s' % (now, line)}))
+        for contact, visible in (
+                ('oradba1', lines[1:3]), ('bill', [lines[1], lines[3]]),
+                ('cc1', [lines[2], lines[5]]), ('adm1', lines[:4]), ('nobody', [])):
+            with self.subTest(contact=contact):
+                headers = ('Filter: time >= %d' % (now - 3600), 'Filter: type !=')
+                self.assertEqual(sorted('[%d] %s' % (now, line) for line in visible),
+                                 self.visible(contact, 'log', 'message', *headers))
+        # The lines which are not visible do not count
+        self.assertEqual(1, len(self.visible('bill', 'log', 'message', 'Limit: 1')))
+        self.assertEqual([[2]], self.rows('GET log\nAuthUser: bill\nStats: state > 0\n'))
+        self.assertLess(6, len(self.rows('GET log\nColumns: message\n')))
+
+
+class TestRequireAuthUser(AuthUserTest):
+
+    module_params = {'require_authuser': '1'}
+
+    def test_refused_without_contact(self):
+        for table in ('hosts', 'log', 'status', 'hosts\nWaitObject: www1\nWaitTimeout: 1'):
+            self.assertEqual('Forbidden: the AuthUser header is required\n',
+                             self.ask('GET %s\nColumns: name\n' % table))
+        self.assertEqual(['dbsrv3'], self.visible('oradba1', 'hosts', 'name'))
 
 
 class TestStrictServices(AuthUserTest):

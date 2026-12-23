@@ -36,7 +36,6 @@ from .livestatus_constraints import LiveStatusConstraints
 from .livestatus_query_metainfo import LiveStatusQueryMetainfo, STATS_AGGREGATORS
 from .livestatus_response import Separators
 from .livestatus_query_error import LiveStatusQueryError
-from functools import reduce
 
 #############################################################################
 
@@ -201,9 +200,7 @@ class LiveStatusQuery(object):
             elif keyword == 'Limit':
                 self.limit = self.split_count(line)
             elif keyword == 'AuthUser':
-                if self.table in ['hosts', 'hostgroups', 'services', 'servicegroups', 'hostsbygroup', 'servicesbygroup', 'servicesbyhostgroup']:
-                    _, self.authuser = self.split_option(line)
-                # else self.authuser stays None and will be ignored
+                _, self.authuser = self.split_option(line)
             elif keyword == 'Filter':
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
@@ -304,6 +301,8 @@ class LiveStatusQuery(object):
                 # This line is not valid or not implemented
                 logger.error("[Livestatus Query] Received a line of input which i can't handle: '%s'" % line)
                 pass
+        if self.authuser is None and self.datamgr.rg.require_authuser:
+            raise LiveStatusQueryError(403, 'the AuthUser header is required')
         self.metainfo = LiveStatusQueryMetainfo(data)
 
     def process_query(self):
@@ -444,28 +443,12 @@ class LiveStatusQuery(object):
             return [x for x in items if cs.filter_func(x)]
 
     def get_list_livedata(self, cs):
-        t = self.table
-        if cs.without_filter:
-            res = [y for y in
-                        reduce(list.__add__
-                            #, [ getattr(x, t) for x in self.datamgr.rg.services + self.datamgr.rg.hosts
-                                   # if len(getattr(x, t)) > 0 ]
-                            , [getattr(x, t) for x in self.datamgr.rg.services
-                                    if len(getattr(x, t)) > 0] +
-                             [getattr(x, t) for x in self.datamgr.rg.hosts
-                                    if len(getattr(x, t)) > 0]
-                            , [])
-            ]
-        else:
-            res = [c for c in reduce(list.__add__
-                        , [getattr(x, t) for x in self.datamgr.rg.services
-                                if len(getattr(x, t)) > 0] +
-                         [getattr(x, t) for x in self.datamgr.rg.hosts
-                                if len(getattr(x, t)) > 0]
-                        , []
-                        )
-                    if cs.filter_func(c)]
-        return res
+        """The comments or the downtimes of the services and hosts, which the AuthUser can see"""
+        hints = self.metainfo.query_hints
+        return [item for objs in (self.datamgr.rg.services, self.datamgr.rg.hosts)
+                for obj in objs.__itersorted__(hints)
+                for item in getattr(obj, self.table)
+                if cs.without_filter or cs.filter_func(item)]
 
     def get_group_livedata(self, cs, objs, groupattr1, groupattr2, sorter):
         """
@@ -637,8 +620,23 @@ class LiveStatusQuery(object):
             output[column] = value
         return output
 
+    def visible_log_lines(self, lines):
+        """The lines about the hosts and services of the AuthUser, or about himself"""
+        hints = self.metainfo.query_hints
+        hosts = {h.host_name for h in self.datamgr.rg.hosts.__itersorted__(hints)}
+        services = {(s.host_name, s.service_description)
+                    for s in self.datamgr.rg.services.__itersorted__(hints)}
+        for line in lines:
+            if (line.contact_name == self.authuser
+                    or (line.host_name, line.service_description) in services
+                    or (not line.service_description and line.host_name in hosts)):
+                yield line
+
     def _get_live_data_log(self, cs):
-        for x in self.db.get_live_data_log():
+        lines = self.db.get_live_data_log()
+        if self.authuser is not None:
+            lines = self.visible_log_lines(lines)
+        for x in lines:
             z = x.fill(self.datamgr)
             if cs.without_filter or cs.filter_func(z):
                 yield z
