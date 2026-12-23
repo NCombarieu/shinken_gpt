@@ -131,7 +131,7 @@ class Timeperiod(Item):
         Timeperiod.id = Timeperiod.id + 1
         self.unresolved = []
         self.dateranges = []
-        self.exclude = ''
+        self.exclude = []
         self.customs = {}
         self.plus = {}
         self.invalid_entries = []
@@ -147,7 +147,12 @@ class Timeperiod(Item):
             if key in [
                     'name', 'alias', 'timeperiod_name', 'exclude',
                     'use', 'register', 'imported_from', 'is_active', 'dateranges']:
-                setattr(self, key, self.properties[key].pythonize(value))
+                value = self.properties[key].pythonize(value)
+                if key == 'exclude' and value and value[0].startswith('+'):
+                    # Will be added to the ones of the templates
+                    self.plus[key] = [value[0][1:].strip()] + value[1:]
+                else:
+                    setattr(self, key, value)
             elif key.startswith('_'):
                 self.customs[key.upper()] = value
             else:
@@ -180,10 +185,18 @@ class Timeperiod(Item):
     # We fillfull properties with template ones if need
     # for the unresolved values (like sunday ETCETC)
     def get_unresolved_properties_by_inheritance(self, items):
-        # Ok, I do not have prop, Maybe my templates do?
-        # Same story for plus
-        for i in self.templates:
-            self.unresolved.extend(i.unresolved)
+        # From the nearest template to the farthest one: each template is followed by its own
+        # ones. Like in Nagios, the first entry found for a day (or for the same dates) wins.
+        templates = list(self.templates)
+        seen = [self]
+        while templates:
+            tpl = templates.pop(0)
+            if tpl in seen:
+                continue
+            seen.append(tpl)
+            days = [get_entry_day(entry) for entry in self.unresolved]
+            self.unresolved.extend(e for e in tpl.unresolved if get_entry_day(e) not in days)
+            templates = tpl.templates + templates
 
     # Ok timeperiods are a bit different from classic items, because we do not have a real list
     # of our raw properties, like if we got february 1 - 15 / 3 for example
@@ -682,7 +695,16 @@ class Timeperiods(Items):
 
     def apply_inheritance(self):
         # The only interesting property to inherit is exclude
+        all_tps = list(self.items.values()) + list(self.templates.values())
+        for tp in all_tps:
+            # An attribute, even empty, would hide the one of the templates
+            if not tp.exclude:
+                del tp.exclude
         self.apply_partial_inheritance('exclude')
+        for tp in all_tps:
+            # "exclude null" is the way to refuse the one of the templates
+            if getattr(tp, 'exclude', ['null']) == ['null']:
+                tp.exclude = []
         for i in self:
             i.get_customs_properties_by_inheritance(0)
 
