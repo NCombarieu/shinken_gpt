@@ -29,7 +29,6 @@ import sys
 import os
 import re
 import time
-import copy
 import random
 # Always initialize random...
 random.seed(time.time())
@@ -65,6 +64,57 @@ def is_ipv4_addr(name):
         r"\.([01]?\d\d?|2[0-4]\d|25[0-5])\.([01]?\d\d?|2[0-4]\d|25[0-5])$"
     return (re.match(p, name) is not None)
 
+
+
+# What the runners write comes from the network: names of the DNS, banners, shares...
+# Anybody can choose them, so they are filtered before they go in the command line
+# of the next runner, in the name of a file or in a configuration file.
+
+def clean_value(value):
+    """Make a discovered value safe for a command line and a configuration file."""
+    value = MacroResolver().clean_output(value)
+    # Whatever illegal_macro_output_chars is: no macro, no comment, no end of
+    # definition and no continuation line
+    value = re.sub(r'[$;{}\\]', '', value)
+    # A carriage return is a new line for the configuration
+    return ''.join(c if c.isprintable() else ' ' for c in value).strip()
+
+
+def clean_name(name):
+    """Make a discovered host name safe, void if nothing remains of it."""
+    # -name would be an option for the next runner, and .. is a directory
+    return re.sub(r'[^\w .:@/-]', '', clean_value(name)).lstrip(' .-/')
+
+
+def get_file_name(name):
+    """The name of the file, or of the directory, of an object."""
+    return name.replace('/', '_')
+
+
+def parse_disco_line(line, strip_fqdn):
+    """Cut a "name::key=value" line in (name, key, value).
+
+    The name is None if there is nothing to read in the line, and the key is None if
+    there is only a name.
+    """
+    name, sep, data = line.partition('::')
+    if not sep:
+        return None, None, None
+    name = name.strip()
+    # We can choose to keep only the basename of the nameid, so strip the fqdn
+    # But not if it's a plain ipv4 addr
+    if strip_fqdn and not is_ipv4_addr(name):
+        name = name.split('.', 1)[0]
+    name = clean_name(name)
+    if not name:
+        print('Bad host name, I ignore the line %r' % line)
+        return None, None, None
+    key, sep, value = data.partition('=')
+    key = key.strip()
+    if sep and not re.match(r'[^\s$;{}#\\]+$', key):
+        print('Bad key, I ignore the line %r' % line)
+        sep = ''
+    return name, key if sep else None, value.strip()
 
 
 def split_values(value):
@@ -119,6 +169,7 @@ class DiscoveredHost(object):
 
         self.in_progress_runners = []
         self.properties = {}
+        self.matching_datas = {}
         self.customs = {}
         self.first_level_only = first_level_only
         self.strip_fqdn = strip_fqdn
@@ -128,17 +179,14 @@ class DiscoveredHost(object):
     # rule based one
     def update_properties(self, final_phase=False):
         d = {}
-        if final_phase:
-            for (k, v) in self.data.items():
-                if k.startswith('_'):
-                    d[k] = v
-        else:
-            d = copy.copy(self.data)
+        for (k, v) in self.data.items():
+            if k.startswith('_') or not final_phase:
+                d[k] = clean_value(v)
 
         d['host_name'] = self.name
         # Set address directive if an ip exists
         if 'ip' in self.data:
-            d['address'] = self.data['ip']
+            d['address'] = clean_value(self.data['ip'])
 
         self.matched_rules.sort(key=lambda rule: rule.discoveryrule_order)
         # The rules of the services are for their own files
@@ -146,6 +194,13 @@ class DiscoveredHost(object):
 
         self.properties = d
         print('Update our properties', self.name, d)
+
+        # The filters of the runners, like the ones of the rules, are for the data as
+        # they were discovered
+        self.matching_datas = dict(d)
+        for (k, v) in self.data.items():
+            if d.get(k) == clean_value(v):
+                self.matching_datas[k] = v
 
         # For macro-resolving, we should have our macros too
         self.customs = {}
@@ -176,8 +231,9 @@ class DiscoveredHost(object):
                 print('Sorry', r.get_name(), 'is first level')
                 continue
             # And of course it must match our data
-            print('Is ', r.get_name(), 'matching??', r.is_matching_disco_datas(self.properties))
-            if r.is_matching_disco_datas(self.properties):
+            is_matching = r.is_matching_disco_datas(self.matching_datas)
+            print('Is ', r.get_name(), 'matching??', is_matching)
+            if is_matching:
                 self.in_progress_runners.append(r)
 
 
@@ -206,46 +262,21 @@ class DiscoveredHost(object):
     def read_disco_buf(self, buf):
         print('Read buf in', self.name)
         for l in buf.split('\n'):
-            # print ""
-            # If it's not a disco line, bypass it
-            if not re.search('::', l):
+            name, key, value = parse_disco_line(l, self.strip_fqdn)
+            if name is None:
                 continue
-            # print "line", l
-            elts = l.split('::', 1)
-            if len(elts) <= 1:
-                # print "Bad discovery data"
-                continue
-            name = elts[0].strip()
-
-            # We can choose to keep only the basename
-            # of the nameid, so strip the fqdn
-            # But not if it's a plain ipv4 addr
-            if self.strip_fqdn and not is_ipv4_addr(name):
-                name = name.split('.', 1)[0]
-
-            data = '::'.join(elts[1:])
 
             # Maybe it's not me?
             if name != self.name:
                 if not self.merge:
                     print('Bad data for me? I bail out data!')
-                    data = ''
-                else:
-                    print("Bad data for me? Let's switch !")
-                    self.name = name
+                    continue
+                print("Bad data for me? Let's switch !")
+                self.name = name
 
-            # Now get key,values
-            if '=' not in data:
-                continue
-
-            elts = data.split('=', 1)
-            if len(elts) <= 1:
-                continue
-
-            key = elts[0].strip()
-            value = elts[1].strip()
-            print("INNER -->", name, key, value)
-            self.data[key] = value
+            if key is not None:
+                print("INNER -->", name, key, value)
+                self.data[key] = value
 
 
     def launch_runners(self):
@@ -424,27 +455,10 @@ class DiscoveryManager:
 
 
     def read_disco_buf(self):
-        buf = self.raw_disco_data
-        for l in buf.split('\n'):
-            # print ""
-            # If it's not a disco line, bypass it
-            if not re.search('::', l):
+        for l in self.raw_disco_data.split('\n'):
+            name, key, value = parse_disco_line(l, self.conf.strip_idname_fqdn)
+            if name is None:
                 continue
-            # print "line", l
-            elts = l.split('::', 1)
-            if len(elts) <= 1:
-                # print "Bad discovery data"
-                continue
-            name = elts[0].strip()
-
-            # We can choose to keep only the basename
-            # of the nameid, so strip the fqdn
-            # But not if it's a plain ipv4 addr
-            if self.conf.strip_idname_fqdn:
-                if not is_ipv4_addr(name):
-                    name = name.split('.', 1)[0]
-
-            data = '::'.join(elts[1:])
 
             # Register the name
             if name not in self.disco_data:
@@ -456,19 +470,9 @@ class DiscoveryManager:
                                                        strip_fqdn=self.conf.strip_idname_fqdn,
                                                        runners_timeout=self.conf.runners_timeout)
 
-            # Now get key,values
-            if '=' not in data:
-                continue
-
-            elts = data.split('=', 1)
-            if len(elts) <= 1:
-                continue
-
-            dh = self.disco_data[name]
-            key = elts[0].strip()
-            value = elts[1].strip()
-            print("-->", name, key, value)
-            dh.data[key] = value
+            if key is not None:
+                print("-->", name, key, value)
+                self.disco_data[name].data[key] = value
 
 
     # Now we try to match all our hosts with the rules
@@ -645,7 +649,7 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the file
     def write_host_config_to_file(self, host, d):
-        p = os.path.join(self.output_dir, host)
+        p = os.path.join(self.output_dir, get_file_name(host))
         print("Want to create host path", p)
         try:
             os.mkdir(p)
@@ -654,7 +658,7 @@ class DiscoveryManager:
             if not exp.errno != '17':
                 print("Cannot create the directory '%s' : '%s'" % (p, exp))
                 return
-        cfg_p = os.path.join(p, host + '.cfg')
+        cfg_p = os.path.join(p, get_file_name(host) + '.cfg')
         if os.path.exists(cfg_p) and not self.overwrite:
             print("The file '%s' already exists" % cfg_p)
             return
@@ -699,15 +703,15 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the file
     def write_service_config_to_file(self, host, desc, d):
-        p = os.path.join(self.output_dir, host)
+        p = os.path.join(self.output_dir, get_file_name(host))
 
         # The host conf should already exist
-        cfg_host_p = os.path.join(p, host + '.cfg')
+        cfg_host_p = os.path.join(p, get_file_name(host) + '.cfg')
         if not os.path.exists(cfg_host_p):
             print("No host configuration available, I bail out")
             return
 
-        cfg_p = os.path.join(p, desc + '.cfg')
+        cfg_p = os.path.join(p, get_file_name(desc) + '.cfg')
         if os.path.exists(cfg_p) and not self.overwrite:
             print("The file '%s' already exists" % cfg_p)
             return

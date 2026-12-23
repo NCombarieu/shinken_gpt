@@ -220,5 +220,92 @@ class TestSecondLevel(DiscoveryTest):
         self.assertEqual([[]], self.launches('scan'))
 
 
+class TestHostileData(DiscoveryTest):
+    """Anybody can choose a name in the DNS, or the text of a banner."""
+
+    def runners(self, scan):
+        """A scan, and a second level runner with the discovered values in its command."""
+        return (self.runner('scan', scan) +
+                self.runner('next', '', args='$HOSTNAME$ $_HOSTBANNER$', banner='.') +
+                rule('up', banner='.', use='generic-host'))
+
+    def test_command_of_the_next_runner(self):
+        canary = self.path('canary')
+        self.discover('$USER1$=s3cr3t\n' + self.runners(
+            'a::banner=x;touch %(c)s\n'
+            'b::banner=`touch %(c)s`$(touch %(c)s)\n'
+            'c|touch %(c)s::banner=x\n'
+            'd::banner=x&touch %(c)s\n'
+            'e::banner=$USER1$\n'
+            'f::banner=x>%(c)s\n'
+            'g::banner=x\rtouch %(c)s\n'
+            "h::banner=x' \\\n" % {'c': canary}))
+        self.assertFalse(os.path.exists(canary))
+        launches = self.launches('next')
+        # The shell refuses the parentheses of b, that the command does not quote
+        self.assertEqual(7, len(launches), launches)
+        self.assertNotIn('s3cr3t', str(launches))
+        self.assertIn(['a', 'xtouch', canary], launches)
+        self.assertIn(['e', 'USER1'], launches)
+        self.assertIn(['h', 'x'], launches)
+
+    def test_names(self):
+        """No file outside of the output directory, and no option for the next runner."""
+        for strip in ('0', '1'):
+            files = self.discover(
+                'strip_idname_fqdn=%s\n' % strip + self.runners(
+                    '../../evil::banner=1\n'
+                    '..::banner=2\n'
+                    '/::banner=3\n'
+                    '%s/abs::banner=4\n'
+                    '::banner=5\n'
+                    '--option::banner=6\n'
+                    'rack/1::banner=7\n'
+                    'Web (prod)::banner=8\n'
+                    '\u00e9t\u00e9::banner=9\n' % self.path('out2')), '-w')
+            self.assertLessEqual({'option/option.cfg', 'rack_1/rack_1.cfg', 'Web prod/Web prod.cfg',
+                                  '\u00e9t\u00e9/\u00e9t\u00e9.cfg'}, set(files))
+            self.assertEqual('rack/1', self.properties(files['rack_1/rack_1.cfg'])['host_name'])
+            self.assertEqual({'out', 'runner.py', 'discovery.cfg', 'scan', 'next', 'next.args',
+                              'scan.args'}, set(os.listdir(self.dir)))
+            self.assertIn("Bad host name, I ignore the line '..::banner=2'", self.log)
+        for args in self.launches('next'):
+            self.assertFalse(args[0].startswith('-'), args)
+
+    def test_configuration_files(self):
+        """A value can not add a property, nor an object, nor use a macro."""
+        files = self.discover(self.runners(
+            'srv::banner=x\n'
+            'srv::ip=192.0.2.1\r  check_command  evil!1\n'
+            'srv::_A=1\r}\rdefine command {\r command_name evil\r}\n'
+            'srv::_B=$USER1$ {x} ;y\n'
+            'srv::_C=continued \\\n'
+            'srv::_D=1\u2028}\u0085\x0bx\n'
+            'srv::_E check_command=x\n'
+            'srv::_F}=x\n'
+            'srv::_shares=data,home users\n'))
+        content = files['srv/srv.cfg']
+        self.assertNotRegex(content, r'[\r;$\\]|\n[ ]*check_command')
+        self.assertEqual({'host_name': 'srv', 'address': '192.0.2.1   check_command  evil!1',
+                          'use': 'generic-host', '_A': '1  define command   command_name evil',
+                          '_B': 'USER1 x y', '_C': 'continued', '_D': '1   x',
+                          '_shares': 'data,home users'}, self.properties(content))
+
+    def test_no_illegal_macro_output_chars(self):
+        """Void: the administrator wants the raw values, in the commands only."""
+        files = self.discover('illegal_macro_output_chars=\n' + self.runners(
+            "srv::banner='a&b'\nsrv::_A=1\r}\r$USER1$;\\\n"))
+        self.assertEqual([['srv', 'a&b']], self.launches('next'))
+        self.assertEqual("1  USER1", self.properties(files['srv/srv.cfg'])['_A'])
+
+    def test_filters_have_the_raw_values(self):
+        files = self.discover(
+            self.runner('scan', 'srv::macvendor=AT&T "x"\n') +
+            self.runner('next', '', args='$_HOSTMACVENDOR$', macvendor='^AT&T "x"$') +
+            rule('vendor', macvendor='^AT&T "x"$', use='att'))
+        self.assertEqual([['ATT', 'x']], self.launches('next'))
+        self.assertEqual('att', self.properties(files['srv/srv.cfg'])['use'])
+
+
 if __name__ == '__main__':
     unittest.main()
