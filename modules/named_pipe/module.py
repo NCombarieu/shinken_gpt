@@ -66,8 +66,11 @@ READ_SIZE = 65536
 # instead of growing the buffer forever.
 MAX_LINE_LENGTH = 1024 * 1024
 # printf does not add a newline, and nagios executes the command anyway when the writer
-# closes the pipe. We do not see this end of file, so wait for the rest a few seconds.
+# closes the pipe. Look for this end of file when nothing comes for a few seconds.
 LINE_TIMEOUT = 2
+# A writer that keeps the pipe open can still write the end of its line, but not for ever:
+# the lines of the others would be added to it.
+WRITER_TIMEOUT = 30
 
 
 def get_instance(plugin):
@@ -98,9 +101,13 @@ class CommandBuffer(object):
         self.pending = b''
         self.last_data = 0
 
+    def is_late(self, timeout):
+        """Tell if the end of a line did not come since ``timeout`` seconds."""
+        return self.pending and time.monotonic() - self.last_data >= timeout
+
     def flush(self):
         """Return the line without a newline, in a list, if nothing follows it."""
-        if not self.pending or time.monotonic() - self.last_data < LINE_TIMEOUT:
+        if not self.is_late(LINE_TIMEOUT):
             return []
         line, self.pending = decode_command(self.pending), b''
         if not re.match(r'\[\d+\] ', line):
@@ -236,6 +243,32 @@ class NamedPipe(BaseModule):
                 break
         return commands
 
+    def get_last_line(self):
+        """Return the command, in a list, of a writer that closed the pipe without a newline.
+
+        We see that nobody writes any more only without our own writer end. Nothing is lost
+        while it is closed: the data stay in the pipe as long as we read it.
+        """
+        if not self.buffer.is_late(LINE_TIMEOUT):
+            return []
+        os.close(self._keepalive_fd)
+        self._keepalive_fd = None
+        try:
+            data = os.read(self.fifo, READ_SIZE)
+        except BlockingIOError:
+            # Somebody still has it open
+            lines = self.buffer.flush() if self.buffer.is_late(WRITER_TIMEOUT) else []
+        else:
+            lines = self.buffer.feed(data) if data else self.buffer.flush()
+        try:
+            self._keepalive_fd = os.open(self.pipe_path, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as exp:
+            # Not if somebody removed or replaced it just now: it is reopened after this
+            if not self.is_replaced():
+                logger.error("[NamedPipe] Cannot open %s: %s", self.pipe_path, exp)
+                self.close()
+        return [ExternalCommand(line) for line in lines]
+
     def do_loop_turn(self, timeout=1.0):
         """Wait up to ``timeout`` seconds for commands and queue them."""
         if self.fifo is None:
@@ -250,8 +283,8 @@ class NamedPipe(BaseModule):
         if readable:
             commands = self.get()
         else:
-            commands = [ExternalCommand(line) for line in self.buffer.flush()]
-        if self.is_replaced():
+            commands = self.get_last_line()
+        if self.fifo is not None and self.is_replaced():
             commands += self.reopen()
         for command in commands:
             logger.debug("[NamedPipe] Got external command: %s", command.cmd_line)
