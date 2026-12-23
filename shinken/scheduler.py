@@ -669,14 +669,11 @@ class Scheduler(object):
 
 
     def look_for_blocked_problems(self):
-        """Remember what blocks the problems, even those that must be notified later.
-
-        A block can start and end between the last result and the message.
-        """
+        """Remember what blocks the problems, even those that must be notified later."""
         now = time.time()
         for a in self.actions.values():
             if a.is_a == 'notification' and a.type == 'PROBLEM' and not a.contact:
-                a.ref.look_for_block(a, now)
+                a.ref.watch_block(a, now)
 
 
     # Called by poller to get checks

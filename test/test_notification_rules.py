@@ -10,6 +10,7 @@ import time
 from unittest import mock
 
 from conf_from_text import ConfFromText
+from shinken.notification import Notification
 from shinken_test import time_hacker, unittest
 
 OK, WARNING, CRITICAL, UNKNOWN = range(4)
@@ -835,6 +836,181 @@ define host{
             self.assertNotIn('web CRITICAL', self.messages(clear=False), line)
             self.wait(15)
             self.assertIn('web CRITICAL', self.messages(), line)
+
+
+class TestShortBlocks(NotificationTest):
+    """The host often loses one ping. The wait without a planned check is not restarted each time:
+    the time without any block between the losses counts."""
+
+    HOST = """
+define host{
+    use                     a-host
+    host_name               flaky
+    check_interval          1
+    max_check_attempts      %d
+    contacts                day-worker
+}
+"""
+    SERVICE = """
+define service{
+    use                     passive-service
+    host_name               flaky
+    service_description     %s
+    notification_interval   %d
+    %s
+}
+"""
+
+    def lose_pings(self, minutes, every, services=()):
+        """The host fails one check from time to time
+
+        :param int every: minutes between two losses, 0 for none
+        :param services: these ones give a CRITICAL result during the first loss
+        """
+        host = self.host('flaky')
+        for minute in range(1, minutes + 1):
+            lost = every and minute % every == 0
+            self.codes[host] = DOWN if lost else UP
+            host.schedule(force_time=time.time())  # exactly each minute
+            self.wait(1)
+            self.assertEqual('DOWN' if lost else 'UP', host.state)
+            if services and lost:
+                for service in services:
+                    self.passive(service, CRITICAL)
+                self.one_loop()
+                self.assertEqual({'CRITICAL'}, {service.state for service in services})
+                services = ()
+        self.codes[host] = UP
+
+    def get_minutes(self, name):
+        return [minute for (minute, _, message) in self.sent if message == name + ' CRITICAL']
+
+    def test_problem_found_during_a_loss(self):
+        """Nobody knows it yet: it is told after 30 minutes without any block"""
+        for (attempts, every) in ((1, 4), (1, 15), (3, 25), (3, 31), (3, 35), (1, 60)):
+            intervals = (0, 60, 1440)
+            self.start(self.HOST % attempts + ''.join(
+                self.SERVICE % ('backup-%d' % interval, interval, '') for interval in intervals))
+            services = [self.service('backup-%d' % interval, 'flaky') for interval in intervals]
+            self.wait(5)
+            for service in services:
+                self.passive(service, OK)
+            self.wait(5)
+            self.lose_pings(4 * 60, every, services)
+            for (service, interval) in zip(services, intervals):
+                minutes = self.get_minutes(service.get_name())
+                self.assertTrue(minutes, (attempts, every, interval))
+                # One minute is lost each time
+                waited = [minute for minute in range(every, minutes[0] - 10) if minute % every]
+                self.assertIn(len(waited), range(29, 33), (attempts, every, interval))
+                if interval != 60:
+                    self.assertEqual(1, len(minutes))
+
+    def test_reminders(self):
+        """The problem was told when the host was UP"""
+        for every in (4, 15, 31, 35):
+            self.start(self.HOST % 3 + self.SERVICE % ('backup', 60, '') +
+                       self.SERVICE % ('daily', 1440, ''))
+            services = [self.service(name, 'flaky') for name in ('backup', 'daily')]
+            self.wait(5)
+            for code in (OK, CRITICAL):
+                for service in services:
+                    self.passive(service, code)
+                self.wait(1)
+            self.lose_pings(25 * 60, every)
+            for name, interval in (('backup', 60), ('daily', 1440)):
+                minutes = self.get_minutes(name)
+                self.assertEqual(7, minutes[0])
+                for (previous, minute) in zip(minutes, minutes[1:]):
+                    # 30 minutes without any block, and the losses between them
+                    self.assertIn(minute - previous - interval, range(0, 45), (name, every))
+                self.assertGreater(minutes[-1] + interval + 45, self.minute, (name, every))
+
+    def test_active_service_out_of_its_check_period(self):
+        """Told in the afternoon, and it stays CRITICAL during the night"""
+        for every in (0, 15, 30):
+            self.start(self.HOST % 3 + self.SERVICE % ('web', 60, """
+    active_checks_enabled   1
+    check_interval          5
+    check_period            day"""), at='16:00')
+            self.wait(10)
+            web = self.service('web', 'flaky')
+            self.codes[web] = CRITICAL
+            self.lose_pings(24 * 60, every)
+            night = [minute for minute in self.get_minutes('web')
+                     if 3 * 60 < minute < 17 * 60]
+            self.assertGreaterEqual(len(night), 9 if every else 13, every)
+
+    def test_long_block_after_a_short_one(self):
+        """The wait after a lost ping is over since hours: after a real failure of the host,
+        there is a new one. A passive service has the time to say that it works again."""
+        self.start(self.HOST % 3 + self.SERVICE % ('backup', 240, ''))
+        backup = self.service('backup', 'flaky')
+        self.wait(5)
+        for code in (OK, CRITICAL):
+            self.passive(backup, code)
+            self.wait(1)
+        self.lose_pings(180, 20)
+        host = self.host('flaky')
+        self.codes[host] = DOWN
+        self.wait(100)
+        self.codes[host] = UP
+        self.wait(25)
+        self.assertEqual([7], self.get_minutes('backup'))
+        self.wait(10)
+        self.assertEqual(2, len(self.get_minutes('backup')))
+
+    def test_poller_lost(self):
+        """An active check is planned, but nothing comes: 30 minutes after its time"""
+        self.start(self.HOST % 3 + self.SERVICE % ('web', 0, """
+    active_checks_enabled   1
+    check_interval          20"""))
+        self.wait(25)
+        web = self.service('web', 'flaky')
+        self.codes[web] = CRITICAL
+        self.downtime(web, 20)
+        while web.state != 'CRITICAL':
+            self.wait(1)
+        self.wait(1)
+        self.codes[web] = OK
+        check, = web.get_checks_in_progress()
+        planned = self.minute + int(check.t_to_go - time.time()) // 60
+        check.poller_tag = 'lost'
+        self.lose_pings(120, 15)
+        minute, = self.get_minutes('web')
+        self.assertIn(minute - planned, range(29, 34))
+
+    def test_restart(self):
+        """The time already waited is in the retention"""
+        self.start(self.HOST % 3 + self.SERVICE % ('backup', 0, ''))
+        backup = self.service('backup', 'flaky')
+        self.wait(5)
+        self.passive(backup, OK)
+        self.wait(5)
+        self.lose_pings(40, 20, [backup])
+        self.assertEqual([], self.get_minutes('backup'))
+        self.restart()
+        self.wait(15)
+        self.assertEqual(1, len(self.get_minutes('backup')))
+
+    def test_retention_of_an_older_version(self):
+        self.start(self.HOST % 3)
+        state = Notification('PROBLEM', ref=self.host('flaky')).__getstate__()
+        del state['free_since'], state['free_time']
+        notification = Notification.__new__(Notification)
+        notification.__setstate__(state)
+        self.assertEqual((0, 0), (notification.free_since, notification.free_time))
+
+    def test_volatile_service(self):
+        """All its results come during a loss, and each of them is another problem"""
+        self.start(self.HOST % 3 + self.SERVICE % ('backup', 0, 'is_volatile 1'))
+        backup = self.service('backup', 'flaky')
+        self.wait(5)
+        self.passive(backup, OK)
+        self.wait(5)
+        for _ in range(8):
+            self.lose_pings(15, 15, [backup])
+        self.assertEqual(2, len(self.get_minutes('backup')))
 
 
 class TestEndOfTheDowntime(NotificationTest):

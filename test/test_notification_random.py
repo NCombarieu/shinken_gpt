@@ -16,6 +16,8 @@ from test_notification_rules import CRITICAL, DOWN, OK, WARNING, NotificationTes
 # Each of them fails when one of the rules is removed from the scheduler: wait for the next
 # check, look at the blocks regularly, delay from the start of the problem...
 SEEDS = (7, 23, 28, 34, 40, 74)
+# In these ones, a host also loses a ping from time to time
+SEEDS_WITH_LOSSES = (8, 9, 13)
 STEP = 2  # minutes
 HOURS = 30  # with a night
 # A try each 5 minutes, and the loops of the scheduler
@@ -77,6 +79,8 @@ class Judge:
         self.told = {}  # contact -> minute of the last message
         self.told_at = -1
         self.free_since = None
+        self.blocked_minutes = []
+        self.silent_minutes = []  # nobody was told, but it was possible
 
     @property
     def item(self):
@@ -116,8 +120,25 @@ class Judge:
     def get_wait(self, item):
         """How long a problem that was blocked can wait, in minutes"""
         if not item.active_checks_enabled:
+            if self.test.poller_lost_at is not None and item.get_checks_in_progress():
+                return 2 * WAIT  # A service that depends on this one asked for a check
             return min(WAIT, item.notification_interval or WAIT)
         return item.check_interval + (WAIT if self.test.poller_lost_at is not None else 0)
+
+    def get_free_minutes(self, item):
+        """How long nothing blocked the message since it is due, whatever the periods are.
+
+        The time without any block that goes on at this moment counts from its start. A block can
+        start and end between two looks: one more step for each of them.
+        """
+        due_at = self.changed_at
+        if self.told_at >= max(due_at, self.downtime_ended_at) and \
+                not getattr(item, 'is_volatile', False):
+            due_at = self.told_at + item.notification_interval
+        start = max([minute for minute in self.blocked_minutes if minute < due_at], default=0)
+        blocked = [minute for minute in self.blocked_minutes if minute > start]
+        blocks = [minute for minute in blocked if minute - STEP not in blocked]
+        return self.test.minute - start - STEP * (len(blocked) - len(blocks))
 
     def look_before(self):
         """Before the scheduler works"""
@@ -147,6 +168,7 @@ class Judge:
         self.in_downtime = in_downtime
 
         blocked = self.is_blocked(item)
+        self.free_minutes = self.get_free_minutes(item)
         for contact, message in messages:
             if message in ('OK', 'UP'):
                 self.judge_recovery(contact, item)
@@ -158,15 +180,18 @@ class Judge:
                 self.told[contact] = self.told_at = now
         if blocked:
             self.blocked_at = now
+            self.blocked_minutes.append(now)
         if problem and not blocked and self.is_free(item):
             self.judge_silence(item)
         else:
             self.free_since = None
-        if old_problem and item.state in ('OK', 'UP'):
+        if old_problem and item.state in ('OK', 'UP') and \
+                item.notification_period.is_time_valid(time.time()):
             # Nagios does the same: a recovery during a block is lost
-            if not blocked and not self.blocked_before and \
-                    item.notification_period.is_time_valid(time.time()):
+            if not blocked and not self.blocked_before:
                 self.judge_missing_recovery(old_state)
+            elif blocked and self.blocked_before:
+                self.told = {}
         if item.state in ('OK', 'UP') and item.state_type == 'HARD' and not old_problem and \
                 item.notification_period.is_time_valid(time.time()):
             self.told = {}
@@ -183,7 +208,7 @@ class Judge:
                     self.checks_changed_at + item.check_interval + WAIT < now:
                 self.fail('%s is told a problem seen at %d, blocked at %d, before the next check',
                           contact, self.result_at, self.blocked_at)
-            if now - self.blocked_at < wait - STEP:
+            if max(now - self.blocked_at, self.free_minutes) < wait - STEP:
                 self.fail('%s is told a problem blocked at %d, too early', contact,
                           self.blocked_at)
         # The delay counts from the first failure, even SOFT
@@ -214,6 +239,8 @@ class Judge:
     def judge_silence(self, item):
         """The problem can be told: it must have been, or be told soon"""
         now = self.test.minute
+        if not item.active_checks_enabled:
+            self.judge_silence_of_passive(item)
         if self.free_since is None:
             self.free_since = now
         since = max(self.free_since, self.changed_at)
@@ -227,6 +254,21 @@ class Judge:
         if now > limit:
             self.fail('%s since %d, free since %d and told at %d: forgotten', item.state,
                       self.changed_at, self.free_since, self.told_at)
+
+
+    def judge_silence_of_passive(self, item):
+        """Whatever the blocks are, the time without any of them is limited"""
+        due_at = self.changed_at + item.first_notification_delay
+        if self.told_at >= self.changed_at:
+            due_at = self.told_at + item.notification_interval
+            if not item.notification_interval:
+                return
+        if self.free_since is not None:
+            self.silent_minutes.append(self.test.minute)
+        silence = STEP * sum(minute > due_at for minute in self.silent_minutes)
+        if silence > self.get_wait(item) + MARGIN:
+            self.fail('%s since %d, told at %d: forgotten, it could be told during %d minutes',
+                      item.state, self.changed_at, self.told_at, silence)
 
 
 class TestRandomLives(NotificationTest):
@@ -369,7 +411,22 @@ class TestRandomLives(NotificationTest):
         else:
             self.restart_scheduler()
 
-    def live(self, seed):
+    def lose_ping(self, judge, code):
+        """The host fails one check, whatever its real state is"""
+        self.set_code(judge, code)
+        if judge.item.active_checks_enabled:
+            judge.item.schedule(force_time=time.time())
+
+    def plan_losses(self):
+        rand = random.Random(self.seed)
+        for judge in self.judges:
+            if '/' not in judge.name:
+                every = rand.choice((4, 10, 14, 30, 32, 40, 60))
+                for minute in range(rand.randint(30, 60) // 2 * 2, HOURS * 60 - 10, every):
+                    self.plan[minute].append((self.lose_ping, (judge, DOWN)))
+                    self.plan[minute + 2].append((self.lose_ping, (judge, OK)))
+
+    def live(self, seed, losses=False):
         self.seed = seed
         self.rand = random.Random(seed)
         self.poller_lost_at = None
@@ -385,6 +442,8 @@ class TestRandomLives(NotificationTest):
         for judge in self.judges:
             if not judge.item.active_checks_enabled:
                 self.passive(judge.item, OK)
+        if losses:
+            self.plan_losses()
         next_event = 30
         while self.minute < HOURS * 60:
             for function, args in self.plan.pop(self.minute, ()):
@@ -413,14 +472,16 @@ class TestRandomLives(NotificationTest):
                     self.tell('%s %s %s', judge.name, judge.item.state, judge.item.state_type)
 
 
-def add_test(seed):
+def add_test(seed, losses):
     def test(self):
-        self.live(seed)
-    setattr(TestRandomLives, 'test_seed_%d' % seed, test)
+        self.live(seed, losses)
+    setattr(TestRandomLives, 'test_%s_%d' % ('losses' if losses else 'seed', seed), test)
 
 
 for one_seed in SEEDS:
-    add_test(one_seed)
+    add_test(one_seed, False)
+for one_seed in SEEDS_WITH_LOSSES:
+    add_test(one_seed, True)
 
 
 if __name__ == '__main__':

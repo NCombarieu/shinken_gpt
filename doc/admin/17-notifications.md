@@ -130,6 +130,11 @@ Il n'attend pas toujours :
 | aucun check actif n'est prévu : check passif, checks désactivés, hors de la `check_period` | 30 minutes après la fin du blocage (ou `notification_interval`, s'il est plus court) |
 | le check prévu ne donne rien : poller arrêté | 30 minutes après l'heure de ce check |
 
+Un hôte qui perd souvent un seul ping bloque ses services quelques secondes à chaque
+fois. Pour un message qui devrait déjà être parti, l'attente ne recommence pas à chaque
+coupure : le temps passé sans blocage est additionné, et le message part quand il
+atteint 30 minutes.
+
 > **Attention** — Un seul contact suffit : un problème reçu par l'astreinte à
 > 20 h n'est pas envoyé une seconde fois à l'ouverture de la période d'un autre
 > **contact**. Celui-ci n'aura que le rappel suivant, s'il tombe dans sa période.

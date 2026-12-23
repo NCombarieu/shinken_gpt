@@ -189,7 +189,8 @@ Shinken ChangeLog
              jamais notifié.
         Enh: après un downtime, un acquittement, un flapping ou une panne de l'hôte, Shinken
              attend le résultat du check prévu, pour ne pas notifier un problème déjà fini.
-             Sans check prévu, il attend 30 minutes au plus.
+             Sans check prévu, il attend 30 minutes, sans compter les blocages : un hôte
+             qui perd un ping de temps en temps ne retarde pas ses alertes sans fin.
         Fix: avec notification_interval 0, le passage de WARNING à CRITICAL est notifié,
              chaque échec d'un service volatile aussi, et un objet dont le retour à la
              normale n'avait pas été annoncé n'est plus muet pour toujours.

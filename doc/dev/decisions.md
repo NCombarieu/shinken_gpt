@@ -204,12 +204,15 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   résultat suivant, même s'il ne vient jamais.
 - **Choix.** Si un check actif est prévu, Shinken attend son résultat, même un jour
   entier, et 30 minutes de plus au plus si le poller est perdu. Si aucun n'est prévu
-  (check passif, désactivé, hors de sa période), le problème est notifié 30 minutes
-  après la fin du blocage.
+  (check passif, désactivé, hors de sa période), le problème est notifié après 30 minutes
+  sans blocage. Plusieurs blocages courts ne font pas recommencer l'attente d'un message
+  déjà dû : le temps sans blocage est additionné.
 - **Conséquence.** Un service vérifié une fois par jour, qui reste en panne après son
   hôte, est notifié au check du lendemain. En échange, le redémarrage d'un serveur ne
   provoque pas une fausse alerte par service. Voir
   [quand une notification est bloquée](../admin/17-notifications.md#quand-une-notification-est-bloquée).
+- **Écarté.** Recommencer l'attente à chaque blocage : avec un hôte qui perd un ping
+  toutes les 15 minutes, un service passif n'était plus jamais notifié.
 - **Remplace** la première règle, qui notifiait toujours 30 minutes après la fin du
   blocage : un service vérifié rarement donnait une fausse alerte.
 

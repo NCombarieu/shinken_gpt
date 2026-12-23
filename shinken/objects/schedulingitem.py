@@ -1587,12 +1587,36 @@ class SchedulingItem(Item):
 
         Its date is kept in ``n.blocked_at``: the results that come from before the end of the
         block say nothing any more, see can_notify_now(). So it is asked regularly, not only
-        when the notification must leave: see Scheduler.look_for_blocked_problems().
+        when the notification must leave: see watch_block().
+
+        Several short blocks, like a host that often loses one ping, do not start the wait of
+        a message that is due again each time: ``n.free_time`` is the time without any block
+        between them. Before the time of the message, each block needs its whole wait.
         """
         if not self.notification_is_blocked_now(n.type):
+            if n.blocked_at and not n.free_since:
+                n.free_since = now
             return False
+        if n.free_since:
+            n.free_time += now - n.free_since
+            if not self.is_notification_due(n, now):
+                n.free_time = 0
+            n.free_since = 0
         n.blocked_at = now
         return True
+
+    def watch_block(self, n, now):
+        """Remember what blocks the "master" notification of a problem, even before its time.
+
+        A block can start and end between the last result and the message. When the message is
+        due, it leaves as soon as the wait is over: at the next try there may be another block.
+        """
+        if not self.look_for_block(n, now) and n.blocked_at and not n.is_launchable(now) and \
+                self.is_notification_due(n, now) and now >= self.get_end_of_wait(n, now):
+            n.t_to_go = int(now)
+
+    def is_notification_due(self, n, now):
+        return n.due_at <= now and self.is_in_notification_period(now)
 
     def can_notify_now(self, n, now):
         """Say if this "master" notification can be given to the contacts now.
@@ -1607,28 +1631,34 @@ class SchedulingItem(Item):
         if not self.is_in_notification_period(now) or self.is_last_notification(n) or \
                 self.look_for_block(n, now):
             return False
-        return not n.blocked_at or now >= self.get_end_of_wait(n.blocked_at, now)
+        if n.blocked_at:
+            if now < self.get_end_of_wait(n, now):
+                return False
+            n.forget_block()
+        return True
 
-    def get_end_of_wait(self, blocked_at, now):
-        """Return when a problem that was blocked is notified even without a new result.
+    def get_end_of_wait(self, n, now):
+        """Return when a problem that was blocked is notified even without a new result, if
+        nothing blocks it again.
 
         Nagios waits for ever. But if no active check is planned there may be no other result,
         and if there is one the poller may be lost. A check that waits for the start of the check
         period is too far: it is like none. A restart loses the result of the check in progress:
         the next one, one interval later, is only waited for if it comes soon.
 
-        :param float blocked_at: the end of the block
+        :param Notification n: the "master" notification, that nothing blocks now
         :param float now: the current time
         """
         cls = self.__class__
         wait = NOTIFICATION_WAIT_RESULT * cls.interval_length
-        far = max(blocked_at + self.check_interval * cls.interval_length, now + wait)
+        waiting_since = n.free_since - n.free_time
+        far = max(n.blocked_at + self.check_interval * cls.interval_length, now + wait)
         for c in self.get_checks_in_progress():
             if c.t_to_go <= far:
-                return max(blocked_at, c.t_to_go) + wait
+                return max(waiting_since, c.t_to_go) + wait
         if self.notification_interval:
             wait = min(wait, self.notification_interval * cls.interval_length)
-        return blocked_at + wait
+        return waiting_since + wait
 
     def is_in_notification_period(self, t):
         return self.notification_period is None or self.notification_period.is_time_valid(t)
@@ -1664,14 +1694,15 @@ class SchedulingItem(Item):
         now = time.time()
         masters = self.get_master_notifications('PROBLEM')
         waiting = [n.due_at for n in masters if not n.contacts_notified]
-        blocked_at = max([n.blocked_at for n in masters], default=0)
+        block = max([(n.blocked_at, n.free_since, n.free_time) for n in masters],
+                    default=(0, 0, 0))
         self.remove_in_progress_notifications()
         t_wished = None
         if waiting:
             t_wished = max(now, min(waiting + [self.get_problem_notification_time(now)]))
         self.create_notifications('PROBLEM', t_wished)
         for n in self.get_master_notifications('PROBLEM'):
-            n.blocked_at = blocked_at
+            (n.blocked_at, n.free_since, n.free_time) = block
         self.confirm_problem_notification(c)
 
     def is_result_doubtful(self, c):
@@ -1703,7 +1734,7 @@ class SchedulingItem(Item):
             if doubtful:
                 n.blocked_at = n.blocked_at or now
             elif n.blocked_at:
-                n.blocked_at = 0
+                n.forget_block()
                 n.t_to_go = max(int(now), n.due_at)
         if masters or not self.is_in_notification_period(now):
             return
@@ -1730,7 +1761,7 @@ class SchedulingItem(Item):
             # notif_nb of the master notification was already current_notification_number+1
             self.current_notification_number = n.notif_nb
             n.contacts_notified = len(sent)
-            n.blocked_at = 0
+            n.forget_block()
             # The next result has not to tell again a problem that is known since the downtime
             self.in_scheduled_downtime_during_last_check = False
         if self.is_last_notification(n):
