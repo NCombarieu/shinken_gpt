@@ -2199,6 +2199,11 @@ class ExternalCommandManager:
 
     # ADD_SIMPLE_POLLER;realm_name;poller_name;address;port
     def ADD_SIMPLE_POLLER(self, realm_name, poller_name, address, port):
+        if self.mode != 'dispatcher' or not self.conf.allow_add_simple_poller:
+            logger.warning("ADD_SIMPLE_POLLER refused for the poller '%s' (%s): this command "
+                           "needs allow_add_simple_poller=1 in the configuration of the arbiter",
+                           poller_name, address)
+            return
         logger.debug("I need to add the poller (%s, %s, %s, %s)",
                      realm_name, poller_name, address, port)
 

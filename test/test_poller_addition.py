@@ -303,6 +303,16 @@ class TestPollerAddition(ShinkenTest):
 
         cmd = "[%lu] ADD_SIMPLE_POLLER;All;newpoller;localhost;7771" % int(time.time())
         ext_cmd = ExternalCommand(cmd)
+
+        # Refused by default: this poller would receive the checks of the realm
+        nb_elements = len(self.dispatcher.elements)
+        self.external_command_dispatcher.resolve_command(ext_cmd)
+        self.assert_any_log_match("WARNING.*ADD_SIMPLE_POLLER refused.*newpoller.*localhost"
+                                  ".*allow_add_simple_poller")
+        self.assertIsNone(self.conf.pollers.find_by_name('newpoller'))
+        self.assertEqual(nb_elements, len(self.dispatcher.elements))
+
+        self.conf.allow_add_simple_poller = True
         self.external_command_dispatcher.resolve_command(ext_cmd)
 
         # Look for the poller now

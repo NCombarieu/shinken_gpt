@@ -257,6 +257,10 @@ class Config(Item):
         'log_external_commands':
             BoolProp(default=True),
 
+        # The new poller receives the checks of its realm, with the passwords they contain
+        'allow_add_simple_poller':
+            BoolProp(default=False),
+
         'log_passive_checks':
             BoolProp(default=True),
 
