@@ -45,7 +45,6 @@ manager works in one of three modes:
   method per command (``ACKNOWLEDGE_SVC_PROBLEM``, ``DISABLE_HOST_CHECK``...).
 """
 
-import copy
 import errno
 import os
 import stat
@@ -983,21 +982,10 @@ class ExternalCommandManager:
         return list(found.values())
 
 
-    @staticmethod
-    def set_contact_period(contact, prop, timeperiod):
-        """Change the ``prop`` notification period of a contact and of its notification ways."""
-        # The contact itself only has the name of the period, for the broks
-        setattr(contact, prop, timeperiod.get_name())
-        # A notification way can be shared: give to this contact its own ones
-        contact.notificationways = [copy.copy(nw) for nw in contact.notificationways]
-        for nw in contact.notificationways:
-            setattr(nw, prop, timeperiod)
-
-
     # CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD;<contact_name>;<notification_timeperiod>
     def CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_host_attributes |= DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        self.set_contact_period(contact, 'host_notification_period', notification_timeperiod)
+        contact.set_notification_period('host_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # ADD_SVC_COMMENT;<host_name>;<service_description>;<persistent>;<author>;<comment>
@@ -1039,7 +1027,7 @@ class ExternalCommandManager:
     def CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_service_attributes |= \
             DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        self.set_contact_period(contact, 'service_notification_period', notification_timeperiod)
+        contact.set_notification_period('service_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # The values set by the 3 CHANGE_CUSTOM_*_VAR commands do not come from the
@@ -1049,7 +1037,7 @@ class ExternalCommandManager:
     # CHANGE_CUSTOM_CONTACT_VAR;<contact_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_CONTACT_VAR(self, contact, varname, varvalue):
         contact.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        contact.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
+        contact.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
 
     # CHANGE_CUSTOM_HOST_VAR;<host_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_HOST_VAR(self, host, varname, varvalue):
@@ -1302,6 +1290,8 @@ class ExternalCommandManager:
     def DISABLE_CONTACT_HOST_NOTIFICATIONS(self, contact):
         if contact.host_notifications_enabled:
             contact.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            contact.modified_host_attributes |= \
+                DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
             contact.host_notifications_enabled = False
             self.sched.get_and_register_status_brok(contact)
 
@@ -1309,6 +1299,8 @@ class ExternalCommandManager:
     def DISABLE_CONTACT_SVC_NOTIFICATIONS(self, contact):
         if contact.service_notifications_enabled:
             contact.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            contact.modified_service_attributes |= \
+                DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
             contact.service_notifications_enabled = False
             self.sched.get_and_register_status_brok(contact)
 
@@ -1552,6 +1544,8 @@ class ExternalCommandManager:
     def ENABLE_CONTACT_HOST_NOTIFICATIONS(self, contact):
         if not contact.host_notifications_enabled:
             contact.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            contact.modified_host_attributes |= \
+                DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
             contact.host_notifications_enabled = True
             self.sched.get_and_register_status_brok(contact)
 
@@ -1559,6 +1553,8 @@ class ExternalCommandManager:
     def ENABLE_CONTACT_SVC_NOTIFICATIONS(self, contact):
         if not contact.service_notifications_enabled:
             contact.modified_attributes |= DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
+            contact.modified_service_attributes |= \
+                DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].value
             contact.service_notifications_enabled = True
             self.sched.get_and_register_status_brok(contact)
 

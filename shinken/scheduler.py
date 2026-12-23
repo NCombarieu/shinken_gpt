@@ -1000,36 +1000,44 @@ class Scheduler(object):
         self.hook_point('load_retention')
 
 
-    # Helper function for module, will give the host and service
+    # Helper function for module, will give the host, service and contact
     # data
     def get_retention_data(self):
         # We create an all_data dict with list of useful retention data dicts
-        # of our hosts and services
-        all_data = {'hosts': {}, 'services': {}}
+        # of our hosts, services and contacts. The older versions ignore the contacts.
+        all_data = {'hosts': {}, 'services': {}, 'contacts': {}}
         for h in self.hosts:
             all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
             all_data['services'][(s.host.host_name, s.service_description)] = \
                 self.get_object_retention_data(s)
+        for c in self.contacts:
+            all_data['contacts'][c.contact_name] = self.get_object_retention_data(c)
+            if c.modified_attributes & DICT_MODATTR['custom_variable'].value:
+                all_data['contacts'][c.contact_name]['modified_customs'] = c.modified_customs
         return all_data
 
 
     # The retention has a property of the configuration, like active_checks_enabled, only if an
     # external command changed it. If not, a change in the configuration would have no effect.
     @staticmethod
-    def is_modified_property(prop, modified_attributes):
+    def is_modified_property(o, prop):
+        modified_attributes = o.modified_attributes
+        if o.my_type == 'contact':
+            # host_notifications_enabled is notifications_enabled in modified_host_attributes
+            (kind, prop) = prop.split('_', 1)
+            modified_attributes = getattr(o, 'modified_%s_attributes' % kind)
         return prop in DICT_MODATTR and DICT_MODATTR[prop].value & modified_attributes != 0
 
 
     def get_object_retention_data(self, o):
-        """Return the retention data of a single host or service, by property name."""
+        """Return the retention data of a host, a service or a contact, by property name."""
         d = {}
         for props in (o.__class__.running_properties, o.__class__.properties):
             for prop, entry in props.items():
                 if not entry.retention:
                     continue
-                if props is o.__class__.properties and \
-                        not self.is_modified_property(prop, o.modified_attributes):
+                if props is o.__class__.properties and not self.is_modified_property(o, prop):
                     continue
                 v = getattr(o, prop)
                 # Maybe we should "prepare" the data before saving it
@@ -1042,7 +1050,7 @@ class Scheduler(object):
 
 
     def restore_retention_data(self, data):
-        """Restore hosts and services state from retention data.
+        """Restore hosts, services and contacts state from retention data.
 
         Only the properties flagged ``retention=True`` are restored. Objects
         are not put back "in checking": a new check is scheduled like at a
@@ -1071,6 +1079,12 @@ class Scheduler(object):
                     s, ret_services[(ret_s_h_name, ret_s_desc)])
                 objects.append(s)
 
+        # The files of the older versions do not have them
+        for (name, contact_data) in data.get('contacts', {}).items():
+            c = self.contacts.find_by_name(name)
+            if c is not None:
+                self.restore_contact_retention_data(c, contact_data)
+
         # Link again the downtimes with the ones they trigger. The host or service of a
         # triggered downtime may be gone from the configuration.
         for dt in self.downtimes.values():
@@ -1094,15 +1108,7 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        for prop, entry in o.__class__.running_properties.items():
-            # The saved data may not contain this property: skip it
-            if entry.retention and prop in data:
-                setattr(o, prop, data[prop])
-        # The older versions saved these ones for each host, even if they were not modified
-        for prop, entry in o.__class__.properties.items():
-            if entry.retention and prop in data and \
-                    self.is_modified_property(prop, o.modified_attributes):
-                setattr(o, prop, data[prop])
+        self.restore_retention_properties(o, data)
 
         # Re-link the objects loaded from the previous run
         for a in o.notifications_in_progress.values():
@@ -1141,6 +1147,45 @@ class Scheduler(object):
                 if c:
                     new_notified_contacts.add(c)
             o.notified_contacts = new_notified_contacts
+
+
+    def restore_retention_properties(self, o, data):
+        for prop, entry in o.__class__.running_properties.items():
+            # The saved data may not contain this property: skip it
+            if entry.retention and prop in data:
+                setattr(o, prop, data[prop])
+        # The older versions saved these ones for each host, even if they were not modified
+        for prop, entry in o.__class__.properties.items():
+            if entry.retention and prop in data and self.is_modified_property(o, prop):
+                setattr(o, prop, data[prop])
+
+
+    def restore_contact_retention_data(self, c, data):
+        """Restore the downtimes of a contact and what the external commands changed.
+
+        :param c: the contact to restore
+        :param dict data: the retention data of this contact
+        """
+        data = dict(data)
+        period_props = ('host_notification_period', 'service_notification_period')
+        for prop in period_props:
+            # Only the name of the period is saved
+            if prop in data and self.timeperiods.find_by_name(data[prop]) is None:
+                logger.warning("The %s '%s' that an external command gave to the contact '%s' does "
+                               "not exist any more: using the one of the configuration",
+                               prop, data[prop], c.get_name())
+                del data[prop]
+                modified = 'modified_%s_attributes' % prop.split('_')[0]
+                data[modified] &= ~DICT_MODATTR['notification_period'].value
+        self.restore_retention_properties(c, data)
+        for prop in period_props:
+            if prop in data:
+                c.set_notification_period(prop, self.timeperiods.find_by_name(data[prop]))
+        for (name, value) in data.get('modified_customs', {}).items():
+            c.set_custom(name, value)
+        for dt in c.downtimes:
+            dt.ref = c
+            self.add(dt)
 
 
     # Fill the self.broks with broks of self (process id, and co)
