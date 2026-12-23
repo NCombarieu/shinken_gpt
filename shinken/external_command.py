@@ -1221,6 +1221,7 @@ class ExternalCommandManager:
     def CHANGE_SVC_NOTIFICATION_TIMEPERIOD(self, service, notification_timeperiod):
         service.set_modified("MODATTR_NOTIFICATION_TIMEPERIOD")
         service.notification_period = notification_timeperiod
+        service.plan_waiting_notifications()
         self.sched.get_and_register_status_brok(service)
 
     @staticmethod

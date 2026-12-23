@@ -1212,6 +1212,104 @@ define service{
         self.assertCountEqual(['remote UP', 'web CRITICAL'], self.messages())
 
 
+class TestChangedPeriod(NotificationTest):
+    """The notifications that wait for the start of the period, when it is another one"""
+
+    WEB = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    notification_period     day
+    notification_interval   %d
+    %s
+}
+"""
+
+    def start_problem(self, interval=1440, line=''):
+        """The service fails during the night"""
+        self.start(self.WEB % (interval, line), '20:00')
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(30)
+        self.assertEqual('HARD', self.service('web').state_type)
+        self.assertEqual([], self.messages())
+
+    def test_command(self):
+        for interval in (0, 1440):
+            self.start_problem(interval)
+            self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+            self.wait(1)
+            self.assertEqual(['web CRITICAL'], self.messages())
+            self.wait(60)
+            self.assertEqual([], self.messages())
+
+    def test_other_way(self):
+        self.start_problem()
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;day')
+        self.wait(60)
+        self.assertEqual([], self.messages())
+        self.wait(12 * 60, step=5)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_back_to_the_configuration(self):
+        self.start(self.WEB.replace(' day', ' 24x7') % (1440, ''), '20:00')
+        self.wait(6)
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;day')
+        self.codes[self.service('web')] = CRITICAL
+        self.wait(60)
+        self.assertEqual([], self.messages())
+        self.command('CHANGE_SVC_MODATTR;srv;web;0')
+        self.wait(1)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_configuration_changed(self):
+        self.start_problem()
+        self.restart()
+        self.wait(10)
+        self.assertEqual([], self.messages())
+        self.restart('notification_period     day', 'notification_period     24x7')
+        self.wait(1)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_first_notification_delay(self):
+        """The delay is not shorter"""
+        self.start_problem(line='first_notification_delay 60')
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+        self.wait(30)
+        self.assertEqual([], self.messages())
+        self.wait(30)
+        self.assertEqual(['web CRITICAL'], self.messages())
+
+    def test_reminder(self):
+        """It is not sent before its time"""
+        self.start_problem(120)
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+        self.wait(1)
+        told = self.minutes()
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;day')
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+        self.wait(130)
+        self.assertEqual([told[0], told[0] + 120], self.minutes())
+
+    def test_recovery(self):
+        """It waits for the start of the period too"""
+        self.start(self.WEB % (0, ''), '17:00')
+        web = self.service('web')
+        self.wait(6)
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.wait(60)
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual([], self.messages())
+        self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')
+        self.wait(1)
+        self.assertEqual(['web OK'], self.messages())
+
+
 class TestReminders(NotificationTest):
     """notification_interval is counted from the message that the contacts got."""
 

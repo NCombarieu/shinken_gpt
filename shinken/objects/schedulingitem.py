@@ -816,6 +816,8 @@ class SchedulingItem(Item):
             self.configuration_values = values
         if prop == 'customs':
             self.modified_customs = {}
+        elif prop == 'notification_period':
+            self.plan_waiting_notifications()
         self.modified_attributes &= ~DICT_MODATTR[modattr].value
 
 
@@ -1742,6 +1744,19 @@ class SchedulingItem(Item):
         n.notif_nb = self.current_notification_number + 1
         # None: the period has no future valid time
         return n.t_to_go is not None
+
+    def plan_waiting_notifications(self):
+        """The notification period may be another one: do not wait for the start of the old one."""
+        now = time.time()
+        for n in self.notifications_in_progress.values():
+            # Only the "master" ones, not the ones that already go to the contacts
+            if n.contact or n.status != 'scheduled' or n.options & Notification.FORCED:
+                continue
+            t = max(now, n.due_at)
+            if self.notification_period is not None:
+                t = self.notification_period.get_next_valid_time_from_t(t)
+            # None: the period has no future valid time, see plan_next_notification()
+            n.t_to_go = t or n.t_to_go
 
     # Get all contacts (uniq) from eligible escalations
     def get_escalable_contacts(self, n):

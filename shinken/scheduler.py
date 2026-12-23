@@ -1180,6 +1180,7 @@ class Scheduler(object):
             self.add(a)
             # Also raise the action id, so ids do not overlap
             a.assume_at_least_id(a.id)
+        o.plan_waiting_notifications()
         for c in o.comments:
             c.ref = o
             self.add(c)
