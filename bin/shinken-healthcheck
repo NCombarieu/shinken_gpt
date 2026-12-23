@@ -31,6 +31,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 import sys
 import time
 import urllib.error
@@ -46,6 +47,8 @@ DAEMON_PORTS = {
     "receiver": 7773,
 }
 
+# Folder of the configuration adapted by shinken-entrypoint, in a container
+RUNTIME_CONFIG = "/tmp/shinken-config"
 
 HOST_STATE_NAMES = {0: "UP", 1: "DOWN", 2: "UNREACHABLE"}
 SERVICE_STATE_NAMES = {0: "OK", 1: "WARNING", 2: "CRITICAL", 3: "UNKNOWN"}
@@ -142,6 +145,21 @@ def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
     return None
 
 
+def runtime_folder(cmdline_path="/proc/1/cmdline"):
+    """Return the copy of the configuration made by shinken-entrypoint, or None."""
+    folder = os.environ.get("SHINKEN_RUNTIME_CONFIG")
+    if folder:
+        return folder
+    # On a machine without containers, any user can create this folder: the daemon does not
+    # read it, and it could name a server that always answers
+    try:
+        owners = (0, os.geteuid(), os.stat(cmdline_path).st_uid)
+        status = os.lstat(RUNTIME_CONFIG)
+    except OSError:
+        return None
+    return RUNTIME_CONFIG if stat.S_ISDIR(status.st_mode) and status.st_uid in owners else None
+
+
 def config_file(role, cmdline_path="/proc/1/cmdline"):
     """Return the configuration file that the daemon uses, or None."""
     if detect_role(cmdline_path) == role:
@@ -153,11 +171,10 @@ def config_file(role, cmdline_path="/proc/1/cmdline"):
                 return arg.partition("=")[2]
     name = "shinken.cfg" if role == "arbiter" else "daemons/%sd.ini" % role
     # As in shinken-entrypoint: the copy adapted to the containers comes first
-    for folder in (os.environ.get("SHINKEN_RUNTIME_CONFIG") or "/tmp/shinken-config",
+    for folder in (runtime_folder(cmdline_path),
                    os.environ.get("SHINKEN_CONFIG") or "/etc/shinken"):
-        path = os.path.join(folder, name)
-        if os.path.isfile(path):
-            return path
+        if folder and os.path.isfile(os.path.join(folder, name)):
+            return os.path.join(folder, name)
     return None
 
 

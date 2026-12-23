@@ -3,6 +3,7 @@
 import os
 import re
 import runpy
+import stat
 import subprocess
 import sys
 import warnings
@@ -153,6 +154,39 @@ def test_healthcheck_follows_the_ini_of_the_daemon(container):
     cmdline = container("cmdline", ENTRYPOINT + "scheduler\0-c\0%s\0" % other)
     assert settings("scheduler", cmdline) == ("localhost", 7999, True)
     assert settings("poller", cmdline) == ("localhost", 7771, False)
+
+
+@pytest.mark.parametrize("folder_owner, main_process_owner, link, port", [
+    ("me", 0, False, 7868),       # container, the usual case
+    (4242, 4242, False, 7868),    # container, test run by another user
+    (0, 0, False, 7868),
+    (4242, 0, False, 7768),       # no container: any user can write in /tmp
+    ("me", 0, True, 7768),
+])
+def test_healthcheck_does_not_read_the_folder_of_a_stranger(
+        container, tmp_path, monkeypatch, folder_owner, main_process_owner, link, port):
+    healthcheck = _load_healthcheck()
+    monkeypatch.delenv("SHINKEN_RUNTIME_CONFIG")
+    container("runtime/daemons/schedulerd.ini", "[daemon]\nport=7868\n")
+    folder = tmp_path / "runtime"
+    if link:
+        folder.rename(tmp_path / "elsewhere")
+        folder.symlink_to(tmp_path / "elsewhere")
+    monkeypatch.setattr(healthcheck, "RUNTIME_CONFIG", str(folder), raising=False)
+    cmdline = container("cmdline", ENTRYPOINT + "scheduler\0")
+    owners = {str(folder): folder_owner, cmdline: main_process_owner}
+
+    def with_owner(function):
+        def status(path, **options):
+            fields = list(function(path, **options))
+            if isinstance(owners.get(path), int):
+                fields[stat.ST_UID] = owners[path]
+            return os.stat_result(fields)
+        return status
+
+    monkeypatch.setattr(os, "stat", with_owner(os.stat))
+    monkeypatch.setattr(os, "lstat", with_owner(os.lstat))
+    assert healthcheck.daemon_settings("scheduler", cmdline) == ("localhost", port, False)
 
 
 def test_healthcheck_survives_a_broken_ini(container, capsys):
