@@ -50,6 +50,7 @@ else:
 
 import os
 import time
+import logging
 import pickle
 from shinken.safepickle import SafeUnpickler
 import traceback
@@ -983,15 +984,17 @@ class Satellite(BaseSatellite):
         # But also modules
         self.check_and_del_zombie_modules()
 
-        # Print stats for debug
-        for sched_id in self.schedulers:
-            sched = self.schedulers[sched_id]
-            for mod in self.q_by_mod:
-                # In workers we've got actions send to queue - queue size
-                for (i, q) in self.q_by_mod[mod].items():
-                    logger.debug("[%d][%s][%s] Stats: Workers:%d (Queued:%d TotalReturnWait:%d)",
-                                 sched_id, sched['name'], mod,
-                                 i, q.qsize(), self.get_returns_queue_len())
+        # Print stats for debug. Each queue length is a round trip to the manager
+        # process, so do not ask for them if nobody reads them
+        if logger.isEnabledFor(logging.DEBUG):
+            for sched_id in self.schedulers:
+                sched = self.schedulers[sched_id]
+                for mod in self.q_by_mod:
+                    # In workers we've got actions send to queue - queue size
+                    for (i, q) in self.q_by_mod[mod].items():
+                        logger.debug("[%d][%s][%s] Stats: Workers:%d (Queued:%d "
+                                     "TotalReturnWait:%d)", sched_id, sched['name'], mod,
+                                     i, q.qsize(), self.get_returns_queue_len())
 
         # Before return or get new actions, see how we manage
         # old ones: are they still in queue (s)? If True, we

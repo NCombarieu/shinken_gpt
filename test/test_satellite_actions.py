@@ -17,6 +17,7 @@
 
 """What a poller or a reactionner does with the actions it has taken."""
 
+import logging
 import multiprocessing
 import os
 import shutil
@@ -34,6 +35,7 @@ from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.eventhandler import EventHandler
 from shinken.http_client import HTTPException
+from shinken.log import logger
 from shinken.notification import Notification
 
 # time may be replaced by the fake clock of shinken_test in the same process
@@ -253,6 +255,21 @@ class TestSatelliteActions(unittest.TestCase):
         self.assertEqual([1, 0, 0], [len(s['wait_homerun']) for s in satellite.schedulers.values()])
         self.assertEqual([1, 1, 0], [s['con'].post.call_count
                                      for s in satellite.schedulers.values()])
+
+    def test_statistics_for_debug_are_not_computed_for_nothing(self):
+        satellite = self.satellite
+        satellite.cur_conf, satellite.passive = {}, True
+        satellite.timeout, satellite.polling_interval = 0, 1
+        satellite.modules_manager = mock.Mock(instances=[])
+        satellite.modules_manager.get_external_from_queues.return_value = []
+        satellite.check_memory_usage = lambda: None
+        satellite.get_returns_queue_len = mock.Mock(return_value=0)
+        for level, calls in ((logging.INFO, 0), (logging.DEBUG, 2)):
+            with mock.patch.object(logger, 'isEnabledFor', lambda asked: asked >= level):
+                satellite.timeout = 0
+                satellite.do_loop_turn()
+            # One per worker
+            self.assertEqual(calls, satellite.get_returns_queue_len.call_count)
 
     def get_conf(self):
         """A configuration, as sent by the arbiter."""
