@@ -48,6 +48,10 @@ bottle.debug(False)
 # hosts with 10 services each): this limit only stops runaway requests.
 MAX_REQUEST_SIZE = 1024 ** 3
 
+# Largest argument once decompressed: a configuration compresses about 10 times,
+# a zlib bomb about 1000 times.
+MAX_ARGUMENT_SIZE = 4 * MAX_REQUEST_SIZE
+
 # Above MEMFILE_MAX (100 KB by default), Bottle silently moves a POST field from
 # request.forms to request.files, where the arguments are not looked for.
 bottle.BaseRequest.MEMFILE_MAX = MAX_REQUEST_SIZE
@@ -71,6 +75,23 @@ def discard_request_body(environ):
     body = environ['wsgi.input']
     while body.read(65536):
         pass
+
+
+def decompress(data):
+    """Decompress a zlib stream of at most MAX_ARGUMENT_SIZE bytes.
+
+    :raise ValueError: if the stream is larger, truncated or not zlib data
+    """
+    decompressor = zlib.decompressobj()
+    try:
+        result = decompressor.decompress(data, MAX_ARGUMENT_SIZE)
+    except zlib.error as exp:
+        raise ValueError(str(exp)) from exp
+    if decompressor.unconsumed_tail:
+        raise ValueError("more than %d bytes once decompressed" % MAX_ARGUMENT_SIZE)
+    if not decompressor.eof:
+        raise ValueError("truncated zlib data")
+    return result
 
 
 def limit_request_size(app):
@@ -261,6 +282,25 @@ class HTTPDaemon:
 
             def register_callback(callback_name, callback_args, callback, lock):
                 def f_wrapper():
+                    try:
+                        return call_endpoint()
+                    except bottle.HTTPResponse:
+                        # An answer chosen on purpose (400, 403...)
+                        raise
+                    except Exception:
+                        # Bottle would only write the traceback on stderr, which is
+                        # /dev/null in a daemon. The client gets no detail.
+                        logger.error("HTTP request %s from %s failed: %s", callback_name,
+                                     bottle.request.remote_addr, traceback.format_exc())
+                        raise bottle.HTTPError(500, "Internal Server Error, "
+                                                    "see the log of the daemon") from None
+
+                def bad_request(message, reason=''):
+                    logger.warning("HTTP request %s from %s refused: %s %s", callback_name,
+                                   bottle.request.remote_addr, message, reason)
+                    return bottle.HTTPError(400, message)
+
+                def call_endpoint():
                     t0 = time.time()
                     args_time = aqu_lock_time = calling_time = json_time = 0
                     need_lock = getattr(callback, "need_lock", True)
@@ -272,18 +312,21 @@ class HTTPDaemon:
                         if method == "post":
                             value = bottle.request.forms.get(argument_name, None)
                             if value is not None:
-                                if isinstance(value, str):
-                                    value = value.encode("ascii")
-                                value = base64.b64decode(value)
-                                value = zlib.decompress(value)
-                                value = SafeUnpickler.loads(value)
+                                try:
+                                    value = SafeUnpickler.loads(
+                                        decompress(base64.b64decode(value)))
+                                except Exception as exp:
+                                    # A damaged pickle can raise about anything
+                                    raise bad_request(
+                                        "Invalid argument %s" % argument_name,
+                                        "(%s: %s)" % (type(exp).__name__, exp)) from None
                         elif method == "get":
                             value = bottle.request.query.get(argument_name, None)
 
                         if value is None:
                             default_args = self.registered_fun_defaults.get(callback_name, {})
                             if argument_name not in default_args:
-                                raise ValueError("Missing argument %s" % argument_name)
+                                raise bad_request("Missing argument %s" % argument_name)
                             value = default_args[argument_name]
                         values[argument_name] = value
 
