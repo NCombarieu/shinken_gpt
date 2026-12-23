@@ -40,7 +40,8 @@ DEFAULT_FILES = ('/etc/shinken/shared_secret', '/var/lib/shinken/shared_secret')
 
 NO_SECRET = ('no shared secret found (neither shared_secret_file nor %s is set, and there is no '
              '%s): the daemons only answer /ping, they refuse any other request. Create the '
-             'secret with "shinken-secret create" and copy it to every machine running a daemon'
+             'secret with "shinken-secret create", copy it to every machine running a daemon, '
+             'then restart the daemons'
              % (ENV_VARIABLE, ' nor '.join(DEFAULT_FILES)))
 
 
