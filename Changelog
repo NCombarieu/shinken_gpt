@@ -177,7 +177,8 @@ Shinken ChangeLog
              l'historique continuent de travailler et s'arrêtent normalement.
         Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;
              --replace ne tue plus le daemon qui démarre, arrête proprement l'ancien
-             (rétention comprise) et attend sa fin, 60 secondes au plus.
+             (rétention comprise) et attend sa fin, 60 secondes au plus. Un daemon bloqué est
+             ensuite tué avec ses processus.
         Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
              décimales, et le receiver envoie ses files d'attente.
         Fix: --profile fonctionne dans les six daemons.

@@ -25,6 +25,7 @@
 import os
 import errno
 import gc
+import glob
 import stat
 import sys
 import time
@@ -672,17 +673,25 @@ class Daemon(object):
         """Stop the daemon that we replace: it saves its retention and gives its last results.
 
         It stops its children itself. The others of its process group can be other daemons,
-        started by the same script.
+        started by the same script. If it is frozen, its children are killed too: the ones of an
+        older version do not die with it, and keep its port.
 
         :param int pid: see check_pid_of_previous_run()
         :raise OSError: if we have no right to do it
         """
         # SIGQUIT is ignored by a daemon that a script started with &
         for sig, delay in ((signal.SIGTERM, REPLACE_TIME), (signal.SIGKILL, 5)):
+            children = self.get_children(pid) if sig == signal.SIGKILL else []
             try:
                 os.kill(pid, sig)
             except ProcessLookupError:
                 return
+            for child in children:
+                try:
+                    os.kill(child, sig)
+                except OSError:
+                    # Already dead, with it for example, or the command of another user
+                    pass
             end = time.monotonic() + delay
             while time.monotonic() < end:
                 try:
@@ -694,6 +703,19 @@ class Daemon(object):
                 time.sleep(0.1)
             logger.warning("The previous instance %d still runs after %d seconds and %s",
                            pid, delay, sig.name)
+
+
+    def get_children(self, pid):
+        """Return the pids of the processes started by this one, none if there is no /proc."""
+        children = []
+        for path in glob.glob('/proc/%d/task/*/children' % pid):
+            try:
+                with open(path) as fd:
+                    children.extend(int(child) for child in fd.read().split())
+            except OSError:
+                # This thread is over
+                pass
+        return children
 
 
     def check_pid_of_previous_run(self, pid):

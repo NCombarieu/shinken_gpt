@@ -1,8 +1,10 @@
 """Pidfile left by a previous run: never an obstacle, unless its daemon still runs."""
 
+import contextlib
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -171,6 +173,42 @@ def test_frozen_daemon_is_killed(poller, tmp_path, start, monkeypatch, caplog):
     poller.check_parallel_run()
     assert process.poll() == -signal.SIGKILL
     assert "instance %d still runs after 1 seconds and SIGTERM" % process.pid in caplog.text
+    poller.write_pid()
+
+
+# The child of an older version, like a module: it does not die with its daemon
+FROZEN = """
+import os, signal, socket, sys, time
+
+listening = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+if not os.fork():
+    time.sleep(60)
+    os._exit(0)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+"""
+
+
+def test_children_of_a_frozen_daemon_are_killed(poller, tmp_path, start, monkeypatch):
+    """They kept its port: the new one could not start, and there was no daemon any more"""
+    monkeypatch.setattr("shinken.daemon.REPLACE_TIME", 1)
+    port = unused_local_port()
+    first = start(tmp_path / "shinken-scheduler", process_group=0)
+    process = start(tmp_path / "shinken-poller", str(port), code=FROZEN,
+                    process_group=first.pid)
+    child, = poller.get_children(process.pid)
+    write(poller, process.pid)
+    poller.do_replace = True
+    try:
+        poller.check_parallel_run()
+        assert process.poll() == -signal.SIGKILL
+        socket.create_server(("127.0.0.1", port)).close()
+    finally:
+        # Not with its old pid if it is dead, as it should be
+        with contextlib.suppress(OSError), open("/proc/%d/cmdline" % child, "rb") as fd:
+            if os.fsencode(tmp_path) in fd.read():
+                os.kill(child, signal.SIGKILL)
+    # Another daemon of the same script
+    assert first.poll() is None
     poller.write_pid()
 
 
