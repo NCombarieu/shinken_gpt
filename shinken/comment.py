@@ -25,6 +25,28 @@
 
 import time
 
+
+def new_id(cls, ref):
+    """Give the number of a new comment or downtime of a host or a service.
+
+    The commands that delete it go to all the schedulers with only this number, so no other
+    scheduler may give the same one. It is a date in microseconds, like the old numbers of the
+    downtimes, and its last three digits are the number of the configuration of the scheduler:
+    the downtimes of a hostgroup are created by all the schedulers at the same time.
+
+    ``cls.id`` is above all the numbers that this process gave or read, even if the clock goes
+    back.
+
+    :param cls: Comment or Downtime
+    :param ref: the host or the service
+    """
+    first = max(int(time.time() * 1e6), cls.id)
+    # Only the objects of a scheduler have an instance_id
+    number = first + (getattr(ref, 'instance_id', 0) - first) % 1000
+    cls.id = number + 1
+    return number
+
+
 """ TODO: Add some comment about this class for the doc"""
 class Comment:
     id = 1
@@ -53,8 +75,7 @@ class Comment:
     # across program restarts until it is deleted manually.
     def __init__(self, ref, persistent, author, comment, comment_type, entry_type, source, expires,
                  expire_time):
-        self.id = self.__class__.id
-        self.__class__.id += 1
+        self.id = new_id(self.__class__, ref)
         self.ref = ref  # pointer to srv or host we are apply
         self.entry_time = int(time.time())
         self.persistent = persistent

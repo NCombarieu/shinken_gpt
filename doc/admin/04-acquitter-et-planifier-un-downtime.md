@@ -118,6 +118,11 @@ Format : `SCHEDULE_SVC_DOWNTIME;<hôte>;<service>;<début>;<fin>;<fixe 1|0>;<id 
 | `SCHEDULE_CONTACT_DOWNTIME;<contact>;<début>;<fin>;<auteur>;<commentaire>` | un contact : il ne reçoit aucune notification pendant la période |
 | `DEL_SVC_DOWNTIME;<id>` / `DEL_HOST_DOWNTIME;<id>` | supprime un downtime (identifiant visible dans Thruk) |
 
+Un numéro ne désigne qu'un downtime, même avec plusieurs schedulers. C'est pareil pour les
+commentaires (`DEL_HOST_COMMENT;<id>`, `DEL_SVC_COMMENT;<id>`), sauf ceux qui ont été posés
+avant une [mise à jour](../exploitation/06-mise-a-jour-retour-arriere.md#avant) depuis une
+version ancienne : ils ont de petits numéros, que deux schedulers peuvent avoir tous les deux.
+
 La liste complète est dans la [référence des commandes externes](reference/commandes-externes.md).
 
 ### Downtime flexible ou déclenché
