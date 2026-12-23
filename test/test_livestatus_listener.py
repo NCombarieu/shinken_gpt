@@ -170,6 +170,53 @@ class TestListeningThread(ListenerTest):
                     self.make_broker(**{name: value})
 
 
+class TestAllowedHosts(ListenerTest):
+
+    def test_valid_values(self):
+        cases = (
+            ('', '192.0.2.1 2001:db8::1', ''),
+            ('192.0.2.1, ', '192.0.2.1 ::ffff:192.0.2.1', '192.0.2.10 ::1'),
+            ('198.51.100.7,192.0.2.0/24', '198.51.100.7 192.0.2.99', '198.51.100.8 192.0.3.1'),
+            ('10.1.2.3/8', '10.200.0.1', '11.0.0.1'),
+            ('::1,2001:db8::/32', '::1 2001:db8:1::5', '2001:db9::1 0.0.0.1'),
+        )
+        for value, accepted, refused in cases:
+            broker = self.make_broker(allowed_hosts=value)
+            for address in accepted.split():
+                self.assertTrue(broker._is_allowed(address), (value, address))
+            for address in refused.split():
+                self.assertFalse(broker._is_allowed(address), (value, address))
+
+    def test_invalid_value(self):
+        """The module does not start, and the error names the wrong item."""
+        for value in ('localhost', '192.0.2.1, 192.0.2.256', '192.0.2.0/33', '192.0.2.*'):
+            with self.assertRaisesRegex(ValueError, 'allowed_hosts') as caught:
+                self.make_broker(allowed_hosts=value)
+            self.assertIn(repr(value.split(', ')[-1]), str(caught.exception))
+
+    def test_connections(self):
+        for value, accepted in (('192.0.2.1', False), ('127.0.0.0/8, 192.0.2.1', True)):
+            broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()),
+                                      allowed_hosts=value)
+            self.run_broker(broker)
+            if accepted:
+                self.assert_answers(self.client(broker))
+            else:
+                with self.assertLogs('Shinken', 'WARNING') as logs:
+                    self.assertEqual(b'', lib.read_all(self.client(broker)))
+                self.assertIn('127.0.0.1', logs.output[0])
+
+    def test_ipv6_listener(self):
+        try:
+            with socket.socket(socket.AF_INET6) as sock:
+                sock.bind(('::1', 0))
+        except OSError:
+            self.skipTest('no IPv6 here')
+        broker = self.make_broker(host='::1', port=str(lib.free_port()), allowed_hosts='::1')
+        self.run_broker(broker)
+        self.assert_answers(self.client(broker))
+
+
 class TestStop(ListenerTest):
 
     def test_stop_twice(self):

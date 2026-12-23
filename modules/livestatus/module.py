@@ -48,11 +48,11 @@ def get_instance(plugin):
 #############################################################################
 
 import errno
+import ipaddress
 import selectors
 import socket
 import os
 import time
-import re
 import traceback
 import queue
 import threading
@@ -147,6 +147,25 @@ def get_int_option(modconf, name, default):
     return int(value)
 
 
+def parse_allowed_hosts(value):
+    """Read the ``allowed_hosts`` option: IPv4 or IPv6 addresses and networks,
+    separated by commas.
+
+    An invalid item is an error: ignoring it could open the access to
+    everybody.
+    """
+    networks = []
+    for item in value.split(','):
+        item = item.strip()
+        if item:
+            try:
+                networks.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                raise ValueError("livestatus: invalid item %r in allowed_hosts: an IP address "
+                                 "or a network is expected" % item) from None
+    return networks
+
+
 def full_safe_close(socket):
     try:
         socket.shutdown(2)
@@ -179,13 +198,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.port = int(self.port)
         if self.socket == 'none':
             self.socket = None
-        self.allowed_hosts = getattr(modconf, 'allowed_hosts', '')
-        ips = [ip.strip() for ip in self.allowed_hosts.split(',') if ip]
-        self.allowed_hosts = [ip for ip in ips if re.match(r'^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$', ip)]
-        if len(ips) != len(self.allowed_hosts):
-            logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(ips))
-            logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(self.allowed_hosts))
-            raise
+        self.allowed_hosts = parse_allowed_hosts(getattr(modconf, 'allowed_hosts', ''))
         self.max_connections = get_int_option(modconf, 'max_connections', 200)
         self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
         self.idle_timeout = get_int_option(modconf, 'idle_timeout', IDLE_TIMEOUT)
@@ -474,7 +487,8 @@ class LiveStatus_broker(BaseModule, Daemon):
     def create_listeners(self):
         backlog = 5
         if self.port:
-            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            family = socket.AF_INET6 if ':' in self.host else socket.AF_INET
+            server = socket.socket(family, socket.SOCK_STREAM)
             server.setblocking(0)
             if hasattr(socket, 'SO_REUSEPORT'):
                 try:
@@ -528,12 +542,11 @@ class LiveStatus_broker(BaseModule, Daemon):
             time.sleep(0.5)
             return
 
-        if isinstance(address, tuple):
-            client_ip, _ = address
-            if self.allowed_hosts and client_ip not in self.allowed_hosts:
-                logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s" % str(client_ip))
-                full_safe_close(sock)
-                return
+        if isinstance(address, tuple) and not self._is_allowed(address[0]):
+            logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s",
+                           address[0])
+            full_safe_close(sock)
+            return
 
         self._forget_finished_clients()
         if len(self.client_connections) >= self.max_connections:
@@ -551,6 +564,15 @@ class LiveStatus_broker(BaseModule, Daemon):
             return
         self.client_connections[sock] = new_client
         self.livestatus.count_event('connections')
+
+    def _is_allowed(self, client_ip):
+        """Tell whether allowed_hosts accepts this address."""
+        if not self.allowed_hosts:
+            return True
+        address = ipaddress.ip_address(client_ip)
+        # IPv4 client of an IPv6 listener (::ffff:192.0.2.1)
+        address = getattr(address, 'ipv4_mapped', None) or address
+        return any(address in network for network in self.allowed_hosts)
 
     def _forget_finished_clients(self):
         for sock, client in list(self.client_connections.items()):
