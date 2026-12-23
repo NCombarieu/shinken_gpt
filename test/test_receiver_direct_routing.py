@@ -73,6 +73,16 @@ class TestReceiverDirectRouting(ShinkenTest):
             self.receiver.external_commands = []
         self.assertEqual([], self.cons[0].sent)
 
+    def test_routed_commands_are_not_logged(self):
+        """A passive check result gave two info lines, with all the pending commands"""
+        level = logger.level
+        logger.setLevel('INFO')
+        self.addCleanup(logger.setLevel, level)
+        self.broks = []
+        self._push(*['[1] PROCESS_HOST_CHECK_RESULT;host-0;0;OK'] * 10)
+        self.assertEqual(10, len(self.cons[0].sent))
+        self.assertEqual([], self.broks)
+
     def test_command_on_an_unknown_host(self):
         """Only a passive check result gives a brok"""
         self.receiver.accept_passive_unknown_check_results = True

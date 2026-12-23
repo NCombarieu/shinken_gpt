@@ -654,13 +654,13 @@ class ExternalCommandManager:
 
         # If we are a receiver, just look in the receiver
         if self.mode == 'receiver':
-            logger.info("Receiver looking a scheduler for the external command %s %s",
-                        host_name, command)
             sched = self.receiver.get_sched_from_hname(host_name)
             if sched:
                 host_found = True
-                logger.debug("Receiver found a scheduler: %s", sched)
-                logger.info("Receiver pushing external command to scheduler %s", sched)
+                # Neither at the info level nor with the whole scheduler: it is one line, and
+                # one brok, for each passive check result, and sched has the pending commands
+                logger.debug("Receiver pushing the external command '%s' to the scheduler %s",
+                             command, sched.get('uri'))
                 sched['external_commands'].append(extcmd)
         else:
             for cfg in self.confs.values():
