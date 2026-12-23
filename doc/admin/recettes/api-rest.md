@@ -197,7 +197,7 @@ privée, ajoutez l'autorité à l'image dérivée (voir
 plutôt que d'utiliser `--insecure`, qui désactive toute vérification.
 
 Pour surveiller l'expiration du certificat, ajoutez un service
-`check_https_certificate` (voir [HTTP/HTTPS](http-tls.md)).
+`check_https_certificate_verified` (voir [HTTP/HTTPS](http-tls.md)).
 
 ## 5. Tester depuis le poller
 

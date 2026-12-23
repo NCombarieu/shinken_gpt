@@ -1023,6 +1023,8 @@ ENVIRONMENT = [
     ('SHINKEN_MAX_LOOP_AGE', '`shinken-healthcheck`', '`180`',
      "Secondes depuis le dernier tour de la boucle principale, au-delà desquelles le daemon est "
      "déclaré bloqué."),
+    ('SHINKEN_SMB_PASSWORD', '`libexec/discovery/windows_shares_discovery_runner.py`', '',
+     "Mot de passe Windows, pour ne pas l'écrire dans la ligne de commande."),
     ('SHINKEN_XEN_PASSWORD', '`libexec/link_xen_host_vm.py`', '',
      "Mot de passe Xen, pour ne pas l'écrire dans la ligne de commande."),
 ]

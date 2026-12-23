@@ -164,7 +164,7 @@ define host {
 
 define command {
     command_name    check_by_ssh_hote
-    command_line    $NAGIOSPLUGINSDIR$/check_by_ssh -H $HOSTADDRESS$ -l $_HOSTSSHUSER$ -i $_HOSTSSHKEY$ -o StrictHostKeyChecking=accept-new -t 15 -C "$ARG1$"
+    command_line    $NAGIOSPLUGINSDIR$/check_by_ssh -H $HOSTADDRESS$ -l $_HOSTSSHUSER$ -i $_HOSTSSHKEY$ -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -t 15 -C "$ARG1$"
 }
 ```
 
@@ -175,13 +175,17 @@ La commande fournie `check_by_ssh` passe
 
 - **première connexion** : la clé d'hôte du serveur supervisé est
   enregistrée dans `/var/lib/shinken/.ssh/known_hosts` (le dossier est créé
-  si besoin). Ce premier check est UNKNOWN (`Warning: Permanently added …`), le
-  suivant est bon ;
+  si besoin) ;
 - **connexions suivantes** : si la clé d'hôte a changé, la connexion est
   refusée et le service passe UNKNOWN, avec une ligne de `@` pour message.
   C'est voulu : soit le serveur a été réinstallé, soit quelqu'un s'interpose.
 
-Une commande `check_by_ssh` écrite **sans** cette option refuse tout hôte
+Elle passe aussi `-o LogLevel=ERROR`, à garder dans vos propres commandes :
+`check_by_ssh` rend UNKNOWN dès que `ssh` écrit un avertissement, donc au premier check
+de chaque serveur (`Warning: Permanently added …`), et à tous les checks d'un serveur
+qui affiche une bannière avant la connexion.
+
+Une commande `check_by_ssh` écrite **sans** `StrictHostKeyChecking=accept-new` refuse tout hôte
 absent de `known_hosts`, donc échoue dès le premier check avec
 `Host key verification failed`. Deux corrections : ajouter l'option, ou
 pré-remplir le fichier :
@@ -235,9 +239,9 @@ pare-feu de l'hôte.
   simple client.
 - Le nom virtuel (en-tête `Host`) et le SNI sont pris dans l'adresse de
   l'hôte : déclarez l'hôte avec son **nom DNS** comme `address`.
-- `check_http` **ne vérifie pas** le certificat : un site avec un certificat
-  autosigné ou au nom d'un autre reste OK. `check_api_json.py` et
-  `check_curl -D` le vérifient, avec les autorités du conteneur (voir
+- `check_https` **ne vérifie pas** le certificat : un site avec un certificat
+  autosigné ou au nom d'un autre reste OK. `check_https_verified` et
+  `check_api_json.py` le vérifient, avec les autorités du conteneur (voir
   [HTTP/HTTPS](recettes/http-tls.md#3-vérifier-le-certificat)). Une autorité
   interne s'ajoute à l'image, pas en désactivant la vérification.
 - Les secrets (mot de passe Basic, jeton) ne doivent pas apparaître dans

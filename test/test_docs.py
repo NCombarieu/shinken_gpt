@@ -11,7 +11,9 @@ import functools
 import os
 import pwd
 import re
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -343,6 +345,46 @@ def test_parameters_of_a_module(module):
     # Read by BaseModule for all the modules, but only Livestatus loads the modules it names
     documented = {name for names, _, _ in module["params"] for name in names.split(", ")}
     assert found == documented - {"modules"}
+
+
+def test_restore_of_a_hot_copy(tmp_path):
+    """The commands of the page, while the broker goes on writing."""
+    page = (ROOT / "doc/exploitation/05-sauvegarde-restauration.md").read_text(encoding="utf-8")
+    backup = re.search(r'python3 -c "\n(.*?)\n"\n', page, re.DOTALL).group(1)
+    restore = re.search(r"sh -ec '\n(.*?)'\n", page, re.DOTALL).group(1)
+    live, restored = tmp_path / "live", tmp_path / "restored"
+    live.mkdir()
+    (live / "retention.dat").write_text("new")
+    (live / "retention-backup.dat").write_text("saved")
+
+    def write(count):
+        database.executemany("INSERT INTO logs VALUES (?, ?)", [(i, "x" * 200)
+                                                               for i in range(count)])
+        database.commit()
+
+    # As the module logstore_sqlite
+    database = sqlite3.connect(live / "livestatus.db")
+    database.execute("PRAGMA journal_mode=WAL")
+    database.execute("CREATE TABLE logs (time INT, message TEXT)")
+    database.execute("CREATE INDEX logs_time ON logs (time)")
+    write(20000)
+    subprocess.run([sys.executable, "-c", backup.replace("/var/lib/shinken", str(live))],
+                   check=True, timeout=50)
+    for _ in range(200):
+        write(200)
+    shutil.copytree(live, restored)  # podman volume export, then import
+    database.close()
+
+    subprocess.run(["sh", "-ec", restore.replace("/var/lib/shinken", str(restored))],
+                   check=True, timeout=50)
+    assert sorted(os.listdir(restored)) == ["livestatus.db", "retention.dat"]
+    assert (restored / "retention.dat").read_text() == "saved"
+    database = sqlite3.connect(restored / "livestatus.db")
+    try:
+        assert database.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert database.execute("SELECT count(*) FROM logs").fetchone() == (20000,)
+    finally:
+        database.close()
 
 
 def test_environment_variables():

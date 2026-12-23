@@ -51,6 +51,23 @@ class TestMacroResolver(ShinkenTest):
         hst = self.sched.hosts.find_by_name("test_host_0")
         return (svc, hst)
 
+    # The commands of a detailed e-mail accept two spellings: one is void
+    def test_shipped_detailed_email_commands(self):
+        mr = self.get_mr()
+        (svc, hst) = self.get_hst_svc()
+        for (elt, name) in ((hst, 'host'), (svc, 'service')):
+            with open('../etc/commands/detailled-%s-by-email.cfg' % name) as handle:
+                line = re.search(r'command_line +(.*)', handle.read()).group(1)
+            data = elt.get_data_for_checks()
+            for (customs, description) in (({'_DETAILLEDDESC': 'the  front web'}, 'the  front web'),
+                                           ({'_DETAILLEDESC': 'it costs 5'}, 'it costs 5'),
+                                           ({}, '')):
+                for macro in ('_DETAILLEDDESC', '_DETAILLEDESC'):
+                    elt.customs.pop(macro, None)
+                elt.customs.update(customs)
+                resolved = mr.resolve_simple_macros_in_string(line, data)
+                self.assertIn(' -d "%s" -i ' % description, resolved)
+
     def test_resolv_simple(self):
         mr = self.get_mr()
         (svc, hst) = self.get_hst_svc()

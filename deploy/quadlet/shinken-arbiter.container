@@ -42,6 +42,9 @@ Notify=healthy
 
 [Service]
 Restart=always
+# Sans ce délai, systemd abandonne après cinq échecs rapides, même une fois la
+# cause corrigée
+RestartSec=5
 TimeoutStartSec=300
 TimeoutStopSec=90
 

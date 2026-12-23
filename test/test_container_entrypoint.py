@@ -214,6 +214,132 @@ def test_unknown_role_gives_the_list(container):
     assert container.run("cat", os.devnull).returncode == 0
 
 
+# The files that the daemons cannot read are the ones of another account
+not_root = pytest.mark.skipif(
+    os.getuid() == 0, reason="needs an ordinary account: root reads all the files")
+
+
+def test_symbolic_links_are_followed(container):
+    # Configuration deployed with stow, git or a ConfigMap of Kubernetes
+    text = satellite("scheduler", "scheduler-master", "localhost")
+    container.write("real/s.txt", text)
+    for name in ("schedulers", "real/pollers"):
+        (container.etc / name).mkdir()
+    (container.etc / "schedulers" / "s.cfg").symlink_to("../real/s.txt")
+    (container.etc / "real" / "pollers" / "p.cfg").write_text(
+        satellite("poller", "poller-master", "localhost"))
+    # An absolute link leads outside of the copy
+    (container.etc / "pollers").symlink_to(container.etc / "real" / "pollers")
+    result = container.run("true")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert (container.runtime / "schedulers" / "s.cfg").read_text() == text.replace(
+        "localhost", "scheduler")
+    assert "address         poller\n" in (container.runtime / "pollers" / "p.cfg").read_text()
+    assert (container.etc / "real" / "s.txt").read_text() == text
+
+
+def test_links_that_lead_nowhere_are_kept(container):
+    # The lock of an editor, and a loop
+    container.write("objects/a.cfg", "")
+    (container.etc / "objects" / ".#a.cfg").symlink_to("somebody@example.com.4242")
+    (container.etc / "objects" / "loop").symlink_to(".")
+    result = container.run("true")
+    assert result.returncode == 0
+    assert sorted(os.listdir(container.runtime / "objects")) == [".#a.cfg", "a.cfg"]
+    assert (container.runtime / "objects" / ".#a.cfg").is_symlink()
+
+
+def test_empty_directories_and_modes_are_kept(container):
+    container.write("certs/server.key", "secret")
+    (container.etc / "certs" / "server.key").chmod(0o600)
+    (container.etc / "objects").mkdir()
+    assert container.run("true").returncode == 0
+    assert (container.runtime / "objects").is_dir()
+    assert (container.runtime / "certs" / "server.key").stat().st_mode & 0o777 == 0o600
+
+
+@not_root
+def test_read_only_configuration(container):
+    text = satellite("poller", "poller-master", "localhost")
+    container.write("pollers/p.cfg", text)
+    folders = [container.etc, container.etc / "pollers", container.etc / "daemons"]
+    for path in (container.etc / "pollers" / "p.cfg", *folders):
+        path.chmod(0o555)
+    try:
+        result = container.run("true", SHINKEN_STATUS_WEBUI="1")
+        assert (result.returncode, result.stderr) == (0, "")
+        # And once more, over the first copy
+        assert container.run("true").returncode == 0
+    finally:
+        for path in folders:
+            path.chmod(0o755)
+    assert (container.runtime / "pollers" / "p.cfg").read_text() == text.replace(
+        "localhost", "poller")
+
+
+@not_root
+def test_closed_file_stops_only_the_daemon_that_needs_it(container):
+    container.write("hosts/closed/a.cfg", "")
+    for name in ("certs/server.key", "certs/ca.key", "hosts/b.cfg"):
+        container.write(name, "")
+        (container.etc / name).chmod(0)
+    (container.etc / "hosts" / "closed").chmod(0)
+    try:
+        result = container.run("scheduler")
+        assert result.returncode == 0, result.stderr
+        # Nobody needs the key of the authority
+        message = ("shinken-entrypoint: WARNING: the user %d:%d cannot read %s/%s, chown or chmod "
+                   "it if a daemon needs it")
+        assert sorted(result.stderr.splitlines()) == [
+            message % (os.getuid(), os.getgid(), container.etc, name)
+            for name in ("certs/server.key", "hosts/b.cfg", "hosts/closed")]
+        assert os.listdir(container.runtime / "certs") == ["server.key"]
+        # The arbiter reports them, instead of a start without these hosts
+        for name in ("certs/server.key", "hosts/b.cfg", "hosts/closed/unreadable-directory.cfg"):
+            with pytest.raises(PermissionError):
+                (container.runtime / name).read_text()
+        (container.etc / "hosts" / "b.cfg").chmod(0o644)
+        assert (container.runtime / "hosts" / "b.cfg").read_text() == ""
+    finally:
+        (container.etc / "hosts" / "closed").chmod(0o755)
+
+
+@not_root
+@pytest.mark.parametrize("mode", [0o000, 0o111, 0o444])
+def test_closed_configuration_is_reported(container, mode):
+    container.etc.chmod(mode)
+    try:
+        for args in (("arbiter",), ("arbiter", "-c", "/x.cfg")):
+            result = container.run(*args)
+            assert result.returncode == 2
+            assert result.stderr == ("shinken-entrypoint: the user %d:%d cannot read %s, chown or "
+                                     "chmod it\n" % (os.getuid(), os.getgid(), container.etc))
+        # To look for the reason from the inside
+        assert container.run("shell", "-c", "true", SHINKEN_CONTAINER_DNS="0").returncode == 0
+    finally:
+        container.etc.chmod(0o755)
+
+
+def test_a_full_disk_stops_the_container(container):
+    container.write("objects/a.cfg", "x" * 100000)
+    result = subprocess.run(["sh", "-c", 'ulimit -f 10; exec sh "$0" arbiter', ENTRYPOINT],
+                            env=container.env, capture_output=True, text=True, timeout=60,
+                            check=False)
+    assert result.returncode not in (0, None)
+    assert "shinken-arbiter" not in result.stdout
+
+
+def test_modules_dir_of_another_main_file(container):
+    for name in ("prod.cfg", "conf/paths.cfg", "poller-2.ini"):
+        container.write(name, "a=1\n modules_dir = /var/lib/shinken/modules\n")
+    container.write("notes.txt", "modules_dir=x\n")
+    assert container.run("arbiter", "-c", "/x.cfg").returncode == 0
+    for name in ("prod.cfg", "conf/paths.cfg", "poller-2.ini"):
+        assert (container.runtime / name).read_text() == (
+            "a=1\n modules_dir =/usr/local/lib/shinken/modules\n")
+    assert (container.runtime / "notes.txt").read_text() == "modules_dir=x\n"
+
+
 def test_shipped_configuration(container):
     shutil.copytree(ROOT / "etc", container.etc, dirs_exist_ok=True)
     result = container.run("true", SHINKEN_STATUS_WEBUI="1")

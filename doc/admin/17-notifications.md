@@ -141,14 +141,17 @@ define contact {
 ```
 
 Le mode `detailled-email` ajoute au message des macros personnalisées de
-l'objet (procédure de résolution, impact métier). Attention à l'orthographe,
-différente pour les hôtes et les services :
+l'objet (procédure de résolution, impact métier) :
 
 | Texte | Hôte | Service |
 |---|---|---|
-| Description | `_DETAILLEDDESC` | `_DETAILLEDESC` |
+| Description | `_DETAILLEDDESC` | `_DETAILLEDDESC` |
 | Impact | `_IMPACT` | `_IMPACT` |
 | Actions à mener | — | `_FIXACTIONS` |
+
+Avant, la description d'un service s'appelait `_DETAILLEDESC`, avec un seul « D » au
+milieu. Les deux noms fonctionnent, pour les hôtes comme pour les services :
+définissez l'un ou l'autre.
 
 Il ne concerne que les objets dont `business_impact` vaut au moins 1
 (`min_business_impact` du mode ; un hôte ou un service vaut 2 par défaut).
@@ -227,7 +230,5 @@ Les caractères dangereux en sont déjà retirés (voir
 journal du scheduler. Il s'exécute dans le conteneur reactionner : l'URL du
 webhook doit y être joignable.
 
-Les commandes `notify-*-by-android-sms` d'`etc/commands/` demandent un module
-de reactionner `android_sms` qui n'est pas fourni : elles ne fonctionnent pas
-telles quelles. Les commandes `notify-*-by-xmpp` demandent le paquet Python
+Les commandes `notify-*-by-xmpp` d'`etc/commands/` demandent le paquet Python
 `xmpppy`, absent de l'image.

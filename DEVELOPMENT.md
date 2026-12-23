@@ -62,6 +62,7 @@ dans un seul processus, en trois à quatre minutes, et n'a pas besoin du réseau
 | HTTP et TLS entre daemons | `python -m pytest -q test -k "http or tls or gen_certs"` |
 | Démarrage des daemons | `python -m pytest -q test -k "bad_start or scheduler_init or daemon"` |
 | Les plus lents | `python -m pytest -q test --durations=20` |
+| Les lignes jamais parcourues | `python -m pytest -q test --cov`, après `pip install pytest-cov` |
 
 Le code qui dépend de Python doit passer sur les quatre versions, de 3.11 à 3.14. En
 particulier, Python 3.14 ne crée plus ses processus par `fork` ; `shinken/__init__.py`
@@ -192,8 +193,8 @@ def test_accents():
   ajouter `--port-offset 10000`.
 - `--keep` garde le dossier de travail, avec les journaux. Il est toujours gardé après
   un échec.
-- **La CI ne lance pas `e2e_ha.py`.** Le lancer après une modification du dispatcher,
-  de la rétention ou des liens entre daemons.
+- Lancer `e2e_ha.py` après une modification du dispatcher, de la rétention ou des liens
+  entre daemons.
 
 ### Lancer les daemons à la main
 
@@ -282,11 +283,11 @@ Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 | `packaging` | sdist et wheel : construction, contenu, installation |
 | `lint` | ruff, mypy, fichiers `.lock`, hadolint, shellcheck |
 | `documentation` | liens, pages de référence |
-| `compatibility-tests`, `legacy-suite` | les tests ; Python 3.11 à 3.14 |
+| `compatibility-tests`, `legacy-suite` | les tests ; Python 3.11 à 3.14. Avec 3.13, ils doivent parcourir 80 % du code de `shinken/` |
 | `container`, `distributed-integration` | image, puis `podman-lab.sh` |
 | `native-packages` | paquets de Debian 12, Debian 13 et AlmaLinux 10 |
 | `quadlets` | générateur de quadlets de Podman 5 |
-| `e2e` | `e2e_smoke.py`, sans et avec TLS ; Python 3.13 et 3.14 |
+| `e2e` | `e2e_smoke.py`, sans et avec TLS, puis `e2e_ha.py` ; Python 3.13 et 3.14 |
 
 Les actions GitHub sont données par leur commit, pas par une étiquette :
 `test/test_ci_workflow.py` le vérifie.

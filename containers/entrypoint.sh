@@ -20,9 +20,8 @@
 #     poller, ...), sinon le nom du daemon lui-même (poller_name poller-2 ->
 #     address poller-2 : nommez le service compose comme le daemon).
 #     Une adresse explicite (nom ou IP) n'est jamais touchée.
-#  2. modules_dir de shinken.cfg et des daemons/*.ini est forcé à
-#     SHINKEN_MODULES_DIR (/usr/local/lib/shinken/modules), où l'image installe
-#     les modules.
+#  2. modules_dir des fichiers *.cfg et *.ini est forcé à SHINKEN_MODULES_DIR
+#     (/usr/local/lib/shinken/modules), où l'image installe les modules.
 #  3. si SHINKEN_STATUS_WEBUI=1 : modules/status-webui.cfg est créé si ce
 #     module n'est pas défini (port 8080), et status-webui est ajouté
 #     aux « modules » des brokers à l'adresse locale, et de celui de
@@ -33,6 +32,11 @@
 #     l'adresse locale, dans un pod par exemple : SHINKEN_LIVESTATUS_HOST=127.0.0.1
 #     dans le conteneur de l'arbiter, car c'est lui qui envoie au broker la
 #     configuration de ses modules. Une autre adresse n'est pas touchée.
+#
+# La copie contient le fichier désigné par un lien, pas le lien. Un fichier que le
+# compte des daemons ne peut pas lire y reste un lien vers l'original : un message
+# le nomme, et seul un daemon qui en a besoin s'arrête. certs/ca.key n'est pas
+# copié : aucun daemon n'en a besoin.
 #
 # Secret partagé : les daemons ne répondent qu'aux requêtes qui le portent.
 # Si rien n'est fourni (variable SHINKEN_SHARED_SECRET_FILE, ou fichier
@@ -56,6 +60,10 @@ data_root="${SHINKEN_DATA_DIR:-/var/lib/shinken}"
 fail() {
   echo "shinken-entrypoint: $1" >&2
   exit "${2:-2}"
+}
+
+cannot_read() {
+  echo "the user $(id -u):$(id -g) cannot read $1, chown or chmod it"
 }
 
 enabled() {
@@ -84,6 +92,7 @@ for arg in "$@"; do
   esac
 done
 if [ -n "$default_config" ] && [ ! -f "${config_root}/${default_config}" ]; then
+  [ ! -d "$config_root" ] || [ -x "$config_root" ] || fail "$(cannot_read "$config_root")"
   fail "${default_config} not found in ${config_root}: mount your configuration there"
 fi
 
@@ -91,6 +100,11 @@ provide_shared_secret() {
   [ -z "${SHINKEN_SHARED_SECRET_FILE:-}" ] || return 0
   if [ -e "${config_root}/shared_secret" ]; then
     SHINKEN_SHARED_SECRET_FILE="${config_root}/shared_secret"
+  elif [ "$role" = check ] && [ ! -e "${data_root}/shared_secret" ]; then
+    # The first daemon started will create it. Without this file, the check would ask
+    # the administrator to do it
+    SHINKEN_SHARED_SECRET_FILE=$(mktemp)
+    echo only-for-the-check >"$SHINKEN_SHARED_SECRET_FILE"
   else
     SHINKEN_SHARED_SECRET_FILE="${data_root}/shared_secret"
     # Création atomique : les conteneurs qui démarrent ensemble gardent le même
@@ -206,6 +220,37 @@ rewrite_listen_address() {
   '
 }
 
+copy_config() {
+  # The daemons follow the links: so does the copy, to adapt these files too. What
+  # cannot be read stays a link: only a daemon that needs it stops, with its name.
+  [ -r "$config_root" ] && [ -x "$config_root" ] || fail "$(cannot_read "$config_root")"
+  closed=$(mktemp)
+  (
+    cd "$config_root"
+    find -L . -path ./certs/ca.key -o \
+      \( -type l -o ! -readable -o -type d ! -executable \) -prune -fprint "$closed" -o \
+      \( -type d -o -type f \) -print0 |
+      tar -c --null --no-recursion -h -T - -f - |
+      tar -x -m --no-same-owner --no-same-permissions -C "$runtime_root" -f -
+  )
+  # The directories mounted in the container may be read-only
+  chmod -R u+w "$runtime_root"
+  while IFS= read -r name; do
+    name="${name#./}"
+    if [ -e "${config_root}/${name}" ]; then
+      echo "shinken-entrypoint: WARNING: $(cannot_read "${config_root}/${name}")" \
+        "if a daemon needs it" >&2
+    fi
+    if [ -d "${config_root}/${name}" ]; then
+      # Shinken would ignore it without a word, with the hosts that it may hold
+      mkdir "${runtime_root}/${name}"
+      name="${name}/unreadable-directory.cfg"
+    fi
+    ln -s "${config_root}/${name}" "${runtime_root}/${name}"
+  done <"$closed"
+  rm "$closed"
+}
+
 prepare_container_config() {
   webui=0
   if enabled SHINKEN_STATUS_WEBUI "${SHINKEN_STATUS_WEBUI:-}"; then webui=1; fi
@@ -214,7 +259,7 @@ prepare_container_config() {
   runtime_root="${SHINKEN_RUNTIME_CONFIG:-/tmp/shinken-config}"
   rm -rf "$runtime_root"
   mkdir -p "$runtime_root"
-  cp -R "${config_root}/." "$runtime_root/"
+  copy_config
 
   # 1. Adresses des satellites, et module status-webui des brokers
   defining 'scheduler|poller|reactionner|broker|receiver' | while IFS= read -r cfg; do
@@ -224,8 +269,8 @@ prepare_container_config() {
   # 2. modules_dir (caractères spéciaux de sed protégés)
   modules_dir=$(printf '%s' "${SHINKEN_MODULES_DIR:-/usr/local/lib/shinken/modules}" \
     | sed 's/[\\&#]/\\&/g')
-  for file in "$runtime_root/shinken.cfg" "$runtime_root"/daemons/*.ini; do
-    [ -f "$file" ] || continue
+  { grep -rlE --include='*.cfg' --include='*.ini' '^[[:space:]]*modules_dir[[:space:]]*=' \
+    "$runtime_root" || true; } | while IFS= read -r file; do
     sed -i -E "s#^([[:space:]]*modules_dir[[:space:]]*=).*#\1${modules_dir}#" "$file"
   done
 
@@ -252,7 +297,7 @@ EOF
 }
 
 case "$role" in
-  arbiter|scheduler|broker|poller|reactionner|receiver) provide_shared_secret ;;
+  arbiter|scheduler|broker|poller|reactionner|receiver|check) provide_shared_secret ;;
 esac
 prepare_container_config
 

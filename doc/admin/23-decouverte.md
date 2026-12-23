@@ -158,12 +158,17 @@ Un nom que Shinken connaît comme propriété d'hôte ou de service (`use`,
 filtre.
 
 Le script `nmap` donne `isup`, `os`, `osversion`, `ostype`, `osvendor`,
-`macvendor`, `openports`, `fqdn` et `ip`. La donnée `ip` devient `address`. Les
-autres servent aux filtres, et ne sont pas écrites dans les fichiers.
+`macvendor`, `openports`, `fqdn`, `ip`, et `parents` si le scan a l'option
+`--traceroute`. Deux données sont écrites dans les fichiers : `ip`, qui devient
+`address`, et `parents`, les routeurs qui mènent à l'hôte (voir
+[parents](13-dependances-escalades.md#parents-topologie-réseau)). Les autres ne servent qu'aux filtres.
+
+`parents` ne contient que des hôtes trouvés par la même découverte. Si vous ne copiez
+pas le routeur dans `etc/hosts/`, retirez cette ligne : l'arbiter refuse un parent
+inconnu. Une règle `parents` écrit autre chose à la place.
 
 La règle fournie `HostGeneric` a l'ordre 999 pour que `generic-host` soit le
-**dernier** modèle. Les règles fournies `fs_*` sont des exemples : elles ajoutent
-des modèles (`fs_root`, `fs_var`…) qui ne sont pas livrés.
+**dernier** modèle.
 
 ## Script de second niveau
 

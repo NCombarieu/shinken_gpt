@@ -53,7 +53,7 @@ habituel à l'escalade pour prévenir les deux. Voir
 
 ### Mon site a un certificat invalide et le check HTTPS reste OK.
 
-`check_https` ne vérifie pas le certificat. Utilisez `check_curl -D`, voir
+`check_https` ne vérifie pas le certificat. Utilisez `check_https_verified`, voir
 [vérifier le certificat](admin/recettes/http-tls.md#3-vérifier-le-certificat).
 
 ### Thruk n'affiche aucun hôte.

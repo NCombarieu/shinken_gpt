@@ -89,6 +89,16 @@ def test_systemd_leaves_the_time_of_a_clean_stop(units, role):
     assert systemd > 60
 
 
+@pytest.mark.parametrize("role", ROLES)
+def test_systemd_never_gives_up(role):
+    # By default a unit that starts 5 times in 10 seconds is "failed" for good: a
+    # configuration repaired later would not bring the arbiter back
+    text = (QUADLETS / ("shinken-%s.container" % role)).read_text(encoding="utf-8")
+    service = text.partition("\n[Service]\n")[2]
+    assert "\nRestart=always\n" in "\n" + service
+    assert 5 * int(re.search(r"(?m)^RestartSec=(\d+)$", service).group(1)) > 10
+
+
 def test_backup_page_names_the_volumes_of_the_quadlets():
     names = [re.search(r"(?m)^VolumeName=(\S+)$", path.read_text(encoding="utf-8")).group(1)
              for path in sorted(QUADLETS.glob("*.volume"))]

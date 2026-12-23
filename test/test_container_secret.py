@@ -59,6 +59,21 @@ def test_given_secret_is_used_and_nothing_is_created(container, monkeypatch, whe
     assert os.listdir(container / "data") == []
 
 
+def test_check_does_not_ask_for_a_secret(container, monkeypatch):
+    # The first daemon creates it: the check has another file meanwhile
+    (container / "tmp").mkdir()
+    monkeypatch.setenv("TMPDIR", str(container / "tmp"))
+    path, secret = start("check").communicate(timeout=50)[0].splitlines()
+    assert os.path.dirname(path) == str(container / "tmp")
+    assert secret
+    assert os.listdir(container / "data") == []
+    # Afterwards, it reads the one of the daemons
+    start("poller").communicate(timeout=50)
+    created = container / "data" / "shared_secret"
+    assert start("check").communicate(timeout=50)[0].splitlines()[-2:] == [
+        str(created), created.read_text().strip()]
+
+
 def test_container_stops_when_the_secret_cannot_be_created(container):
     (container / "data").rmdir()
     entrypoint = start("poller")

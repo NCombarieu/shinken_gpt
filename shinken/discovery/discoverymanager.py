@@ -86,6 +86,16 @@ def clean_name(name):
     return re.sub(r'[^\w .:@/-]', '', clean_value(name)).lstrip(' .-/')
 
 
+def get_host_name(name, strip_fqdn):
+    """The name of the host in the configuration, void if nothing remains of it."""
+    name = name.strip()
+    # We can choose to keep only the basename of the nameid, so strip the fqdn
+    # But not if it's a plain ipv4 addr
+    if strip_fqdn and not is_ipv4_addr(name):
+        name = name.split('.', 1)[0]
+    return clean_name(name)
+
+
 def get_file_name(name):
     """The name of the file, or of the directory, of an object."""
     return name.replace('/', '_')
@@ -100,12 +110,7 @@ def parse_disco_line(line, strip_fqdn):
     name, sep, data = line.partition('::')
     if not sep:
         return None, None, None
-    name = name.strip()
-    # We can choose to keep only the basename of the nameid, so strip the fqdn
-    # But not if it's a plain ipv4 addr
-    if strip_fqdn and not is_ipv4_addr(name):
-        name = name.split('.', 1)[0]
-    name = clean_name(name)
+    name = get_host_name(name, strip_fqdn)
     if not name:
         print('Bad host name, I ignore the line %r' % line)
         return None, None, None
@@ -160,6 +165,8 @@ class DiscoveredHost(object):
                  strip_fqdn=True, runners_timeout=3600):
         self.name = name
         self.data = {}
+        # The names of the hosts of the configuration, known at the end
+        self.parents = []
         self.rules = rules
         self.runners = runners
         self.merge = merge
@@ -187,6 +194,8 @@ class DiscoveredHost(object):
         # Set address directive if an ip exists
         if 'ip' in self.data:
             d['address'] = clean_value(self.data['ip'])
+        if final_phase and self.parents:
+            d['parents'] = ','.join(self.parents)
 
         self.matched_rules.sort(key=lambda rule: rule.discoveryrule_order)
         # The rules of the services are for their own files
@@ -584,8 +593,26 @@ class DiscoveryManager:
                 print("DBG", r.current_launch)
 
 
+    # Give to each host the parents that will be in the configuration: a host with an
+    # unknown parent, or with itself as parent, would be refused.
+    def link_parents(self):
+        # With merge, a runner can give another name to a host
+        final_names = {name: dh.name for (name, dh) in self.disco_data.items()}
+        parents = {}
+        for dh in self.disco_data.values():
+            names = parents.setdefault(dh.name, [])
+            for name in split_values(dh.data.get('parents', '')):
+                name = get_host_name(name, self.conf.strip_idname_fqdn)
+                name = final_names.get(name, name)
+                if name in final_names.values() and name not in names and name != dh.name:
+                    names.append(name)
+        for dh in self.disco_data.values():
+            dh.parents = parents[dh.name]
+
+
     # Write all configuration we've got
     def write_config(self):
+        self.link_parents()
         # With merge, several entries can have the same final name: only keep the
         # first one, with the macros of the others
         hosts = {}

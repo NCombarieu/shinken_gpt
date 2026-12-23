@@ -136,17 +136,12 @@ L'argument (`check_load`) est la commande envoyée : ignorée avec un
 ```bash
 podman-compose exec poller /usr/lib/nagios/plugins/check_by_ssh \
     -H 192.0.2.10 -l supervision -i /etc/shinken/ssh_keys/id_ed25519 \
-    -o StrictHostKeyChecking=accept-new -t 15 -C check_load
+    -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -t 15 -C check_load
 ```
 
-**Lancez cette commande deux fois.** La première connexion enregistre la clé
-d'hôte du serveur dans `/var/lib/shinken/.ssh/known_hosts` (volume persistant),
-et le plugin rend alors UNKNOWN avec
-`Remote command execution failed: Warning: Permanently added …`. La seconde donne
-le vrai résultat. Dans Shinken, c'est le premier check de chaque serveur : il est
-relancé au bout d'une minute, sans notification.
-
-Une clé d'hôte qui change ensuite fait échouer le check, ce qui est voulu.
+La première connexion enregistre la clé d'hôte du serveur dans
+`/var/lib/shinken/.ssh/known_hosts` (volume persistant). Une clé d'hôte qui change
+ensuite fait échouer le check, ce qui est voulu.
 
 ## Dépannage
 
@@ -160,7 +155,8 @@ podman-compose exec poller ssh -i /etc/shinken/ssh_keys/id_ed25519 \
 
 | Message | Cause |
 |---|---|
-| `Warning: Permanently added …` | première connexion à ce serveur : normal une fois |
+| `Warning: Permanently added …`, ou la bannière du serveur | commande maison, ou fournie par une version précédente, sans `-o LogLevel=ERROR` : ajoutez l'option |
+| `Remote command '…' returned status 255` | `ssh` a échoué sans que `LogLevel=ERROR` laisse passer la raison, par exemple un serveur trop ancien (`Unable to negotiate … no matching key exchange method`) : lancez `ssh` lui-même |
 | `@@@@@@@@@@` (une ligne de `@`) | un avertissement d'OpenSSH, à lire avec `ssh` : soit la clé d'hôte du serveur a changé (`REMOTE HOST IDENTIFICATION HAS CHANGED`), soit la clé privée est lisible par d'autres (`UNPROTECTED PRIVATE KEY FILE`) |
 | `Permission denied (publickey)` | clé publique absente ou mal copiée, droits de `~/.ssh` trop ouverts côté serveur supervisé |
 | `Load key ...: Permission denied` | la clé privée n'appartient pas à l'UID 10001 : refaire l'étape 1 avec `podman unshare` |

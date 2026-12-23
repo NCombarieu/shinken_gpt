@@ -117,6 +117,45 @@ def test_nmap_command(run, tmp_path):
         "discovery/nmap_discovery_runner.py", "-t", "srv", PATH=str(tmp_path), code=2)
 
 
+SMBCLIENT = """#!%s
+import os, sys
+with open(os.environ["RECORD"], "w") as handle:
+    handle.write("%%r %%s" %% (sys.argv[1:], os.environ.get("PASSWD")))
+print("Disk|docs|\\nPrinter|hp|")
+"""
+
+
+def test_password_of_the_windows_shares(run, tmp_path):
+    """Nobody else sees it: neither in the processes, nor in the messages."""
+    (tmp_path / "bin").mkdir()
+    smbclient = tmp_path / "bin" / "smbclient"
+    smbclient.write_text(SMBCLIENT % sys.executable)
+    smbclient.chmod(0o755)
+    (tmp_path / "password").write_text("s%cret pw\n")
+    record = tmp_path / "record"
+    script = "discovery/windows_shares_discovery_runner.py"
+    args = [script, "-d", "-H", "srv", "-u", "LAB\\bob"]
+    env = {"PATH": "%s:%s" % (tmp_path / "bin", os.environ["PATH"]), "RECORD": str(record),
+           "PASSWD": "mine"}
+    for options, more in ((["-p", "s%cret pw"], {"SHINKEN_SMB_PASSWORD": "x"}),
+                          (["--password-file", tmp_path / "password"], {}),
+                          ([], {"SHINKEN_SMB_PASSWORD": "s%cret pw"})):
+        output = run(*args, *options, **env, **more)
+        assert record.read_text() == "%r s%%cret pw" % (
+            ["--user", "LAB\\bob", "--grepable", "-L", "srv"],)
+        assert "cret" not in output
+        assert "srv::_shares=docs\n" in output
+    # As a guest, without a question
+    run(script, "-H", "srv", **env)
+    assert record.read_text() == "['--user', 'guest%', '--grepable', '-L', 'srv'] None"
+    assert "Error reading the password file" in run(*args, "--password-file", "absent", code=2)
+    smbclient.unlink()
+    env["PATH"] = str(tmp_path / "bin")
+    output = run(*args, "-p", "s%cret pw", code=2, **env)
+    assert "Error in launching command" in output
+    assert "cret" not in output
+
+
 # ----------------------------------------------------------------------
 # Passwords
 # ----------------------------------------------------------------------

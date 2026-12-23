@@ -5,8 +5,9 @@
 #   (format docker : le format OCI par défaut de Podman supprime le HEALTHCHECK)
 #   podman-compose up -d
 #
-# Pour un démarrage automatique au boot, préférez les quadlets de deploy/quadlet/
-# (podman-compose ne relance rien après un redémarrage de l'hôte).
+# Pour un démarrage automatique au boot, préférez les quadlets de deploy/quadlet/ :
+# podman-compose ne relance rien après un redémarrage de l'hôte, sauf si
+# podman-restart.service est activé (doc/exploitation/04-demarrage-au-boot.md).
 name: shinken
 
 x-shinken: &shinken
@@ -21,7 +22,8 @@ x-shinken: &shinken
   # Image versionnée : gardez l'ancienne version pour pouvoir revenir en arrière
   # (SHINKEN_VERSION=<ancienne> podman-compose up -d).
   image: localhost/shinken:${SHINKEN_VERSION:-2.4.3}
-  restart: unless-stopped
+  # Seule politique que podman-restart.service relance au boot
+  restart: always
   environment:
     TZ: ${TZ:-Europe/Paris}
     SHINKEN_CONTAINER_DNS: "1"
@@ -142,7 +144,7 @@ services:
   influxdb:
     profiles: ["experimental-metrics"]
     image: docker.io/library/influxdb:2.7-alpine
-    restart: unless-stopped
+    restart: always
     ports:
       - "127.0.0.1:8086:8086"
     environment:
@@ -165,7 +167,7 @@ services:
   grafana:
     profiles: ["experimental-metrics"]
     image: docker.io/grafana/grafana:${GRAFANA_VERSION:-11.6.0}
-    restart: unless-stopped
+    restart: always
     ports:
       - "127.0.0.1:3000:3000"
     environment:

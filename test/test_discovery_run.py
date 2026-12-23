@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from shinken.objects.config import Config
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # A runner writes the content of its file. Its arguments are kept, to know what it got
@@ -343,6 +345,39 @@ class TestModules(DiscoveryTest):
         self.assertIn("The host 'srv-1' already exists in the database", self.log)
 
 
+class TestParents(DiscoveryTest):
+
+    SCAN = '''gw.example.com::isup=1
+gw.example.com::role=router
+gw.example.com::parents=gw.example.com
+192.0.2.1::isup=1
+192.0.2.1::role=router
+srv.example.com::isup=1
+srv.example.com::parents=gw.example.com, 192.0.2.1, unknown.example.com, gw
+'''
+
+    def parents(self, *rules, options=()):
+        config = self.runner('scan', self.SCAN) + rule('up', isup='1', use='generic-host')
+        files = self.discover(config + ''.join(rules), *options)
+        return {name.split('/')[0]: self.properties(content).get('parents')
+                for name, content in files.items()}
+
+    def test_parents(self):
+        """Only the hosts that are written: the arbiter refuses an unknown parent."""
+        self.assertEqual({'gw': None, '192.0.2.1': None, 'srv': 'gw,192.0.2.1'}, self.parents())
+
+    def test_rules_have_the_last_word(self):
+        self.assertEqual({'gw': 'core', '192.0.2.1': 'core', 'srv': 'gw,core'}, self.parents(
+            rule('core', isup='1', plus_parents='core', minus_parents='192.0.2.1')))
+        self.assertEqual({'gw': 'core', '192.0.2.1': 'core', 'srv': 'core'}, self.parents(
+            rule('core', isup='1', parents='core'), options=['-w']))
+
+    def test_merge(self):
+        """The parents take the names that the hosts have at the end."""
+        self.assertEqual({'router': None, 'srv': 'router'}, self.parents(
+            self.runner('name', 'router::sysname=router', role='router'), options=['--merge']))
+
+
 class TestSecondLevel(DiscoveryTest):
     """A runner with a filter is launched for each host that it matches."""
 
@@ -481,13 +516,31 @@ with open(sys.argv[-1], 'w') as handle:
     handle.write('<nmaprun><host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>'
                  '<hostnames><hostname name="web1.example.com"/></hostnames><ports>'
                  '<port protocol="tcp" portid="22"><state state="open"/></port></ports></host>'
-                 '<host><status state="up"/><address addr="192.0.2.11" addrtype="ipv4"/></host>'
+                 '<host><status state="up"/><address addr="192.0.2.11" addrtype="ipv4"/>'
+                 '<trace><hop ttl="1" ipaddr="192.0.2.10" host="web1.example.com"/>'
+                 '<hop ttl="2" ipaddr="192.0.2.11"/></trace></host>'
                  '<host><status state="down"/><address addr="192.0.2.12" addrtype="ipv4"/></host>'
                  '</nmaprun>')
 """ % sys.executable
 
 
 class TestShippedConfiguration(DiscoveryTest):
+
+    def test_templates_of_the_rules_exist(self):
+        """Otherwise the arbiter refuses the hosts that are found."""
+        config = Config()
+        config.read_config_silent = 1
+        names = {template['name'][0]
+                 for objects in config.read_config_buf(config.read_config(
+                     [os.path.join(REPO, 'etc', 'shinken.cfg')])).values()
+                 for template in objects if 'name' in template}
+        self.assertIn('generic-host', names)
+        rules = config.read_config_buf(config.read_config(
+            [os.path.join(REPO, 'etc', 'discovery', 'discovery_rules.cfg')]))['discoveryrule']
+        self.assertNotEqual([], rules)
+        for rule in rules:
+            used = ','.join(rule.get('use', []) + rule.get('+use', [])).split(',')
+            self.assertEqual([], [name for name in used if name and name not in names], rule)
 
     def test_nmap(self):
         """The configuration of etc/, the real runner and a fake nmap."""
@@ -514,6 +567,7 @@ class TestShippedConfiguration(DiscoveryTest):
         self.assertEqual({'web1/web1.cfg', '192.0.2.11/192.0.2.11.cfg'}, set(files))
         self.assertEqual({'host_name': 'web1', 'address': '192.0.2.10', 'use': 'generic-host'},
                          self.properties(files['web1/web1.cfg']))
+        self.assertEqual('web1', self.properties(files['192.0.2.11/192.0.2.11.cfg'])['parents'])
 
 
 if __name__ == '__main__':

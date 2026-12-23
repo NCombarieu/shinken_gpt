@@ -110,6 +110,9 @@ print(os.path.join(os.path.dirname(sys.executable), name))')
     # The build root must not appear in the packages: first line of each script,
     # command in pyvenv.cfg. The scripts of activation are for a shell.
     rm -f "$venv"/bin/[Aa]ctivate* "$venv/.gitignore"
+    # pip installs bottle.py there too, as a script. The commands would import this one
+    # before the library, and root would leave a __pycache__ unknown to the packages.
+    rm -f "$venv"/bin/*.py
     grep -rlIF "$root" "$venv/bin" "$venv/pyvenv.cfg" | while IFS= read -r file; do
         sed -i "s|$root/|/|g" "$file"
     done
