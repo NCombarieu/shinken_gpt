@@ -2496,7 +2496,7 @@ class Config(Item):
                               (o.get("host_name", ""), o.get("service_description", "")))
             elif hasattr(container, "name_property"):
                 np = container.name_property
-                objs = sorted(objs, key=lambda o: getattr(o, np, ''))
+                objs = sorted(objs, key=lambda o: o.get(np) or '')
             dmp[category] = objs
 
         if f is None:

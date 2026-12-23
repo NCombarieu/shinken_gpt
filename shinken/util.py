@@ -145,7 +145,10 @@ def jsonify_r(obj):
             if isinstance(v, set):
                 v = list(v)
             if isinstance(v, list):
-                v = sorted(v)
+                try:
+                    v = sorted(v)
+                except TypeError:
+                    pass  # The elements cannot be compared: keep the order
             json.dumps(v)
             res[prop] = v
         except Exception as exp:
@@ -832,7 +835,7 @@ def parse_memory_expr(expr):
     try:
         if expr.endswith("K"):
             value = float(expr[:-1]) * 1024
-        if expr.endswith("M"):
+        elif expr.endswith("M"):
             value = float(expr[:-1]) * 1048576
         elif expr.endswith("G"):
             value = float(expr[:-1]) * 1073741824
