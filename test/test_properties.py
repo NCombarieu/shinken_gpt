@@ -189,10 +189,6 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
     prop_class = shinken.property.LogLevelProp
 
     def test_pythonize(self):
-        # TODO: fix for python3
-        if PY3:
-            return
-        
         p = self.prop_class()
         self.assertEqual(p.pythonize("NOTSET"), 0)
         self.assertEqual(p.pythonize("DEBUG"), 10)
@@ -204,6 +200,11 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
         #self.assertEqual(p.pythonize("FATAL"), 50)
         self.assertEqual(p.pythonize("CRITICAL"), 50)
         self.assertEqual(p.pythonize(["NOTSET", "CRITICAL"]), 50)
+        self.assertEqual(p.pythonize(" info "), 20)
+        self.assertEqual(p.pythonize("20"), 20)
+        self.assertEqual(p.pythonize(20), 20)
+        for bad in ("FOO", "", "-1"):
+            self.assertRaises(shinken.property.PythonizeError, p.pythonize, bad)
 
 
 ## :todo: fix DictProp error if no `elts_prop` are passed

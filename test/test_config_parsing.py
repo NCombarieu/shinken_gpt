@@ -2,11 +2,13 @@
 
 # How the configuration files are cut into objects and parameters.
 
+import logging
 import os
 from unittest import mock
 
 from conf_from_text import ConfFromText, unittest
 
+from shinken.daemon import Daemon
 from shinken.objects.config import Config
 
 
@@ -100,6 +102,30 @@ class TestParameters(ConfFromText):
         for (line, name) in enumerate(('cfg_file', 'cfg_dir', 'triggers_dir'), 4):
             self.assert_refused(name, 'no = sign', 'shinken.cfg:%d' % line)
         self.assert_refused('nope.cfg', 'Cannot open')
+
+    def test_log_level(self):
+        for level, expected in (('info', 20), ('ERROR', 40), ('10', 10)):
+            self.load("define host{\n use gen-host\n host_name h\n}\n", 'log_level=%s' % level)
+            self.assert_correct()
+            self.assertEqual(expected, self.conf.log_level)
+        self.load('', 'log_level=FOO')
+        self.assert_refused('log_level', "'FOO'", 'WARNING', 'shinken.cfg:4')
+
+    def test_log_level_of_a_daemon(self):
+        ini = os.path.join(os.path.dirname(self.write_conf('')), 'daemon.ini')
+        for level, expected in (('info', logging.INFO), ('FOO', None)):
+            with open(ini, 'w', encoding='utf-8') as fd:
+                fd.write('[daemon]\nlog_level=%s\n' % level)
+            daemon = Daemon('test', ini, False, False, False, '')
+            with mock.patch('shinken.daemon.logger.error') as error:
+                if expected is None:
+                    self.assertRaises(SystemExit, daemon.parse_config_file)
+                    message = error.call_args[0][0] % error.call_args[0][1:]
+                    for text in ('log_level', "'FOO'", 'daemon.ini', 'WARNING'):
+                        self.assertIn(text, message)
+                else:
+                    daemon.parse_config_file()
+                    self.assertEqual(expected, daemon.log_level)
 
 
 if __name__ == '__main__':
