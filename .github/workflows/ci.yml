@@ -130,6 +130,24 @@ jobs:
         # test/libexec: scripts that are wrong on purpose
         run: git ls-files -z '*.sh' ':!test/libexec' | xargs -0 shellcheck -S warning
 
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      # The reference pages are generated from the code, that must be importable
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Links between the pages
+        run: python doc/tools/check_links.py
+      - name: Reference pages are up to date
+        run: python doc/tools/gen_reference.py --check
+
   compatibility-tests:
     runs-on: ubuntu-latest
     strategy:
