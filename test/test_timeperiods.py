@@ -129,9 +129,12 @@ class TestTimeperiods(ShinkenTest):
         print("GO" * 10)
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 22:00:00", "%d %b %Y %H:%M:%S"))
         t_next_inv = t.get_next_invalid_time_from_t(july_the_12)
+        # 07:00:00 is the last valid second
+        self.assertFalse(t.is_time_valid(t_next_inv))
+        self.assertTrue(t.is_time_valid(t_next_inv - 1))
         t_next_inv = time.asctime(time.localtime(t_next_inv))
         print("RES:", t_next_inv)  # , t.is_time_valid(july_the_12)
-        self.assertEqual("Tue Jul 13 07:01:00 2010", t_next_inv)
+        self.assertEqual("Tue Jul 13 07:00:01 2010", t_next_inv)
         
         # Now ask about at 00:00 time?
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 00:00:00", "%d %b %Y %H:%M:%S"))
@@ -474,6 +477,43 @@ class TestTimeperiods(ShinkenTest):
         self.assertEqual("Wed Jul 14 00:00:00 2010", t_next_invalid)
     
     
+    def get_period(self, hours, excludes=()):
+        """A period with the same hours every day, and its excludes"""
+        t = Timeperiod()
+        t.timeperiod_name = hours
+        for day in ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'):
+            t.resolve_daterange(t.dateranges, '%s %s' % (day, hours))
+        t.exclude = [self.get_period(exclude) for exclude in excludes]
+        return t
+
+    def test_next_invalid_time_with_excludes(self):
+        # Tuesday, March 3rd 2026
+        def at(hour, minute=0, sec=0):
+            return int(time.mktime((2026, 3, 3, hour, minute, sec, 0, 0, -1)))
+
+        day = self.get_period('08:00-18:00', ['12:00-14:00'])
+        self.assertEqual(at(12), day.get_next_invalid_time_from_t(at(10)))
+        self.assertEqual(at(18, 0, 1), day.get_next_invalid_time_from_t(at(15)))
+        self.assertEqual(at(13), day.get_next_invalid_time_from_t(at(13)))
+        full = self.get_period('00:00-24:00', ['12:00-14:00'])
+        self.assertEqual(at(12), full.get_next_invalid_time_from_t(at(10)))
+        self.assertEqual(at(24 + 12), full.get_next_invalid_time_from_t(at(15)))
+        several = self.get_period('00:00-24:00', ['16:00-17:00', '12:00-14:00'])
+        self.assertEqual(at(12), several.get_next_invalid_time_from_t(at(10)))
+        self.assertEqual(at(16), several.get_next_invalid_time_from_t(at(15)))
+
+    def test_always_valid_is_answered_quickly(self):
+        # Asked at each turn of the scheduler for a maintenance period: it was looked for
+        # minute by minute over a year, two seconds long
+        full = self.get_period('00:00-24:00')
+        calls = []
+        daterange = full.dateranges[0]
+        is_time_valid = daterange.is_time_valid
+        daterange.is_time_valid = lambda t: calls.append(t) or is_time_valid(t)
+        now = int(time.time())
+        self.assertGreater(full.get_next_invalid_time_from_t(now), now + 365 * 86400)
+        self.assertLess(len(calls), 2000)
+
     def test_issue_1385(self):
         '''
         https://github.com/naparuba/shinken/issues/1385

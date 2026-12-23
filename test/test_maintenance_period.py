@@ -59,6 +59,25 @@ class TestMaintPeriod(ShinkenTest):
         # This one got nothing :)
         self.assertIs(None, svc3.maintenance_period)
 
+    def test_downtime_ends_where_an_exclude_starts(self):
+        host = self.sched.hosts.find_by_name("test_nobody")
+        lunch = Timeperiod()
+        lunch.timeperiod_name = 'lunch'
+        lunch.resolve_daterange(lunch.dateranges, 'tuesday 12:00-14:00')
+        maintenance = Timeperiod()
+        maintenance.timeperiod_name = 'maintenance'
+        maintenance.resolve_daterange(maintenance.dateranges, 'tuesday 08:00-18:00')
+        maintenance.exclude = [lunch]
+        host.maintenance_period = maintenance
+
+        # Tuesday, March 3rd 2026
+        now, noon, evening = [int(time.mktime((2026, 3, 3, hour, 0, 0, 0, 0, -1)))
+                              for hour in (10, 12, 18)]
+        self.assertEqual((now, noon - 1), self.sched.get_maintenance_dt_times(now, host))
+        self.assertEqual((None, None), self.sched.get_maintenance_dt_times(noon, host))
+        self.assertEqual((evening - 7200, evening),
+                         self.sched.get_maintenance_dt_times(evening - 7200, host))
+
     def test_check_enter_downtime(self):
         test_router_0 = self.sched.hosts.find_by_name("test_router_0")
         test_host_0 = self.sched.hosts.find_by_name("test_host_0")

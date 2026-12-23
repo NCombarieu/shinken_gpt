@@ -98,6 +98,10 @@ from shinken.property import IntegerProp, StringProp, ListProp, BoolProp
 from shinken.log import logger, naglog_result
 
 
+# The searches give up after one year (and one minute, to see the same time again)
+MAX_SEARCH_TIME = 366 * 86400 + 60
+
+
 # The day of an entry of a timeperiod: "monday 1 september" for
 # "monday 1 september     00:00-24:00"
 def get_entry_day(entry):
@@ -224,12 +228,6 @@ class Timeperiod(Item):
         except KeyError:
             return None
 
-    def find_next_invalid_time_from_cache(self, t):
-        try:
-            return self.invalid_cache[t]
-        except KeyError:
-            return None
-
     # will look for active/un-active change. And log it
     # [1327392000] TIMEPERIOD TRANSITION: <name>;<from>;<to>
     # from is -1 on startup.  to is 1 if the timeperiod starts
@@ -344,115 +342,26 @@ class Timeperiod(Item):
         return local_min
 
     def get_next_invalid_time_from_t(self, t):
-        # print '\n\n', self.get_name(), 'Search for next invalid from',
-        # time.asctime(time.localtime(t)), t
+        """Return the first timestamp >= ``t`` outside this period or inside one of its excludes.
+        If the period is always valid, it is a timestamp one year after ``t``."""
         t = int(t)
+        if t in self.invalid_cache:
+            return self.invalid_cache[t]
+
         original_t = t
-        still_loop = True
+        limit = t + MAX_SEARCH_TIME
+        while t < limit and self.is_time_valid(t):
+            # The end of the dateranges we are in, or the start of an exclude before it
+            next_times = [tp.get_next_valid_time_from_t(t) for tp in self.exclude]
+            next_times = [next_t for next_t in next_times if next_t is not None]
+            next_times.append(max(dr.get_next_invalid_time_from_t(t) for dr in self.dateranges
+                                  if dr.is_time_valid(t)))
+            t = min(next_times)
+        res = min(t, limit)
 
-        # First try to find in cache
-        res_from_cache = self.find_next_invalid_time_from_cache(t)
-        if res_from_cache is not None:
-            return res_from_cache
-
-        # Then look, maybe t is already invalid
-        if not self.is_time_valid(t):
-            return t
-
-        local_min = t
-        res = None
-        # Loop for all minutes...
-        while still_loop:
-            # print "Invalid loop with", time.asctime(time.localtime(local_min))
-
-            dr_mins = []
-            # val_valids = []
-            # val_inval = []
-            # But maybe we can find a better solution with next invalid of standard dateranges
-            # print self.get_name(),
-            # "After valid of exclude, local_min =", time.asctime(time.localtime(local_min))
-            for dr in self.dateranges:
-                # print self.get_name(),
-                # "Search a next invalid from DR", time.asctime(time.localtime(local_min))
-                # print dr.__dict__
-                m = dr.get_next_invalid_time_from_t(local_min)
-
-                # print self.get_name(), "Dr", dr.__dict__,
-                # "give me next invalid", time.asctime(time.localtime(m))
-                if m is not None:
-                    # But maybe it's invalid for this dr, but valid for other ones.
-                    # if not self.is_time_valid(m):
-                    #     print "Final: Got a next invalid at", time.asctime(time.localtime(m))
-                    dr_mins.append(m)
-                    # if not self.is_time_valid(m):
-                    #    val_inval.append(m)
-                    # else:
-                    #    val_valids.append(m)
-                    #    print "Add a m", time.asctime(time.localtime(m))
-                    # else:
-                    #     print dr.__dict__
-                    #     print "FUCK bad result\n\n\n"
-            # print "Inval"
-            # for v in val_inval:
-            #    print "\t", time.asctime(time.localtime(v))
-            # print "Valid"
-            # for v in val_valids:
-            #    print "\t", time.asctime(time.localtime(v))
-
-            if dr_mins != []:
-                local_min = min(dr_mins)
-                # Take the minimum valid as lower for next search
-                # local_min_valid = 0
-                # if val_valids != []:
-                #    local_min_valid = min(val_valids)
-                # if local_min_valid != 0:
-                #    local_min = local_min_valid
-                # else:
-                #    local_min = min(dr_mins)
-                # print "UPDATE After dr: found invalid local min:",
-                #  time.asctime(time.localtime(local_min)),
-                #  "is valid", self.is_time_valid(local_min)
-
-            # print self.get_name(),
-            # 'Invalid: local min', local_min #time.asctime(time.localtime(local_min))
-            # We do not loop unless the local_min is not valid
-            if not self.is_time_valid(local_min):
-                still_loop = False
-            else:  # continue until we reach too far..., in one minute
-                # After one month, go quicker...
-                if local_min > original_t + 3600 * 24 * 30:
-                    local_min += 3600
-                else:  # else search for 1min precision
-                    local_min += 60
-                # after one year, stop.
-                if local_min > original_t + 3600 * 24 * 366 + 1:  # 60*24*366 + 1:
-                    still_loop = False
-            # print "Loop?", still_loop
-            # if we've got a real value, we check it with the exclude
-            if local_min is not None:
-                # Now check if local_min is not valid
-                for tp in self.exclude:
-                    # print self.get_name(),
-                    # "we check for invalid",
-                    # time.asctime(time.localtime(local_min)), 'with tp', tp.name
-                    if tp.is_time_valid(local_min):
-                        still_loop = True
-                        # local_min + 60
-                        local_min = tp.get_next_invalid_time_from_t(local_min + 60)
-                        # No loop more than one year
-                        if local_min > original_t + 60 * 24 * 366 + 1:
-                            still_loop = False
-                            res = None
-
-            if not still_loop:  # We find a possible value
-                # We take the result the minimal possible
-                if res is None or local_min < res:
-                    res = local_min
-
-        # print "Finished Return the next invalid", time.asctime(time.localtime(local_min))
         # Ok, we update the cache...
-        self.invalid_cache[original_t] = local_min
-        return local_min
+        self.invalid_cache[original_t] = res
+        return res
 
     def has(self, prop):
         return hasattr(self, prop)
