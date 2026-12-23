@@ -129,6 +129,20 @@ def test_scheduler_that_does_not_answer_at_all(poller, caplog):
     assert "3 results are lost" in caplog.text
 
 
+@pytest.mark.parametrize("others", [0, 1])
+def test_last_results_of_a_scheduler_that_was_removed(poller, others):
+    removed, other = FakeScheduler(), FakeScheduler()
+    with http_daemon_serving(removed) as port, http_daemon_serving(other) as other_port:
+        add_scheduler(poller, port, 1, 2)
+        if others:
+            add_scheduler(poller, other_port)
+        poller.interface.remove_from_conf("0")
+        poller.interrupted = True
+        with pytest.raises(SystemExit):
+            poller.request_stop()
+    assert removed.results == [1, 2]
+
+
 def test_last_results_are_bounded_whatever_the_number_of_schedulers(poller, monkeypatch):
     monkeypatch.setattr("shinken.satellite.LAST_RESULTS_TIME", 2)
     with socket.create_server(("127.0.0.1", 0)) as frozen:

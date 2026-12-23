@@ -633,6 +633,50 @@ class TestKilledWorker(unittest.TestCase):
         satellite.adjust_worker_number_by_load()
         self.assertEqual(2, len(satellite.workers))
 
+    def test_retired_worker_that_works_for_a_removed_scheduler(self):
+        """It was stopped at once: the check was run again some minutes later"""
+        satellite = self.start_satellite(max_workers=2)
+        satellite.add_actions([make_check(id, 'sleep 1; echo OK') for id in range(2)], 3)
+        previous = satellite.schedulers[3]
+        con = previous['con'] = mock.Mock()
+        con.post.return_value = True
+        deadline = real_clock() + 20
+        while any(not q.empty() for q in satellite.q_by_mod['fork'].values()) \
+                and real_clock() < deadline:
+            real_sleep(0.05)
+        satellite.interface.remove_from_conf('3')
+        satellite.max_workers = 1
+        satellite.adjust_worker_number_by_load()
+        while satellite.previous_schedulers and real_clock() < deadline:
+            satellite.check_and_del_zombie_workers()
+            satellite.get_workers_results()
+            satellite.do_manage_returns()
+            real_sleep(0.05)
+        results = [a for call in con.post.call_args_list for a in call.args[1]['results']]
+        self.assertEqual({0: 'OK', 1: 'OK'}, {a.id: a.output for a in results})
+        satellite.check_and_del_zombie_workers()
+        self.assertEqual({}, satellite.retired_workers)
+        self.assertEqual(1, len(satellite.workers))
+
+    def test_worker_of_a_removed_scheduler_that_dies(self):
+        """Without any result, the scheduler sends the notification again"""
+        satellite = self.start_satellite()
+        satellite.add_actions([with_id(Notification(command='sleep 5'), 1),
+                               make_check(2, 'sleep 5')], 3)
+        con = satellite.schedulers[3]['con'] = mock.Mock()
+        satellite.interface.remove_from_conf('3')
+        worker, = satellite.workers.values()
+        deadline = real_clock() + 20
+        while not satellite.q_by_mod['fork'][worker.id].empty() and real_clock() < deadline:
+            real_sleep(0.05)
+        worker._process.kill()
+        worker._process.join(5)
+        satellite.check_and_del_zombie_workers()
+        satellite.do_manage_returns()
+        (result,), = [call.args[1]['results'] for call in con.post.call_args_list]
+        self.assertEqual((1, 3), (result.id, result.exit_status))
+        self.assertEqual([], satellite.previous_schedulers)
+
     def test_retired_worker_that_dies(self):
         satellite = self.start_satellite(max_workers=2)
         satellite.add_actions([make_check(id, 'sleep 1; echo OK') for id in range(4)], 3)

@@ -679,6 +679,7 @@ class Satellite(BaseSatellite):
         # Its own time: a frozen scheduler may have used the one of the other requests
         self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
         self.get_workers_results()
+        self.give_previous_results()
         waiting = [(sched_id, sched) for sched_id, sched in self.schedulers.items()
                    if sched['active'] and sched['wait_homerun']]
         for sched_id, sched in waiting:
@@ -698,7 +699,7 @@ class Satellite(BaseSatellite):
     # The main stop of this daemon. Stop all workers
     # modules and sockets
     def do_stop(self):
-        if self.schedulers:
+        if self.schedulers or self.previous_schedulers:
             self.give_last_results()
         logger.info("[%s] Stopping all workers", self.name)
         for w in self.workers.values():
@@ -815,6 +816,13 @@ class Satellite(BaseSatellite):
                     to_requeue.append(a)
                 else:
                     self.report_lost_action(a)
+        # We do not work any more for these ones: they give again later their checks, and what
+        # was not launched
+        for sched_id, sched in self.previous_schedulers:
+            for a in list(sched['actions'].values()):
+                if a.worker_id in w_to_del and a.is_a != 'check' \
+                        and (sched_id, a.id) not in never_taken:
+                    self.report_lost_action(a)
 
         if to_requeue:
             logger.warning("[%s] I give %d actions of the dead workers to other workers",
@@ -840,8 +848,10 @@ class Satellite(BaseSatellite):
 
 
     def has_actions(self, w):
-        return any(a.worker_id == w.id for sched in self.schedulers.values()
-                   for a in list(sched['actions'].values()))
+        links = list(self.schedulers.values())
+        # It can still run an action of a link that we do not have any more
+        links += [sched for _, sched in self.previous_schedulers]
+        return any(a.worker_id == w.id for sched in links for a in list(sched['actions'].values()))
 
 
     # Here we keep max_workers workers for each module, whatever the load is. The min_workers
