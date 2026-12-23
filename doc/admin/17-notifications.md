@@ -115,7 +115,7 @@ blocage retarde l'alerte, il ne la fait pas perdre, même avec
 |---|---|
 | hors de la `notification_period` de l'objet | au début de la plage suivante |
 | aucun contact ne peut la recevoir (hors de sa période, désactivé, en downtime) | quand l'un d'eux le peut, à 5 minutes près |
-| hôte DOWN, [dépendance](13-dependances-escalades.md), downtime, acquittement, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Sans nouveau résultat (check passif), 30 minutes après |
+| hôte DOWN, [dépendance](13-dependances-escalades.md), downtime, acquittement, flapping, notifications désactivées | au premier résultat de check reçu après la fin du blocage. Sans nouveau résultat (check passif), 30 minutes après |
 
 Ces délais ne dépassent jamais `notification_interval`, s'il n'est pas à 0.
 

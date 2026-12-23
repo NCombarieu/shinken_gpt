@@ -18,16 +18,11 @@ fort les plus récents.
   notification *FLAPPINGSTART* est envoyée (option `f`), puis **les
   notifications de problème et de rétablissement sont suspendues**.
 - Sous le **seuil bas**, le flapping s'arrête et une notification
-  *FLAPPINGSTOP* est envoyée. Les suivantes partent au prochain changement
-  d'état.
+  *FLAPPINGSTOP* est envoyée. Si l'objet est alors en panne, la notification du
+  problème part aussi, puis ses rappels.
 
 Le calcul ne commence qu'après 20 résultats. Après un redémarrage sans
 rétention, un objet instable n'est donc pas détecté tout de suite.
-
-> **Attention** — Si l'objet est en panne quand le flapping s'arrête, et le
-> reste, *FLAPPINGSTOP (CRITICAL)* est le **seul** message : ni nouvelle
-> alerte, ni rappel. Ne retirez pas `f` des `notification_options` des
-> contacts qui doivent réagir.
 
 | Directive | Où | Défaut |
 |---|---|---|

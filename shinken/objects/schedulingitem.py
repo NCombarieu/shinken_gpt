@@ -198,7 +198,7 @@ class SchedulingItem(Item):
             # We also raise a log entry
             self.raise_flapping_stop_log_entry(r, low_flap_threshold)
             # and a notification
-            self.remove_in_progress_notifications()
+            self.remove_flapping_notifications()
             self.create_notifications('FLAPPINGSTOP')
             # And update our status for modules
             b = self.get_update_status_brok()
@@ -209,7 +209,7 @@ class SchedulingItem(Item):
             # We also raise a log entry
             self.raise_flapping_start_log_entry(r, high_flap_threshold)
             # and a notification
-            self.remove_in_progress_notifications()
+            self.remove_flapping_notifications()
             self.create_notifications('FLAPPINGSTART')
             # And update our status for modules
             b = self.get_update_status_brok()
@@ -819,11 +819,21 @@ class SchedulingItem(Item):
             del self.notifications_in_progress[n.id]
 
 
-    # We do not need ours currents pending notifications,
-    # so we zombify them and clean our list
+    # The state changed: we do not need ours currents pending notifications,
+    # so we zombify them and clean our list. But not the ones of an event of this moment, like
+    # the flapping that this change of state starts.
     def remove_in_progress_notifications(self):
+        now = time.time()
         for n in list(self.notifications_in_progress.values()):
-            self.remove_in_progress_notification(n)
+            if n.type in ('PROBLEM', 'RECOVERY') or not n.is_launchable(now):
+                self.remove_in_progress_notification(n)
+
+
+    # The flapping starts or stops. A problem that it blocks is still to be notified after it.
+    def remove_flapping_notifications(self):
+        for n in list(self.notifications_in_progress.values()):
+            if n.type.startswith('FLAPPING'):
+                self.remove_in_progress_notification(n)
 
 
     # The macros as environment variables, only if it is asked

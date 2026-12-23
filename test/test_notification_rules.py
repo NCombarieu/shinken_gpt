@@ -787,5 +787,103 @@ define host{
         self.assertEqual(['srv UP', 'web DOWN'], self.messages())
 
 
+class TestFlapping(NotificationTest):
+
+    LINK = """
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     link
+    flap_detection_enabled  1
+    low_flap_threshold      20
+    high_flap_threshold     30
+    %s
+}
+"""
+
+    def start_flapping(self, line='max_check_attempts 1', objects=''):
+        self.start(self.LINK % line + objects)
+        link = self.service('link')
+        for _ in range(20):
+            self.result(link, OK)
+        self.assertEqual([], self.messages())
+        while not link.is_flapping:
+            for code in (CRITICAL, CRITICAL, OK, OK):
+                self.result(link, code)
+        return link
+
+    def result(self, item, code):
+        self.passive(item, code)
+        self.wait(5)
+
+    def test_problem_that_stays_after_the_flapping(self):
+        for interval in (0, 60):
+            for attempts in (1, 2):
+                link = self.start_flapping('max_check_attempts %d\n notification_interval %d'
+                                           % (attempts, interval))
+                messages = self.messages()
+                self.assertEqual(1, messages.count('link FLAPPINGSTART'))
+                while link.is_flapping:
+                    self.assertEqual([], self.messages())
+                    self.result(link, CRITICAL)
+                self.wait(5)
+                self.assertCountEqual(['link FLAPPINGSTOP', 'link CRITICAL'], self.messages())
+                self.wait(8 * 60)
+                self.assertEqual(['link CRITICAL'] * (8 if interval else 0), self.messages())
+
+    def test_problem_known_before_the_flapping(self):
+        """Flapping between WARNING and CRITICAL: the reminders go on after it"""
+        self.start(self.LINK % 'notification_interval 60')
+        link = self.service('link')
+        for code in [OK] * 20 + [CRITICAL] * 2:
+            self.result(link, code)
+        self.assertEqual(['link CRITICAL'], self.messages())
+        while not link.is_flapping:
+            for code in (WARNING, CRITICAL):
+                self.result(link, code)
+        self.messages()
+        while link.is_flapping:
+            self.result(link, CRITICAL)
+        self.wait(5)
+        self.assertCountEqual(['link FLAPPINGSTOP', 'link CRITICAL'], self.messages())
+        self.result(link, OK)
+        self.assertEqual(['link OK'], self.messages())
+
+    def test_contact_without_the_option(self):
+        link = self.start_flapping('contacts day-worker')
+        self.assertNotIn('link FLAPPINGSTART', self.messages('day-worker'))
+        while link.is_flapping:
+            self.result(link, CRITICAL)
+        self.wait(5)
+        self.assertEqual(['link CRITICAL'], self.messages('day-worker'))
+
+    def test_recovery_during_the_flapping(self):
+        link = self.start_flapping()
+        self.messages()
+        while link.is_flapping:
+            self.result(link, OK)
+        self.wait(60)
+        self.assertEqual(['link FLAPPINGSTOP'], self.messages())
+
+    def test_flapping_that_starts_with_a_change_of_state(self):
+        """With max_check_attempts 1 it always does"""
+        self.start_flapping()
+        self.assertIn('link FLAPPINGSTART', self.messages())
+
+    def test_event_of_the_same_moment(self):
+        """A recovery does not remove the notification of a downtime that starts"""
+        link = self.start_flapping()
+        link.is_flapping = False
+        link.flapping_changes = []
+        self.result(link, CRITICAL)
+        self.messages()
+        self.command('SCHEDULE_SVC_DOWNTIME;srv;link;%d;%d;1;0;0;admin;work'
+                     % (time.time(), time.time() + 3600))
+        self.sched.update_downtimes_and_comments()
+        self.passive(link, OK)
+        self.wait(5)
+        self.assertEqual(['link DOWNTIMESTART'], self.messages())
+
+
 if __name__ == '__main__':
     unittest.main()
