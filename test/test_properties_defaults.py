@@ -107,6 +107,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('workdir', '/var/run/shinken/'),
         ('config_base_dir', ''),
         ('modules_dir', '/var/lib/shinken/modules'),
+        ('conflict_policy', 'loose'),
         ('use_local_log', True),
         ('log_level', 'WARNING'),
         ('local_log', '/var/log/shinken/arbiterd.log'),

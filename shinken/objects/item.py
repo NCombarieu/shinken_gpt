@@ -732,7 +732,8 @@ Like temporary attributes such as "imported_from", etc.. """
 
 
 class Items(object):
-    def __init__(self, items, index_items=True):
+    def __init__(self, items, index_items=True, conflict_policy='loose'):
+        self.conflict_policy = conflict_policy
         self.items = {}
         self.name_to_item = {}
         self.templates = {}
@@ -773,7 +774,8 @@ class Items(object):
         Cheks if an object holding the same name already exists in the index.
 
         If so, it compares their definition order: the lowest definition order
-        is kept. If definiton order equal, an error is risen.Item
+        is kept. If definiton order equal, the last one is kept with a warning.
+        When the conflict policy is strict, this is an error.
 
         The method returns the item that should be added after it has decided
         which one should be kept.
@@ -807,11 +809,17 @@ class Items(object):
         else:
             # Don't know which one to keep, lastly defined has precedence
             objcls = getattr(self.inner_class, "my_type", "[unknown]")
-            mesg = "duplicate %s name %s%s, using lastly defined. You may " \
-                   "manually set the definition_order parameter to avoid " \
-                   "this message." % \
-                   (objcls, name, self.get_source(item))
-            item.configuration_warnings.append(mesg)
+            if isinstance(name, tuple):  # host and description of a service
+                name = '/'.join(name)
+            mesg = "duplicate %s name %s%s" % (objcls, name, self.get_source(item))
+            if self.conflict_policy == 'strict':
+                self.configuration_errors.append(
+                    mesg + ". You have to manually set the definition_order parameter "
+                    "to avoid this error.")
+            else:
+                item.configuration_warnings.append(
+                    mesg + ", using lastly defined. You may manually set the "
+                    "definition_order parameter to avoid this message.")
         if item.is_tpl():
             self.remove_template(existing)
         else:

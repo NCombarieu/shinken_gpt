@@ -119,6 +119,11 @@ class Config(Item):
         'modules_dir':
             StringProp(default='/var/lib/shinken/modules'),
 
+        # When two objects have the same name and the same definition_order:
+        # loose keeps the last one with a warning, strict is an error
+        'conflict_policy':
+            StringProp(default='loose'),
+
         'use_local_log':
             BoolProp(default=True),
 
@@ -801,6 +806,8 @@ class Config(Item):
         self.packs = Packs({})
         # Where each line that sets a parameter comes from, for the error messages
         self.params_sources = {}
+        # The objects are created before the default values are set
+        self.conflict_policy = self.properties['conflict_policy'].default
 
     def get_name(self):
         return 'global configuration file'
@@ -1175,7 +1182,7 @@ class Config(Item):
                     continue
             lst.append(o)
         # we create the objects Class and we set it in prop
-        setattr(self, prop, clss(lst, initial_index))
+        setattr(self, prop, clss(lst, initial_index, self.conflict_policy))
 
 
     def report_nameless(self, item, name_property):
@@ -1980,6 +1987,17 @@ class Config(Item):
         if not self.check_error_on_hard_unmanaged_parameters():
             r = False
             logger.error("Check global parameters failed")
+
+        if self.conflict_policy not in ('loose', 'strict'):
+            r = False
+            logger.error("[config] conflict_policy must be loose or strict, not '%s'",
+                         self.conflict_policy)
+
+        # These ones do not show the errors of their container below
+        for container in (self.modules, self.timeperiods):
+            for err in container.configuration_errors:
+                r = False
+                logger.error("[config] %s", err)
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',
