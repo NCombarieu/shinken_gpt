@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -48,6 +49,8 @@ def rule(name, creation_type='host', **props):
 
 
 class DiscoveryTest(unittest.TestCase):
+
+    config_name = 'discovery.cfg'
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='shinken-discovery-')
@@ -82,10 +85,10 @@ class DiscoveryTest(unittest.TestCase):
 
     def discover(self, config, *options, code=0, python_path=''):
         """Run shinken-discovery, and return what it wrote: {file: content}."""
-        self.write('discovery.cfg', config)
+        self.write(self.config_name, config)
         result = subprocess.run(
             [sys.executable, os.path.join(REPO, 'bin', 'shinken-discovery'),
-             '-c', self.path('discovery.cfg'), '-o', self.output] + list(options),
+             '-c', self.path(self.config_name), '-o', self.output] + list(options),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=50,
             cwd=self.dir, env=dict(os.environ, PYTHONPATH=os.pathsep.join([REPO, python_path])))
         self.assertEqual(code, result.returncode, result.stdout)
@@ -468,6 +471,49 @@ class TestHostileData(DiscoveryTest):
             rule('vendor', macvendor='^AT&T "x"$', use='att'))
         self.assertEqual([['ATT', 'x']], self.launches('next'))
         self.assertEqual('att', self.properties(files['srv/srv.cfg'])['use'])
+
+
+NMAP = """#!%s
+import sys
+assert sys.argv[1:4] == ['nmap', '192.0.2.0/24', '-sU'], sys.argv
+assert sys.argv[-2] == '-oX', sys.argv
+with open(sys.argv[-1], 'w') as handle:
+    handle.write('<nmaprun><host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>'
+                 '<hostnames><hostname name="web1.example.com"/></hostnames><ports>'
+                 '<port protocol="tcp" portid="22"><state state="open"/></port></ports></host>'
+                 '<host><status state="up"/><address addr="192.0.2.11" addrtype="ipv4"/></host>'
+                 '<host><status state="down"/><address addr="192.0.2.12" addrtype="ipv4"/></host>'
+                 '</nmaprun>')
+""" % sys.executable
+
+
+class TestShippedConfiguration(DiscoveryTest):
+
+    def test_nmap(self):
+        """The configuration of etc/, the real runner and a fake nmap."""
+        etc = self.path('etc')
+        shutil.copytree(os.path.join(REPO, 'etc'), etc)
+        for path, name, value in (
+                ('resource.d/paths.cfg', '$PLUGINSDIR$', os.path.join(REPO, 'libexec')),
+                ('discovery/discovery.cfg', 'log_file', self.path('log'))):
+            with open(os.path.join(etc, path), encoding='utf-8') as handle:
+                lines = handle.readlines()
+            self.assertEqual(1, len([line for line in lines if line.startswith(name + '=')]))
+            self.write(os.path.join(etc, path), ''.join(
+                '%s=%s\n' % (name, value) if line.startswith(name + '=') else line
+                for line in lines))
+        os.mkdir(self.path('bin'))
+        self.write('bin/sudo', NMAP)
+        os.chmod(self.path('bin', 'sudo'), 0o755)
+        with open(os.path.join(etc, 'discovery', 'discovery.cfg'), encoding='utf-8') as handle:
+            config = handle.read()
+        # In its directory, for the relative paths
+        self.config_name = os.path.join(etc, 'discovery', 'discovery.cfg')
+        with mock.patch.dict(os.environ, PATH=self.path('bin') + ':' + os.environ['PATH']):
+            files = self.discover(config, '-r', 'nmap')
+        self.assertEqual({'web1/web1.cfg', '192.0.2.11/192.0.2.11.cfg'}, set(files))
+        self.assertEqual({'host_name': 'web1', 'address': '192.0.2.10', 'use': 'generic-host'},
+                         self.properties(files['web1/web1.cfg']))
 
 
 if __name__ == '__main__':
