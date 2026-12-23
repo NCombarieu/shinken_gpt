@@ -91,6 +91,11 @@ provide_shared_secret() {
   [ -z "${SHINKEN_SHARED_SECRET_FILE:-}" ] || return 0
   if [ -e "${config_root}/shared_secret" ]; then
     SHINKEN_SHARED_SECRET_FILE="${config_root}/shared_secret"
+  elif [ "$role" = check ] && [ ! -e "${data_root}/shared_secret" ]; then
+    # The first daemon started will create it. Without this file, the check would ask
+    # the administrator to do it
+    SHINKEN_SHARED_SECRET_FILE=$(mktemp)
+    echo only-for-the-check >"$SHINKEN_SHARED_SECRET_FILE"
   else
     SHINKEN_SHARED_SECRET_FILE="${data_root}/shared_secret"
     # Création atomique : les conteneurs qui démarrent ensemble gardent le même
@@ -252,7 +257,7 @@ EOF
 }
 
 case "$role" in
-  arbiter|scheduler|broker|poller|reactionner|receiver) provide_shared_secret ;;
+  arbiter|scheduler|broker|poller|reactionner|receiver|check) provide_shared_secret ;;
 esac
 prepare_container_config
 
