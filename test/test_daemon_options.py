@@ -70,3 +70,10 @@ def test_profile_of_the_arbiter(tmp_path):
     functions = {name for (_path, _line, name) in
                  pstats.Stats(str(tmp_path / "arbiter.profile")).stats}
     assert "load_config_file" in functions
+
+
+def test_migrate_is_an_unknown_option_of_the_arbiter(tmp_path):
+    process = arbiter(tmp_path, "-m", "mongodb")
+    assert process.returncode == 2
+    assert "shinken-arbiter: error: " in process.stderr
+    assert "Traceback" not in process.stdout + process.stderr

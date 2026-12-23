@@ -174,7 +174,7 @@ class IForArbiter(Interface):
 class Arbiter(Daemon):
 
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
-                 debug_file, profile=None, analyse=None, migrate=None, arb_name=''):
+                 debug_file, profile=None, analyse=None, arb_name=''):
 
         super(Arbiter, self).__init__('arbiter', config_files[0], is_daemon, do_replace,
                                       debug, debug_file)
@@ -183,7 +183,6 @@ class Arbiter(Daemon):
         self.config_files = config_files
         self.verify_only = verify_only
         self.analyse = analyse
-        self.migrate = migrate
         self.arb_name = arb_name
 
         self.broks = []
@@ -364,11 +363,6 @@ class Arbiter(Daemon):
 
         # Manage all post-conf modules
         self.hook_point('early_configuration')
-
-        # Ok here maybe we should stop because we are in a pure migration run
-        if self.migrate:
-            logger.info("Migration MODE. Early exiting from configuration relinking phase")
-            return
 
         # Load all file triggers
         self.conf.load_triggers()
@@ -585,9 +579,6 @@ class Arbiter(Daemon):
 
             self.load_config_file()
             self.init_log_level(self.log_level)
-            # Maybe we are in a migration phase. If so, we will bailout here
-            if self.migrate:
-                self.go_migrate()
 
             # Look if we are enabled or not. If ok, start the daemon mode
             self.look_for_early_exit()
