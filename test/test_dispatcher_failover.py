@@ -269,6 +269,64 @@ class TestSpareSatellites(FakeSatellitesTest):
                 self.assertEqual((managed, {}), (master.managed, spare.managed))
 
 
+class TestHostNamesOfReceivers(FakeSatellitesTest):
+    """Without them, a receiver with direct_routing does not know where its commands go"""
+
+    objects = (FakeSatellitesTest.objects
+               + daemon('receiver', 'receiver-1', 7773, direct_routing=1)
+               + daemon('receiver', 'receiver-2', 7773, direct_routing=1, spare=1))
+
+    def setUp(self):
+        super().setUp()
+        self.receiver = self.daemons['receiver-1']
+        self.names = []
+        answer = self.receiver.answer
+
+        def answer_names(path, args):
+            answered = answer(path, args)
+            if path == 'push_host_names':
+                self.names.append((args['sched_id'], sorted(args['hnames'])))
+            return answered
+        self.receiver.answer = answer_names
+
+    ALL = [(0, ['host-%d' % i for i in range(4)])]
+
+    def test_nominal(self):
+        self.tick(600)
+        self.assertEqual(self.ALL, self.names)
+        self.assertEqual(0, self.daemons['receiver-2'].count('push_host_names'))
+
+    def test_failure(self):
+        self.receiver.answers['push_host_names'] = HTTPException('error 500')
+        self.tick(20)
+        self.assertEqual(1, self.receiver.count('push_host_names'))
+        self.assertEqual([], self.names)
+        self.tick(300)
+        self.assertLessEqual(self.receiver.count('push_host_names'), 6)
+        self.assertTrue(self.link('receiver-1').alive)
+        del self.receiver.answers['push_host_names']
+        self.tick(60)
+        self.assertEqual(self.ALL, self.names)
+
+    def test_receiver_restarted_between_two_checks(self):
+        """The arbiter does not see that it was dead, but it has no configuration any more"""
+        self.tick(20)
+        for managed in ({}, self.receiver.managed):
+            self.names.clear()
+            self.receiver.managed = managed
+            self.receiver.got_conf = False
+            self.tick(2)
+            self.assertEqual(self.ALL, self.names)
+            self.tick(300)
+            self.assertEqual(self.ALL, self.names)
+
+    def test_failover_to_the_spare_receiver(self):
+        self.tick(5)
+        self.kill('receiver-1')
+        self.tick(70)
+        self.assertEqual(1, self.daemons['receiver-2'].count('push_host_names'))
+
+
 class TestSpareArbiter(FakeSatellitesTest):
     """The master gives its configuration to the spare, and prevents it from running"""
 

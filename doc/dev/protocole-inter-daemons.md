@@ -76,7 +76,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/push_broks` | POST | broker | broks de l'arbiter |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
-| `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` |
+| `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
 
 `batch_id` évite d'appliquer deux fois un lot dont la réponse s'est perdue : le scheduler

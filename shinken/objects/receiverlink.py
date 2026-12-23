@@ -51,13 +51,26 @@ class ReceiverLink(SatelliteLink):
     def register_to_my_realm(self):
         self.realm.receivers.append(self)
 
+    def prepare_for_conf(self):
+        super().prepare_for_conf()
+        # The configurations whose host names were taken by the receiver
+        self.known_host_names = set()
+
+    def put_conf(self, conf):
+        # Maybe it needs one because it was restarted: then it does not know any host
+        self.known_host_names = set()
+        return super().put_conf(conf)
+
     def push_host_names(self, sched_id, hnames):
+        """Tell to which scheduler the commands about these hosts go, for direct_routing."""
         try:
             with self.connection() as con:
                 con.get('ping')
                 con.post('push_host_names', {'sched_id': sched_id, 'hnames': hnames}, wait='long')
         except HTTPExceptions as exp:
             self.add_failed_check_attempt(reason=str(exp))
+            return
+        self.known_host_names.add(sched_id)
 
 
 class ReceiverLinks(SatelliteLinks):

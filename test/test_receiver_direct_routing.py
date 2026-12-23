@@ -89,8 +89,32 @@ class TestReceiverDirectRouting(ShinkenTest):
         self._push('[1] DISABLE_HOST_CHECK;unknown', '[1] DISABLE_HOST_CHECK;host-0')
         self.assertEqual([], self._broks())
         self.assertEqual(['[1] DISABLE_HOST_CHECK;host-0'], self.cons[0].sent)
+        self.assertEqual(['[1] DISABLE_HOST_CHECK;unknown'], self._for_arbiter())
         self._push('[1234567890] PROCESS_HOST_CHECK_RESULT;unknown;0;OK')
         self.assertEqual(['unknown_host_check_result'], self._broks())
+
+    def test_host_names_not_received_yet(self):
+        """The receiver has just been restarted: the arbiter knows these hosts"""
+        line = '[1234567890] PROCESS_HOST_CHECK_RESULT;host-0;0;OK'
+        for accept in (True, False):
+            self.receiver.accept_passive_unknown_check_results = accept
+            self.receiver.host_assoc = {}
+            self.receiver.known_scheds = set()
+            self.receiver.external_commands = []
+            self.receiver.push_host_names(1, ['host-1'])
+            self._push(line)
+            self.assertEqual([line], self._for_arbiter())
+            self.assertEqual([], self._broks())
+            self.receiver.push_host_names(0, ['host-0'])
+            self._push(line)
+            self.assertEqual([line], self.cons[0].sent)
+            self.cons[0].sent = []
+
+    def test_hosts_of_a_new_configuration(self):
+        self.receiver.push_host_names(0, ['host-1', 'host-2'])
+        self.assertEqual({'host-1': 0, 'host-2': 0}, self.receiver.host_assoc)
+        self.receiver.push_host_names(1, ['host-3'])
+        self.assertEqual({'host-1': 0, 'host-2': 0, 'host-3': 1}, self.receiver.host_assoc)
 
     def test_scheduler_that_does_not_answer(self):
         """Its commands are given to the arbiter, the other schedulers have theirs"""

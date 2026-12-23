@@ -806,6 +806,7 @@ class Arbiter(Daemon):
         self.dispatcher.check_dispatch()
         # REF: doc/shinken-conf-dispatching.png (3)
         self.dispatcher.dispatch()
+        self.dispatcher.push_host_names()
 
         # Now we can get all initial broks for our satellites
         self.get_initial_broks_from_satellitelinks()
@@ -869,6 +870,7 @@ class Arbiter(Daemon):
             # REF: doc/shinken-conf-dispatching.png (3)
             _t = time.time()
             self.dispatcher.dispatch()
+            self.dispatcher.push_host_names()
             statsmgr.timing('core.arbiter.dispatch', time.time() - _t, 'perf')
 
             _t = time.time()

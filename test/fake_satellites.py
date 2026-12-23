@@ -171,6 +171,7 @@ class FakeSatellitesTest(ConfFromText):
         self.dispatcher.check_alive()
         self.dispatcher.check_dispatch()
         self.dispatcher.dispatch()
+        self.dispatcher.push_host_names()
         self.dispatcher.check_bad_dispatch()
 
     def tick(self, seconds=1):

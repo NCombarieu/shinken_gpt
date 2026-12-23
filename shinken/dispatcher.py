@@ -300,6 +300,21 @@ class Dispatcher:
                     rec.need_conf = True
 
 
+    # The receivers must know the hosts of the configurations that they manage. To be done at
+    # each turn: they forget them when they restart, and a request can fail
+    def push_host_names(self):
+        for r in self.realms:
+            for cfg in r.confs.values():
+                for rec in r.to_satellites_managed_by['receiver'].get(cfg.id, []):
+                    if cfg.id in rec.known_host_names or not rec.reachable \
+                            or not rec.is_available():
+                        continue
+                    hnames = [h.get_name() for h in cfg.hosts]
+                    logger.debug("[%s] Sending %s hostnames to the receiver %s",
+                                 r.get_name(), len(hnames), rec.get_name())
+                    rec.push_host_names(cfg.id, hnames)
+
+
     # This scheduler does not manage its configuration any more: it is to be
     # given to another one, with the external commands that it did not take
     def unassign(self, sched):
@@ -724,16 +739,6 @@ class Dispatcher:
                                         # broker in a classic realm.
                                         if kind == "broker" and not r.broker_complete_links:
                                             break
-
-                                        # If receiver, we must send the hostnames
-                                        # of this configuration
-                                        if kind == 'receiver':
-                                            hnames = [h.get_name() for h in cfg.hosts]
-                                            logger.debug("[%s] Sending %s hostnames to the "
-                                                         "receiver %s",
-                                                         r.get_name(), len(hnames),
-                                                         satellite.get_name())
-                                            satellite.push_host_names(cfg_id, hnames)
                             # else:
                             #    #I've got enough satellite, the next ones are considered spares
                             if nb_cfg_sent == r.get_nb_of_must_have_satellites(kind):

@@ -100,7 +100,9 @@ class Receiver(Satellite):
         # and the unprocessed one, a buffer
         self.unprocessed_external_commands = []
 
+        # Host name -> id of its scheduler, and the ids of the ones that gave theirs
         self.host_assoc = {}
+        self.known_scheds = set()
         self.direct_routing = False
         self.accept_passive_unknown_check_results = False
 
@@ -131,8 +133,17 @@ class Receiver(Satellite):
 
 
     def push_host_names(self, sched_id, hnames):
-        for h in hnames:
-            self.host_assoc[h] = sched_id
+        # Without its hosts of the previous configuration
+        host_assoc = {h: i for h, i in self.host_assoc.items() if i != sched_id}
+        host_assoc.update((h, sched_id) for h in hnames)
+        self.host_assoc = host_assoc
+        self.known_scheds.add(sched_id)
+
+
+    # After a restart, the arbiter gives them just after the configuration, but the modules do
+    # not wait for them
+    def knows_all_hosts(self):
+        return self.known_scheds.issuperset(self.schedulers)
 
 
     def get_sched_from_hname(self, hname):

@@ -673,11 +673,16 @@ class ExternalCommandManager:
         if not host_found:
             daemon = getattr(self, 'receiver', getattr(self, 'arbiter', None))
             b = None
-            if daemon.accept_passive_unknown_check_results:
+            if daemon.accept_passive_unknown_check_results and (
+                    self.mode != 'receiver' or daemon.knows_all_hosts()):
                 b = self.get_unknown_check_result_brok(command)
             # There is a brok only for the passive check results
             if b is not None:
                 daemon.add(b)
+            elif self.mode == 'receiver':
+                # Maybe the arbiter knows it: a host of another realm, or that it did not
+                # give us yet
+                daemon.external_commands.append(extcmd)
             else:
                 logger.warning("Passive check result was received for host '%s', "
                                "but the host could not be found!", host_name)
