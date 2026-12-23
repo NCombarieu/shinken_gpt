@@ -94,7 +94,8 @@ except ImportError as exp:  # Like in nt system or Android
 # The standard I/O file descriptors are redirected to /dev/null by default.
 REDIRECT_TO = getattr(os, "devnull", "/dev/null")
 
-UMASK = 27
+# Octal: the files of a daemon are 0640 and its directories 0750
+UMASK = 0o27
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""

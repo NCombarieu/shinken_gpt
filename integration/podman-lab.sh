@@ -20,10 +20,11 @@ cleanup() {
             podman logs "$container" >&2 || true
             podman top "$container" >&2 || true
         done
-        while IFS= read -r diagnostic_file; do
-            echo "--- ${diagnostic_file#"$STATE_DIR"/} ---" >&2
-            cat "$diagnostic_file" >&2 || true
-        done < <(find "$STATE_DIR" -type f ! -name '*shared_secret*' -print)
+        # The files of the daemons are closed to the other users of the host: read
+        # them with the user of the image. Not the shared secret.
+        podman run --rm -v "$STATE_DIR:/state:ro,z" "$IMAGE" \
+            find /state -type f ! -name '*shared_secret*' -printf '--- %P ---\n' \
+            -exec cat {} ';' >&2 || true
     fi
     for container in "${CONTAINERS[@]}"; do
         podman rm -f "$container" >/dev/null 2>&1 || true
@@ -191,7 +192,7 @@ while (( SECONDS < deadline )); do
         fi
     done
 
-    markers=$(cat "$STATE_DIR/data/integration-checks.log" 2>/dev/null || true)
+    markers=$(podman exec lab-poller cat /var/lib/shinken/integration-checks.log 2>/dev/null || true)
     status_json=$(curl -fsS http://127.0.0.1:18080/api/status 2>/dev/null || true)
     dashboard=$(curl -fsS http://127.0.0.1:18080/ 2>/dev/null || true)
     livestatus=$(python3 "$ROOT_DIR/bin/shinken-healthcheck" --port 15000 --no-color 2>/dev/null || true)

@@ -1,8 +1,9 @@
-"""A daemon refuses to run as root, unless the administrator insists."""
+"""A daemon refuses to run as root, and keeps its files from the other users."""
 
 import getpass
 import grp
 import os
+import stat
 
 import pytest
 
@@ -60,3 +61,11 @@ def test_ordinary_user_is_accepted(poller, identity, value):
     daemon = poller(user=ME, group=MY_GROUP, idontcareaboutsecurity=value)
     daemon.change_to_user_group()
     assert identity == {"uid": daemon.find_uid_from_name(), "gid": os.getgid()}
+
+
+def test_files_of_a_daemon_are_closed_to_the_other_users(poller, tmp_path):
+    poller()
+    (tmp_path / "log").touch()
+    (tmp_path / "data").mkdir()
+    modes = [stat.S_IMODE((tmp_path / name).stat().st_mode) for name in ("log", "data")]
+    assert modes == [0o640, 0o750]
