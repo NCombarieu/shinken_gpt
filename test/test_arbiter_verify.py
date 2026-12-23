@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from conf_from_text import ConfFromText, unittest
+from http_test_server import unused_local_port
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,6 +43,27 @@ class TestArbiterVerify(ConfFromText):
         code, output = self.verify_objects(HOST % '')
         self.assertEqual(0, code, output)
         self.assertIn('Things look okay', output)
+
+    def test_missing_modules_dir(self):
+        for path in ('/nonexistent/modules', __file__):
+            code, output = self.verify(HOST % '', 'modules_dir=%s\n' % path)
+            self.assertEqual(2, code, output)
+            self.assertIn("The modules directory '%s' (modules_dir) does not exist" % path,
+                          output)
+
+    def test_missing_modules_dir_of_another_daemon(self):
+        ini = os.path.join(os.path.dirname(self.write_conf('')), 'pollerd.ini')
+        with open(ini, 'w', encoding='utf-8') as fd:
+            fd.write('[daemon]\nworkdir=%s\npidfile=%%(workdir)s/pollerd.pid\nuse_local_log=0\n'
+                     'host=127.0.0.1\nport=%d\nmodules_dir=/nonexistent/modules\n'
+                     % (self.conf_dir, unused_local_port()))
+        res = subprocess.run(
+            [sys.executable, os.path.join(ROOT, 'bin', 'shinken-poller'), '-c', ini],
+            capture_output=True, text=True, timeout=50, check=False)
+        output = res.stdout + res.stderr
+        self.assertNotIn('Traceback', output)
+        self.assertEqual(2, res.returncode, output)
+        self.assertIn("The modules directory '/nonexistent/modules' (modules_dir)", output)
 
     def test_dependency_on_a_service_with_an_unknown_host(self):
         self.assert_verify_refuses(

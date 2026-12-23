@@ -963,9 +963,10 @@ class Daemon(object):
                 modulesctx.set_modulesdir(modules_dir)
             self.modules_dir = modules_dir
         logger.info("Modules directory: %s", modules_dir)
-        if not os.path.exists(modules_dir):
-            raise RuntimeError("The modules directory '%s' is missing! Bailing out."
-                               "Please fix your configuration" % (modules_dir,))
+        if not os.path.isdir(modules_dir):
+            logger.error("The modules directory '%s' (modules_dir) does not exist, or is not a "
+                         "directory. Please fix your configuration", modules_dir)
+            sys.exit(2)
         return modules_dir
 
 
