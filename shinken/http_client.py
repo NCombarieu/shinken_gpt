@@ -41,6 +41,8 @@ except ImportError:
 
 from shinken.bin import VERSION
 from shinken.log import logger
+from shinken.misc.common import RateLimiter
+from shinken.misc.sharedsecret import HEADER as SECRET_HEADER
 
 PYCURL_VERSION = pycurl.version_info()[1]
 
@@ -55,6 +57,18 @@ class HTTPException(Exception):
 HTTPExceptions = HTTPException
 
 
+# Given to every client that does not choose its own value: the daemon sets them
+# once, before its first connection
+_client_defaults = {'shared_secret': ''}
+
+_refusals = RateLimiter()
+
+
+def set_client_defaults(shared_secret=''):
+    """Set what the clients of this process use to talk to the other daemons."""
+    _client_defaults['shared_secret'] = shared_secret
+
+
 class FileReader:
     def __init__(self, fp):
         self.fp = fp
@@ -66,7 +80,14 @@ class FileReader:
 
 class HTTPClient(object):
     def __init__(self, address='', port=0, use_ssl=False, timeout=3,
-                 data_timeout=120, uri='', strong_ssl=False, proxy=''):
+                 data_timeout=120, uri='', strong_ssl=False, proxy='', shared_secret=None):
+        """
+        :param str shared_secret: sent with each request; None for the one of
+            this daemon, '' to send none (external host)
+        """
+        self.to_daemon = shared_secret != ''
+        if shared_secret is None:
+            shared_secret = _client_defaults['shared_secret']
         self.address = address
         self.port = port
         self.timeout = timeout
@@ -80,17 +101,20 @@ class HTTPClient(object):
         else:
             self.uri = uri
         
-        self.get_con = self.__create_con(proxy, strong_ssl)
-        self.post_con = self.__create_con(proxy, strong_ssl)
-        self.put_con = self.__create_con(proxy, strong_ssl)
+        self.get_con = self.__create_con(proxy, strong_ssl, shared_secret)
+        self.post_con = self.__create_con(proxy, strong_ssl, shared_secret)
+        self.put_con = self.__create_con(proxy, strong_ssl, shared_secret)
     
     
-    def __create_con(self, proxy, strong_ssl):
+    def __create_con(self, proxy, strong_ssl, shared_secret):
         con = pycurl.Curl()
         con.setopt(con.VERBOSE, 0)
         # Remove the Expect: 100-Continue default behavior of pycurl, because swsgiref do not
         # manage it
-        con.setopt(pycurl.HTTPHEADER, ['Expect:', 'Keep-Alive: 300', 'Connection: Keep-Alive'])
+        headers = ['Expect:', 'Keep-Alive: 300', 'Connection: Keep-Alive']
+        if shared_secret:
+            headers.append('%s: %s' % (SECRET_HEADER, shared_secret))
+        con.setopt(pycurl.HTTPHEADER, headers)
         con.setopt(pycurl.USERAGENT, 'shinken:%s pycurl:%s' % (VERSION, PYCURL_VERSION))
         # A daemon never redirects: following would send our data elsewhere
         con.setopt(pycurl.FOLLOWLOCATION, 0)
@@ -122,6 +146,36 @@ class HTTPClient(object):
             self.put_con.setopt(pycurl.PROXY, proxy)
     
     
+    def __perform(self, con):
+        """Run the prepared request and return the body of the answer.
+
+        :raise HTTPException: if there is no answer, or if it is not a 200
+        """
+        response = BytesIO()
+        con.setopt(pycurl.WRITEFUNCTION, response.write)
+        error = None
+        try:
+            con.perform()
+        except pycurl.error as exp:
+            error = exp
+        # Do NOT close the connection, we want a keep alive
+        code = con.getinfo(pycurl.HTTP_CODE)
+        if code == 200 and error is None:
+            return response.getvalue()
+        if code == 401 and self.to_daemon:
+            error = '401, it refuses our shared secret'
+            if _refusals.allows(self.uri):
+                logger.error("The daemon at %s refuses our shared secret (error 401): both "
+                             "sides need the same one. The log of each daemon tells what is "
+                             "wrong, the command shinken-secret creates or checks the file",
+                             self.uri)
+        elif error is None:
+            logger.error("There was a critical error : %s",
+                         response.getvalue().decode("utf-8", "replace"))
+            error = code
+        raise HTTPException('Connection error to %s : %s' % (self.uri, error))
+
+
     # Try to get an URI path
     def get(self, path, args={}, wait='short'):
         c = self.get_con
@@ -137,30 +191,14 @@ class HTTPClient(object):
             c.setopt(c.TIMEOUT, self.data_timeout)
         
         c.setopt(c.URL, str(self.uri + path + '?' + urlencode(args)))
-        # Ok now manage the response
-        response = BytesIO()
-        c.setopt(pycurl.WRITEFUNCTION, response.write)
         c.setopt(c.VERBOSE, 0)
+        # Manage special return of pycurl
+        payload = self.__perform(c)
         try:
-            c.perform()
-        except pycurl.error as error:
-            errstr = error
-            raise HTTPException('Connection error to %s : %s' % (self.uri, errstr))
-        r = c.getinfo(pycurl.HTTP_CODE)
-        # Do NOT close the connection, we want a keep alive
-        
-        if r != 200:
-            err = response.getvalue().decode("utf-8", "replace")
-            logger.error("There was a critical error : %s", err)
-            raise HTTPException('Connection error to %s : %s' % (self.uri, r))
-        else:
-            # Manage special return of pycurl
-            payload = response.getvalue()
-            try:
-                return json.loads(payload.decode("utf-8").replace('\\/', '/'))
-            except (UnicodeDecodeError, ValueError):
-                # Raw endpoints transport compressed, base64-encoded payloads.
-                return payload
+            return json.loads(payload.decode("utf-8").replace('\\/', '/'))
+        except (UnicodeDecodeError, ValueError):
+            # Raw endpoints transport compressed, base64-encoded payloads.
+            return payload
     
     
     # Try to get an URI path
@@ -192,31 +230,8 @@ class HTTPClient(object):
         postargs = [(k, v) for (k, v) in encoded_args.items()]
         c.setopt(c.HTTPPOST, postargs)
         c.setopt(c.URL, str(self.uri + path))
-        # Ok now manage the response
-        response = BytesIO()
-        c.setopt(pycurl.WRITEFUNCTION, response.write)
         c.setopt(c.VERBOSE, 0)
-        try:
-            c.perform()
-        except pycurl.error as error:
-            errstr = error
-            raise HTTPException('Connection error to %s : %s' % (self.uri, errstr))
-        
-        r = c.getinfo(pycurl.HTTP_CODE)
-        # Do NOT close the connection
-        # c.close()
-        if r != 200:
-            err = response.getvalue().decode("utf-8", "replace")
-            logger.error("There was a critical error : %s", err)
-            raise HTTPException('Connection error to %s : %s' % (self.uri, r))
-        else:
-            # Manage special return of pycurl
-            # ret  = json.loads(response.getvalue().replace('\\/', '/'))
-            ret = response.getvalue().decode("utf-8", "replace")
-            return ret
-        
-        # Should return us pong string
-        return ret
+        return self.__perform(c).decode("utf-8", "replace")
     
     
     # Try to get an URI path
@@ -244,25 +259,4 @@ class HTTPClient(object):
         # Pycurl want a list of tuple as args
         c.setopt(c.URL, str(self.uri + path))
         c.setopt(c.VERBOSE, 0)
-        # Ok now manage the response
-        response = BytesIO()
-        c.setopt(pycurl.WRITEFUNCTION, response.write)
-        # c.setopt(c.VERBOSE, 1)
-        try:
-            c.perform()
-        except pycurl.error as error:
-            errstr = error
-            f.close()
-            raise HTTPException('Connection error to %s : %s' % (self.uri, errstr))
-        
-        f.close()
-        r = c.getinfo(pycurl.HTTP_CODE)
-        # Do NOT close the connection
-        # c.close()
-        if r != 200:
-            err = response.getvalue().decode("utf-8", "replace")
-            logger.error("There was a critical error : %s", err)
-            raise HTTPException('Connection error to %s : %s' % (self.uri, r))
-        else:
-            ret = response.getvalue().decode("utf-8", "replace")
-            return ret
+        return self.__perform(c).decode("utf-8", "replace")

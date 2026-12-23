@@ -21,6 +21,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import time
 from collections import namedtuple
 
 ModAttr = namedtuple('ModAttr', ['modattr', 'attribute', 'value'])
@@ -84,3 +85,25 @@ try:
     from setproctitle import setproctitle
 except ImportError as err:
     setproctitle = lambda s: None
+
+
+class RateLimiter(object):
+    """Tell whether a repeated message can be logged again.
+
+    Requests come many times per second: the same problem is worth one line per
+    period.
+    """
+
+    def __init__(self, period=60):
+        self.period = period
+        self.last_times = {}
+
+    def allows(self, subject):
+        now = time.monotonic()
+        if now - self.last_times.get(subject, -self.period) < self.period:
+            return False
+        # Forget the old subjects, so that the table does not grow
+        self.last_times = {other: last for other, last in self.last_times.items()
+                           if now - last < self.period}
+        self.last_times[subject] = now
+        return True

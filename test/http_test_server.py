@@ -7,7 +7,10 @@ import time
 
 import bottle
 
+from shinken import http_client
 from shinken.http_daemon import HTTPDaemon
+
+SECRET = "secret-of-the-tests"
 
 
 def unused_local_port():
@@ -17,14 +20,20 @@ def unused_local_port():
 
 
 @contextlib.contextmanager
-def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="", **options):
-    """Serve the methods of ``api`` with an HTTPDaemon, yield the port."""
+def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="",
+                        shared_secret=SECRET, **options):
+    """Serve the methods of ``api`` with an HTTPDaemon, yield the port.
+
+    The clients created in the meantime send SECRET, unless they choose another.
+    """
     port = unused_local_port()
+    client_defaults = dict(http_client._client_defaults)
+    http_client.set_client_defaults(shared_secret=SECRET)
     # Routes go to the last Bottle application: give each server its own.
     bottle.app.push()
     try:
         daemon = HTTPDaemon("127.0.0.1", port, "cheroot", use_ssl, ca_cert, ssl_key,
-                            ssl_cert, False, 2, **options)
+                            ssl_cert, False, 2, shared_secret, **options)
         daemon.register(api)
         thread = threading.Thread(target=daemon.run, daemon=True)
         thread.start()
@@ -40,3 +49,4 @@ def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="",
             thread.join(5)
     finally:
         bottle.app.pop()
+        http_client._client_defaults.update(client_defaults)

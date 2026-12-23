@@ -47,6 +47,7 @@ except ImportError:
 
 
 import shinken.http_daemon
+from shinken.http_client import set_client_defaults
 from shinken.http_daemon import HTTPDaemon, InvalidWorkDir
 from shinken.log import logger
 from shinken.stats import statsmgr
@@ -55,6 +56,7 @@ from shinken.modulesmanager import ModulesManager
 from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, IntegerProp,\
     LogLevelProp
 from shinken.misc.common import setproctitle
+from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.profilermgr import profiler
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
@@ -241,6 +243,8 @@ class Daemon(object):
         'use_local_log': BoolProp(default=True),
         'log_level':     LogLevelProp(default='WARNING'),
         'hard_ssl_name_check':    BoolProp(default=False),
+        'shared_secret_file': StringProp(default=''),
+        'http_allow_unauthenticated': BoolProp(default=False),
         'idontcareaboutsecurity': BoolProp(default=False),
         'daemon_enabled': BoolProp(default=True),
         'graceful_enabled': BoolProp(default=False),
@@ -844,11 +848,26 @@ class Daemon(object):
             if ssl_conf.hard_ssl_name_check:
                 logger.info("Enabling hard SSL server name verification")
 
+        try:
+            shared_secret = load_secret(ssl_conf.shared_secret_file)
+        except SharedSecretError as exp:
+            logger.error('Error : %s. Please fix it, or shared_secret_file in your '
+                         'configuration', exp)
+            sys.exit(2)
+        if ssl_conf.http_allow_unauthenticated:
+            logger.warning('http_allow_unauthenticated is set: whoever reaches the port %s '
+                           'controls this daemon. Remove it once every machine has the shared '
+                           'secret', self.port)
+        elif not shared_secret:
+            logger.critical('%s', NO_SECRET)
+        set_client_defaults(shared_secret=shared_secret)
+
         # Let's create the HTTPDaemon, it will be exec after
         self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
                                       use_ssl, ca_cert, ssl_key,
                                       ssl_cert, ssl_conf.hard_ssl_name_check,
-                                      self.daemon_thread_pool_size)
+                                      self.daemon_thread_pool_size,
+                                      shared_secret, ssl_conf.http_allow_unauthenticated)
         # TODO: fix this "hack" :
         shinken.http_daemon.daemon_inst = self.http_daemon
 

@@ -68,8 +68,9 @@ class Stats(object):
         self.api_key = ''
         self.secret = ''
         self.http_proxy = ''
-        # An external host: unlike the daemons, it can be behind the proxy of the environment
-        self.con = HTTPClient(uri='http://kernel.shinken.io',
+        # An external host: unlike the daemons, it can be behind the proxy of the environment,
+        # and it must not receive the shared secret
+        self.con = HTTPClient(uri='http://kernel.shinken.io', shared_secret='',
                               proxy=os.environ.get('http_proxy', ''))
         # then the statsd one
         self.statsd_interval = 5

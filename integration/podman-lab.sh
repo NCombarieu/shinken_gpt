@@ -161,6 +161,26 @@ podman run --rm "${common_args[@]}" \
     "$IMAGE" check
 run_daemon arbiter
 
+# The secret created by the first container is valid, and nothing is answered to
+# a request without it.
+podman exec lab-arbiter shinken-secret check --file /var/lib/shinken/shared_secret
+anonymous=$(podman exec -i lab-arbiter python3 - <<'PYTHON'
+import urllib.error, urllib.request
+for host, port in (("scheduler", 7768), ("poller", 7771), ("reactionner", 7769),
+                   ("broker", 7772), ("receiver", 7773)):
+    try:
+        urllib.request.urlopen("http://%s:%d/get_running_id" % (host, port), timeout=10)
+        print(host, "answers")
+    except urllib.error.HTTPError as exp:
+        if exp.code != 401:
+            print(host, exp.code)
+PYTHON
+)
+if [[ -n $anonymous ]]; then
+    echo "Requests without the shared secret are not refused with 401: $anonymous" >&2
+    exit 1
+fi
+
 deadline=$((SECONDS + 120))
 while (( SECONDS < deadline )); do
     all_running=1

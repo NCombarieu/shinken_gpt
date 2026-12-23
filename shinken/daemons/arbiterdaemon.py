@@ -35,6 +35,7 @@ import json
 from shinken.objects.config import Config
 from shinken.external_command import ExternalCommandManager
 from shinken.dispatcher import Dispatcher
+from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.daemon import Daemon, Interface
 from shinken.log import logger
 from shinken.stats import statsmgr
@@ -460,6 +461,7 @@ class Arbiter(Daemon):
 
         # Exit if we are just here for config checking
         if self.verify_only:
+            self.warn_about_shared_secret()
             sys.exit(0)
 
         if self.analyse:
@@ -500,6 +502,18 @@ class Arbiter(Daemon):
         self.port = self.me.port
 
         logger.info("Configuration Loaded")
+
+
+    def warn_about_shared_secret(self):
+        """Tell, when the configuration is only checked, that the daemons could
+        not talk to each other. It is not an error: the machine or the user that
+        checks may have no access to the secret."""
+        try:
+            problem = '' if load_secret(self.conf.shared_secret_file) else NO_SECRET
+        except SharedSecretError as exp:
+            problem = str(exp)
+        if problem:
+            logger.warning('Authentication between daemons: %s', problem)
 
 
     def load_modules_configuration_objects(self, raw_objects):

@@ -24,6 +24,7 @@
 
 import base64
 import errno
+import hmac
 import inspect
 import json
 import select
@@ -38,6 +39,8 @@ from cheroot.ssl.builtin import BuiltinSSLAdapter
 from cheroot.wsgi import Server as CherootWSGIServer
 
 from .log import logger
+from shinken.misc.common import RateLimiter
+from shinken.misc.sharedsecret import HEADER as SECRET_HEADER
 from shinken.safepickle import SafeUnpickler
 from shinken.stats import statsmgr
 
@@ -197,11 +200,25 @@ class CherootBackend:
 
 
 class HTTPDaemon:
+    # Endpoints open to anybody: the health checks only need to know that the
+    # daemon answers
+    PUBLIC_ENDPOINTS = frozenset(['ping'])
+
     def __init__(self, host, port, http_backend, use_ssl, ca_cert,
-                 ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size):
+                 ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size,
+                 shared_secret='', allow_unauthenticated=False):
+        """
+        :param str shared_secret: value that each request must carry; without
+            it, everything is refused but the public endpoints
+        :param bool allow_unauthenticated: accept the requests without the
+            secret, only meant for the time of a migration
+        """
         self.port = port
         self.host = host
         self.srv = None
+        self.shared_secret = shared_secret
+        self.allow_unauthenticated = allow_unauthenticated
+        self.refusals = RateLimiter()
         if self.port == 0:
             return
 
@@ -253,6 +270,33 @@ class HTTPDaemon:
             except OSError:
                 pass
 
+    def authenticate(self, endpoint):
+        """Refuse the current request with 401 if it does not carry the secret."""
+        if endpoint in self.PUBLIC_ENDPOINTS:
+            return
+        # raw(): the bytes of the header as they are, get_header() decodes them as UTF-8
+        received = bottle.request.headers.raw(SECRET_HEADER, '').encode('latin-1')
+        if self.shared_secret and hmac.compare_digest(received, self.shared_secret.encode('ascii')):
+            return
+
+        if not self.shared_secret:
+            problem = "this daemon has no shared secret"
+        elif received:
+            problem = "its shared secret is not ours"
+        else:
+            problem = "it has no shared secret"
+        client = bottle.request.environ.get('REMOTE_ADDR')
+        may_log = self.refusals.allows((client, problem))
+        if self.allow_unauthenticated:
+            if may_log:
+                logger.warning("HTTP request %s from %s accepted although %s: "
+                               "http_allow_unauthenticated is set", endpoint, client, problem)
+            return
+        if may_log:
+            logger.warning("HTTP request %s from %s refused (401): %s", endpoint, client, problem)
+        discard_request_body(bottle.request.environ)
+        raise bottle.HTTPError(401, "Shared secret required")
+
     def register(self, obj):
         methods = inspect.getmembers(obj, predicate=inspect.ismethod)
         merge = [fname for (fname, _function) in methods if fname in self.registered_fun_names]
@@ -283,6 +327,8 @@ class HTTPDaemon:
             def register_callback(callback_name, callback_args, callback, lock):
                 def f_wrapper():
                     try:
+                        # Before anything is read from the request
+                        self.authenticate(callback_name)
                         return call_endpoint()
                     except bottle.HTTPResponse:
                         # An answer chosen on purpose (400, 403...)
@@ -291,13 +337,14 @@ class HTTPDaemon:
                         # Bottle would only write the traceback on stderr, which is
                         # /dev/null in a daemon. The client gets no detail.
                         logger.error("HTTP request %s from %s failed: %s", callback_name,
-                                     bottle.request.remote_addr, traceback.format_exc())
+                                     bottle.request.environ.get('REMOTE_ADDR'),
+                                     traceback.format_exc())
                         raise bottle.HTTPError(500, "Internal Server Error, "
                                                     "see the log of the daemon") from None
 
                 def bad_request(message, reason=''):
                     logger.warning("HTTP request %s from %s refused: %s %s", callback_name,
-                                   bottle.request.remote_addr, message, reason)
+                                   bottle.request.environ.get('REMOTE_ADDR'), message, reason)
                     return bottle.HTTPError(400, message)
 
                 def call_endpoint():

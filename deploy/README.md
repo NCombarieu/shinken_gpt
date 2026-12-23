@@ -57,6 +57,31 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
   `ContainerName=shinken-poller-2` et `NetworkAlias=poller-2` : l'entrypoint
   remplace l'adresse `localhost` d'un daemon par son nom.
 
+## Secret partagé
+
+Un daemon ne répond qu'aux requêtes qui portent le secret partagé (sauf
+`/ping`). Sur une seule machine, il n'y a rien à faire : le premier conteneur
+démarré crée `shared_secret` dans le volume `shinken-data`, commun aux six.
+
+Avec plusieurs machines, tous les daemons doivent recevoir le même secret :
+
+```sh
+# Une seule fois : un mot au hasard, lisible par vous seul
+(umask 077; openssl rand -hex 32 > shared_secret)
+# Sur chaque machine, après y avoir copié le fichier
+podman secret create shinken-shared-secret shared_secret && rm shared_secret
+```
+
+Puis, dans la section `[Container]` de chaque quadlet :
+
+```ini
+Secret=shinken-shared-secret,uid=10001,mode=0400
+Environment=SHINKEN_SHARED_SECRET_FILE=/run/secrets/shinken-shared-secret
+```
+
+Pour changer le secret : arrêter tous les daemons, remplacer le fichier (ou le
+secret Podman) partout, puis tout redémarrer.
+
 Le healthcheck de l'image (`shinken-healthcheck --daemon auto`) vérifie que
 chaque daemon répond sur son port ; celui du broker exige aussi Livestatus.
 Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois les satellites sains.

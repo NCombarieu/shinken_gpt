@@ -218,6 +218,8 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('ca_cert', 'etc/certs/ca.pem'),
         ('server_cert', 'etc/certs/server.cert'),
         ('hard_ssl_name_check', False),
+        ('shared_secret_file', ''),
+        ('http_allow_unauthenticated', False),
         ('http_backend', 'auto'),
 
         ('human_timestamp_log', False),

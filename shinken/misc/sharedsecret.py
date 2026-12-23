@@ -38,10 +38,10 @@ ENV_VARIABLE = 'SHINKEN_SHARED_SECRET_FILE'
 # native installation, then containers (volume shared by the six daemons)
 DEFAULT_FILES = ('/etc/shinken/shared_secret', '/var/lib/shinken/shared_secret')
 
-NO_SECRET = ('no shared secret found (neither shared_secret_file nor %s is set, and %s do not '
-             'exist): this daemon refuses every request of the others. Create it with '
-             '"shinken-secret create" and copy it to every machine running a daemon'
-             % (ENV_VARIABLE, ' and '.join(DEFAULT_FILES)))
+NO_SECRET = ('no shared secret found (neither shared_secret_file nor %s is set, and there is no '
+             '%s): the daemons only answer /ping, they refuse any other request. Create the '
+             'secret with "shinken-secret create" and copy it to every machine running a daemon'
+             % (ENV_VARIABLE, ' nor '.join(DEFAULT_FILES)))
 
 
 class SharedSecretError(Exception):

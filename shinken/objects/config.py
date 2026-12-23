@@ -591,6 +591,15 @@ class Config(Item):
         'hard_ssl_name_check':
             BoolProp(default=False),
 
+        # Authentication between daemons: file of the shared secret (see
+        # shinken/misc/sharedsecret.py for the files used when it is empty)
+        'shared_secret_file':
+            StringProp(default=''),
+
+        # Accept the requests without the secret, only for the time of a migration
+        'http_allow_unauthenticated':
+            BoolProp(default=False),
+
         # Log format
         'human_timestamp_log':
             BoolProp(default=False),

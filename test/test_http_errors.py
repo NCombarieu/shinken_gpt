@@ -10,7 +10,7 @@ import zlib
 
 import bottle
 import pytest
-from http_test_server import http_daemon_serving
+from http_test_server import SECRET, http_daemon_serving
 
 from shinken import http_daemon
 
@@ -51,9 +51,11 @@ def request_status(api):
     with http_daemon_serving(api) as port:
         def request(path, fields=None):
             data = None if fields is None else urllib.parse.urlencode(fields).encode()
+            request = urllib.request.Request("http://127.0.0.1:%d/%s" % (port, path), data,
+                                             {"X-Shinken-Token": SECRET})
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
-                with opener.open("http://127.0.0.1:%d/%s" % (port, path), data, 10) as answer:
+                with opener.open(request, timeout=10) as answer:
                     return answer.status, answer.read().decode()
             except urllib.error.HTTPError as exp:
                 return exp.code, exp.read().decode()
