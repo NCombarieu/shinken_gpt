@@ -86,7 +86,8 @@ class TestSatelliteHTTP(unittest.TestCase):
                          self.get_actions(reactionner, client, ['None', 'dmz'], ['fork']))
 
     def test_remove_a_scheduler(self):
-        app = types.SimpleNamespace(schedulers={3: {}, 13: {}}, cur_conf={})
+        app = Poller('', False, False, False, '', profile='')
+        app.schedulers = {3: {}, 13: {}}
         client = self.serve(IForArbiter(app))
         client.get('remove_from_conf', {'sched_id': 3})
         self.assertEqual([13], list(app.schedulers))

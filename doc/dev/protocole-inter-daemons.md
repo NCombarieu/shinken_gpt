@@ -70,7 +70,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | Route | Verbe | Servie par | Rôle |
 |---|---|---|---|
 | `/got_conf` | GET | scheduler, satellites | une configuration est-elle arrivée ? |
-| `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir cette configuration ; le broker oublie aussi ses objets |
+| `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir cette configuration ; le broker oublie aussi ses objets ; un poller ou un reactionner donne encore les résultats des commandes en cours |
 | `/scheduler_is_down?sched_id=` | GET | broker | aucun scheduler ne peut prendre cette configuration : garder le dernier état de ses objets |
 | `/push_broks` | POST | broker | broks de l'arbiter |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
