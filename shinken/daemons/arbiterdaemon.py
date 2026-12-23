@@ -89,6 +89,7 @@ class IForArbiter(Interface):
         else:
             logger.debug("Received message to not run. I am the spare, stopping.")
             self.app.last_master_speack = time.monotonic()
+            self.app.patience = 1
             self.app.must_run = False
     do_not_run.need_lock = False
     do_not_run.doc = doc
@@ -189,6 +190,9 @@ class Arbiter(Daemon):
     # Seconds given to the brokers at each turn, if they are slow
     MAX_PUSH_TIME = 3
 
+    # A spare arbiter waits more and more if the master leads without speaking to it
+    MAX_PATIENCE = 10
+
     # Seconds given to the schedulers to take the last external commands, when we stop
     LAST_COMMANDS_TIME = 5
 
@@ -229,6 +233,8 @@ class Arbiter(Daemon):
 
         # Used to work out if we must still be alive or not
         self.must_run = True
+        # A spare arbiter takes the lead after this number of master timeouts
+        self.patience = 1
         # When we stop, no request is waited for after this time.monotonic()
         self.end_of_last_requests = 0
 
@@ -749,27 +755,25 @@ class Arbiter(Daemon):
         for arb in self.conf.arbiters:
             if not arb.spare:
                 master_timeout = arb.check_interval * arb.max_check_attempts
-        return master_timeout
+        return master_timeout * self.patience
 
 
     # We wait (block) for arbiter to send us something
     def wait_for_master_death(self):
         logger.info("Waiting for master death")
         self.last_master_speack = time.monotonic()
-        master_timeout = self.get_master_timeout()
-        logger.info("I'll wait master for %d seconds", master_timeout)
+        logger.info("I'll wait master for %d seconds", self.get_master_timeout())
 
         while not self.interrupted:
             self.handleRequests(1.0)
             if self.new_conf:
                 self.setup_new_conf()
-                master_timeout = self.get_master_timeout()
 
             sys.stdout.write(".")
             sys.stdout.flush()
 
             # Now check if master is dead or not. It calls do_not_run while it leads
-            if time.monotonic() - self.last_master_speack > master_timeout:
+            if time.monotonic() - self.last_master_speack > self.get_master_timeout():
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:
@@ -903,6 +907,14 @@ class Arbiter(Daemon):
             _t = time.time()
             self.dispatcher.check_dispatch()
             statsmgr.timing('core.arbiter.check-dispatch', time.time() - _t, 'perf')
+
+            # Only the link between the arbiters is cut. If both go on, they take the
+            # schedulers from each other, and each time a scheduler loads its configuration
+            if self.me.spare and self.dispatcher.another_arbiter_leads:
+                self.patience = min(self.patience * 2, self.MAX_PATIENCE)
+                logger.warning("I am the spare arbiter: I give the lead to the other one")
+                self.must_run = False
+                break
 
             # REF: doc/shinken-conf-dispatching.png (3)
             _t = time.time()

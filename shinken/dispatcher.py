@@ -112,6 +112,10 @@ class Dispatcher:
         self.last_logs = {}
         # Rank of the next element to check, see check_alive
         self.next_check = 0
+        # All the flavors that we gave, and whether a scheduler that took one now has one
+        # that comes from someone else
+        self.my_flavors = set()
+        self.another_arbiter_leads = False
 
         # Prepare the satellites confs
         for satellite in self.satellites:
@@ -235,6 +239,14 @@ class Dispatcher:
                         self.dispatch_ok = False  # so we ask a new dispatching
                         logger.warning("Scheduler %s did not managed its configuration %d, "
                                        "I am not happy.", sched.get_name(), cfg_id)
+                        # Not a restart: it took ours, then this one
+                        if sched.managed_confs.get(cfg_id, push_flavor) not in self.my_flavors:
+                            self.another_arbiter_leads = True
+                            self.log_change(
+                                logger.error, 'another arbiter',
+                                "Another arbiter gives configurations too, to %s for example: "
+                                "it can not reach me, or I can not reach it. Check the network "
+                                "between the arbiters, and their addresses", sched.get_name())
                         self.unassign(sched)
                         sched.need_conf = True
                     # Else: ok the conf is managed by a living scheduler
@@ -559,6 +571,7 @@ class Dispatcher:
                         instance_name = sched.scheduler_name
                         # We give this configuration a new 'flavor'
                         conf.push_flavor = random.randint(1, 1000000)
+                        self.my_flavors.add(conf.push_flavor)
                         # REF: doc/shinken-conf-dispatching.png (3)
                         # REF: doc/shinken-scheduler-lost.png (2)
                         override_conf = sched.get_override_configuration()

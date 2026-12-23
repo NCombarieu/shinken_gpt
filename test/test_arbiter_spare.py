@@ -146,6 +146,40 @@ class TestArbiterSpare(FakeSatellitesTest):
             spare, (7, lambda: spare.manage_signal(signal.SIGTERM, None))))
         self.assertFalse(spare.must_run)
 
+    def test_the_master_leads_without_speaking(self):
+        """Only the link between the arbiters is cut: they do not fight for the schedulers"""
+        spare = self.get_waiting_spare()
+        spare.modules_manager = mock.Mock(instances=[])
+        spare.modules_manager.get_external_from_queues.return_value = []
+        self.link('scheduler-master').check_interval = 5
+        sched = self.daemons['scheduler-master']
+
+        def handle_requests(timeout, socks=None):
+            time_hacker.time_warp(timeout)
+            turns.append(len(sched.confs))
+            if len(turns) == 10:
+                # A restart: it is not the work of another arbiter
+                sched.managed = {}
+            elif len(turns) == 30:
+                sched.managed = {0: -1}
+            self.assertLess(len(turns), 100)
+            return 0, [], 0
+
+        for expected in (30, 60, 120, 240, 300, 300):
+            self.assertEqual(expected, self.wait_master(spare))
+            turns = []
+            nb_confs = len(sched.confs)
+            with mock.patch.object(spare, 'handleRequests', handle_requests):
+                spare.run()
+            self.assertFalse(spare.must_run)
+            self.assertIn(len(turns), range(30, 37))
+            self.assertEqual(nb_confs + 2, turns[29])
+            self.assertEqual(nb_confs + 2, len(sched.confs))
+            self.assert_any_log_match('ERROR.*Another arbiter gives configurations too')
+            self.clear_logs()
+        # The link is repaired, then the master dies
+        self.assertEqual(40, self.wait_master(spare, (10, spare.interface.do_not_run)))
+
     def test_time_of_the_system_changes(self):
         """The master did not stop to speak"""
         spare = self.get_waiting_spare()
