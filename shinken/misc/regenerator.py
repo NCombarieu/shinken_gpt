@@ -314,11 +314,13 @@ class Regenerator(object):
             # Now link Command() objects
             self.linkify_a_command(h, 'check_command')
             self.linkify_a_command(h, 'event_handler')
+            self.linkify_a_command(h, 'maintenance_check_command')
 
             # Now link timeperiods
             self.linkify_a_timeperiod_by_name(h, 'notification_period')
             self.linkify_a_timeperiod_by_name(h, 'check_period')
             self.linkify_a_timeperiod_by_name(h, 'maintenance_period')
+            self.linkify_a_timeperiod_by_name(h, 'maintenance_check_period')
 
             # And link contacts too
             self.linkify_contacts(h, 'contacts')
@@ -366,11 +368,13 @@ class Regenerator(object):
             # Now link Command() objects
             self.linkify_a_command(s, 'check_command')
             self.linkify_a_command(s, 'event_handler')
+            self.linkify_a_command(s, 'maintenance_check_command')
 
             # Now link timeperiods
             self.linkify_a_timeperiod_by_name(s, 'notification_period')
             self.linkify_a_timeperiod_by_name(s, 'check_period')
             self.linkify_a_timeperiod_by_name(s, 'maintenance_period')
+            self.linkify_a_timeperiod_by_name(s, 'maintenance_check_period')
 
             # And link contacts too
             self.linkify_contacts(s, 'contacts')
@@ -866,6 +870,7 @@ class Regenerator(object):
         clean_prop = ['id', 'check_command', 'hostgroups',
                       'contacts', 'notification_period', 'contact_groups',
                       'check_period', 'event_handler',
+                      'maintenance_check_command', 'maintenance_check_period',
                       'maintenance_period', 'realm', 'customs', 'escalations']
 
         # some are only use when a topology change happened
@@ -911,6 +916,7 @@ class Regenerator(object):
         clean_prop = ['id', 'check_command', 'servicegroups',
                       'contacts', 'notification_period', 'contact_groups',
                       'check_period', 'event_handler',
+                      'maintenance_check_command', 'maintenance_check_period',
                       'maintenance_period', 'customs', 'escalations']
 
         # some are only use when a topology change happened
