@@ -1313,7 +1313,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         m = MacroResolver()
         data = self.get_data_for_event_handler()
         cmd = m.resolve_command(cls.ocsp_command, data)
-        e = EventHandler(cmd, timeout=cls.ocsp_timeout)
+        e = EventHandler(cmd, timeout=cls.ocsp_timeout, ref=self,
+                         reactionner_tag=cls.ocsp_command.reactionner_tag)
 
         # ok we can put it in our temp action queue
         self.actions.append(e)
