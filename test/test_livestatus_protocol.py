@@ -11,13 +11,16 @@
 """The Livestatus protocol seen from a socket: requests, answers, timeouts."""
 
 import ast
+import fcntl
 import json
+import resource
 import socket
 import time
 import unittest
 
 import livestatus_testlib as lib
 
+from livestatus.livestatus_client_thread import LiveStatusClientThread
 from livestatus.mapping import table_class_map
 
 
@@ -166,6 +169,84 @@ class TestAnswers(lib.LivestatusTest):
         self.assertEqual('alias;lat\n%s;0.0\n' % self.TEXT, self.ask(
             broker, 'GET hosts\nColumns: alias\nFilter: name = test_host_0\n'
                     'Stats: sum latency as lat\nColumnHeaders: on\n\n'))
+
+
+class TestTimeouts(lib.LivestatusTest):
+    """A silent client does not keep its thread and its socket for ever."""
+
+    def start_client(self, broker, **timeouts):
+        thread, sock = self.connect(broker, start=False)
+        for name, value in timeouts.items():
+            setattr(thread, name, value)
+        thread.start()
+        return thread, sock
+
+    def test_half_sent_request(self):
+        thread, sock = self.start_client(self.make_broker(), read_timeout=2)
+        with self.assertLogs('Shinken', 'ERROR') as logs:
+            sock.sendall(b'GET hosts\nCol')
+            self.assertEqual(b'', lib.read_all(sock, timeout=5))
+            thread.join(5)
+        self.assertIn('Timeout', logs.output[0])
+
+    def test_slow_request(self):
+        """The timeout starts again at each byte received."""
+        _, sock = self.start_client(self.make_broker(), read_timeout=1)
+        for part in (b'GET contacts\n', b'Columns: ', b'name\n', b'\n'):
+            sock.sendall(part)
+            time.sleep(0.7)
+        sock.shutdown(socket.SHUT_WR)
+        self.assertEqual(b'test_contact\n', lib.read_all(sock))
+
+    def test_idle_connection(self):
+        self.assertEqual(300, self.make_broker().idle_timeout)
+        _, sock = self.connect(self.make_broker(idle_timeout='1'))
+        self.assertEqual(b'', lib.read_all(sock, timeout=5))
+
+    def test_keepalive_longer_than_the_read_timeout(self):
+        _, sock = self.start_client(self.make_broker(), read_timeout=1)
+        request = b'GET contacts\nColumns: name\nResponseHeader: fixed16\nKeepAlive: on\n\n'
+        for _ in range(2):
+            sock.sendall(request)
+            self.assertEqual((200, b'test_contact\n'), lib.read_fixed16(sock))
+            time.sleep(2.5)
+
+    def test_reader_which_does_not_read(self):
+        self.sched.hosts.find_by_name('test_host_0').alias = 'x' * 4000000
+        thread, sock = self.start_client(self.make_broker(), write_timeout=1)
+        with self.assertLogs('Shinken', 'ERROR') as logs:
+            sock.sendall(b'GET hosts\nColumns: alias\n\n')
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertIn('write timeout', logs.output[0])
+
+    def test_slow_reader_gets_everything(self):
+        self.sched.hosts.find_by_name('test_host_0').alias = 'x' * 4000000
+        _, sock = self.start_client(self.make_broker(), write_timeout=1)
+        sock.sendall(b'GET hosts\nColumns: alias\nFilter: name = test_host_0\n'
+                     b'ResponseHeader: fixed16\n\n')
+        time.sleep(0.5)
+        code, body = lib.read_fixed16(sock)
+        self.assertEqual((200, 4000001), (code, len(body)))
+
+    def test_descriptor_above_the_select_limit(self):
+        broker = self.make_broker()
+        _, limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if limit != resource.RLIM_INFINITY and limit < 1100:
+            self.skipTest('needs 1100 file descriptors')
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        if soft != resource.RLIM_INFINITY and soft < 1100:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (1100, limit))
+            self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, limit))
+        server_side, client_side = socket.socketpair()
+        high = fcntl.fcntl(server_side.fileno(), fcntl.F_DUPFD_CLOEXEC, 1050)
+        server_side.close()
+        thread = LiveStatusClientThread(socket.socket(fileno=high), '', broker)
+        self.clients.append((thread, client_side))
+        thread.start()
+        client_side.sendall(b'GET contacts\nColumns: name\n\n')
+        client_side.shutdown(socket.SHUT_WR)
+        self.assertEqual(b'test_contact\n', lib.read_all(client_side))
 
 
 if __name__ == '__main__':

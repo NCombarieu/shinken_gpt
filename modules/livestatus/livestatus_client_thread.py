@@ -29,6 +29,11 @@ END_OF_REQUEST = re.compile(rb'\r?\n\r?\n')
 # Default size limit of one request, in bytes
 MAX_REQUEST_SIZE = 1024 * 1024
 
+# Seconds without any data after which a connection is closed: in the middle of
+# a request or of an answer, and (default value) between two requests.
+IO_TIMEOUT = 90
+IDLE_TIMEOUT = 300
+
 #############################################################################
 
 class LiveStatusClientError(Exception):
@@ -67,6 +72,7 @@ class LiveStatusClientThread(threading.Thread):
         :type livestatus_broker: .livestatus_broker.LiveStatus_broker
         '''
         super(LiveStatusClientThread, self).__init__()
+        client_sock.setblocking(False)  # else a slow reader blocks send() for ever
         self.client_sock = client_sock
         self.client_address = client_address
         # For the logs: an accepted unix socket has an empty address
@@ -82,10 +88,11 @@ class LiveStatusClientThread(threading.Thread):
         self.buffer = bytearray()  # data received and not handled yet
         self.searched = 0  # no end of request before this position of the buffer
         self.max_request_size = broker.max_request_size
-        now = time.time()
-        self.start_time = now
-        self.last_read = self.last_write = now
-        self.write_timeout = self.read_timeout = 90  # TODO: use parameters from somewhere..
+        self.start_time = time.time()
+        # Monotonic times, only used for the timeouts
+        self.last_read = self.last_write = time.monotonic()
+        self.write_timeout = self.read_timeout = IO_TIMEOUT
+        self.idle_timeout = broker.idle_timeout
         self.logger = logger
         self.last_query_time = None
         self.requests_received = 0  # number of requests received
@@ -134,46 +141,47 @@ class LiveStatusClientThread(threading.Thread):
             raise Error.client_left
         return self._pop_request(len(self.buffer))
 
+    def _wait_socket(self, event):
+        ''' Wait for at most one second until the client socket is ready, in error
+        or closed. No select() here: it refuses the file descriptors above 1023.
+        :param event: select.POLLIN or select.POLLOUT
+        :return: False if nothing happened
+        '''
+        poller = select.poll()
+        poller.register(self.client_sock, event)
+        return bool(poller.poll(1000))
+
     def _read(self, size=RECV_SIZE):
         '''Read at most `size´ bytes of data.
         :return: the data read.
         '''
         try:
             data = self.client_sock.recv(size)
-        except socket.error as err:
-            if err.args[0] == errno.EWOULDBLOCK:
-                # but should not happen as we are in non-blocking mode..
-                return b''
-            else:
-                raise Error.ClientReadError('Could not read from client: %s' % err)
+        except BlockingIOError:
+            return b''
+        except OSError as err:
+            raise Error.ClientReadError('Could not read from client: %s' % err)
         if not data:
             raise Error.client_left
-        self.last_read = time.time()
+        self.last_read = time.monotonic()
         return data
 
     def read_request(self):
         '''
         :return: a full bytes buffer which should contain a valid LiveStatus request
         '''
-
-        fds = [self.client_sock]
-        timeout_time = time.time() + self.read_timeout
-
         request = self.get_request()  # there can be already buffered request
         if request is not None:
             return request
 
+        self.last_read = time.monotonic()  # the time spent on the last answer does not count
         while not self.stop_requested:
-            inputready, _, exceptready = select.select(fds, [], [], 1)
-            if exceptready:
-                raise Error.client_error
-            if inputready:
+            if self._wait_socket(select.POLLIN):
                 try:
-                    data = self._read()
+                    self.buffer += self._read()
                 except Error.ClientLeft:
                     return self._get_last_request()
 
-                self.buffer += data
                 request = self.get_request()
                 if request is not None:
                     self.last_query_time = time.time()
@@ -182,9 +190,14 @@ class LiveStatusClientThread(threading.Thread):
                     raise Error.ClientError('Request larger than %d bytes refused'
                                             % self.max_request_size)
                 continue
-            if time.time() > timeout_time:
-                raise Error.ClientTimeout('Timeout reading full request from client')
-            timeout_time += self.read_timeout
+            silence = time.monotonic() - self.last_read
+            if self.buffer.strip():
+                if silence > self.read_timeout:
+                    raise Error.ClientTimeout('Timeout reading full request from client')
+            elif silence > self.idle_timeout:
+                self.logger.debug('Client %s closed: idle for %d seconds',
+                                  self.client_name, silence)
+                raise Error.client_left
 
         raise Error.Interrupted('We have been interrupted')
 
@@ -193,35 +206,23 @@ class LiveStatusClientThread(threading.Thread):
             return
         # Responses are built with str: encode them only here, like the
         # response does to compute its length.
-        data = encode_part(data)
-        fds = [self.client_sock]
-        total_sent = 0
-        len_data = len(data)
-        timeout_time = time.time() + self.write_timeout
+        data = memoryview(encode_part(data))
+        self.last_write = time.monotonic()
 
         while not self.stop_requested:
-            _, outputready, exceptready = select.select([], fds, [], 1)
-            if exceptready:
-                raise Error.client_error
-            if not outputready:
-                if time.time() - self.last_write > self.write_timeout:
+            try:
+                sent = self.client_sock.send(data)
+            except BlockingIOError:
+                if (not self._wait_socket(select.POLLOUT)
+                        and time.monotonic() - self.last_write > self.write_timeout):
                     raise Error.ClientTimeout('write timeout')
                 continue
-            try:
-                sent = self.client_sock.send(data[total_sent:])
-            except socket.error as err:
-                if err.args[0] == errno.EWOULDBLOCK:
-                    # but should not happen as we are in non-blocking mode..
-                    continue
-                else:
-                    raise Error.ClientWriteError('Could not send response: %s' % err)
-            if sent <= 0:
-                raise Error.client_left
-            self.last_write = time.time()
-            total_sent += sent
-            if total_sent >= len_data:
+            except OSError as err:
+                raise Error.ClientWriteError('Could not send response: %s' % err)
+            self.last_write = time.monotonic()
+            data = data[sent:]
+            if not data:
                 return
-            timeout_time += self.write_timeout
 
         raise Error.interrupted
 
@@ -295,8 +296,9 @@ class LiveStatusClientThread(threading.Thread):
         finally:
             try:
                 self.client_sock.shutdown(socket.SHUT_RDWR)
-            except Exception as err:
-                self.logger.warning('Error on client socket shutdown: %s', err)
+            except OSError as err:
+                if err.errno != errno.ENOTCONN:  # else already closed by the client
+                    self.logger.warning('Error on client socket shutdown: %s', err)
             try:
                 self.client_sock.close()
             except Exception as err:
