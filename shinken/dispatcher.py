@@ -472,6 +472,15 @@ class Dispatcher:
                                    not s.managed_confs))
 
 
+    # This scheduler runs another configuration that is still to be given, and it can keep it.
+    # If it took this one, the hosts of the other one would not be checked any more, and
+    # their states would stay in its retention: the scheduler of this one is maybe only down
+    def must_keep_its_conf(self, sched, conf):
+        return any(cfg.id in sched.managed_confs and cfg is not conf and not cfg.is_assigned
+                   and sched in self.get_scheduler_ordered_list(r)
+                   for r in self.realms for cfg in r.confs.values())
+
+
     # Another scheduler runs this configuration, like a spare that is not needed any
     # more: ask it to stop first. It saves its retention, that the new one may load
     def release_conf(self, conf, new_sched):
@@ -531,6 +540,9 @@ class Dispatcher:
 
             for r in self.realms:
                 conf_to_dispatch = [cfg for cfg in r.confs.values() if not cfg.is_assigned]
+                # The free schedulers are first for the ones that nobody runs
+                conf_to_dispatch.sort(key=lambda cfg: any(cfg.id in s.managed_confs
+                                                          for s in self.schedulers))
                 nb_conf = len(conf_to_dispatch)
                 if nb_conf > 0:
                     log_attempt("Dispatching Realm %s", r.get_name())
@@ -559,13 +571,15 @@ class Dispatcher:
                         log_attempt('[%s] but there a no alive schedulers in this realm!',
                                     r.get_name())
 
-                    self.sort_schedulers_for_conf(scheds, conf)
+                    candidates = [s for s in scheds if not self.must_keep_its_conf(s, conf)]
+                    self.sort_schedulers_for_conf(candidates, conf)
 
                     # we need to loop until the conf is assigned
                     # or when there are no more schedulers available
                     while True:
                         try:
-                            sched = scheds.pop()
+                            sched = candidates.pop()
+                            scheds.remove(sched)
                         except IndexError:  # No more schedulers.. not good, no loop
                             # need_loop = False
                             # The conf does not need to be dispatch

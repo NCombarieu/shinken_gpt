@@ -19,7 +19,8 @@
 
 import unittest
 
-from fake_satellites import REFUSED, TIMEOUT, FakeDaemon, FakeSatellitesTest, daemon
+from fake_satellites import (ARBITERS, CONTACT, REFUSED, SATELLITES, TIMEOUT, FakeDaemon,
+                             FakeSatellitesTest, daemon)
 
 from shinken.dispatcher import Dispatcher
 from shinken.http_client import HTTPAbandoned, HTTPException
@@ -241,6 +242,105 @@ class TestNewArbiter(FakeSatellitesTest):
         self.kill('scheduler-master')
         self.tick(65)
         self.assertEqual('scheduler-spare', self.manager())
+
+
+class TestConfigurationsThatRun(FakeSatellitesTest):
+    """An arbiter starts while some schedulers are dead: each configuration that runs goes on
+    where it is, or goes back from a spare scheduler to a nominal one that is free"""
+
+    objects = (FakeSatellitesTest.objects + daemon('scheduler', 'scheduler-2', 7768)
+               + daemon('scheduler', 'scheduler-3', 7768)
+               + daemon('scheduler', 'scheduler-spare-2', 7768, spare=1))
+
+    # What each scheduler runs when the arbiter starts, None if it is dead
+    names = ('scheduler-master', 'scheduler-2', 'scheduler-3', 'scheduler-spare',
+             'scheduler-spare-2')
+
+    def check(self, arbiter, before, after):
+        self.assertEqual([0, 1, 2], sorted(self.arbiter_conf.confs))
+        for name, cfg_id in zip(self.names, before):
+            self.start(name)
+            self.daemons[name].managed = {} if cfg_id in (None, '-') else {cfg_id: 7}
+            if cfg_id is None:
+                self.kill(name)
+        with self.subTest(arbiter=arbiter, before=before):
+            self.start_arbiter(arbiter)
+            self.tick(20)
+            result = [next(iter(self.daemons[name].managed), '-') for name in self.names]
+            self.assertEqual(after, result)
+
+    def test_spare_arbiter(self):
+        for before, after in (
+                # The schedulers of 0 and of 1 are dead, one spare is dead too
+                ([None, None, 2, '-', None], ['-', '-', 2, 0, '-']),
+                ([None, 1, 2, None, None], ['-', 1, 2, '-', '-']),
+                ([None, 0, None, 1, None], ['-', 0, '-', 1, '-']),
+                ([None, 1, 2, 0, '-'], ['-', 1, 2, 0, '-']),
+                (['-', 1, 2, 0, '-'], ['-', 1, 2, 0, '-']),
+                ([2, 1, 0, '-', '-'], [2, 1, 0, '-', '-'])):
+            self.check('arbiter-spare', before, after)
+
+    def test_master_arbiter(self):
+        for before, after in (
+                ([None, 1, 2, None, None], ['-', 1, 2, '-', '-']),
+                ([None, 0, None, 1, None], ['-', 0, '-', 1, '-']),
+                ([None, 0, 1, 2, None], ['-', 0, 1, 2, '-']),
+                ([None, 1, 2, 0, '-'], ['-', 1, 2, 0, '-']),
+                (['-', 1, 2, 0, '-'], [0, 1, 2, '-', '-']),
+                (['-', '-', 1, 2, 0], [2, 0, 1, '-', '-']),
+                ([None, '-', 1, 2, None], ['-', 0, 1, 2, '-']),
+                ([2, 1, 0, '-', '-'], [2, 1, 0, '-', '-'])):
+            self.check('arbiter-master', before, after)
+
+    def test_scheduler_that_refuses_its_configuration(self):
+        """The others must not lose theirs"""
+        self.daemons['scheduler-2'].answers['put_conf'] = HTTPException('error 500')
+        self.check('arbiter-master', [0, 1, 2, None, None], [0, 1, 2, '-', '-'])
+
+
+class TestSpareSchedulerOfSeveralRealms(FakeSatellitesTest):
+    """It runs the configuration of one of them: another one must not take it"""
+
+    realms = ('North', 'South')
+    objects = (CONTACT + ARBITERS + SATELLITES + daemon('scheduler', 'scheduler-spare', 7768, spare=1)
+               + 'define realm{\n realm_name All\n realm_members North,South\n default 1\n}\n'
+               + ''.join('define realm{\n realm_name %s\n}\n' % name
+                         + daemon('scheduler', 'scheduler-' + name, 7768, realm=name)
+                         + 'define host{\n use gen-host\n host_name host-%s\n contacts admin\n'
+                         ' realm %s\n}\n' % (name, name)
+                         for name in realms))
+
+    def conf_of(self, realm):
+        conf, = self.arbiter_conf.realms.find_by_name(realm).confs
+        return conf
+
+    def test_both_schedulers_are_dead(self):
+        self.tick(3)
+        spare = self.daemons['scheduler-spare']
+        for first, second in (self.realms, self.realms[::-1]):
+            for arbiter in ('arbiter-master', 'arbiter-spare'):
+                with self.subTest(arbiter, first=first):
+                    self.kill('scheduler-' + first)
+                    self.tick(70)
+                    self.assertEqual([self.conf_of(first)], list(spare.managed))
+                    self.kill('scheduler-' + second)
+                    self.tick(70)
+                    self.start_arbiter(arbiter)
+                    self.tick(20)
+                    self.assertEqual([self.conf_of(first)], list(spare.managed))
+                    # The spare one is free as soon as the first one is back, and only then
+                    self.start('scheduler-' + first)
+                    self.tick(70)
+                    self.assertEqual([self.conf_of(first)], list(spare.managed))
+                    self.start_arbiter('arbiter-master')
+                    self.tick(20)
+                    self.assertEqual([self.conf_of(first)],
+                                     list(self.daemons['scheduler-' + first].managed))
+                    self.assertEqual([self.conf_of(second)], list(spare.managed))
+                    self.start('scheduler-' + second)
+                    self.start_arbiter('arbiter-master')
+                    self.tick(20)
+                    self.assertEqual({}, spare.managed)
 
 
 class TestSpareSatellites(FakeSatellitesTest):
@@ -574,15 +674,25 @@ class TestSchedulerWithoutSpare(FakeSatellitesTest):
         self.assertEqual(flavors[lost], self.broker.managed[lost])
 
     def test_the_arbiter_restarts_during_the_outage(self):
-        self.kill_scheduler('scheduler-2')
-        self.start_arbiter('arbiter-master')
-        self.tick(130)
-        # The configurations are the same ones, but it may be another one that waits
-        alive = self.conf_of('scheduler-master')
-        self.assertEqual({1 - alive: 0, alive: self.daemons['scheduler-master'].managed[alive]},
-                         self.broker.managed)
-        self.assertEqual(0, self.broker.count('remove_from_conf'))
-        self.assertEqual(0, self.broker.count('wait_new_conf'))
+        for arbiter in ('arbiter-master', 'arbiter-spare'):
+            for name, other in (('scheduler-2', 'scheduler-master'),
+                                ('scheduler-master', 'scheduler-2')):
+                with self.subTest(arbiter, dead=name):
+                    alive = self.conf_of(other)
+                    self.kill_scheduler(name)
+                    self.start_arbiter(arbiter)
+                    self.tick(130)
+                    # The living one goes on with the same hosts
+                    self.assertEqual([alive], list(self.daemons[other].managed))
+                    self.assertEqual(alive, self.conf_of(other))
+                    self.assertEqual({1 - alive: 0, alive: self.daemons[other].managed[alive]},
+                                     self.broker.managed)
+                    self.assertEqual(0, self.broker.count('remove_from_conf'))
+                    self.assertEqual(0, self.broker.count('wait_new_conf'))
+                    self.start(name)
+                    self.tick(130)
+                    self.assertEqual([1 - alive], list(self.daemons[name].managed))
+                    self.assertEqual([alive], list(self.daemons[other].managed))
 
     def test_all_of_them(self):
         for name in ('scheduler-2', 'scheduler-master'):
