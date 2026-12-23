@@ -8,10 +8,12 @@ etc/ssh_keys
 **/*.key
 **/*.pem
 **/*.p12
-**/*secret*
-# ... mais pas le code qui gère le secret partagé
-!bin/shinken-secret
-!shinken/misc/sharedsecret.py
+# Le secret partagé des daemons et les fichiers de secrets. Pas « **/*secret* » :
+# ce motif retirerait aussi du code (shinken/misc/sharedsecret.py) sans message.
+etc/**/*secret*
+**/shared_secret
+**/*.secret
+secrets
 .env
 .env.*
 !.env.example

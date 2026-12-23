@@ -80,7 +80,18 @@ def test_the_image_receives_all_the_code():
     setup = configparser.ConfigParser()
     setup.read(ROOT / "setup.cfg")
     needed = setup["options"]["scripts"].split()
-    needed += [str(path.relative_to(ROOT)) for path in (ROOT / "shinken").rglob("*.py")]
+    for folder in ("shinken", "modules", "libexec", "cli", "containers"):
+        needed += [str(path.relative_to(ROOT)) for path in (ROOT / folder).rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts]
+    # A module added later must not disappear from the image because of its name
+    needed += ["shinken/misc/secretstore.py", "modules/vault/secrets.py"]
     assert "bin/shinken-secret" in needed
     assert [path for path in needed if is_ignored(path, patterns)] == []
-    assert is_ignored("etc/shared_secret", patterns)
+
+
+@pytest.mark.parametrize("path", [
+    "etc/shared_secret", "shared_secret", "modules/shared_secret", "etc/resource.d/secrets.cfg",
+    "etc/certs/server.pem", "bin/server.key", "db.secret", "secrets/smtp", ".env"])
+def test_the_image_receives_no_secret(path):
+    lines = (ROOT / ".containerignore").read_text().splitlines()
+    assert is_ignored(path, [line for line in lines if line and not line.startswith("#")])
