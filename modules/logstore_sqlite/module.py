@@ -582,10 +582,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
             return
         if logline.logclass == self._logclass_invalid:
             return
+        # SQLite only takes text which can be encoded: replace the characters
+        # which cannot (surrogates) instead of losing the line.
+        values = [value.encode('utf-8', 'replace').decode('utf-8') for value in logline.as_tuple()]
         try:
             self.dbconn.execute('INSERT INTO logs VALUES (%s)' % ', '.join('?' * len(COLUMNS)),
-                                logline.as_tuple())
-        except sqlite3.Error as err:
+                                values)
+        except (sqlite3.Error, ValueError) as err:
             logger.error("[Logstore SQLite] Cannot store a log line: %s", err)
 
     # ------------------------------------------------------------------

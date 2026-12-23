@@ -680,6 +680,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             if db_commit_next_time < now:
                 db_commit_next_time = now + 3  # only commit every ~3 secs
                 self.db.commit_and_rotate_log_db()
+                self.modules_manager.try_to_restart_deads()
 
             try:
                 l = self.to_q.get(True, 1)
