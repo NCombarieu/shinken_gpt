@@ -8,7 +8,7 @@ deux portages de Shinken en Python 3, ce qui a été réuni et où on en est.
 - **`Guillaume001`** : le fork `Guillaume001/shinken`, branche `python3`, commit
   `9e174bd37` (22/12/2026).
 
-État au 23/12/2026, commit `d8c522e44` de la branche `claude/fervent-johnson-xa0igg`.
+État au 23/12/2026, commit `599741e8b` de la branche `claude/fervent-johnson-xa0igg`.
 **Le travail n'est pas fini** : voir [où on en est](#où-on-en-est).
 
 ## En bref
@@ -115,7 +115,9 @@ Ils viennent de Shinken 2.4. Il fallait donc des corrections originales.
 5. **Deuxième revue**, sur ces nouvelles corrections : 15 points, dont 2 graves, tous
    traités.
 6. **Troisième revue**, avec de vrais daemons : aucune régression trouvée, 10 points, dont
-   2 graves, presque tous anciens. Leur correction est en cours.
+   2 graves, presque tous anciens. Tous sont corrigés, sauf un : l'état perdu après une
+   coupure du réseau est une limite documentée.
+7. **Quatrième revue**, en cours : @@REVIEW4@@.
 
 ### Ce qui vient de `Guillaume001`
 
@@ -169,17 +171,18 @@ Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md
 
 ## 4. Avant et après
 
-| Sujet | Au départ (`66101cc01`) | Maintenant (`d8c522e44`) |
+| Sujet | Au départ (`66101cc01`) | Maintenant (`599741e8b`) |
 |---|---|---|
 | Configuration envoyée aux daemons | bloquée au-delà d'environ 100 Ko | jusqu'à 1 Gio par envoi |
 | Requête sans secret | acceptée | refusée, sauf quatre pages sans donnée de supervision |
-| Python | 3.11 à 3.13 | 3.11 à 3.14 (seul 3.13 est essayé en entier sur ce commit) |
-| Tests (Python 3.13) | 829 passés, dont 164 faux | 2 699 passés, 2 ignorés, 0 échec |
-| Essais avec de vrais daemons | un scénario | trois : ensemble (avec ou sans TLS), haute disponibilité, broker |
+| Python | 3.11 à 3.13 | 3.11 à 3.14 |
+| Tests (Python 3.13) | 829 passés, dont 164 faux | @@TESTS@@ |
+| Part de `shinken/` parcourue par les tests | non mesurée | @@COVERAGE@@, plancher de 80 % dans la CI |
+| Essais avec de vrais daemons | un scénario | trois : ensemble (avec ou sans TLS), haute disponibilité, broker. Tous sont dans la CI |
 | Perte d'une machine sur deux (simulée) | pas de reprise en 90 s | reprise en 30 s environ, une seule notification par problème |
 | Vérification de 1 000 hôtes (`shinken-arbiter -v`) | 27,6 s | 5,9 s (mesuré au commit `94388b85c`) |
 | Installation | conteneurs | conteneurs, deb, rpm |
-| Volume du travail | | 500 commits sans les fusions, 710 fichiers, +56 069 / −19 962 lignes |
+| Volume du travail | | 514 commits sans les fusions, 714 fichiers, +57 381 / −19 977 lignes |
 
 Les temps de reprise sont mesurés avec des délais raccourcis. Avec les valeurs fournies,
 une reprise est plus longue : voir
@@ -187,17 +190,18 @@ une reprise est plus longue : voir
 
 ## Où on en est
 
-**Ne déployez pas encore cette branche.** Il reste des défauts connus :
+**Attendez encore pour déployer cette branche.** Les défauts critiques et graves trouvés
+par les trois premières revues sont corrigés, sauf la limite décrite plus bas. Deux étapes
+ne sont pas finies :
 
-| Défaut | Qui est touché | État |
-|---|---|---|
-| Le receiver s'arrête quand un scheduler redémarre | seulement avec `direct_routing 1` (0 par défaut) | en cours |
-| Après un rechargement pendant la panne d'un scheduler sans secours, le scheduler vivant perd ses hôtes au profit de ceux du mort | plusieurs schedulers sans secours | en cours |
-| Alertes levées pendant l'arrêt du broker absentes de l'historique Livestatus | tous | en cours |
-| Acquittements et downtimes posés sur le secours perdus quand la première machine revient d'un gel ou d'une coupure réseau | haute disponibilité | en cours, ou limite à documenter |
+- la quatrième revue ;
+- la validation complète : Python 3.11 à 3.14, image, conteneurs, paquets.
 
-Ensuite viennent la validation complète (Python 3.11 à 3.14, image, conteneurs, paquets) et
-la mise à jour du Changelog et de l'état des lieux.
+**Une limite reste, par choix.** Après une coupure du réseau entre deux machines, un seul
+des deux états est gardé. Les acquittements et les downtimes posés sur le secours sont
+perdus. Pendant la coupure, un problème est notifié deux fois. Le guide dit
+[comment garder l'état du secours](../exploitation/15-haute-disponibilite.md#coupure-du-réseau-ou-machine-gelée).
+Les autres limites sont dans l'[état des lieux](06-etat-des-lieux.md).
 
 **Ce que rien ici ne prouve :**
 

@@ -78,8 +78,8 @@ avec les lignes `Secret=` à ajouter aux quadlets.
 ## Test de santé
 
 Le test de l'image (`shinken-healthcheck --daemon auto`) vérifie que chaque
-daemon répond et que sa boucle principale tourne. Celui du broker exige aussi une
-réponse de Livestatus. Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois
+daemon répond, que sa boucle principale tourne et qu'il a un secret partagé. Celui du
+broker exige aussi une réponse de Livestatus. Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois
 les satellites sains.
 
 Un daemon dont la boucle n'a pas tourné depuis 180 secondes devient *unhealthy*.
