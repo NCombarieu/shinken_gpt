@@ -108,10 +108,12 @@ class RateLimiter(object):
         now = time.monotonic()
         if now - self.last_times.get(subject, -self.period) < self.period:
             return False
-        # Forget the old subjects, so that the table does not grow
-        self.last_times = {other: last for other, last in self.last_times.items()
-                           if now - last < self.period}
-        self.last_times[subject] = now
+        # Forget the old subjects, so that the table does not grow. A new table each time:
+        # another thread can be reading this one.
+        last_times = {other: last for other, last in self.last_times.items()
+                      if now - last < self.period}
+        last_times[subject] = now
+        self.last_times = last_times
         return True
 
 

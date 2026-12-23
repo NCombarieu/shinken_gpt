@@ -88,6 +88,14 @@ def make_file(sock, mode, bufsize):
 class Request(HTTPRequest):
     trusted = False
 
+    def read_request_line(self):
+        try:
+            return super().read_request_line()
+        except ValueError:
+            # Cheroot would write a traceback for each of them
+            self.simple_response('400 Bad Request', 'Malformed Request-URI')
+            return False
+
     def read_request_headers(self):
         if not super().read_request_headers():
             return False

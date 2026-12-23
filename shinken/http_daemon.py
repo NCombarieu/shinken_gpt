@@ -84,14 +84,19 @@ def decompress(data):
 
 def limit_request_size(app):
     """WSGI middleware: answer 413 to a request larger than MAX_REQUEST_SIZE."""
+    refusals = RateLimiter()
+
     def limited_app(environ, start_response):
         size = int(environ.get('CONTENT_LENGTH') or 0)
         if size <= MAX_REQUEST_SIZE:
             return app(environ, start_response)
-        logger.error("HTTP request %s from %s refused: its body has %d bytes, the maximum "
-                     "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
-                     environ.get('PATH_INFO'), environ.get('REMOTE_ADDR'), size,
-                     MAX_REQUEST_SIZE)
+        client = environ.get('REMOTE_ADDR')
+        if refusals.allows(client):
+            # The secret was not checked: the client could write lines of its choice
+            path = environ.get('PATH_INFO', '')[:200].encode('unicode_escape').decode('ascii')
+            logger.error("HTTP request %s from %s refused: its body has %d bytes, the maximum "
+                         "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
+                         path, client, size, MAX_REQUEST_SIZE)
         answer = b'Request too large'
         start_response('413 Request Entity Too Large',
                        [('Content-Type', 'text/plain'), ('Content-Length', str(len(answer)))])

@@ -20,6 +20,7 @@ from http_test_server import SECRET, http_daemon_serving
 
 from shinken import http_server
 from shinken.http_client import HTTPClient, HTTPException
+from shinken.misc.common import RateLimiter
 
 HEAD = b" HTTP/1.1\r\nHost: daemon\r\n"
 TRUSTED = b"X-Shinken-Token: " + SECRET.encode() + b"\r\n"
@@ -368,6 +369,48 @@ def test_refused_tls_connection_is_logged_once(tls_port, caplog):
     time.sleep(0.2)
     assert [m for m in caplog.messages if "TLS" in m] == [
         "TLS connection from 127.0.0.1 refused: HTTP_REQUEST"]
+
+
+# -------------------------------------------------------------------------- log
+
+def test_address_of_a_too_large_request_cannot_forge_a_line(port, caplog):
+    for address in (b"/x%0A[1700000000]%20SERVICE%20ALERT:%20srv1%1B[2J", b"/x" * 10000):
+        for _ in range(3):
+            with connected(port, b"POST " + address + HEAD
+                           + b"Content-Length: %d\r\n\r\n" % 1024 ** 4) as sock:
+                assert read_all(sock).startswith(b"HTTP/1.1 413")
+    message, = [m for m in caplog.messages if "refused" in m]
+    assert message.startswith("HTTP request /x\\n[1700000000] SERVICE ALERT: srv1\\x1b[2J from "
+                              "127.0.0.1 refused: its body has 1099511627776 bytes")
+
+
+def test_length_of_the_logged_address(port, caplog):
+    with connected(port, b"POST " + b"/x" * 10000 + HEAD
+                   + b"Content-Length: %d\r\n\r\n" % 1024 ** 4) as sock:
+        read_all(sock)
+    message, = [m for m in caplog.messages if "refused" in m]
+    assert len(message) < 400
+
+
+def test_malformed_address_does_not_write_a_traceback(port, capfd):
+    with connected(port, b"GET http://[::1/ping" + HEAD + b"\r\n") as sock:
+        assert read_all(sock).startswith(b"HTTP/1.1 400")
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_table_of_a_rate_limiter_never_changes():
+    """The threads of the server share it: one could be reading the table."""
+    limiter = RateLimiter()
+    tables = []
+
+    class Subject(str):
+        def __hash__(self):
+            tables.append((limiter.last_times, len(limiter.last_times)))
+            return super().__hash__()
+
+    assert limiter.allows(Subject("a")) and limiter.allows(Subject("b"))
+    assert not limiter.allows("a")
+    assert [len(table) for table, _ in tables] == [length for _, length in tables]
 
 
 def test_shutdown_does_not_wait_for_silent_clients(api):
