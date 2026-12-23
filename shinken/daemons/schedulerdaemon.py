@@ -438,7 +438,7 @@ class Shinken(BaseSatellite):
                 reac.update(override_conf['satellitemap'][reac['name']])
 
             proto = 'http'
-            if p['use_ssl']:
+            if reac['use_ssl']:
                 proto = 'https'
             uri = '%s://%s:%s/' % (proto, reac['address'], reac['port'])
             self.reactionners[reac_id]['uri'] = uri
