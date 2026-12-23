@@ -419,9 +419,11 @@ class TestMacroResolver(ShinkenTest):
         self.set_outputs('a;`b`\n"c"')
         for macro in self.output_macros():
             self.assertEqual('a;`b`\n"c"', self.resolve(macro), macro)
+        conf = self.dispatcher.conf
+        conf.load_params(['illegal_macro_output_chars='])
         with self.assertLogs(logger, 'WARNING') as logs:
-            self.conf.is_correct()
-        self.assertTrue(self.conf.conf_is_correct)
+            conf.is_correct()
+        self.assertTrue(conf.conf_is_correct)
         self.assertEqual(1, len([l for l in logs.output if 'illegal_macro_output_chars' in l]))
 
 

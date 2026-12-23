@@ -26,7 +26,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 import contextlib
 import io
-import pickle
 from shinken_test import *
 
 
@@ -56,18 +55,18 @@ class TestCheckModulations(ShinkenTest):
             print(c.command)
             self.assertEqual('plugins/nothing VALUE', c.command)
 
-    # A scheduler gets a pickled configuration, where the commands are only
-    # names, and links them again.
+    # In the configuration received by a scheduler the commands are only names,
+    # that it links again (see pickle_conf in shinken_test).
     def test_modulated_commands_in_a_scheduler(self):
-        conf = pickle.loads(pickle.dumps(self.conf, pickle.HIGHEST_PROTOCOL))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            conf.late_linkify()
+            self.conf.late_linkify()
         self.assertEqual('', out.getvalue())
-        host = conf.hosts.find_by_name('host_modulated')
-        svc = conf.services.find_srv_by_name_and_hostname('host_modulated', 'service_modulated')
+        host = self.sched.hosts.find_by_name('host_modulated')
+        svc = self.sched.services.find_srv_by_name_and_hostname(
+            'host_modulated', 'service_modulated')
         for (item, value) in ((host, 'VALUE'), (svc, 'SERVICE_VALUE')):
-            # Forget the check scheduled by setUp, already resolved
+            # Forget the check scheduled by setUp
             item.checks_in_progress = []
             item.launch_check(time.time(), force=True)
             self.assertEqual('plugins/nothing ' + value, item.checks_in_progress[-1].command)
