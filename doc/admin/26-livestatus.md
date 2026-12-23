@@ -191,7 +191,9 @@ Une expression régulière est limitée à 2 048 caractères. Dans l'image, une
 requête s'arrête aussi après 10 secondes de recherche. Hors conteneur, cette
 seconde limite demande le paquet Python `regex`
 (`python3 -m pip install regex`, dans l'environnement Python du broker) ; sans
-lui, une seule expression mal choisie peut bloquer le module.
+lui, une seule expression mal choisie peut bloquer le module. Le journal du
+broker le dit alors au démarrage : `The Python package 'regex' is missing`, avec
+la commande à lancer.
 
 ### Particularités
 

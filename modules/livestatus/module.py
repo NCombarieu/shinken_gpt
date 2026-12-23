@@ -54,6 +54,7 @@ import socket
 import os
 import re
 import stat
+import sys
 import time
 import traceback
 import queue
@@ -70,6 +71,7 @@ from shinken.daemon import Daemon
 from shinken.misc.datamanager import datamgr
 
 # Local import
+from . import livestatus_query
 from .livestatus_obj import LiveStatus
 from .livestatus_regenerator import LiveStatusRegenerator
 from .livestatus_query_cache import LiveStatusQueryCache
@@ -376,6 +378,11 @@ class LiveStatus_broker(BaseModule, Daemon):
     # Conf from arbiter!
     def init(self):
         logger.info("[Livestatus Broker] Init of the Livestatus '%s'" % self.name)
+        if livestatus_query.regex is None:
+            logger.warning(
+                "[Livestatus Broker] The Python package 'regex' is missing: a query with a badly "
+                "chosen regular expression can block Livestatus for a very long time. To limit "
+                "it to 10 seconds: %s -m pip install regex", sys.executable)
         self.prepare_pnp_path()
         self.rg.load_external_queue(self.from_q)
 
