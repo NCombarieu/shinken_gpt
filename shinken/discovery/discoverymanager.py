@@ -67,14 +67,6 @@ def is_ipv4_addr(name):
 
 
 
-def by_order(r1, r2):
-    if r1.discoveryrule_order == r2.discoveryrule_order:
-        return 0
-    if r1.discoveryrule_order > r2.discoveryrule_order:
-        return 1
-    if r1.discoveryrule_order < r2.discoveryrule_order:
-        return -1
-
 class DiscoveredHost(object):
     my_type = 'host'  # we fake our type for the macro resolving
 
@@ -113,7 +105,7 @@ class DiscoveredHost(object):
         if 'ip' in self.data:
             d['address'] = self.data['ip']
 
-        self.matched_rules.sort(by_order)
+        self.matched_rules.sort(key=lambda rule: rule.discoveryrule_order)
 
         for r in self.matched_rules:
             for k, v in r.writing_properties.items():
