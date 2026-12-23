@@ -20,9 +20,9 @@ pour **une seule version** de la distribution.
 
 | Distribution | Python | État |
 |---|---|---|
+| Debian 12 | 3.11 | construit et installé par la CI |
 | Debian 13 | 3.13 | construit et installé par la CI |
 | AlmaLinux 10 (et équivalents) | 3.12 | construit et installé par la CI |
-| Debian 12 | 3.11 | mêmes fichiers, non vérifié par la CI |
 | AlmaLinux 9 (et équivalents) | `python3.12` d'AppStream | mêmes fichiers, non vérifié par la CI |
 | EL 8 | | impossible : systemd 239 ne connaît pas `Type=exec` |
 

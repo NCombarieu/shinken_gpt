@@ -30,6 +30,13 @@ override_dh_missing:
 # some parts of it late) and started again once all is there. shinken.target, in
 # the common package, has its own maintainer scripts.
 override_dh_installsystemd:
+	# The debhelper of Debian 12 looks for the units in /lib only: they would be
+	# neither enabled nor started
+	grep -q usr/lib/systemd/system /usr/bin/dh_installsystemd || \
+	for package in $$(dh_listpackages); do \
+		mkdir -p debian/$$package/lib && \
+		mv debian/$$package/usr/lib/systemd debian/$$package/lib/ || exit 1; \
+	done
 	dh_installsystemd -pshinken --no-start
 	dh_installsystemd -Nshinken --no-restart-after-upgrade
 
