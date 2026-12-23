@@ -8,8 +8,9 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-"""The status-webui /healthz endpoint reflects the real broker state."""
+"""The status-webui page: what it publishes, to whom, and its /healthz endpoint."""
 
+import json
 import os
 import socket
 import sys
@@ -25,7 +26,10 @@ if REPO not in sys.path:
 if MODULES_DIR not in sys.path:
     sys.path.append(MODULES_DIR)
 
+from conf_from_text import ConfFromText  # noqa: E402
 from shinken.brok import Brok  # noqa: E402
+from shinken.comment import Comment  # noqa: E402
+from shinken.objects import Host, Service  # noqa: E402
 from shinken.objects.module import Module  # noqa: E402
 
 import status_webui.module as webui_mod  # noqa: E402
@@ -39,7 +43,7 @@ def free_port():
     return port
 
 
-class TestHealthz(unittest.TestCase):
+class WebUITest(unittest.TestCase):
 
     def setUp(self):
         self.port = free_port()
@@ -66,6 +70,12 @@ class TestHealthz(unittest.TestCase):
         brok = Brok(brok_type, data or {})
         brok.prepare()
         self.module.manage_brok(brok)
+
+    def status(self):
+        return json.loads(self.get('/api/status')[1])
+
+
+class TestHealthz(WebUITest):
 
     def test_unhealthy_before_configuration(self):
         status, body = self.get()
@@ -96,6 +106,129 @@ class TestHealthz(unittest.TestCase):
 
         self.module._server_thread = DeadThread()
         self.assertEqual(503, self.get()[0])
+
+
+SECRET = 's3cr3t'
+
+CONFIG = """
+define command {
+    command_name    check_secret
+    command_line    /bin/true --password $_HOSTPASSWORD$ --token s3cr3t
+}
+define contact {
+    contact_name    s3cr3t-contact
+    email           s3cr3t@example.com
+    notificationways nw
+}
+define host {
+    use             gen-host
+    host_name       srv-1
+    alias           Web server
+    address         192.0.2.1
+    notes_url       https://wiki.example.com/srv-1
+    contacts        s3cr3t-contact
+    check_command   check_secret!s3cr3t
+    event_handler   check_secret!s3cr3t
+    _PASSWORD       s3cr3t
+}
+define service {
+    use             gen-service
+    host_name       srv-1
+    service_description     Load
+    check_command   check_secret!s3cr3t
+    contacts        s3cr3t-contact
+    _SNMPCOMMUNITY  s3cr3t
+}
+"""
+
+
+class TestPublicFields(WebUITest, ConfFromText):
+    """No authentication: no password, no command and no contact in the page."""
+
+    def setUp(self):
+        super().setUp()
+        self.load(CONFIG)
+        self.assert_correct()
+
+    def feed(self):
+        """All that a scheduler sends to the broker for this configuration."""
+        host = self.conf.hosts.find_by_name('srv-1')
+        service = self.conf.services.find_srv_by_name_and_hostname('srv-1', 'Load')
+        comment = Comment(host, True, 's3cr3t-author', 's3cr3t', 1, 1, 0, False, 0)
+        host.add_comment(comment)
+        objects = [host, service, self.conf.contacts.find_by_name('s3cr3t-contact'),
+                   self.conf.commands.find_by_name('check_secret')]
+        broks = [o.get_initial_status_brok() for o in objects]
+        host.output, host.state = 'PING OK', 'UP'
+        service.output, service.state = 'load <high>', 'CRITICAL'
+        for o in (host, service):
+            broks += [o.get_update_status_brok(), o.get_check_result_brok(),
+                      o.get_next_schedule_brok()]
+        broks += [Brok('log', {'log': '[1] EXTERNAL COMMAND: ADD_HOST_COMMENT;srv-1;1;x;s3cr3t'}),
+                  Brok('notification_raise', {'contact_name': 's3cr3t-contact'})]
+        for brok in broks:
+            brok.prepare()
+            self.module.manage_brok(brok)
+
+    def test_nothing_secret(self):
+        self.feed()
+        for path in ('/api/status', '/'):
+            status, body = self.get(path)
+            self.assertEqual(200, status)
+            self.assertIn('srv-1', body)
+            self.assertNotIn(SECRET, body.lower())
+            self.assertNotIn('check_secret', body)
+
+    def test_useful_fields(self):
+        self.feed()
+        status = self.status()
+        self.assertEqual({'srv-1'}, set(status['hosts']))
+        self.assertEqual({'srv-1/Load'}, set(status['services']))
+        host = status['hosts']['srv-1']
+        for field, value in {'host_name': 'srv-1', 'alias': 'Web server', 'state': 'UP',
+                             'address': '192.0.2.1', 'output': 'PING OK', 'state_type': 'HARD',
+                             'notes_url': 'https://wiki.example.com/srv-1',
+                             'problem_has_been_acknowledged': False,
+                             'scheduled_downtime_depth': 0, 'max_check_attempts': 2}.items():
+            self.assertEqual(value, host[field], field)
+        service = status['services']['srv-1/Load']
+        self.assertEqual(('Load', 'CRITICAL', 'load <high>'),
+                         (service['service_description'], service['state'], service['output']))
+        self.assertIn('<td>load &lt;high&gt;</td>', self.get('/')[1])
+
+    def test_every_public_field_exists(self):
+        """A field renamed in the core would silently leave the page."""
+        for cls in (Host, Service):
+            props = dict(cls.properties, **cls.running_properties)
+            for field in webui_mod.PUBLIC_FIELDS[cls.my_type]:
+                self.assertIn('full_status', props[field].fill_brok, field)
+
+    def test_events(self):
+        self.feed()
+        events = self.status()['recent_events']
+        self.assertEqual(['update_host_status', 'host_check_result',
+                          'update_service_status', 'service_check_result'],
+                         [event['type'] for event in events])
+        self.assertEqual({'host_name': 'srv-1', 'service_description': 'Load',
+                          'state': 'CRITICAL', 'state_type': 'HARD', 'output': 'load <high>'},
+                         events[-1]['data'])
+        self.assertAlmostEqual(time.time(), events[-1]['timestamp'], delta=60)
+
+    def test_next_check(self):
+        self.feed()
+        self.brok('service_next_schedule', {'host_name': 'srv-1', 'service_description': 'Load',
+                                            'next_chk': 1700000000})
+        self.assertEqual(1700000000, self.status()['services']['srv-1/Load']['next_chk'])
+
+    def test_snapshot_while_broks_arrive(self):
+        """The status does not change while it is written as JSON."""
+        self.feed()
+        snapshot = self.module.snapshot()
+        before = json.dumps(snapshot)
+        self.brok('service_check_result', {'host_name': 'srv-1', 'service_description': 'Load',
+                                           'state': 'OK', 'return_code': 0, 'latency': 3.5})
+        self.assertEqual(before, json.dumps(snapshot))
+        self.assertEqual('OK', self.status()['services']['srv-1/Load']['state'])
 
 
 if __name__ == '__main__':
