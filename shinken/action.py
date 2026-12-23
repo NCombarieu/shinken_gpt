@@ -92,6 +92,16 @@ class __Action(object):
             return max(0.0, time.monotonic() - start)
         return max(0.0, time.time() - self.check_time)
 
+    def abort(self, output, exit_status=3):
+        """End an action that cannot be run, with the reason as output."""
+        # Nothing of the process may stay on an object that will be pickled
+        for prop in ('process', '_collected', '_truncated_at'):
+            self.__dict__.pop(prop, None)
+        self.output = output
+        self.exit_status = exit_status
+        self.status = 'done'
+        self.execution_time = self._elapsed_execution_time()
+
     def _start_output_collector(self):
         """Prepare the pipes of the process that was just started.
 
@@ -183,11 +193,11 @@ class __Action(object):
         if not finished:
             elapsed = self._elapsed_execution_time()
             if elapsed > self.timeout:
-                self.kill__()
-                try:
-                    self.process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    pass
+                if self.kill__():
+                    try:
+                        self.process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
                 self._collect_output(max_plugins_output_length)
                 stdoutdata, stderrdata = self._release_process()
                 if not stdoutdata.strip():
@@ -267,10 +277,10 @@ if os.name != 'nt':
                 try:
                     cmd = shlex.split(self.command)
                 except ValueError as exp:
-                    self.output = 'Not a valid shell command: %s' % exp
-                    self.exit_status = 3
-                    self.status = 'done'
-                    self.execution_time = self._elapsed_execution_time()
+                    self.abort('Not a valid shell command: %s' % exp)
+                    return
+                if not cmd:
+                    self.abort('The command is empty')
                     return
             try:
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -281,15 +291,26 @@ if os.name != 'nt':
                 logger.error("Fail launching command: %s %s %s", self.command, exp, force_shell)
                 if not force_shell and exp.errno == 8:
                     return self.execute__(True)
-                self.output = str(exp)
-                self.exit_status = 2
-                self.status = 'done'
-                self.execution_time = self._elapsed_execution_time()
+                self.abort(str(exp), exit_status=2)
                 if exp.errno == 24:
                     return 'toomanyopenfiles'
+            except ValueError as exp:
+                # NUL byte or lone surrogate in the command or its environment
+                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+                self.abort('Not a valid command: %s' % exp)
 
         def kill__(self):
-            os.killpg(self.process.pid, signal.SIGKILL)
+            """Kill the process group. Return False if we have no right to do it."""
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError as exp:
+                # The command switched to another user (sudo, setuid plugin)
+                logger.warning("Cannot kill the command of the action %s after its timeout, "
+                               "it runs as another user: %s", self.id, exp)
+                return False
+            return True
 else:
     import ctypes
     TerminateProcess = ctypes.windll.kernel32.TerminateProcess
@@ -300,10 +321,7 @@ else:
             try:
                 cmd = shlex.split(self.command)
             except ValueError as exp:
-                self.output = 'Not a valid shell command: %s' % exp
-                self.exit_status = 3
-                self.status = 'done'
-                self.execution_time = self._elapsed_execution_time()
+                self.abort('Not a valid shell command: %s' % exp)
                 return
             try:
                 self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -316,3 +334,4 @@ else:
 
         def kill__(self):
             TerminateProcess(int(self.process._handle), -1)
+            return True

@@ -182,6 +182,14 @@ class Worker(object):
             return
 
 
+    # One action that fails in an unexpected way must not take down the worker
+    # and all the other actions it is running
+    def abort_action(self, action, exp):
+        logger.error("[%d] The action %s raised an exception, I drop it: %s",
+                     self.id, action.id, traceback.format_exc())
+        action.abort('Internal error: %s' % exp)
+
+
     # Launch checks that are in status
     # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
@@ -189,7 +197,11 @@ class Worker(object):
         for chk in self.checks:
             if chk.status == 'queue':
                 self._idletime = 0
-                r = chk.execute()
+                try:
+                    r = chk.execute()
+                except Exception as exp:
+                    self.abort_action(chk, exp)
+                    continue
                 # Maybe we got a true big problem in the
                 # action launching
                 if r == 'toomanyopenfiles':
@@ -207,7 +219,10 @@ class Worker(object):
         now = time.time()
         for action in self.checks:
             if action.status == 'launched' and action.last_poll < now - action.wait_time:
-                action.check_finished(self.max_plugins_output_length)
+                try:
+                    action.check_finished(self.max_plugins_output_length)
+                except Exception as exp:
+                    self.abort_action(action, exp)
                 wait_time = min(wait_time, action.wait_time)
                 # If action done, we can launch a new one
             if action.status in ('done', 'timeout'):

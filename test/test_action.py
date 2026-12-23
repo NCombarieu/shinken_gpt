@@ -30,9 +30,12 @@ import shlex
 import sys
 import threading
 import time
+from queue import Queue
+from unittest import mock
 
 from shinken_test import ShinkenTest, unittest, time_hacker
 from shinken.action import Action
+from shinken.worker import Worker
 
 
 class TestAction(ShinkenTest):
@@ -293,6 +296,54 @@ class TestActionCollection(unittest.TestCase):
         a = self.run_command(r"printf 'caf\303'; sleep 0.5; printf '\251 OK | t=1'")
         self.assertEqual('caf\xe9 OK', a.output)
         self.assertEqual('t=1', a.perf_data)
+
+    def test_commands_that_cannot_be_launched(self):
+        # (command, environment): empty, NUL byte, character that cannot be encoded
+        for command, env in (('', {}), ('  ', {}),
+                             ('/bin/echo a\0b', {}), ('echo a\0b | cat', {}),
+                             ('/bin/echo a\ud800', {}), ('echo a\ud800 | cat', {}),
+                             ('/bin/echo ok', {'NAGIOS_X': 'a\0b'}),
+                             ('/bin/echo ok', {'NAGIOS_X': '\ud800'})):
+            a = Action()
+            a.timeout, a.env, a.command = 10, env, command
+            self.assertIsNone(a.execute())
+            self.assertEqual('done', a.status, repr(command))
+            self.assertEqual(3, a.exit_status)
+            self.assertNotEqual('', a.output)
+            self.assertFalse(hasattr(a, 'process'))
+
+    def test_timeout_of_a_command_of_another_user(self):
+        # killpg() is refused when a sudo or setuid plugin changed of user
+        with mock.patch('shinken.action.os.killpg', side_effect=PermissionError(1, 'refused')):
+            a = self.run_command('sleep 3', timeout=0.5)
+        self.assertEqual('timeout', a.status)
+        self.assertEqual(3, a.exit_status)
+        self.assertLess(self.longest_call, 0.5)
+
+    def test_bad_action_does_not_stop_the_worker(self):
+        class BrokenAction(Action):
+            def get_outputs(self, out, max_plugins_output_length):
+                raise RuntimeError('broken')
+
+        w = Worker(1, Queue(), Queue(), 10)
+        w.i_am_dying = False
+        w.checks = []
+        for command, cls, env in (('/bin/echo a\0b', Action, {}), ('/bin/echo x', BrokenAction, {}),
+                                  ('/bin/echo x', Action, {'NAGIOS_X': 3}),
+                                  ('/bin/echo OK', Action, {})):
+            a = cls()
+            a.timeout, a.env, a.command, a.status = 10, env, command, 'queue'
+            w.checks.append(a)
+        actions = list(w.checks)
+        w.launch_new_checks()
+        deadline = time.monotonic() + 10
+        while w.checks and time.monotonic() < deadline:
+            w.manage_finished_checks()
+        self.assertEqual(['done'] * 4, [a.status for a in actions])
+        self.assertEqual([3, 3, 3, 0], [a.exit_status for a in actions])
+        self.assertEqual('OK', actions[3].output)
+        self.assertEqual('Internal error: broken', actions[1].output)
+        self.assertEqual(4, w.returns_queue.qsize())
 
     def test_endless_output_is_bounded(self):
         before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
