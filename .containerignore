@@ -43,3 +43,5 @@ doc
 test
 manpages
 deploy
+packaging
+debian

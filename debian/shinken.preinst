@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
+    # All the daemons, whichever package comes first: they must not run while the
+    # code that they use is replaced. "stop shinken.target" does not wait for them.
+    systemctl stop 'shinken-*.service' || true
+fi
+
+#DEBHELPER#

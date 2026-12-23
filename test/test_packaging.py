@@ -1,6 +1,12 @@
-"""Native installation: units of systemd, account and directories."""
+"""deb and rpm packages: what can be checked without building them.
+
+integration/packages-lab.sh installs the real ones. Here, packaging/stage.sh runs
+without the Python environment, which needs the network.
+"""
 
 import configparser
+import gzip
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +21,7 @@ SATELLITES = ("scheduler", "poller", "reactionner", "broker", "receiver")
 ROLES = ("arbiter",) + SATELLITES
 # They run the plugins, the notifications and the event handlers
 LOOSE = ("poller", "reactionner")
+SECRET_TEST = "if [ ! -e /etc/shinken/shared_secret ]; then\n"
 
 
 def read(path):
@@ -26,6 +33,34 @@ def unit(name):
     parser.optionxform = str
     parser.read(UNITS / name, encoding="utf-8")
     return parser
+
+
+@pytest.fixture(scope="module")
+def staged(tmp_path_factory):
+    root = tmp_path_factory.mktemp("staged")
+    subprocess.run([PACKAGING / "stage.sh", "--root", root, "--without-python",
+                    "--plugins-dir", "/usr/lib64/nagios/plugins"], check=True, timeout=120)
+    return root
+
+
+def files_of(root):
+    return {path.relative_to(root).as_posix() for path in root.rglob("*")
+            if path.is_symlink() or not path.is_dir()}
+
+
+def test_versions_are_the_same():
+    version = re.search(r'(?m)^version = "(.*)"$', read("pyproject.toml")).group(1)
+    assert re.match(r"shinken \((.*)-\d+\) ", read("debian/changelog")).group(1) == version
+    spec = read("packaging/rpm/shinken.spec")
+    assert re.search(r"(?m)^Version: +(\S+)$", spec).group(1) == version
+    assert re.search(r"(?s)%changelog\n\*.*? - (\S+)-\d+\n", spec).group(1) == version
+
+
+def test_another_version_stops_the_build(tmp_path):
+    done = subprocess.run([PACKAGING / "stage.sh", "--root", tmp_path, "--without-python",
+                           "--version", "0.1"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1
+    assert "the package has the version 0.1" in done.stderr
 
 
 class TestUnits:
@@ -83,3 +118,101 @@ class TestUnits:
                               capture_output=True, text=True, timeout=60)
         # The rest is about the units of this machine
         assert [line for line in done.stderr.splitlines() if "shinken" in line] == []
+
+
+def test_account_is_the_same_in_the_rpm():
+    # The scriptlet runs before the file is there
+    line = re.search(r"(?m)^u shinken .*$", read("packaging/sysusers.d/shinken.conf")).group()
+    assert line + "\nEOF\n" in read("packaging/rpm/shinken.spec")
+
+
+def test_secret_is_created_once_and_never_replaced():
+    for path in ("debian/shinken.postinst", "packaging/rpm/shinken.spec"):
+        text = read(path)
+        assert text.count("shinken-secret create") == 1, path
+        assert re.search(re.escape(SECRET_TEST) + " +shinken-secret create "
+                         "--file /etc/shinken/shared_secret --group shinken ", text), path
+    # Only the purge of the deb package removes it, with the state of the daemons
+    for path in ("packaging/rpm/shinken.spec", "debian/shinken.preinst", "debian/shinken.prerm",
+                 "debian/shinken.postinst"):
+        assert "rm " not in read(path), path
+    before_purge, purge = read("debian/shinken.postrm").split('if [ "$1" = purge ]; then\n')
+    assert "rm " not in before_purge
+    assert "/etc/shinken/shared_secret" in purge.partition("\nfi\n")[0]
+
+
+class TestStagedFiles:
+
+    def test_each_file_is_in_one_package(self, staged):
+        owners = {}
+        for listing in (ROOT / "debian").glob("*.install"):
+            for path in listing.read_text(encoding="utf-8").split():
+                target = staged / path
+                assert target.exists() or target.is_symlink(), "%s: %s" % (listing.name, path)
+                found = {path} if not target.is_dir() else {
+                    "%s/%s" % (path, name) for name in files_of(target)}
+                for name in found:
+                    owners.setdefault(name, []).append(listing.name)
+        assert files_of(staged) == set(owners)
+        assert {name: packages for name, packages in owners.items() if len(packages) > 1} == {}
+
+    def test_commands_of_the_wheel_are_in_the_packages(self, staged):
+        commands = {path.name for path in (ROOT / "bin").glob("shinken*")}
+        assert {path.name for path in (staged / "usr/bin").iterdir()} == commands
+        for name in commands:
+            assert os.readlink(staged / "usr/bin" / name) == "../lib/shinken/venv/bin/" + name
+
+    def test_neither_secret_nor_example_module(self, staged):
+        names = files_of(staged)
+        assert not [name for name in names if "dummy_" in name or "__pycache__" in name]
+        assert not [name for name in names if name.endswith((".key", ".pem", "shared_secret"))]
+        assert (staged / "usr/lib/shinken/modules/livestatus/module.py").is_file()
+
+    def test_paths_are_the_ones_of_the_packages(self, staged):
+        etc = staged / "etc/shinken"
+        for path in [etc / "shinken.cfg", *(etc / "daemons").iterdir()]:
+            assert re.findall(r"(?m)^modules_dir ?=(.*)$", path.read_text(encoding="utf-8")) == [
+                "/usr/lib/shinken/modules"], path.name
+        macros = (etc / "resource.d/paths.cfg").read_text(encoding="utf-8")
+        assert "\n$PLUGINSDIR$=/usr/lib/shinken/libexec\n" in macros
+        assert "\n$NAGIOSPLUGINSDIR$=/usr/lib64/nagios/plugins\n" in macros
+        # No name of a container, and no page open to the network
+        active = "\n".join(line for path in etc.rglob("*") if path.is_file()
+                           for line in path.read_text(encoding="utf-8").splitlines()
+                           if not re.match(r"\s*[#;]", line))
+        assert "!broker!" not in active
+        assert not re.search(r"(?m)^\s*host\s+0\.0\.0\.0", active)
+
+    def test_scripts_use_the_python_of_the_packages(self, staged):
+        scripts = 0
+        for path in (staged / "usr/lib/shinken").rglob("*"):
+            if path.is_file() and path.stat().st_mode & 0o111:
+                assert path.stat().st_mode & 0o777 == 0o755, path
+                first = path.read_text(encoding="utf-8").splitlines()[0]
+                assert first in ("#!/bin/sh", "#!/usr/lib/shinken/venv/bin/python3"), path
+                scripts += 1
+        assert scripts > 10
+
+    def test_manual_pages(self, staged):
+        for role in ROLES:
+            with gzip.open(staged / ("usr/share/man/man8/shinken-%s.8.gz" % role), "rt") as page:
+                assert "shinken-" + role in page.read()
+
+    def test_rpm_lists(self, staged):
+        def listing(package):
+            with open(ROOT / "debian" / (package + ".install"), "rb") as content:
+                return subprocess.run([PACKAGING / "rpm/file-list.sh", staged], stdin=content,
+                                      check=True, capture_output=True, text=True,
+                                      timeout=60).stdout.splitlines()
+
+        arbiter = listing("shinken-arbiter")
+        assert '%config(noreplace) "/etc/shinken/shinken.cfg"' in arbiter
+        assert '%dir "/etc/shinken/hosts"' in arbiter
+        assert '"/usr/bin/shinken-arbiter"' in arbiter
+        assert not [line for line in arbiter
+                    if line.startswith('"/etc') or "config" in line and '"/etc' not in line]
+        # Their owner and mode are in the spec file
+        spec = read("packaging/rpm/shinken.spec")
+        for path in ("/etc/shinken/certs", "/var/lib/shinken", "/var/log/shinken"):
+            assert '%%dir "%s"' % path not in listing("shinken")
+            assert re.search(r"(?m)^%%dir %%attr\(.*\) %s$" % path, spec), path

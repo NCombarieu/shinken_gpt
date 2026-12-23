@@ -1,0 +1,5 @@
+etc/shinken/daemons/pollerd.ini
+etc/shinken/ssh_keys
+usr/bin/shinken-poller
+usr/lib/systemd/system/shinken-poller.service
+usr/share/man/man8/shinken-poller.8.gz

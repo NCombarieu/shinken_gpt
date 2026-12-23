@@ -32,7 +32,8 @@ def test_script_compiles_without_warning(path):
 
 
 def _shell_scripts():
-    for folder in ("bin", "containers", "deploy", "integration", "libexec", "plugins-local", "test"):
+    for folder in ("bin", "containers", "debian", "deploy", "integration", "libexec", "packaging",
+                   "plugins-local", "test"):
         for path in sorted((ROOT / folder).rglob("*")):
             if path.is_file() and re.match(rb"#!\s*(/usr)?/bin/(env )?(ba|da)?sh\b",
                                            path.read_bytes()[:40]):

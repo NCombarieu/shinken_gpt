@@ -1,0 +1,4 @@
+etc/shinken/daemons/brokerd.ini
+usr/bin/shinken-broker
+usr/lib/systemd/system/shinken-broker.service
+usr/share/man/man8/shinken-broker.8.gz

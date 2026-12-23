@@ -10,6 +10,8 @@ recursive-include cli *
 recursive-include etc *
 recursive-include containers *
 recursive-include deploy *
+recursive-include packaging *
+recursive-include debian *
 recursive-include plugins-local *
 recursive-include integration *
 recursive-include doc *
