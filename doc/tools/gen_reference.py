@@ -225,7 +225,7 @@ def page_config():
         '## Fichiers à charger',
         "Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), pas dans "
         "les fichiers qu'il charge. Un chemin relatif part du dossier de ce fichier. Un fichier "
-        "ou un dossier absent fait refuser la configuration.",
+        "ou un dossier absent ou illisible fait refuser la configuration.",
         table(['Directive', 'Type', 'Effet'], files),
         "Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les commandes : "
         "voir [macros](macros.md). Les plus connues sont `$USER1$` à `$USER256$`.",

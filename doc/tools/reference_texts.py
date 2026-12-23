@@ -586,7 +586,8 @@ del DESCRIPTIONS['timeout:daemon'], DESCRIPTIONS['realm:daemon']
 # Directives read as text, before the others: they are not in Config.properties.
 FILE_DIRECTIVES = [
     ('cfg_dir', 'chemin', "Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers "
-                          "compris, dans l'ordre alphabétique. Répétable."),
+                          "compris, dans l'ordre alphabétique. Répétable. Un sous-dossier "
+                          "illisible est ignoré, avec un avertissement."),
     ('cfg_file', 'chemin', "Fichier chargé. Répétable."),
     ('resource_file', 'chemin', "Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un "
                                 "dossier chargé par `cfg_dir`, comme `resource.d`."),

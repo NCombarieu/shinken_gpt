@@ -90,10 +90,10 @@ class Triggers(Items):
     name_property = "trigger_name"
     inner_class = Trigger
 
-    # We will dig into the path and load all .trig files
-    def load_file(self, path):
+    # We will dig into the path and load all .trig files. onerror: see os.walk()
+    def load_file(self, path, onerror=None):
         # Now walk for it
-        for root, dirs, files in os.walk(path):
+        for root, dirs, files in os.walk(path, onerror=onerror):
             dirs.sort()
             for file in sorted(files):
                 if re.search(r"\.trig$", file):
