@@ -128,8 +128,8 @@ class TestMacroResolver(ShinkenTest):
         (svc, hst) = self.get_hst_svc()
         svc.output = 'one\0two'
         svc.customs['_CUSTNAME'] = 'three\0four'
-        action = EventHandler('printenv NAGIOS_SERVICEOUTPUT NAGIOS__SERVICECUSTNAME')
-        action.env = mr.get_env_macros(svc.get_data_for_checks())
+        action = EventHandler('printenv NAGIOS_SERVICEOUTPUT NAGIOS__SERVICECUSTNAME',
+                              env=mr.get_env_macros(svc.get_data_for_checks()))
         time_hacker.set_real_time()
         self.addCleanup(time_hacker.set_my_time)
         action.execute()
@@ -139,6 +139,32 @@ class TestMacroResolver(ShinkenTest):
             time.sleep(0.05)
             action.check_finished(1000000)
         self.assertEqual(['onetwo', 'threefour'], action.output.split())
+
+    # Asked for all the commands, or only for the one of the event handler
+    def test_env_macros_of_event_handlers(self):
+        self.get_mr()
+        (svc, hst) = self.get_hst_svc()
+        svc.state, svc.output = 'CRITICAL', 'broken'
+        svc.event_handler = svc.snapshot_command = CommandCall(self.conf.commands, 'special_macro')
+        svc.event_handler_enabled = svc.snapshot_enabled = True
+        svc.snapshot_criteria = ['c']
+        self.addCleanup(setattr, svc.__class__, 'enable_environment_macros',
+                        svc.__class__.enable_environment_macros)
+        for for_all, for_this_command in ((False, False), (True, False), (False, True)):
+            svc.__class__.enable_environment_macros = for_all
+            svc.event_handler.enable_environment_macros = for_this_command
+            svc.last_snapshot = 0
+            svc.actions = []
+            svc.get_event_handlers()
+            svc.get_snapshot()
+            self.assertEqual([False, True], [action.is_snapshot for action in svc.actions])
+            for action in svc.actions:
+                env = action.copy_shell().env  # what a reactionner gets
+                if for_all or for_this_command:
+                    self.assertEqual('test_host_0', env['NAGIOS_HOSTNAME'])
+                    self.assertEqual('broken', env['NAGIOS_SERVICEOUTPUT'])
+                else:
+                    self.assertEqual({}, env)
 
     # A check must not cost more when there are more hosts and services
     def test_env_macros_do_not_count_all_the_hosts(self):
