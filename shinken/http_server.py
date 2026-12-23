@@ -17,6 +17,9 @@
 
 """Cheroot, for a port that anybody can reach.
 
+It relies on details of Cheroot that are not documented: run test_http_strangers.py before
+you accept a new version of it in pyproject.toml.
+
 Cheroot gives a thread to each connection, and the thread waits for what the client sends.
 A daemon has 16 of them: 16 clients that send nothing, or a byte from time to time, stop all
 its exchanges. Cheroot also loads in memory whatever they send. Here a client that has not
@@ -200,8 +203,9 @@ class Connection(HTTPConnection):
 
     def close(self):
         super().close()
-        # The destructor would try again to send the rest, and write a traceback on stderr
-        self.wfile._write_buf.clear()
+        # The destructor would try to send what is left, and write a traceback on stderr
+        with contextlib.suppress(OSError):
+            self.wfile.close()
 
     def drop_input(self):
         """Drop what the client still sends. Return False when it has closed the connection."""
