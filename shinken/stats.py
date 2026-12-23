@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import os
 import threading
 import time
 import json
@@ -67,7 +68,9 @@ class Stats(object):
         self.api_key = ''
         self.secret = ''
         self.http_proxy = ''
-        self.con = HTTPClient(uri='http://kernel.shinken.io')
+        # An external host: unlike the daemons, it can be behind the proxy of the environment
+        self.con = HTTPClient(uri='http://kernel.shinken.io',
+                              proxy=os.environ.get('http_proxy', ''))
         # then the statsd one
         self.statsd_interval = 5
         self.statsd_types = ['system', 'queue', 'perf']

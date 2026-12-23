@@ -92,13 +92,15 @@ class HTTPClient(object):
         # manage it
         con.setopt(pycurl.HTTPHEADER, ['Expect:', 'Keep-Alive: 300', 'Connection: Keep-Alive'])
         con.setopt(pycurl.USERAGENT, 'shinken:%s pycurl:%s' % (VERSION, PYCURL_VERSION))
-        con.setopt(pycurl.FOLLOWLOCATION, 1)
+        # A daemon never redirects: following would send our data elsewhere
+        con.setopt(pycurl.FOLLOWLOCATION, 0)
         con.setopt(pycurl.FAILONERROR, True)
         con.setopt(pycurl.CONNECTTIMEOUT, self.timeout)
         con.setopt(pycurl.HTTP_VERSION, pycurl.CURL_HTTP_VERSION_1_1)
         
-        if proxy:
-            con.setopt(pycurl.PROXY, proxy)
+        # An empty string makes curl ignore http_proxy, https_proxy and all_proxy:
+        # the environment of a daemon must not divert the exchanges between daemons
+        con.setopt(pycurl.PROXY, proxy)
         
         # Also set the SSL options to do not look at the certificates too much
         # unless the admin asked for it
