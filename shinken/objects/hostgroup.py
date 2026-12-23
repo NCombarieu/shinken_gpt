@@ -149,11 +149,12 @@ class Hostgroups(Itemgroups):
 
     # Add a host string to a hostgroup member
     # if the host group do not exist, create it
-    def add_member(self, hname, hgname):
+    def add_member(self, hname, hgname, source=''):
         hg = self.find_by_name(hgname)
         # if the id do not exist, create the hg
         if hg is None:
             hg = Hostgroup({'hostgroup_name': hgname, 'alias': hgname, 'members': hname})
+            hg.warn_not_defined(hname, source)
             self.add(hg)
         else:
             hg.add_string_member(hname)

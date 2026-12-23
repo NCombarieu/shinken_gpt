@@ -90,7 +90,9 @@ class CheckModulation(Item):
                 logger.warning("[checkmodulation::%s] a check_command is missing", self.get_name())
                 state = False
             elif not self.check_command.is_valid():
-                logger.warning("[checkmodulation::%s] a check_command is invalid", self.get_name())
+                logger.warning("[checkmodulation::%s] the check_command '%s' is invalid, it is not "
+                               "a defined command", self.get_name(),
+                               self.check_command.get_command_name())
                 state = False
 
         # Ok just put None as check_period, means 24x7

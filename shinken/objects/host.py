@@ -123,9 +123,11 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'process_perf_data':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'retain_status_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the state'),
         'retain_nonstatus_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the comments and the settings'),
         'contacts':
             ListProp(default=[], brok_transformation=to_list_of_names,
                      fill_brok=['full_status'], merging='join', split_on_coma=True),
@@ -748,8 +750,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                            self.get_name(), source)
 
         if getattr(self, 'event_handler', None) and not self.event_handler.is_valid():
-            logger.error("%s: my event_handler %s is invalid",
-                         self.get_name(), self.event_handler.command)
+            logger.error("%s: my event_handler '%s' is invalid, it is not a defined command",
+                         self.get_name(), self.event_handler.get_command_name())
             state = False
 
         if getattr(self, 'check_command', None) is None:
@@ -758,8 +760,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         # Ok got a command, but maybe it's invalid
         else:
             if not self.check_command.is_valid():
-                logger.error("%s: my check_command %s is invalid",
-                             self.get_name(), self.check_command.command)
+                logger.error("%s: my check_command '%s' is invalid, it is not a defined "
+                             "command", self.get_name(), self.check_command.get_command_name())
                 state = False
             if self.got_business_rule:
                 if not self.business_rule.is_valid():
@@ -1491,8 +1493,7 @@ class Hosts(Items):
         self.linkify_h_by_hg(hostgroups)
         self.linkify_one_command_with_commands(commands, 'check_command')
         self.linkify_one_command_with_commands(commands, 'event_handler')
-        self.linkify_one_command_with_commands(commands, 'snapshot_command')
-        self.linkify_one_command_with_commands(commands, 'maintenance_check_command')
+        self.linkify_optional_commands(commands)
 
         self.linkify_with_contacts(contacts)
         self.linkify_h_by_realms(realms)
@@ -1591,8 +1592,8 @@ class Hosts(Items):
 
             if hasattr(h, 'host_name') and hasattr(h, 'hostgroups'):
                 hname = h.host_name
-                for hg in h.hostgroups:
-                    hostgroups.add_member(hname, hg.strip())
+                for hg in strip_and_uniq(h.hostgroups):
+                    hostgroups.add_member(hname, hg, self.get_source(h))
 
 
     # In the scheduler we need to relink the commandCall with

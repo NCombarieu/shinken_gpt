@@ -10,7 +10,7 @@ Directives d'un bloc `define servicedependency { ... }`. La colonne « Défaut �
 |---|---|---|---|
 | `definition_order` | entier | `100` | Quand deux objets portent le même nom, celui qui a la valeur la plus basse est gardé. À égalité, voir `conflict_policy` dans [shinken.cfg](directives-shinken-cfg.md). |
 | `dependency_period` | texte |   | Période pendant laquelle la dépendance s'applique. |
-| `dependent_host_name` | texte | même hôte que le maître | Hôtes dépendants. |
+| `dependent_host_name` | texte | hôtes du maître, sauf avec `dependent_hostgroup_name` | Hôtes dépendants. |
 | `dependent_hostgroup_name` | texte |   | Groupes d'hôtes dépendants. |
 | `dependent_service_description` | texte | **obligatoire** | Service dépendant. |
 | `execution_failure_criteria` | liste | `n` | États du maître qui suspendent les checks du dépendant : `o`, `w`, `u`, `c`, `p` (en attente), `n` (aucun). |

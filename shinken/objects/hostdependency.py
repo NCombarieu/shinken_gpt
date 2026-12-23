@@ -26,6 +26,7 @@ from .item import Item, Items
 
 from shinken.property import BoolProp, StringProp, ListProp
 from shinken.log import logger
+from shinken.util import strip_and_uniq
 
 
 class Hostdependency(Item):
@@ -91,14 +92,15 @@ class Hostdependencies(Items):
             self.report_errors_of(hd)
             source = self.get_source(hd)
             for prop in ('dependent_host_name', 'host_name'):
-                if not hasattr(hd, prop) and not hasattr(hd, prop.replace('host_', 'hostgroup_')):
+                if not strip_and_uniq(getattr(hd, prop, '').split(',')) and \
+                        not hasattr(hd, prop.replace('host_', 'hostgroup_')):
                     self.configuration_errors.append(
                         "The hostdependency%s has no %s" % (source, prop))
 
             # We explode first the dependent (son) part
             dephnames = []
             if hasattr(hd, 'dependent_hostgroup_name'):
-                dephg_names = [n.strip() for n in hd.dependent_hostgroup_name.split(',')]
+                dephg_names = strip_and_uniq(hd.dependent_hostgroup_name.split(','))
                 for dephg_name in dephg_names:
                     dephg = hostgroups.find_by_name(dephg_name)
                     if dephg is None:
@@ -109,12 +111,12 @@ class Hostdependencies(Items):
                     dephnames.extend([m.strip() for m in dephg.get_hosts()])
 
             if hasattr(hd, 'dependent_host_name'):
-                dephnames.extend([n.strip() for n in hd.dependent_host_name.split(',')])
+                dephnames.extend(strip_and_uniq(hd.dependent_host_name.split(',')))
 
             # Ok, and now the father part :)
             hnames = []
             if hasattr(hd, 'hostgroup_name'):
-                hg_names = [n.strip() for n in hd.hostgroup_name.split(',')]
+                hg_names = strip_and_uniq(hd.hostgroup_name.split(','))
                 for hg_name in hg_names:
                     hg = hostgroups.find_by_name(hg_name)
                     if hg is None:
@@ -125,7 +127,7 @@ class Hostdependencies(Items):
                     hnames.extend([m.strip() for m in hg.get_hosts()])
 
             if hasattr(hd, 'host_name'):
-                hnames.extend([n.strip() for n in hd.host_name.split(',')])
+                hnames.extend(strip_and_uniq(hd.host_name.split(',')))
 
             if not dephnames or not hnames:
                 self.configuration_warnings.append(

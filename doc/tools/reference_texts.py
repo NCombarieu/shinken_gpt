@@ -134,7 +134,7 @@ ABSENT = {
     },
     'servicedependency': {
         'host_name': '**obligatoire**, ou `hostgroup_name`',
-        'dependent_host_name': 'même hôte que le maître',
+        'dependent_host_name': 'hôtes du maître, sauf avec `dependent_hostgroup_name`',
     },
     'escalation': {name: '**obligatoire**, par couple' for name in (
         'first_notification', 'last_notification', 'first_notification_time',
@@ -144,6 +144,8 @@ ABSENT = {
     'resultmodulation': {'modulation_period': 'toujours'},
     'businessimpactmodulation': {'modulation_period': 'toujours'},
     'arbiter': {'host_name': 'nom de la machine'},
+    'hostextinfo': {'host_name': 'bloc ignoré, avec un avertissement'},
+    'serviceextinfo': {'host_name': 'bloc ignoré, avec un avertissement'},
 }
 for _type in ('contact', 'notificationway'):
     for _name in ('host_notification_options', 'service_notification_options'):
@@ -172,7 +174,7 @@ UNREAD = {
         'merge_host_contacts', 'parallelize_check', 'aggregation',
     },
     'contact': {'expert', 'retain_status_information'},
-    'hostextinfo': {'vrml_image', '2d_coords', '3d_coords'},
+    'hostextinfo': {'vrml_image', '2d_coords'},
     'arbiter': {'realm', 'manage_sub_realms', 'manage_arbiters', 'polling_interval', 'passive',
                 'use_timezone'},
     'scheduler': {'manage_sub_realms', 'manage_arbiters', 'polling_interval', 'passive'},
@@ -193,7 +195,6 @@ UNREAD_NOTES = {
     'merge_host_contacts': "Un service sans `contacts` ni `contact_groups` prend ceux de son "
                            "hôte.",
     'parallelize_check': "Les checks sont toujours lancés en parallèle.",
-    '3d_coords:hostextinfo': "L'écrire sur l'hôte.",
     'min_workers': "Le daemon lance toujours `max_workers` processus.",
     'realm:arbiter': "L'arbiter gère tous les realms.",
     'use_timezone:arbiter': "Utiliser `use_timezone` de shinken.cfg.",
@@ -507,9 +508,6 @@ DESCRIPTIONS = {
     # daemons
     'port': "Port TCP du daemon, le même que dans son fichier `.ini`.",
     'port:arbiter': "Port TCP sur lequel l'arbiter écoute.",
-    'port:receiver': "Port TCP du daemon, le même que dans son fichier `.ini`. Attention : la "
-                     "valeur par défaut est celle du broker, alors que `receiverd.ini` écoute "
-                     "sur 7773. L'écrire dans la déclaration.",
     'realm:daemon': "Realm du daemon.",
     'spare': "1 = daemon de secours, utilisé quand un autre tombe. Voir "
              "[architecture distribuée](../20-architecture-distribuee.md).",

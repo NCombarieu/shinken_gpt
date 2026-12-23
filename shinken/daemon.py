@@ -256,17 +256,20 @@ class Daemon(object):
         'log_level':     LogLevelProp(default='WARNING'),
         # Number of old files kept for local_log and --logfile, 0 for all
         'log_backup_count': IntegerProp(default=5),
-        'hard_ssl_name_check':    BoolProp(default=False),
+        'hard_ssl_name_check':    BoolProp(
+            default=False, managed=False, help='it is set in the declaration of the daemon'),
         'shared_secret_file': StringProp(default=''),
         'http_allow_unauthenticated': BoolProp(default=False),
         'idontcareaboutsecurity': BoolProp(default=False),
         'daemon_enabled': BoolProp(default=True),
         'graceful_enabled': BoolProp(default=False),
         'aggressive_memory_management': BoolProp(default=False),
-        'spare':         BoolProp(default=False),
+        'spare':         BoolProp(
+            default=False, managed=False, help='it is set in the declaration of the daemon'),
         'max_queue_size': IntegerProp(default=0),
         'daemon_thread_pool_size': IntegerProp(default=16),
-        'http_backend':  StringProp(default='auto'),
+        'http_backend':  StringProp(
+            default='auto', managed=False, help='the HTTP server is always Cheroot'),
         'graceful_timeout': IntegerProp(default=60),
     }
 
@@ -971,9 +974,10 @@ class Daemon(object):
                 modulesctx.set_modulesdir(modules_dir)
             self.modules_dir = modules_dir
         logger.info("Modules directory: %s", modules_dir)
-        if not os.path.exists(modules_dir):
-            raise RuntimeError("The modules directory '%s' is missing! Bailing out."
-                               "Please fix your configuration" % (modules_dir,))
+        if not os.path.isdir(modules_dir):
+            logger.error("The modules directory '%s' (modules_dir) does not exist, or is not a "
+                         "directory. Please fix your configuration", modules_dir)
+            sys.exit(2)
         return modules_dir
 
 
@@ -1083,6 +1087,9 @@ class Daemon(object):
                             logger.error("Invalid value '%s' for the parameter %s in %s: %s",
                                          value, key, self.config_file, exp)
                             sys.exit(2)
+                        if not properties[key].managed and value != properties[key].default:
+                            logger.warning("The parameter %s of %s has no effect: %s",
+                                           key, self.config_file, properties[key].help)
                     setattr(self, key, value)
             except (ConfigParser.Error, UnicodeDecodeError) as exp:
                 logger.error("Cannot read the config file %s: %s", self.config_file, exp)

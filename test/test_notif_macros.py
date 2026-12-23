@@ -112,7 +112,7 @@ class TestHostileOutput(ShinkenTest):
             if a.is_a == 'notification' and a.contact:
                 self.notification = a
         self.notification.status = 'inpoller'
-        svc.prepare_notification_for_sending(self.notification)
+        svc.update_notification_command(self.notification)
         return self.notification.copy_shell()
 
     # Return true if a file was created by the output

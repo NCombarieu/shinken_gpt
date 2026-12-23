@@ -109,6 +109,16 @@ class Itemgroup(Item):
             self.members = []
         add_fun(self.members, member)
 
+    def warn_not_defined(self, member, source):
+        """Warn that the group only exists because a member names it: often a typing error.
+
+        :param member: name of the first of these members
+        :param source: where it is defined, as given by Items.get_source()
+        """
+        self.configuration_warnings.append(
+            "this group is not defined, it is created with only the ones that name it, like "
+            "'%s'%s" % (member, source))
+
     def add_string_unknown_member(self, member):
         add_fun = list.extend if isinstance(member, list) else list.append
         if not self.unknown_members:

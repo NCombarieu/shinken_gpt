@@ -191,8 +191,12 @@ def page_object(obj_type, title, cls):
     parts = [intro, texts.NOTES.get(obj_type, ''), MINUTES if uses_minutes else '', customs,
              table(['Directive', 'Type', 'Défaut', 'Effet'], read)]
     if not_read:
+        warned = ', '.join(code(name) for name, prop in sorted(documented(cls).items())
+                           if not prop.managed)
         parts += ['## Directives sans effet',
-                  "Shinken les accepte sans rien dire, mais rien ne les lit.",
+                  "Shinken les accepte, mais rien ne les lit." + (
+                      " `shinken-arbiter -v` avertit quand la valeur de %s demande autre chose "
+                      "que ce qui est toujours fait." % warned if warned else ''),
                   table(['Directive', 'Remarque'], not_read)]
     return page(title, *parts)
 
@@ -228,8 +232,8 @@ def page_config():
         '## Directives prises en compte',
         table(['Directive', 'Type', 'Défaut', 'Effet'], read),
         '## Directives sans effet',
-        "Shinken les accepte, parfois avec l'avertissement « The following parameter(s) are not "
-        "currently managed ». Rien ne les lit.",
+        "Shinken les accepte, mais rien ne les lit. `shinken-arbiter -v` les nomme sous "
+        "l'avertissement « The following parameter(s) are not currently managed ».",
         table(['Directive', 'Remarque'], [(code(name), note) for name, note
                                           in sorted(texts.UNREAD_CONFIG.items())]),
         '## Directives qui demandent un module absent',
@@ -313,7 +317,8 @@ def page_ini():
         "Un chemin relatif part de `workdir`. Les fichiers livrés donnent des chemins complets : "
         "`/var/run/shinken` pour le numéro de processus, `/var/log/shinken` pour le journal.",
         '## Options sans effet',
-        "Le daemon les accepte sans rien dire, mais ne s'en sert pas.",
+        "Le daemon les accepte, mais ne s'en sert pas. Une autre valeur que le défaut donne "
+        "l'avertissement « The parameter … has no effect ».",
         table(['Option', 'Remarque'], not_read))
 
 

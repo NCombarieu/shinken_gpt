@@ -79,7 +79,9 @@ class Contact(Item):
         'can_submit_commands': BoolProp(default=False, fill_brok=['full_status']),
         'is_admin':         BoolProp(default=False, fill_brok=['full_status']),
         'expert':           BoolProp(default=False, fill_brok=['full_status']),
-        'retain_status_information': BoolProp(default=True, fill_brok=['full_status']),
+        'retain_status_information': BoolProp(
+            default=True, fill_brok=['full_status'], managed=False,
+            help='the retention always keeps the settings of a contact'),
         'notificationways': ListProp(default=[], fill_brok=['full_status']),
         'password':        StringProp(default='NOPASSWORDSET', fill_brok=['full_status']),
     })
@@ -313,8 +315,8 @@ class Contacts(Items):
         for c in self:
             if not (hasattr(c, 'contact_name') and hasattr(c, 'contactgroups')):
                 continue
-            for cg in c.contactgroups:
-                contactgroups.add_member(c.contact_name, cg.strip())
+            for cg in strip_and_uniq(c.contactgroups):
+                contactgroups.add_member(c.contact_name, cg, self.get_source(c))
 
         # Now create a notification way with the simple parameter of the
         # contacts

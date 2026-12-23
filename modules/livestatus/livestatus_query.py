@@ -545,24 +545,6 @@ class LiveStatusQuery(object):
         # The full objects (Host, Service, ....)
         return handler(self, cs)
 
-    def prepare_output(self, item):
-        """Convert an object to a dict with selected keys."""
-        output = {}
-        # what to do with empty?
-        logger.debug("[Livestatus Query] Prepare columns %s" % str(self.outputcolumns))
-        for column in self.outputcolumns:
-            try:
-                value = getattr(item, 'lsm_'+column)(self)
-            except Exception:
-                if hasattr(item, 'lsm_'+column):
-                    logger.error("[Livestatus Query] This looks like a serious error: %s" % column)
-                    value = getattr(item, 'lsm_'+column).default
-                else:
-                    logger.error("[Livestatus Query] This looks like a serious error i can catch")
-                    value = getattr(item, 'lsm_'+column).default
-            output[column] = value
-        return output
-
     def visible_log_lines(self, lines):
         """The lines about the hosts and services of the AuthUser, or about himself"""
         hints = self.metainfo.query_hints

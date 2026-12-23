@@ -40,7 +40,7 @@ from shinken.autoslots import AutoSlots
 from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
-    is_complex_expr
+    is_complex_expr, split_key_values
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
     CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
@@ -120,9 +120,11 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'process_perf_data':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'retain_status_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the state'),
         'retain_nonstatus_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the comments and the settings'),
         'notification_interval':
             IntegerProp(default=60, fill_brok=['full_status']),
         'first_notification_delay':
@@ -156,7 +158,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'failure_prediction_enabled':
             BoolProp(default=False, fill_brok=['full_status']),
         'parallelize_check':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the checks are always launched in parallel'),
 
         # Shinken specific
         'poller_tag':
@@ -175,7 +178,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'time_to_orphanage':
             IntegerProp(default=300, fill_brok=['full_status']),
         'merge_host_contacts':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], managed=False,
+                     help='a service takes the contacts of its host only when it has none'),
         'labels':
             ListProp(default=[], fill_brok=['full_status'], merging='join'),
         'host_dependency_enabled':
@@ -560,6 +564,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # 'criticitymodulations':    'business_impact_modulations',
     }
 
+    # Where duplicate_foreach replaces $KEY$ and $VALUE$, with service_dependencies
+    expandables = ('check_command', 'display_name', 'aggregation', 'event_handler')
+
 #######
 #                   __ _                       _   _
 #                  / _(_)                     | | (_)
@@ -682,6 +689,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
         desc = getattr(self, 'service_description', 'unnamed')
         hname = getattr(self, 'host_name', 'unnamed')
+        # Without a host, the full name is the same for all the services
+        name = self.get_full_name() if self.host else self.get_name()
 
         special_properties = ('check_period', 'notification_interval', 'host_name',
                               'hostgroup_name', 'notification_period')
@@ -701,7 +710,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.configuration_errors != []:
             state = False
             for err in self.configuration_errors:
-                logger.error("[service::%s] %s", self.get_full_name(), err)
+                logger.error("[service::%s] %s", name, err)
 
         # If no notif period, set it to None, mean 24x7
         if not hasattr(self, 'notification_period'):
@@ -718,18 +727,18 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
         # If we got an event handler, it should be valid
         if getattr(self, 'event_handler', None) and not self.event_handler.is_valid():
-            logger.error("%s: my event_handler %s is invalid",
-                         self.get_name(), self.event_handler.command)
+            logger.error("%s: my event_handler '%s' is invalid, it is not a defined command",
+                         name, self.event_handler.get_command_name())
             state = False
 
-        if not hasattr(self, 'check_command'):
-            logger.error("%s: I've got no check_command", self.get_name())
+        if getattr(self, 'check_command', None) is None:
+            logger.error("%s: I've got no check_command", name)
             state = False
         # Ok got a command, but maybe it's invalid
         else:
             if not self.check_command.is_valid():
-                logger.error("%s: my check_command %s is invalid",
-                             self.get_name(), self.check_command.command)
+                logger.error("%s: my check_command '%s' is invalid, it is not a defined "
+                             "command", name, self.check_command.get_command_name())
                 state = False
             if self.got_business_rule:
                 if not self.business_rule.is_valid():
@@ -813,6 +822,51 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # And the parent/child dep lists too
         srv.register_son_in_parent_child_dependencies(self)
 
+    def warn_about_key_values(self, host, prop, entry, not_entry):
+        """Warn about what is probably a mistake in the lists of a duplicate_foreach.
+
+        It is never an error: such lists have always been accepted.
+
+        :param host:      the host that has the lists. It keeps the warnings
+        :param prop:      the name of its custom property
+        :param entry:     the list of the keys
+        :param not_entry: the list of the keys to exclude
+        """
+        warnings = []
+        for (name, text) in ((prop, entry), ('_!' + prop[1:], not_entry)):
+            if text.startswith('+'):
+                warnings.append("the '+' of %s is a part of its first key: a custom macro cannot "
+                                "be added to the one of a template, write the whole list" % name)
+
+        used = set(re.findall(r'\$(VALUE\d*)\$', ' '.join(
+            [getattr(self, expandable, '') for expandable in self.expandables] +
+            getattr(self, 'service_dependencies', []))))
+        missing = {}
+        for (key, values) in split_key_values(entry):
+            if key.strip() in strip_and_uniq(not_entry.split(',')):
+                continue
+            # A $( in a key or in a value is the one of another value, badly closed
+            closed = re.match(r'(?:\s*\$\((?:(?!\$\(|\)\$).)*\)\$)*\s*$', values)
+            if not closed or not key.strip() or '$(' in key or ')$' in key:
+                # The value can be a password: it must not go to the log
+                warnings.append("'%s' in %s is not well written: an element is key$(value)$, "
+                                "and a comma separates it from the next one"
+                                % (re.sub(r'(?s)\(.*', '(...', key + values).strip(), prop))
+                continue
+            nb_values = values.count(')$')
+            given = {'VALUE%d' % (i + 1) for i in range(nb_values)}
+            if nb_values or hasattr(self, 'default_value'):
+                given.update(('VALUE', 'VALUE1'))
+            for name in used - given:
+                missing.setdefault(name, []).append(key.strip())
+        for (name, keys) in sorted(missing.items()):
+            warnings.append("the service '%s' uses $%s$, but these keys of %s do not give it: %s"
+                            % (self.get_name(), name, prop, ', '.join(keys)))
+        for warning in warnings:
+            # Several services can use the same list
+            if warning not in host.configuration_warnings:
+                host.configuration_warnings.append(warning)
+
     def duplicate(self, host):
         ''' For a given host, look for all copy we must create for for_each property
         :type host: shinken.objects.host.Host
@@ -830,8 +884,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         entry = host.customs[prop]
         # Look at the list of the key we do NOT want maybe,
         # for _disks it will be _!disks
-        not_entry = host.customs.get('_' + '!' + prop[1:], '').split(',')
-        not_keys = strip_and_uniq(not_entry)
+        not_entry = host.customs.get('_' + '!' + prop[1:], '')
+        not_keys = strip_and_uniq(not_entry.split(','))
+        self.warn_about_key_values(host, prop, entry, not_entry)
 
         default_value = getattr(self, 'default_value', '')
         # Transform the generator string to a list
@@ -863,12 +918,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                             new_s.service_description = self.service_description.replace(
                                 '$' + key + '$', safe_key_value
                             )
-                    # Here is a list of property where we will expand the $KEY$ by the value
-                    _the_expandables = ['check_command',
-                                        'display_name',
-                                        'aggregation',
-                                        'event_handler']
-                    for prop in _the_expandables:
+                    for prop in self.expandables:
                         if hasattr(self, prop):
                             # here we can replace VALUE, VALUE1, VALUE2,...
                             setattr(new_s, prop, getattr(new_s, prop).replace('$' + key + '$',
@@ -1445,8 +1495,7 @@ class Services(Items):
         self.linkify_s_by_sg(servicegroups)
         self.linkify_one_command_with_commands(commands, 'check_command')
         self.linkify_one_command_with_commands(commands, 'event_handler')
-        self.linkify_one_command_with_commands(commands, 'snapshot_command')
-        self.linkify_one_command_with_commands(commands, 'maintenance_check_command')
+        self.linkify_optional_commands(commands)
         self.linkify_with_contacts(contacts)
         self.linkify_with_resultmodulations(resultmodulations)
         self.linkify_with_business_impact_modulations(businessimpactmodulations)
@@ -1575,8 +1624,7 @@ class Services(Items):
         for s in self:
             new_servicegroups = []
             if hasattr(s, 'servicegroups') and s.servicegroups != '':
-                for sg_name in s.servicegroups:
-                    sg_name = sg_name.strip()
+                for sg_name in strip_and_uniq(s.servicegroups):
                     sg = servicegroups.find_by_name(sg_name)
                     if sg is not None:
                         new_servicegroups.append(sg)
@@ -1782,8 +1830,8 @@ class Services(Items):
                     sgs = s.servicegroups
                 else:
                     sgs = s.servicegroups.split(',')
-                for sg in sgs:
-                    servicegroups.add_member([shname, sname], sg.strip())
+                for sg in strip_and_uniq(sgs):
+                    servicegroups.add_member([shname, sname], sg, self.get_source(s))
 
     def register_service_dependencies(self, s, servicedependencies):
         """

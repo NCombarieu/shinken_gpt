@@ -28,7 +28,7 @@ L'arbiter n'a pas de fichier `daemons/*.ini` : ses autres options sont dans [shi
 
 ## Directives sans effet
 
-Shinken les accepte sans rien dire, mais rien ne les lit.
+Shinken les accepte, mais rien ne les lit.
 
 | Directive | Remarque |
 |---|---|

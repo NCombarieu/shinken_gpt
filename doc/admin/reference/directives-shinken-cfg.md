@@ -117,7 +117,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 
 ## Directives sans effet
 
-Shinken les accepte, parfois avec l'avertissement « The following parameter(s) are not currently managed ». Rien ne les lit.
+Shinken les accepte, mais rien ne les lit. `shinken-arbiter -v` les nomme sous l'avertissement « The following parameter(s) are not currently managed ».
 
 | Directive | Remarque |
 |---|---|

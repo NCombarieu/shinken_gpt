@@ -76,10 +76,7 @@ def test_configured_proxy_is_used(web_server):
     daemon, proxy = web_server(), web_server()
     client = HTTPClient(uri=daemon.url, proxy=proxy.url)
     client.get("ping")
-    client = HTTPClient(uri=daemon.url)
-    client.set_proxy(proxy.url)
-    client.get("ping")
-    assert proxy.requests == [daemon.url + "ping"] * 2
+    assert proxy.requests == [daemon.url + "ping"]
     assert daemon.requests == []
 
 

@@ -33,6 +33,7 @@ import string
 import os
 import socket
 import time
+import itertools
 import random
 import tempfile
 import json
@@ -186,7 +187,8 @@ class Config(Item):
             BoolProp(default=True, class_inherit=[(Host, None), (Service, None)]),
 
         'log_rotation_method':
-            CharProp(default='d'),
+            CharProp(managed=False, default='d',
+                     help='there is always one log file for each day'),
 
         'log_archive_path':
             StringProp(default='/usr/local/shinken/var/archives'),
@@ -255,10 +257,10 @@ class Config(Item):
             BoolProp(default=True, class_inherit=[(Host, None), (Service, None)]),
 
         'log_service_retries':
-            BoolProp(default=True, class_inherit=[(Service, 'log_retries')]),
+            BoolProp(managed=False, default=True, help='the SOFT states are always logged'),
 
         'log_host_retries':
-            BoolProp(default=True, class_inherit=[(Host, 'log_retries')]),
+            BoolProp(managed=False, default=True, help='the SOFT states are always logged'),
 
         'log_event_handlers':
             BoolProp(default=True, class_inherit=[(Host, None), (Service, None)]),
@@ -474,13 +476,15 @@ class Config(Item):
             BoolProp(default=True, class_inherit=[(Service, 'global_check_freshness')]),
 
         'service_freshness_check_interval':
-            IntegerProp(default=60),
+            IntegerProp(managed=False, default=60,
+                        help='the freshness is checked every 10 seconds'),
 
         'check_host_freshness':
             BoolProp(default=True, class_inherit=[(Host, 'global_check_freshness')]),
 
         'host_freshness_check_interval':
-            IntegerProp(default=60),
+            IntegerProp(managed=False, default=60,
+                        help='the freshness is checked every 10 seconds'),
 
         'additional_freshness_latency':
             IntegerProp(default=15, class_inherit=[(Host, None), (Service, None)]),
@@ -526,7 +530,8 @@ class Config(Item):
             UnusedProp(text='event broker are replaced by modules '
                             'with a real configuration template.'),
         'broker_module':
-            StringProp(default=''),
+            StringProp(managed=False, default='',
+                       help='define a module, and put it in the modules of the broker'),
 
         'debug_file':
             UnusedProp(text=None),
@@ -552,7 +557,8 @@ class Config(Item):
             BoolProp(default=True),  # Put to 0 to disable the arbiter to run
 
         'graceful_enabled':
-            BoolProp(default=False),
+            BoolProp(managed=False, default=False,
+                     help='it is only for the .ini files of the other daemons'),
 
         'aggressive_memory_management':
             BoolProp(default=False),
@@ -590,7 +596,7 @@ class Config(Item):
             ListProp(default=[]),
 
         'http_backend':
-            StringProp(default='auto'),
+            StringProp(managed=False, default='auto', help='the HTTP server is always Cheroot'),
 
         # SSL PART
         # global boolean for know if we use ssl or not, see inherit_use_ssl()
@@ -607,7 +613,8 @@ class Config(Item):
             StringProp(default='/etc/shinken/certs/server.key'),
 
         'hard_ssl_name_check':
-            BoolProp(default=False),
+            BoolProp(managed=False, default=False,
+                     help='it is set in the declaration of each daemon'),
 
         # Authentication between daemons: file of the shared secret (see
         # shinken/misc/sharedsecret.py for the files used when it is empty)
@@ -629,21 +636,20 @@ class Config(Item):
         'runners_timeout':
             IntegerProp(default=3600),
 
-        # pack_distribution_file is for keeping a distribution history
-        # of the host distribution in the several "packs" so a same
-        # scheduler will have more change of getting the same host
         'pack_distribution_file':
-            StringProp(default='pack_distribution.dat'),
+            StringProp(managed=False, default='pack_distribution.dat'),
 
         # WEBUI part
         'webui_lock_file':
-            StringProp(default='webui.pid'),
+            StringProp(managed=False, default='webui.pid'),
 
         'webui_port':
-            IntegerProp(default=8080),
+            IntegerProp(managed=False, default=8080,
+                        help='it is set in the module status-webui'),
 
         'webui_host':
-            StringProp(default='0.0.0.0'),
+            StringProp(managed=False, default='0.0.0.0',
+                       help='it is set in the module status-webui'),
 
         # Large env tweacks
         'use_multiprocesses_serializer':
@@ -815,6 +821,7 @@ class Config(Item):
         random.seed(time.time())
         self.magic_hash = random.randint(1, 100000)
         self.configuration_errors = []
+        self.configuration_warnings = []
         self.triggers_dirs = []
         self.triggers = Triggers({})
         self.packs_dirs = []
@@ -1269,12 +1276,11 @@ class Config(Item):
         self.services.optimize_service_search(self.hosts)
 
         # First linkify myself like for some global commands
-        self.linkify_one_command_with_commands(self.commands, 'ocsp_command')
-        self.linkify_one_command_with_commands(self.commands, 'ochp_command')
-        self.linkify_one_command_with_commands(self.commands, 'host_perfdata_command')
-        self.linkify_one_command_with_commands(self.commands, 'service_perfdata_command')
-        self.linkify_one_command_with_commands(self.commands, 'global_host_event_handler')
-        self.linkify_one_command_with_commands(self.commands, 'global_service_event_handler')
+        for prop in ('ocsp_command', 'ochp_command', 'host_perfdata_command',
+                     'service_perfdata_command', 'global_host_event_handler',
+                     'global_service_event_handler'):
+            self.linkify_one_command_with_commands(self.commands, prop)
+            self.ignore_unknown_command(prop)
 
         # print "Hosts"
         # link hosts with timeperiods and commands
@@ -1460,11 +1466,31 @@ class Config(Item):
             logger.warning("The following parameter(s) are not currently managed.")
 
             for s in unmanaged:
-                logger.info(s)
+                logger.warning(s)
 
             logger.warning("Unmanaged configuration statement, do you really need it?"
                            "Ask for it on the developer mailinglist %s or submit a pull "
                            "request on the Shinken github ", mailing_list_uri)
+
+
+    def warn_about_unmanaged_directives(self):
+        """Warn about the directives of the objects that ask for what Shinken does not do.
+
+        The usual values give no warning: the configurations of Nagios often have these
+        directives everywhere, with what Shinken always does.
+        """
+        for objects in (self.hosts, self.services, self.contacts, self.pollers,
+                        self.reactionners):
+            for prop, entry in objects.inner_class.properties.items():
+                if entry.managed:
+                    continue
+                users = [obj for obj in objects
+                         if getattr(obj, prop, entry.default) != entry.default]
+                if users:
+                    logger.warning("The directive %s is not managed, %s. But %d %s(s) want "
+                                   "something else, like '%s'%s", prop, entry.help, len(users),
+                                   users[0].my_type, users[0].get_name(),
+                                   objects.get_source(users[0]))
 
 
     # Overrides specific instances properties
@@ -1906,6 +1932,78 @@ class Config(Item):
         return r
 
 
+    def check_modules_type(self):
+        """Report the modules without module_type: a daemon cannot load them.
+
+        It is only a warning when no daemon uses the module.
+
+        :return: False if a daemon uses one of them
+        """
+        r = True
+        used = set()
+        to_see = [mod for links in (self.arbiters, self.schedulers, self.pollers,
+                                    self.reactionners, self.brokers, self.receivers)
+                  for link in links for mod in link.modules]
+        while to_see:
+            mod = to_see.pop()
+            if mod.id not in used:
+                used.add(mod.id)
+                # The modules created from the old Nagios parameters have no such property
+                to_see.extend(getattr(mod, 'modules', []))
+        for mod in self.modules:
+            if getattr(mod, 'module_type', ''):
+                continue
+            mesg = "the module '%s'%s has no module_type" % (mod.get_name(),
+                                                             self.modules.get_source(mod))
+            if mod.id in used:
+                r = False
+                logger.error("[config] %s", mesg)
+            else:
+                logger.warning("[config] %s. No daemon uses it", mesg)
+        return r
+
+
+    def warn_about_commands_tags(self):
+        """Warn about the commands that no poller or no reactionner launches.
+
+        The poller_tag of the hosts and of the services is already checked: this is about the
+        ones of the commands, and about all the reactionner_tag. There is one warning for each
+        tag.
+        """
+        tags = {'poller': {tag for link in self.pollers for tag in link.poller_tags},
+                'reactionner': {tag for link in self.reactionners
+                                for tag in link.reactionner_tags}}
+        warned = set()
+
+        def check(kind, command, user, user_tag='None'):
+            tag = getattr(command, kind + '_tag', None)
+            if tag is None or tag in tags[kind] or (kind, tag) in warned:
+                return
+            if kind == 'poller' and tag == user_tag:
+                return
+            warned.add((kind, tag))
+            logger.warning("[config] the command '%s' of %s has the %s_tag %s but no %s got this "
+                           "tag: it will never be launched", command.get_command_name(), user,
+                           kind, tag, kind)
+
+        for item in itertools.chain(self.hosts, self.services):
+            user = "the %s '%s'" % (item.my_type, item.get_full_name())
+            for prop in ('check_command', 'maintenance_check_command'):
+                check('poller', getattr(item, prop, None), user, item.poller_tag)
+            for modulation in item.checkmodulations:
+                check('poller', getattr(modulation, 'check_command', None), user)
+            for prop in ('event_handler', 'snapshot_command'):
+                check('reactionner', getattr(item, prop, None), user)
+        for contact in self.contacts:
+            for way in contact.notificationways:
+                for prop in ('host_notification_commands', 'service_notification_commands'):
+                    for command in getattr(way, prop, []):
+                        check('reactionner', command, "the contact '%s'" % contact.get_name())
+        for prop in ('global_host_event_handler', 'global_service_event_handler',
+                     'host_perfdata_command', 'service_perfdata_command'):
+            check('reactionner', getattr(self, prop, None), prop)
+
+
     # check if elements are correct or not (fill with defaults, etc)
     # Warning: this function call be called from a Arbiter AND
     # from and scheduler. The first one got everything, the second
@@ -1930,13 +2028,18 @@ class Config(Item):
             logger.error("[config] conflict_policy must be loose or strict, not '%s'",
                          self.conflict_policy)
 
+        for warning in self.configuration_warnings:
+            logger.warning("[config] %s", warning)
+
         # These ones do not show the errors of their container below
-        for container in (self.modules, self.timeperiods):
+        for container in (self.modules, self.timeperiods, self.triggers):
             for err in container.configuration_errors:
                 r = False
                 logger.error("[config] %s", err)
         for warning in self.modules.configuration_warnings:
             logger.warning("[config] %s", warning)
+        if not self.check_modules_type():
+            r = False
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',
@@ -2007,6 +2110,7 @@ class Config(Item):
                 self.add_error("Error: services exist with poller_tag %s but no poller "
                                "got this tag" % tag)
                 r = False
+        self.warn_about_commands_tags()
 
 
         # Check that all hosts involved in business_rules are from the same realm
@@ -2142,8 +2246,11 @@ class Config(Item):
         # Now we create links in the graph. With links (set)
         # We are sure to call the less add_edge
         for (dep, h) in links:
-            g.add_edge(dep, h)
-            g.add_edge(h, dep)
+            # No host: the dependency is on a service with an unknown host. It is an error
+            # already reported, the ones of the realms are looked for too
+            if dep is not None and h is not None:
+                g.add_edge(dep, h)
+                g.add_edge(h, dep)
 
         # Access_list from a node il all nodes that are connected
         # with it: it's a list of ours mini_packs

@@ -86,6 +86,8 @@ def test_paths_of_the_certificates_of_the_arbiter():
     for option, path in CERTIFICATES.items():
         assert getattr(config, option) == path
         assert Config.properties[option].default == path
+
+
 def test_shipped_commands_can_run(config, objects):
     known = set(MacroResolver.macros)
     for cls in (Host, Service, Contact, Notification, Config):

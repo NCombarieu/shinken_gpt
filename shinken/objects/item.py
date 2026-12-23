@@ -115,7 +115,11 @@ class Item(object):
                     self.configuration_warnings.append(warning)
                     val = ToGuessProp.pythonize(params[key])
             except (PythonizeError, ValueError) as expt:
-                err = "Error while pythonizing parameter '%s': %s" % (key, expt)
+                reason = str(expt)
+                if params[key] in ('null', ['null']):
+                    reason = ("null only cancels the inheritance of a name or of a list, write "
+                              "the value that you want")
+                err = "Error while pythonizing parameter '%s': %s" % (key, reason)
                 self.configuration_errors.append(err)
                 continue
 
@@ -261,15 +265,20 @@ Like temporary attributes such as "imported_from", etc.. """
             return [n.strip() for n in use.split(',') if n.strip()]
 
 
-    # We fillfull properties with template ones if need
-    def remove_null_value(self, prop):
-        """Apply the value null, which cancels the inheritance of a property."""
+    def remove_inheritance_marks(self, prop):
+        """Remove the marks null and + from a property, once its inheritance is over.
+
+        null cancels the inheritance. A template keeps a + for the objects that use
+        it, but it can be turned into objects too: a service of a host template.
+        """
         value = getattr(self, prop, None)
         if value == 'null':
             delattr(self, prop)
-        elif isinstance(value, list) and 'null' in value:
-            # Keep the property, or a service would take the list of its host
-            setattr(self, prop, [elt for elt in value if elt != 'null'])
+        elif isinstance(value, list) and value:
+            marks = {'null', '+'} if value[0] == '+' else {'null'}
+            if not marks.isdisjoint(value):
+                # Keep the property, or a service would take the list of its host
+                setattr(self, prop, [elt for elt in value if elt not in marks])
 
 
     def get_property_by_inheritance(self, prop, deep_level):
@@ -682,6 +691,20 @@ Like temporary attributes such as "imported_from", etc.. """
                 setattr(self, prop, None)
 
 
+    def ignore_unknown_command(self, prop):
+        """Forget the command of a directive when no command has this name.
+
+        The scheduler would die the first time that it uses it. It is only a
+        warning, as such a configuration has always been accepted.
+        """
+        command = getattr(self, prop, None)
+        if command and not command.is_valid():
+            self.configuration_warnings.append(
+                "the %s '%s' is ignored, it is not a defined command"
+                % (prop, command.get_command_name()))
+            setattr(self, prop, None)
+
+
     # We look at the 'trigger' prop and we create a trigger for it
     def explode_trigger_string_into_triggers(self, triggers):
         src = getattr(self, 'trigger', '')
@@ -689,7 +712,10 @@ Like temporary attributes such as "imported_from", etc.. """
             # Change on the fly the characters
             src = src.replace(r'\n', '\n').replace(r'\t', '\t')
             t = triggers.create_trigger(src,
-                                        'inner-trigger-' + self.__class__.my_type + str(self.id))
+                                        'inner-trigger-' + self.__class__.my_type + str(self.id),
+                                        "of the %s '%s' in %s" % (
+                                            self.__class__.my_type, self.get_name(),
+                                            getattr(self, 'imported_from', 'unknown')))
             if t:
                 # Maybe the trigger factory give me a already existing trigger,
                 # so my name can be dropped
@@ -1226,11 +1252,10 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.get_property_by_inheritance(prop, 0)
-        # If a "null" attribute was inherited, delete it. Not before the others
-        # had the time to inherit it
+        # Not before the others had the time to inherit these marks
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
-            i.remove_null_value(prop)
+            i.remove_inheritance_marks(prop)
 
 
     def apply_inheritance(self):
@@ -1390,6 +1415,20 @@ class Items(object):
                     setattr(i, prop, cmdCall)
                 else:
                     setattr(i, prop, None)
+
+
+    def linkify_optional_commands(self, commands):
+        """Link the commands that a host or a service can live without."""
+        for prop in ('snapshot_command', 'maintenance_check_command'):
+            self.linkify_one_command_with_commands(commands, prop)
+            for i in self:
+                i.ignore_unknown_command(prop)
+        for i in self:
+            if getattr(i, 'maintenance_checks_enabled', False) and \
+                    getattr(i, 'maintenance_check_command', None) is None:
+                i.configuration_warnings.append(
+                    'maintenance_checks_enabled is ignored without a maintenance_check_command')
+                i.maintenance_checks_enabled = False
 
 
     # Link a command list (commands with , between) in real CommandCalls

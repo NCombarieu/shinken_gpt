@@ -25,6 +25,7 @@
 
 from shinken.property import BoolProp, StringProp, ListProp
 from shinken.log import logger
+from shinken.util import strip_and_uniq
 
 from .item import Item, Items
 
@@ -95,13 +96,13 @@ class Servicedependencies(Items):
         # We will create a service dependency for each host part of the host group
 
         # First get services
-        snames = [d.strip() for d in sd.service_description.split(',')]
+        snames = strip_and_uniq(sd.service_description.split(','))
 
         # And dep services
-        dep_snames = [d.strip() for d in sd.dependent_service_description.split(',')]
+        dep_snames = strip_and_uniq(sd.dependent_service_description.split(','))
 
         # Now for each host into hostgroup we will create a service dependency object
-        hg_names = [n.strip() for n in sd.hostgroup_name.split(',')]
+        hg_names = strip_and_uniq(sd.hostgroup_name.split(','))
         for hg_name in hg_names:
             hg = hostgroups.find_by_name(hg_name)
             if hg is None:
@@ -137,7 +138,7 @@ class Servicedependencies(Items):
             self.report_errors_of(sd)
             source = self.get_source(sd)
             missing = [prop for prop in ('dependent_service_description', 'service_description')
-                       if not hasattr(sd, prop)]
+                       if not strip_and_uniq(getattr(sd, prop, '').split(','))]
             if not hasattr(sd, 'host_name') and not hasattr(sd, 'hostgroup_name'):
                 missing.append('host_name')
             if missing:
@@ -154,8 +155,7 @@ class Servicedependencies(Items):
             # Get the list of all FATHER hosts and service deps
             hnames = []
             if hasattr(sd, 'hostgroup_name'):
-                hg_names = [n.strip() for n in sd.hostgroup_name.split(',')]
-                hg_names = [hg_name.strip() for hg_name in hg_names]
+                hg_names = strip_and_uniq(sd.hostgroup_name.split(','))
                 for hg_name in hg_names:
                     hg = hostgroups.find_by_name(hg_name)
                     if hg is None:
@@ -165,40 +165,29 @@ class Servicedependencies(Items):
                         continue
                     hnames.extend([m.strip() for m in hg.get_hosts()])
 
-            if not hasattr(sd, 'host_name'):
-                sd.host_name = ''
-
-            if sd.host_name != '':
-                hnames.extend([n.strip() for n in sd.host_name.split(',')])
-            snames = [d.strip() for d in sd.service_description.split(',')]
+            hnames.extend(strip_and_uniq(getattr(sd, 'host_name', '').split(',')))
+            snames = strip_and_uniq(sd.service_description.split(','))
             couples = []
             for hname in hnames:
                 for sname in snames:
                     couples.append((hname.strip(), sname.strip()))
 
-            if not hasattr(sd, 'dependent_hostgroup_name') and hasattr(sd, 'hostgroup_name'):
-                sd.dependent_hostgroup_name = sd.hostgroup_name
-
             # Now the dep part (the sons)
-            dep_hnames = []
-            if hasattr(sd, 'dependent_hostgroup_name'):
-                hg_names = [n.strip() for n in sd.dependent_hostgroup_name.split(',')]
-                hg_names = [hg_name.strip() for hg_name in hg_names]
-                for hg_name in hg_names:
-                    hg = hostgroups.find_by_name(hg_name)
-                    if hg is None:
-                        self.configuration_errors.append(
-                            "The servicedependency%s got an unknown dependent_hostgroup_name '%s'"
-                            % (source, hg_name))
-                        continue
-                    dep_hnames.extend([m.strip() for m in hg.get_hosts()])
+            dep_hg_names = strip_and_uniq(getattr(sd, 'dependent_hostgroup_name', '').split(','))
+            dep_hnames = strip_and_uniq(getattr(sd, 'dependent_host_name', '').split(','))
+            # The sons are on the hosts of the fathers only when no host is given for them
+            if not dep_hg_names and not dep_hnames:
+                dep_hnames = hnames
+            for hg_name in dep_hg_names:
+                hg = hostgroups.find_by_name(hg_name)
+                if hg is None:
+                    self.configuration_errors.append(
+                        "The servicedependency%s got an unknown dependent_hostgroup_name '%s'"
+                        % (source, hg_name))
+                    continue
+                dep_hnames.extend([m.strip() for m in hg.get_hosts()])
 
-            if not hasattr(sd, 'dependent_host_name'):
-                sd.dependent_host_name = getattr(sd, 'host_name', '')
-
-            if sd.dependent_host_name != '':
-                dep_hnames.extend([n.strip() for n in sd.dependent_host_name.split(',')])
-            dep_snames = [d.strip() for d in sd.dependent_service_description.split(',')]
+            dep_snames = strip_and_uniq(sd.dependent_service_description.split(','))
             dep_couples = []
             for dep_hname in dep_hnames:
                 for dep_sname in dep_snames:

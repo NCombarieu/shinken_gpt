@@ -435,6 +435,7 @@ class Arbiter(Daemon):
         # Raise warning about currently unmanaged parameters
         if self.verify_only:
             self.conf.warn_about_unmanaged_parameters()
+            self.conf.warn_about_unmanaged_directives()
 
         # Explode global conf parameters into Classes
         self.conf.explode_global_conf()
@@ -460,10 +461,7 @@ class Arbiter(Daemon):
         # Maybe some elements where not wrong, so we must clean if possible
         self.conf.clean()
 
-        # If the conf is not correct, we must get out now
-        # if not self.conf.conf_is_correct:
-        #    sys.exit("Configuration is incorrect, sorry, I bail out")
-
+        # Even if the conf is not correct: the errors about the realms are found here
         # REF: doc/shinken-conf-dispatching.png (2)
         logger.info("Cutting the hosts and services into parts")
         self.confs = self.conf.cut_into_parts()

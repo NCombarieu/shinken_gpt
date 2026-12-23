@@ -154,6 +154,7 @@ class DependencyNode(object):
         nb_ok = len([s for s in states if s == 0])
         nb_warn = len([s for s in states if s == 1])
         nb_crit = len([s for s in states if s == 2])
+        nb_unknown = len([s for s in states if s == 3])
 
         # print "NB:", nb_ok, nb_warn, nb_crit
 
@@ -198,9 +199,14 @@ class DependencyNode(object):
                 return self.get_reverse_state(0)
             return 0
 
+        # An unknown element is a problem too, but we cannot say that it is a warning
+        if self.is_of_mul and get_state_for(nb_sons, nb_warn + nb_crit + nb_unknown,
+                                            nb_search_warn):
+            return 3
+
         # Maybe even OK is not possible, if so, it depends if the admin
         # ask a simple form Xof: or a multiple one A,B,Cof:
-        # the simple should give OK, the mult should give the worst state
+        # the mult should give OK, the simple should give the worst state
         if self.is_of_mul:
             # print "Is mul, send 0"
             if self.not_value:

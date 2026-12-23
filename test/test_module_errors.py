@@ -65,6 +65,13 @@ class TestModuleErrors(unittest.TestCase):
         manager.modules_assoc = [(conf, code)]
         return manager
 
+    def test_module_without_type_is_not_loaded(self):
+        good = Module({'module_name': 'good', 'module_type': 'broken'})
+        manager = ModulesManager('scheduler', '/nonexistent', [])
+        manager.set_modules([Module({'module_name': 'bad'}), good])
+        self.assertEqual([good], manager.modules)
+        self.assertTrue([log for log in self.logs if 'bad has no module_type' in log], self.logs)
+
     def test_module_failing_in_init_will_be_restarted(self):
         manager = self.get_manager()
         inst, = manager.get_instances()

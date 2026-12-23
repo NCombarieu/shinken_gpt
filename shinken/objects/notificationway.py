@@ -203,9 +203,10 @@ class NotificationWay(Item):
                     logger.warning("[notificationway::%s] a "
                                    "service_notification_command is missing", self.get_name())
                     state = False
-                if not cmd.is_valid():
-                    logger.warning("[notificationway::%s] a "
-                                   "service_notification_command is invalid", self.get_name())
+                elif not cmd.is_valid():
+                    logger.warning("[notificationway::%s] the service_notification_command '%s' "
+                                   "is invalid, it is not a defined command",
+                                   self.get_name(), cmd.get_command_name())
                     state = False
 
         if getattr(self, 'service_notification_period', None) is None:
@@ -224,9 +225,10 @@ class NotificationWay(Item):
                     logger.warning("[notificationway::%s] a "
                                    "host_notification_command is missing", self.get_name())
                     state = False
-                if not cmd.is_valid():
-                    logger.warning("[notificationway::%s] a host_notification_command "
-                                   "is invalid (%s)", cmd.get_name(), str(cmd.__dict__))
+                elif not cmd.is_valid():
+                    logger.warning("[notificationway::%s] the host_notification_command '%s' "
+                                   "is invalid, it is not a defined command",
+                                   self.get_name(), cmd.get_command_name())
                     state = False
 
         if getattr(self, 'host_notification_period', None) is None:

@@ -99,10 +99,6 @@ class Worker(object):
         leave_parent_daemon(self._parent_pid, self.http_daemon)
         real_work(*args)
 
-    def is_mortal(self):
-        return self._mortal
-
-
     def start(self):
         self._process.start()
 
@@ -127,21 +123,8 @@ class Worker(object):
     def is_alive(self):
         return self._process.is_alive()
 
-    def is_killable(self):
-        return self._mortal and self._idletime > self._timeout
-
-    def add_idletime(self, time):
-        self._idletime = self._idletime + time
-
-    def reset_idle(self):
-        self._idletime = 0
-
     def send_message(self, msg):
         self._c.put(msg)
-
-    # A zombie is immortal, so kill not be kill anymore
-    def set_zombie(self):
-        self._mortal = False
 
     # Get new checks if less than nb_checks_max
     # If no new checks got and no check in queue,

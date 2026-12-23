@@ -140,7 +140,8 @@ class HostsExtInfo(Items):
                       'icon_image',
                       'icon_image_alt',
                       'vrml_image',
-                      'statusmap_image']
+                      'statusmap_image',
+                      '3d_coords']
         # host properties have precedence over hostextinfo properties
         for p in properties:
             if getattr(host, p) == '' and getattr(extinfo, p) != '':

@@ -46,7 +46,7 @@ class Module(Item):
         return self.module_name
 
     def __repr__(self):
-        return '<module type=%s name=%s />' % (self.module_type, self.module_name)
+        return '<module type=%s name=%s />' % (getattr(self, 'module_type', None), self.module_name)
 
 
 class Modules(Items):
