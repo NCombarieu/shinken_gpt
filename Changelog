@@ -91,8 +91,8 @@ Shinken ChangeLog
         - Des commandes externes ignorées jusqu'ici agissent, comme
              SEND_CUSTOM_SVC_NOTIFICATION. ADD_SIMPLE_POLLER est refusée.
         - Avec plusieurs schedulers, des hôtes changent de scheduler une fois, surtout si
-             les weight sont différents. Un fichier de rétention propre à chaque
-             scheduler ne les suit pas : ils perdent acquittements et downtimes.
+             les weight sont différents. Ils perdent acquittements et downtimes si les
+             schedulers n'ont pas le même fichier de rétention.
         - Livestatus : last_state et last_hard_state sont des nombres, une requête
              fausse reçoit une erreur 45x au lieu d'être ignorée, GET log contient
              plus de lignes, le socket Unix est en 0660.
@@ -391,6 +391,11 @@ Shinken ChangeLog
              schedulers et without_news ; /healthz ne compte que les schedulers.
         Fix: un fichier de rétention illisible n'est plus écrasé (.corrupt-<date>, .bak) ;
              une base d'historique endommagée est mise de côté.
+        Fix: plusieurs schedulers peuvent avoir le même fichier de rétention, comme dans une
+             pile de conteneurs. À l'arrêt, chacun effaçait l'état des hôtes des autres :
+             acquittements et downtimes perdus, notifications renvoyées. Chacun garde
+             maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
+             reste 7 jours dans ce fichier.
         Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
              notifications en cours avec ceux d'un autre hôte.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
@@ -463,7 +468,8 @@ Shinken ChangeLog
              ordre ; un test ignoré sans raison connue est un échec.
         Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
              (haute disponibilité, neuf puis dix daemons, perte d'une machine),
-             integration/e2e_broker.py (Livestatus et page d'état), et
+             integration/e2e_broker.py (Livestatus et page d'état),
+             integration/e2e_retention.py (rétention commune à trois schedulers), et
              integration/packages-lab.sh (paquets).
         Enh: la CI lance ces essais avec de vrais daemons, et impose que les tests parcourent
              80 % de shinken/.
@@ -476,8 +482,8 @@ Shinken ChangeLog
         - Le secret partagé ne chiffre rien : sans TLS, gardez les daemons sur un réseau
           privé.
         - Pas d'essai avec un vrai Thruk ou NagVis, ni de TLS ou de haute disponibilité
-          entre plusieurs vraies machines. Les deux schedulers d'un secours doivent
-          partager leur fichier de rétention.
+          entre plusieurs vraies machines. Un scheduler et son secours doivent partager
+          leur fichier de rétention.
         - Pendant une coupure du réseau entre deux machines, un problème est notifié deux
           fois. Au retour, l'état d'un seul des deux schedulers est gardé. Voir
           doc/exploitation/15-haute-disponibilite.md.

@@ -103,6 +103,9 @@ class TestRealms(ShinkenTest):
         self.assertGreater(len(confs), 1)
         self.assertEqual(set(range(len(confs))), set(confs))
         self.assertEqual({len(confs)}, {conf.nb_instances for conf in confs.values()})
+        # The spare ones too have the retention file of the others
+        self.assertEqual({len(self.conf.schedulers)},
+                         {conf.nb_schedulers for conf in confs.values()})
 
         def sent_by_the_scheduler():
             brok = self.sched.get_program_status_brok()

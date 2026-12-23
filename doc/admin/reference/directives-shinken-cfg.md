@@ -139,7 +139,7 @@ Shinken les accepte, mais rien ne les lit. `shinken-arbiter -v` les nomme sous l
 | `log_host_retries` | Les tentatives non confirmées (SOFT) sont toujours journalisées. |
 | `log_rotation_method` | Un journal par jour : voir `log_backup_count`. |
 | `log_service_retries` | Les tentatives non confirmées (SOFT) sont toujours journalisées. |
-| `pack_distribution_file` | La répartition des hôtes entre schedulers n'est pas mémorisée. Après un ajout d'hôtes, un hôte peut changer de scheduler et perdre l'état gardé dans un fichier de rétention local. |
+| `pack_distribution_file` | La répartition des hôtes entre schedulers n'est pas mémorisée. Après un ajout d'hôtes, un hôte peut changer de scheduler. Il perd son état si les schedulers n'ont pas le même fichier de rétention. |
 | `passive_host_checks_are_soft` |   |
 | `service_freshness_check_interval` | La fraîcheur est contrôlée toutes les 10 secondes. |
 | `service_perfdata_file_processing_command` |   |

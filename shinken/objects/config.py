@@ -2414,6 +2414,8 @@ class Config(Item):
             cur_conf.id = i
             # The modules of the broker look for the schedulers that did not send their objects
             cur_conf.nb_instances = nb_parts
+            # The retention modules look for the ones that may have the same file, spares included
+            cur_conf.nb_schedulers = len(self.schedulers)
             cur_conf.commands = self.commands
             cur_conf.timeperiods = self.timeperiods
             # Create hostgroups with just the name and same id, but no members

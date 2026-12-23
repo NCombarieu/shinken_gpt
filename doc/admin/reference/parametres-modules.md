@@ -75,7 +75,7 @@ Fichier : `etc/modules/retention-pickle.cfg`. Chargé par : scheduler.
 
 | Paramètre | Défaut | Effet |
 |---|---|---|
-| `path` | `/var/lib/shinken/retention.dat` | Fichier de rétention. Un par scheduler. |
+| `path` | `/var/lib/shinken/retention.dat` | Fichier de rétention, le même pour tous les schedulers. |
 | `pickle_protocol` | `2` | Format d'écriture, de 2 au plus haut que connaît Python. |
 
 ## status\_webui

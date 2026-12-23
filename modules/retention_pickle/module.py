@@ -39,6 +39,11 @@ The scheduler calls:
 The previous file is kept as ``<path>.bak``. A file that cannot be read is never
 overwritten: it is renamed ``<path>.corrupt-<date>`` and the previous one is loaded.
 
+Several schedulers can share the file, and should: a spare one, or one that gets the hosts of
+another, finds their states in it. Each one replaces what is about its own hosts and keeps the
+rest, see ``merge()``. It holds a lock on ``<path>.lock`` meanwhile. When the configuration has
+a single scheduler, the file only has what this one saves.
+
 Reading goes through the restricted unpickler of Shinken (only the classes
 allowed by :mod:`shinken.safepickle` can be built). Files written by
 Shinken 2.4 on Python 2 are supported: their byte strings are decoded as
@@ -46,11 +51,14 @@ UTF-8, falling back to latin-1 for each string that is not valid UTF-8, so
 accented outputs and comments are preserved.
 """
 
+import contextlib
+import fcntl
 import glob
 import io
 import os
 import pickle
 import tempfile
+import threading
 import time
 
 from shinken.basemodule import BaseModule
@@ -70,6 +78,15 @@ DEFAULT_PATH = '/var/lib/shinken/retention.dat'
 DEFAULT_PROTOCOL = 2
 # Number of bad files kept, for each reason
 MAX_BAD_FILES = 3
+# Seconds that a scheduler waits for its turn. A container is killed 60 seconds after the
+# request to stop
+LOCK_TIMEOUT = 20
+# Seconds that a scheduler with new hosts leaves to the one that had them to save their states:
+# an arbiter gives them their configurations at the same time, and it takes a second to stop
+MOVE_DELAY = 2
+# Seconds after which the states of a host that no scheduler saves any more are forgotten, while
+# the others save theirs
+MAX_AGE = 7 * 86400
 
 # Python 2 module names that may appear in pickles written by Python 2.
 _PY2_MODULE_ALIASES = {
@@ -139,6 +156,62 @@ def load_retention_bytes(data):
     return _Py2RestrictedUnpickler(io.BytesIO(data)).load()
 
 
+class FileLock(object):
+    """Lock between processes, and threads: ``with FileLock(path):``.
+
+    The system releases it if the process is killed. When it is not possible to have it, or not
+    before ``LOCK_TIMEOUT``, there is a warning and the work is done without it. A thread asks for
+    it, because on a network file system the answer may never come.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.fd = None
+        self.error = 'no answer in %d seconds' % LOCK_TIMEOUT
+        self.abandoned = False
+        self.mutex = threading.Lock()
+
+    def __enter__(self):
+        thread = threading.Thread(target=self.wait, daemon=True)
+        try:
+            thread.start()
+            thread.join(LOCK_TIMEOUT)
+        except RuntimeError as exp:  # no more threads
+            self.error = exp
+        with self.mutex:
+            self.abandoned = self.fd is None
+        if self.abandoned:
+            logger.warning("[PickleRetention] Cannot lock %s: %s. If two schedulers save their "
+                           "states now, the ones of the first may be lost", self.path, self.error)
+
+    def wait(self):
+        fd = None
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exp:
+            self.error = exp
+            if fd is not None:
+                os.close(fd)
+            return
+        with self.mutex:
+            if not self.abandoned:
+                self.fd = fd
+                return
+        self.release(fd)
+
+    @staticmethod
+    def release(fd):
+        # A process forked meanwhile has a copy of the descriptor: closing ours is not enough
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+    def __exit__(self, *_):
+        if self.fd is not None:
+            self.release(self.fd)
+
+
 class PickleRetentionFile(BaseModule):
     """Scheduler module saving/loading the retention data in a pickle file.
 
@@ -146,9 +219,16 @@ class PickleRetentionFile(BaseModule):
     ``pickle_protocol`` (default 2, readable by Shinken 2.4 / Python 2).
     """
 
+    # Path -> the names of the hosts that this process has, or has just had
+    saved_hosts = {}
+
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
         self.path = getattr(modconf, 'path', DEFAULT_PATH) or DEFAULT_PATH
+        # There is an instance for each configuration that the scheduler receives
+        self.since = time.time()
+        # Who saved each host, in the file that we read or wrote the last. See merge()
+        self.savers = {}
         try:
             self.protocol = int(getattr(modconf, 'pickle_protocol', DEFAULT_PROTOCOL))
         except (TypeError, ValueError):
@@ -210,16 +290,85 @@ class PickleRetentionFile(BaseModule):
             # Some file systems do not have hard links
             logger.debug("[PickleRetention] Cannot keep the previous file as %s: %s", backup, exp)
 
+    @staticmethod
+    def has_other_schedulers(sched):
+        """The configuration has several schedulers, spares included. They may use this file."""
+        return getattr(getattr(sched, 'conf', None), 'nb_schedulers', 1) > 1
+
+    @staticmethod
+    def gave_its_configuration_back(sched):
+        """The arbiter asked this scheduler to stop: another one has its hosts, or will."""
+        return (not getattr(sched, 'must_run', True) and
+                getattr(getattr(sched, 'sched_daemon', None), 'cur_conf', sched) is None)
+
+    def lock_if(self, needed):
+        return FileLock(self.path + '.lock') if needed else contextlib.nullcontext()
+
+    def merge(self, data, since):
+        """Return ``data`` with the states that the file has for the hosts of other schedulers.
+
+        A scheduler replaces all that is about its own hosts. But maybe another one received
+        them after it, while it was frozen or cut from the arbiter: this one is right, and its
+        states stay. If it does not save again until the next time, it is not there any more.
+
+        The hosts that nobody saves any more were removed: ``MAX_AGE`` is for them. It is counted
+        up to the last save and not up to now, because everything could be stopped for long.
+
+        ``savers`` has, for each host, since when its scheduler had its configuration and when
+        it saved it. A single scheduler and the older versions do not write it, and ignore it.
+
+        :param dict data: what this scheduler saves, see ``Scheduler.get_retention_data()``
+        :param since: when it received its configuration, or 0 if it does not have it any more
+        """
+        others = self.read_last_good_file() or {'hosts': {}, 'services': {}}
+        now = time.time()
+        savers = others.get('savers', {})
+        savers = {name: savers.get(name, (0, now)) for name in others['hosts']}
+        oldest = min(now, max([saved for _, saved in savers.values()], default=now)) - MAX_AGE
+        kept, newer = {}, 0
+        for name, saver in savers.items():
+            if name not in data['hosts']:
+                keep = saver[1] > oldest
+            else:
+                keep = saver[0] > self.since and saver != self.savers.get(name)
+                newer += keep
+            if keep:
+                kept[name] = saver
+        if newer:
+            logger.info("[PickleRetention] Another scheduler received %d of my %d hosts after me: "
+                        "I keep the states that it saved", newer, len(data['hosts']))
+        # The contacts and the program are the same for all the schedulers
+        merged = dict(others if newer else data)
+        merged['savers'] = {**dict.fromkeys(data['hosts'], (since, now)), **kept}
+        merged['hosts'] = {**data['hosts'], **{name: others['hosts'][name] for name in kept}}
+        merged['services'] = {key: service for key, service in data['services'].items()
+                              if key[0] not in kept}
+        merged['services'].update((key, service) for key, service in others['services'].items()
+                                  if key[0] in kept)
+        return merged
+
     def update_retention_objects(self, sched):
         """Save ``sched.get_retention_data()``; return True on success."""
         logger.debug("[PickleRetention] Updating the retention file")
+        shared = self.has_other_schedulers(sched)
         try:
             all_data = sched.get_retention_data()
-            self.write_retention_file(all_data)
+            with self.lock_if(shared):
+                if shared:
+                    given_back = self.gave_its_configuration_back(sched)
+                    self.saved_hosts[self.path] = () if given_back else set(all_data['hosts'])
+                    since = 0 if given_back else self.since
+                    try:
+                        all_data = self.merge(all_data, since)
+                    except Exception as exp:
+                        logger.error("[PickleRetention] Cannot keep the states of the other "
+                                     "schedulers: %s (%s)", exp, type(exp).__name__)
+                self.write_retention_file(all_data)
         except (OSError, pickle.PicklingError, TypeError, AttributeError) as exp:
             logger.error("[PickleRetention] Retention file %s creation failed: %s",
                          self.path, exp)
             return False
+        self.savers = all_data.get('savers', {})
         logger.info("[PickleRetention] Retention file %s updated", self.path)
         return True
 
@@ -231,13 +380,27 @@ class PickleRetentionFile(BaseModule):
         return self.load_retention_objects(daemon)
 
     def read_retention_file(self):
-        """Return the content of ``self.path``; raise an exception if it is not usable."""
+        """Return the content of ``self.path``, or raise an exception."""
         with open(self.path, 'rb') as retention_file:
             data = load_retention_bytes(retention_file.read())
         if not isinstance(data, dict) or not isinstance(data.get('hosts'), dict) \
                 or not isinstance(data.get('services'), dict):
             raise ValueError("unexpected format")
         return data
+
+    def read_last_good_file(self):
+        """Like ``read_retention_file()``, with the previous file if this one is not usable.
+
+        Return None if there is no usable file.
+        """
+        while True:
+            try:
+                return self.read_retention_file()
+            except FileNotFoundError:
+                return None
+            except Exception as exp:
+                if not self.set_aside(exp):
+                    return None
 
     def set_aside(self, exp):
         """Rename a file that cannot be used, because the next save would overwrite it.
@@ -271,18 +434,17 @@ class PickleRetentionFile(BaseModule):
     def load_retention_objects(self, sched):
         """Load the retention file into ``sched``; return True on success."""
         logger.debug("[PickleRetention] Reading retention file %s", self.path)
-        while True:
-            try:
-                all_data = self.read_retention_file()
-                break
-            except FileNotFoundError:
-                logger.info("[PickleRetention] No retention file %s yet, nothing to load",
-                            self.path)
-                return False
-            except Exception as exp:
-                if not self.set_aside(exp):
-                    return False
+        if (getattr(getattr(sched, 'conf', None), 'nb_instances', 1) > 1
+                and any(host.host_name not in self.saved_hosts.get(self.path, ())
+                        for host in sched.hosts)):
+            time.sleep(MOVE_DELAY)
+        with self.lock_if(self.has_other_schedulers(sched)):
+            all_data = self.read_last_good_file()
+        if all_data is None:
+            logger.info("[PickleRetention] No retention file %s, nothing to load", self.path)
+            return False
 
+        self.savers = all_data.get('savers', {})
         sched.restore_retention_data(all_data)
         logger.info("[PickleRetention] Retention data loaded from %s (%d hosts, %d services)",
                     self.path, len(all_data['hosts']), len(all_data['services']))

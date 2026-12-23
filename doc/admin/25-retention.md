@@ -103,6 +103,7 @@ des recréations de conteneurs. Il fait partie de la
 | `retention.dat.bak` | sauvegarde précédente |
 | `retention.dat.corrupt-<date>` | fichier dont le contenu est illisible, mis de côté |
 | `retention.dat.unreadable-<date>` | fichier que le daemon n'a pas pu ouvrir (droits, disque), mis de côté |
+| `retention.dat.lock` | verrou, toujours vide, présent seulement avec [plusieurs schedulers](#plusieurs-schedulers). Ne le supprimez pas pendant qu'ils tournent. |
 
 Quand `retention.dat` est inutilisable, le scheduler le renomme, écrit une
 erreur dans son journal et charge `retention.dat.bak`. Rien n'est écrasé. Les
@@ -121,7 +122,8 @@ scheduler, renommez-le `retention.dat`, redémarrez.
 ### Repartir de zéro
 
 Arrêtez le scheduler, supprimez `retention.dat`, redémarrez. Tous les objets
-reviennent à PENDING ; les acquittements et les downtimes sont perdus.
+reviennent à PENDING ; les acquittements et les downtimes sont perdus. Si plusieurs
+schedulers ont ce fichier, arrêtez-les tous.
 
 ```bash
 podman-compose stop scheduler
@@ -137,14 +139,48 @@ renvoie la configuration en une à deux minutes ; pour ne pas attendre, ajoutez
 
 Un objet **renommé** est un nouvel objet pour Shinken : son état,
 ses acquittements et ses downtimes ne sont pas repris. Un objet supprimé
-perd son état. Les autres sont restaurés.
+perd son état. Les autres sont restaurés. Avec plusieurs schedulers, un hôte
+supprimé puis remis avant 7 jours retrouve son ancien état.
 
 ## Plusieurs schedulers
 
-Chaque scheduler lit et écrit **son** fichier. Un hôte qui change de scheduler
-(ajout d'un scheduler, reprise par un remplaçant) repart sans état si le
-nouveau scheduler ne lit pas le même fichier. Voir
-[architecture distribuée](20-architecture-distribuee.md).
+Donnez le **même fichier** à tous les schedulers, de secours compris : même `path`,
+dans un dossier commun. Un hôte qui change de scheduler (ajout d'un scheduler,
+reprise par un remplaçant) garde alors son état. C'est déjà le cas pour les
+conteneurs d'une même pile, qui ont le même volume. Sur plusieurs machines, il faut un
+système de fichiers partagé.
+
+Avec des fichiers séparés, chaque scheduler retrouve ses hôtes après un redémarrage,
+mais un hôte qui change de scheduler repart sans état.
+
+| Question | Réponse |
+|---|---|
+| Que remplace un scheduler quand il enregistre ? | l'état de **ses** hôtes et de leurs services. Il garde ceux des autres. |
+| Deux schedulers enregistrent en même temps ? | l'un attend l'autre, avec le verrou `retention.dat.lock` |
+| Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre |
+| Un hôte n'est plus dans aucun scheduler ? | son état reste 7 jours dans le fichier, puis disparaît |
+
+Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
+le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
+retard : le nouveau lit alors l'enregistrement précédent, jusqu'à une heure plus vieux.
+Pour ne rien perdre, envoyez la
+[commande externe](15-checks-passifs-commandes-externes.md) `SAVE_STATE_INFORMATION`
+et attendez quelques secondes avant de recharger une configuration qui ajoute des hôtes ou
+un scheduler.
+
+Chaque enregistrement relit le fichier commun : environ une seconde de plus pour
+20 000 services.
+
+Si le verrou n'est pas possible, ou n'arrive pas en 20 secondes, le scheduler enregistre
+sans lui et écrit ce message. Deux enregistrements au même moment peuvent alors
+s'écraser :
+
+```
+[PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …
+```
+
+Voir aussi [architecture distribuée](20-architecture-distribuee.md) et
+[haute disponibilité](../exploitation/15-haute-disponibilite.md).
 
 ## Reprise d'un fichier de Shinken 2.4 (Python 2)
 

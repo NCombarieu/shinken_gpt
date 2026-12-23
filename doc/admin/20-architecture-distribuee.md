@@ -150,9 +150,13 @@ scheduler. `shinken-arbiter -v` donne le nombre de groupes :
 `Number of hosts in the realm All: 120 (distributed in 34 linked packs)`.
 
 > **Attention** — Ajouter des hôtes ou un scheduler peut changer la
-> répartition. Un hôte qui change de scheduler perd ses états, acquittements et
-> downtimes : chaque scheduler garde l'état de **ses** hôtes dans son propre
-> fichier de rétention (voir [rétention](25-retention.md)).
+> répartition. Un hôte qui change de scheduler garde ses états, acquittements et
+> downtimes si tous les schedulers ont le **même fichier** de rétention. Sinon, il les
+> perd. Voir [rétention](25-retention.md#plusieurs-schedulers).
+
+Avant de retirer un scheduler de la configuration, arrêtez-le : il enregistre l'état de
+ses hôtes, et les autres le reprennent. L'arbiter n'arrête pas un daemon qu'il ne connaît
+plus.
 
 ## Daemons de secours (spare)
 

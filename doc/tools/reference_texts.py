@@ -793,8 +793,9 @@ UNREAD_CONFIG = {
     'log_service_retries': "Les tentatives non confirmées (SOFT) sont toujours journalisées.",
     'log_rotation_method': "Un journal par jour : voir `log_backup_count`.",
     'pack_distribution_file': "La répartition des hôtes entre schedulers n'est pas mémorisée. "
-                              "Après un ajout d'hôtes, un hôte peut changer de scheduler et "
-                              "perdre l'état gardé dans un fichier de rétention local.",
+                              "Après un ajout d'hôtes, un hôte peut changer de scheduler. Il "
+                              "perd son état si les schedulers n'ont pas le même fichier de "
+                              "rétention.",
     'passive_host_checks_are_soft': '',
     'translate_passive_host_checks': '',
     'soft_state_dependencies': "Une dépendance regarde l'état courant du maître.",
@@ -970,8 +971,8 @@ MODULES = [
         'text': "Garde l'état entre deux démarrages du scheduler. Voir "
                 "[rétention](../25-retention.md).",
         'params': [
-            ('path', '`/var/lib/shinken/retention.dat`', "Fichier de rétention. Un par "
-                                                         "scheduler."),
+            ('path', '`/var/lib/shinken/retention.dat`', "Fichier de rétention, le même pour "
+                                                         "tous les schedulers."),
             ('pickle_protocol', '`2`', "Format d'écriture, de 2 au plus haut que connaît "
                                        "Python."),
         ],
