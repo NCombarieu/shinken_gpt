@@ -1592,8 +1592,8 @@ class Hosts(Items):
 
             if hasattr(h, 'host_name') and hasattr(h, 'hostgroups'):
                 hname = h.host_name
-                for hg in h.hostgroups:
-                    hostgroups.add_member(hname, hg.strip())
+                for hg in strip_and_uniq(h.hostgroups):
+                    hostgroups.add_member(hname, hg, self.get_source(h))
 
 
     # In the scheduler we need to relink the commandCall with

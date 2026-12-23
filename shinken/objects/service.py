@@ -1621,8 +1621,7 @@ class Services(Items):
         for s in self:
             new_servicegroups = []
             if hasattr(s, 'servicegroups') and s.servicegroups != '':
-                for sg_name in s.servicegroups:
-                    sg_name = sg_name.strip()
+                for sg_name in strip_and_uniq(s.servicegroups):
                     sg = servicegroups.find_by_name(sg_name)
                     if sg is not None:
                         new_servicegroups.append(sg)
@@ -1828,8 +1827,8 @@ class Services(Items):
                     sgs = s.servicegroups
                 else:
                     sgs = s.servicegroups.split(',')
-                for sg in sgs:
-                    servicegroups.add_member([shname, sname], sg.strip())
+                for sg in strip_and_uniq(sgs):
+                    servicegroups.add_member([shname, sname], sg, self.get_source(s))
 
     def register_service_dependencies(self, s, servicedependencies):
         """

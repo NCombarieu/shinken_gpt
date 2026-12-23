@@ -127,11 +127,12 @@ class Servicegroups(Itemgroups):
 
     # Add a service string to a service member
     # if the service group do not exist, create it
-    def add_member(self, cname, sgname):
+    def add_member(self, cname, sgname, source=''):
         sg = self.find_by_name(sgname)
         # if the id do not exist, create the cg
         if sg is None:
             sg = Servicegroup({'servicegroup_name': sgname, 'alias': sgname, 'members': cname})
+            sg.warn_not_defined('/'.join(cname), source)
             self.add(sg)
         else:
             sg.add_string_member(cname)

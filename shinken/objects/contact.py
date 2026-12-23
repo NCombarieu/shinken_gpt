@@ -315,8 +315,8 @@ class Contacts(Items):
         for c in self:
             if not (hasattr(c, 'contact_name') and hasattr(c, 'contactgroups')):
                 continue
-            for cg in c.contactgroups:
-                contactgroups.add_member(c.contact_name, cg.strip())
+            for cg in strip_and_uniq(c.contactgroups):
+                contactgroups.add_member(c.contact_name, cg, self.get_source(c))
 
         # Now create a notification way with the simple parameter of the
         # contacts

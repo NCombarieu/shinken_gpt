@@ -27,9 +27,11 @@ Deux façons d'y mettre des hôtes, au choix :
 Un groupe peut contenir d'autres groupes : `hostgroup_members  linux,windows`.
 
 > **Attention** — Un hôte qui nomme un groupe non déclaré (`hostgroups
-> linus`) le crée, sans avertissement : l'hôte ne reçoit alors aucun des
-> services du vrai groupe. L'inverse est contrôlé : un service sur un groupe
-> inconnu, ou un membre inconnu dans un groupe, est une erreur.
+> linus`) le crée : il ne reçoit alors aucun des services du vrai groupe.
+> `shinken-arbiter -v` l'annonce par un avertissement, `[hostgroup::linus] this
+> group is not defined`. Il en est de même pour `servicegroups` et
+> `contactgroups`. L'inverse est une erreur : un service sur un groupe inconnu,
+> ou un membre inconnu dans un groupe.
 
 Appliquer un service à tout un groupe :
 

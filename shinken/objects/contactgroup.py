@@ -110,11 +110,12 @@ class Contactgroups(Itemgroups):
 
     # Add a contact string to a contact member
     # if the contact group do not exist, create it
-    def add_member(self, cname, cgname):
+    def add_member(self, cname, cgname, source=''):
         cg = self.find_by_name(cgname)
         # if the id do not exist, create the cg
         if cg is None:
             cg = Contactgroup({'contactgroup_name': cgname, 'alias': cgname, 'members': cname})
+            cg.warn_not_defined(cname, source)
             self.add_contactgroup(cg)
         else:
             cg.add_string_member(cname)
