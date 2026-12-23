@@ -45,13 +45,25 @@ Un hôte du groupe sans macro `_DISQUES` ne reçoit aucun de ces services.
 | `duplicate_foreach _NOM` | nom de la macro personnalisée de l'**hôte** qui porte la liste |
 | `cle$(valeur)$` | un élément ; les éléments sont séparés par des virgules |
 | `cle$(v1)$$(v2)$` | plusieurs valeurs pour un élément : `$VALUE1$`, `$VALUE2$`… |
-| `cle` seule | élément sans valeur : utilise `default_value` du service |
-| `$KEY$` | la clé ; utilisable dans `service_description`, `display_name`, `check_command`, `event_handler` |
-| `$VALUE$` | la (première) valeur |
-| `disque[1-4]` | plage de clés : `disque1` à `disque4` |
+| `cle` seule | élément sans valeur : utilise `default_value` du service, vide si elle n'est pas définie |
+| `$KEY$` | la clé ; utilisable dans `service_description`, `display_name`, `check_command`, `event_handler`, `service_dependencies` |
+| `$VALUE$` | la (première) valeur, aux mêmes endroits sauf `service_description` |
+| `_!NOM` (sur l'hôte) | clés à retirer de la liste `_NOM`, séparées par des virgules : utile quand la liste vient d'un modèle |
 
-Dans `service_description`, les caractères interdits de la clé sont
-remplacés par `_`.
+Dans `service_description`, les caractères interdits de la clé (parenthèses,
+virgules, `$`…) sont remplacés par `_`.
+
+### Plages de clés
+
+| Clé | Clés créées |
+|---|---|
+| `disque[1-4]` | `disque1` à `disque4` |
+| `disque[01-10]` | `disque01` à `disque10` : le nombre de chiffres est gardé |
+| `disque[1-3,7]` | `disque1`, `disque2`, `disque3`, `disque7` |
+| `port[1-9/4]` | un sur quatre : `port1`, `port5`, `port9` |
+| `Gi[1-2]/0/[1-24]` | toutes les combinaisons |
+
+Une plage à l'envers (`[5-2]`) est une erreur de configuration.
 
 ## Seuils par élément
 
@@ -67,6 +79,13 @@ Avec plusieurs valeurs, chaque élément porte ses propres seuils :
 
 ## Vérifier
 
-`shinken-arbiter -v` signale les erreurs de syntaxe de la macro (parenthèse
-non fermée, valeur manquante sans `default_value`). Le nombre de services
-créés apparaît dans la ligne `Checked N services`.
+`shinken-arbiter -v` refuse une plage invalide. Le nombre de services créés
+apparaît dans la ligne `Checked N services`.
+
+Il ne voit **pas** une valeur mal fermée (`donnees$(/srv/data`) ni une valeur
+manquante : le service est créé avec un nom étrange ou un argument vide.
+Regardez donc la liste des services de l'hôte après le rechargement :
+
+```bash
+printf 'GET services\nColumns: description check_command\nFilter: host_name = srv-bdd-01\n\n' | nc -N 127.0.0.1 50000
+```

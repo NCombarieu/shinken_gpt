@@ -31,9 +31,14 @@ Dans la définition du poller (`etc/pollers/poller-master.cfg`) :
 
 | Directive | Rôle | Valeur fournie |
 |---|---|---|
-| `min_workers` / `max_workers` | nombre de processus d'exécution ; `0` = un par processeur | 0 / 0 |
+| `max_workers` | nombre de processus d'exécution ; `0` = un par processeur de la machine. Tous sont lancés au démarrage : `min_workers` n'a pas d'effet | 0 |
 | `processes_by_worker` | checks exécutés en parallèle par processus | 256 |
 | `polling_interval` | secondes entre deux demandes de travail au scheduler | 1 |
+
+Le plus souvent, ces valeurs suffisent : c'est la mémoire et le processeur que
+prennent les **plugins** qui limitent la machine. Baissez `processes_by_worker` si
+elle ne supporte pas autant de checks en même temps. Dans un conteneur limité en
+processeurs, fixez `max_workers` : `0` compte ceux de la machine hôte.
 
 Le reactionner a les mêmes directives pour les notifications et event
 handlers.
@@ -47,25 +52,28 @@ handlers.
 |---|---|
 | `max_service_check_spread`, `max_host_check_spread` | étalement des premiers checks au démarrage (minutes) : évite un pic |
 | `enable_environment_macros=0` | ne pas exporter toutes les macros en variables d'environnement (coûteux) |
-| `flap_history` | mémoire : 4 octets × `flap_history` × (hôtes + services) |
-| `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin |
+| `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin (65 536 caractères dans le fichier fourni) : elle circule entre tous les daemons |
 | `interval_length` | durée en secondes d'une unité d'intervalle (60) : ne pas modifier |
 
 ## Mesurer
 
-- **StatsD** : `statsd_enabled=1` dans `shinken.cfg` (l'arbiter transmet le
-  réglage aux autres daemons) envoie les métriques internes (taille des files, temps de
-  traitement des requêtes HTTP entre daemons) vers un serveur StatsD.
+- **StatsD** : les métriques internes de tous les daemons (files d'attente,
+  latence, temps de traitement), voir
+  [métriques](27-metriques.md#2-les-métriques-internes-de-shinken).
 - **Livestatus** : la table `status` donne des compteurs globaux
   (`GET status`), voir [Livestatus](26-livestatus.md).
 - **Latence** : la colonne `latency` des services (écart entre l'heure prévue
   et l'heure réelle d'un check) est le meilleur indicateur de saturation.
-  Une latence qui grandit signale des pollers débordés.
+  Quelques secondes sont normales. Une latence qui grandit signale des pollers
+  débordés, ou un poller qui ne répond plus.
 
 ```bash
 printf 'GET services\nStats: avg latency\nStats: max latency\nStats: avg execution_time\n\n' \
-    | nc 127.0.0.1 50000
+    | nc -N 127.0.0.1 50000
 ```
+
+La réponse donne la latence moyenne, la latence maximale et la durée moyenne d'un
+check, en secondes : `1.66;2.92;0.41`.
 
 ## Le serveur lui-même
 

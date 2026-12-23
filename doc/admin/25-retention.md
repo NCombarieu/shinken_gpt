@@ -4,12 +4,32 @@
 
 ## Ce qui est conservé
 
-Le scheduler garde en mémoire l'état vivant de la supervision : états
-courants (et SOFT/HARD), acquittements, downtimes, commentaires, historique
-de flapping, prochaines notifications. Sans rétention, tout cela serait
-perdu à chaque redémarrage du scheduler **et à chaque rechargement de la
-configuration** (qui renvoie une configuration neuve au scheduler) : les
-downtimes disparaîtraient et les problèmes acquittés seraient renotifiés.
+Le scheduler garde en mémoire l'état vivant de la supervision. Sans
+rétention, il serait perdu à chaque redémarrage du scheduler **et à chaque
+rechargement de la configuration** (qui renvoie une configuration neuve au
+scheduler) : les downtimes disparaîtraient et les problèmes acquittés seraient
+renotifiés.
+
+| Conservé | Perdu au redémarrage ou au rechargement |
+|---|---|
+| états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
+| acquittements, commentaires, downtimes des hôtes et services | réglages globaux changés par une commande externe (`DISABLE_NOTIFICATIONS`…) |
+| downtimes des contacts | commande de check, event handler, intervalles, périodes et macros personnalisées d'un **hôte ou service** changés par une commande externe |
+| historique de flapping, notifications en cours | |
+| activations changées par une commande externe (voir ci-dessous) | |
+| périodes de notification et macros personnalisées d'un **contact** changées par une commande externe | |
+
+### Une activation changée depuis Thruk l'emporte sur la configuration
+
+Une commande externe (Thruk, `nagios.cmd`) peut activer ou désactiver, pour un
+hôte ou un service : checks actifs, checks passifs, notifications, event
+handler, détection du flapping, données de performance, commande d'obsession.
+Pour un contact : ses notifications d'hôtes et de services.
+
+La rétention garde ce choix. Tant qu'il existe, changer la même directive dans
+`etc/` n'a **aucun effet**. Pour revenir à la configuration, refaites l'action
+inverse dans Thruk. Une activation qu'aucune commande n'a changée suit
+toujours la configuration.
 
 ## Le module `retention-pickle`
 
@@ -27,29 +47,82 @@ define module {
 
 | Moment | Action |
 |---|---|
-| démarrage du scheduler, réception d'une configuration | lecture de `retention.dat` et restauration de l'état des objets qui existent toujours |
+| démarrage du scheduler | lecture |
+| réception d'une nouvelle configuration | sauvegarde, puis lecture : l'état des objets qui existent toujours est restauré |
 | toutes les `retention_update_interval` minutes (`shinken.cfg`, 60) | sauvegarde |
+| commande externe `SAVE_STATE_INFORMATION` | sauvegarde |
 | arrêt propre du scheduler | sauvegarde |
 
-L'écriture est **atomique** (fichier temporaire puis renommage) : un arrêt
-brutal pendant la sauvegarde ne corrompt pas le fichier précédent.
+Un arrêt brutal (coupure, `kill -9`) fait perdre ce qui s'est passé depuis la
+dernière sauvegarde. Réduisez `retention_update_interval` si une heure est trop
+longue. À `0`, seules restent les sauvegardes d'arrêt, de rechargement et de
+commande externe.
 
 Le fichier est dans le volume de données (`/var/lib/shinken`), conservé lors
 des recréations de conteneurs. Il fait partie de la
 [sauvegarde](../exploitation/05-sauvegarde-restauration.md).
 
+## Fichiers présents dans le volume
+
+| Fichier | Contenu |
+|---|---|
+| `retention.dat` | dernière sauvegarde. L'écriture est atomique (fichier temporaire puis renommage) : un arrêt brutal ne laisse pas de fichier tronqué. |
+| `retention.dat.bak` | sauvegarde précédente |
+| `retention.dat.corrupt-<date>` | fichier dont le contenu est illisible, mis de côté |
+| `retention.dat.unreadable-<date>` | fichier que le daemon n'a pas pu ouvrir (droits, disque), mis de côté |
+
+Quand `retention.dat` est inutilisable, le scheduler le renomme, écrit une
+erreur dans son journal et charge `retention.dat.bak`. Rien n'est écrasé. Les
+trois derniers fichiers de chaque sorte sont gardés, les plus anciens sont
+supprimés.
+
+```
+[PickleRetention] Cannot read retention file /var/lib/shinken/retention.dat: …
+[PickleRetention] This file is kept as /var/lib/shinken/retention.dat.corrupt-20270104-091500
+[PickleRetention] Loading the previous retention file
+```
+
+Un fichier `unreadable` est peut-être intact : corrigez les droits, arrêtez le
+scheduler, renommez-le `retention.dat`, redémarrez.
+
+### Repartir de zéro
+
+Arrêtez le scheduler, supprimez `retention.dat`, redémarrez. Tous les objets
+reviennent à PENDING ; les acquittements et les downtimes sont perdus.
+
+```bash
+podman-compose stop scheduler
+podman-compose run --rm --no-deps scheduler rm /var/lib/shinken/retention.dat
+podman-compose start scheduler
+```
+
+L'ordre compte : le scheduler réécrit le fichier quand il s'arrête. L'arbiter lui
+renvoie la configuration en une à deux minutes ; pour ne pas attendre, ajoutez
+`podman-compose restart arbiter`.
+
 ## Rechargement de la configuration
 
 Un objet **renommé** est un nouvel objet pour Shinken : son état,
 ses acquittements et ses downtimes ne sont pas repris. Un objet supprimé
-perd son état. Les autres sont restaurés à l'identique.
+perd son état. Les autres sont restaurés.
+
+## Plusieurs schedulers
+
+Chaque scheduler lit et écrit **son** fichier. Un hôte qui change de scheduler
+(ajout d'un scheduler, reprise par un remplaçant) repart sans état si le
+nouveau scheduler ne lit pas le même fichier. Voir
+[architecture distribuée](20-architecture-distribuee.md).
 
 ## Reprise d'un fichier de Shinken 2.4 (Python 2)
 
-Le module sait relire un `retention.dat` produit par Shinken master
-(Python 2) : il suffit de le copier dans le volume, conteneurs arrêtés,
-avant le premier démarrage. Procédure complète dans le
+Le module relit un `retention.dat` produit par Shinken 2.4 (Python 2) :
+copiez-le dans le volume, conteneurs arrêtés, avant le premier démarrage.
+Procédure complète dans le
 [guide de migration](../migration-depuis-shinken-master.md).
+
+Le chemin inverse (relire dans Shinken 2.4 un fichier écrit par cette version)
+n'a **pas été vérifié**. En cas de retour arrière, repartez du fichier que
+vous avez sauvegardé avant la migration.
 
 ## Vérifier que la rétention fonctionne
 
@@ -58,5 +131,9 @@ avant le premier démarrage. Procédure complète dans le
 2. Redémarrer le scheduler : `podman-compose restart scheduler`.
 3. Après quelques secondes, le downtime est toujours visible dans Thruk.
 
-Le journal du scheduler (`podman-compose logs scheduler`) indique le
-chargement et les sauvegardes de la rétention.
+Le chargement et chaque sauvegarde sont écrits dans le journal du scheduler, au
+niveau INFO :
+
+```bash
+podman-compose exec scheduler grep PickleRetention /var/log/shinken/schedulerd.log
+```
