@@ -60,7 +60,7 @@ class ListenerTest(lib.LivestatusTest):
         thread = threading.Thread(target=main, daemon=True)
         self.brokers.append((broker, thread))
         thread.start()
-        self.assertTrue(lib.wait_until(broker._listening_thread.is_alive), broker.errors)
+        self.assertTrue(lib.wait_until(lambda: broker._listening_thread), broker.errors)
         return thread
 
     def client(self, broker, index=0):
@@ -140,8 +140,7 @@ class TestListeningThread(ListenerTest):
         """The main loop ends, with every other thread: the process of the
         module stops and the broker starts it again."""
         broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
-        with mock.patch.object(broker, '_listening_thread', threading.Thread(target=time.sleep,
-                                                                             args=(1,))):
+        with mock.patch.object(broker, '_listening_thread_run', lambda: time.sleep(1)):
             thread = self.run_broker(broker)
             thread.join(10)
             self.assertFalse(thread.is_alive())

@@ -264,7 +264,7 @@ class LiveStatus_broker(BaseModule, Daemon):
         self._bound_socket = None  # path and stat() of our unix socket
         self._stopped = False  # see do_stop()
         self._next_refusal_log = 0  # monotonic time, see _log_refusal()
-        self._listening_thread = threading.Thread(target=self._listening_thread_run)
+        self._listening_thread = None  # created by _main_loop()
 
     @staticmethod
     def _is_logstore(inst):
@@ -497,7 +497,7 @@ class LiveStatus_broker(BaseModule, Daemon):
         self.interrupted = True
         logger.info("[Livestatus Broker] So I quit")
         # The listening thread first: no new client after this
-        if self._listening_thread.is_alive():
+        if self._listening_thread and self._listening_thread.is_alive():
             self._listening_thread.join()
         for listener in self.listeners:
             full_safe_close(listener)
@@ -665,6 +665,9 @@ class LiveStatus_broker(BaseModule, Daemon):
         # This is the main object of this broker where the action takes place
         self.livestatus = LiveStatus(self.datamgr, self.query_cache, self.db, self.pnp_path, self.from_q)
         self.create_listeners()
+        # Not in __init__(), which runs before the fork: up to Python 3.12, a
+        # thread object created there always looks dead in the new process.
+        self._listening_thread = threading.Thread(target=self._listening_thread_run)
         self._listening_thread.start()
 
         db_commit_next_time = time.time()
