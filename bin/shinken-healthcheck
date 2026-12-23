@@ -4,9 +4,11 @@
 Two modes:
 
 * Daemon probe (``--daemon ROLE``, used by the container HEALTHCHECK):
-  calls ``GET /ping`` on the HTTP port of the daemon and expects ``pong``;
-  with ``--livestatus`` it also sends ``GET status`` to Livestatus. Exit 0 when
-  everything answers, 1 otherwise, with one line explaining what failed.
+  calls ``GET /ping`` on the HTTP port of the daemon and expects ``pong``,
+  then ``GET /main_loop_age``: a daemon whose main loop is stuck still answers
+  to /ping. With ``--livestatus`` it also sends ``GET status`` to Livestatus.
+  Exit 0 when everything answers, 1 otherwise, with one line explaining what
+  failed.
   ``--daemon auto`` finds the role from the container command line
   (``shinken-entrypoint <role>``). Without ``--daemon-host``, the address, the
   port and the use of TLS come from the configuration of the daemon.
@@ -98,8 +100,8 @@ def detect_role(cmdline_path="/proc/1/cmdline"):
     return None
 
 
-def ping_daemon(host, port, timeout, use_ssl=False):
-    """Call /ping on a daemon; return None when healthy, else an error string."""
+def ping_daemon(host, port, timeout, use_ssl=False, max_loop_age=0):
+    """Check a daemon by its public URLs; return None when healthy, else an error string."""
     scheme = "https" if use_ssl else "http"
     url = "%s://%s:%d/ping" % (scheme, host, port)
     context = None
@@ -119,6 +121,19 @@ def ping_daemon(host, port, timeout, use_ssl=False):
         return "%s unreachable: %s" % (url, getattr(exp, "reason", exp))
     if "pong" not in body:
         return "%s answered %r instead of pong" % (url, body[:80])
+    if not max_loop_age:
+        return None
+    url = "%s://%s:%d/main_loop_age" % (scheme, host, port)
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            age = float(resp.read(256))
+    except urllib.error.HTTPError:
+        # Older daemon: /ping is all it can tell
+        return None
+    except (OSError, ValueError) as exp:
+        return "%s: %s" % (url, getattr(exp, "reason", exp))
+    if age > max_loop_age:
+        return "main loop stuck for %d s (more than %d s)" % (age, max_loop_age)
     return None
 
 
@@ -243,7 +258,7 @@ def probe(args):
         args.daemon_host = "[%s]" % args.daemon_host
     port = args.daemon_port or DAEMON_PORTS[role]
     errors = []
-    error = ping_daemon(args.daemon_host, port, args.timeout, args.ssl)
+    error = ping_daemon(args.daemon_host, port, args.timeout, args.ssl, args.max_loop_age)
     if error:
         errors.append(error)
     if args.livestatus:
@@ -298,7 +313,7 @@ def main():
                          help="Exit 1 if anything isn't OK/UP, PENDING, or stale")
     probe_group = parser.add_argument_group("daemon probe (container healthcheck)")
     probe_group.add_argument("--daemon", choices=sorted(DAEMON_PORTS) + ["auto"],
-                             help="Probe this daemon's /ping instead of printing the status")
+                             help="Probe this daemon instead of printing the status")
     probe_group.add_argument("--daemon-host", default="",
                              help="Daemon address (default: the local daemon, as its "
                                   "configuration says, else localhost, IPv4 and IPv6)")
@@ -307,6 +322,12 @@ def main():
                                   "configuration, else the standard port of the role)")
     probe_group.add_argument("--ssl", action="store_true",
                              help="Daemons use use_ssl=1 (https, certificate not verified)")
+    # A daemon waits up to 120 s (data_timeout) for another one which does not answer
+    probe_group.add_argument("--max-loop-age", type=float, metavar="SECONDS",
+                             default=os.environ.get("SHINKEN_MAX_LOOP_AGE", "180"),
+                             help="Report a daemon whose main loop has been stuck for longer; "
+                                  "15 minutes more while it loads a configuration; 0 = no "
+                                  "check (default: $SHINKEN_MAX_LOOP_AGE, or 180)")
     probe_group.add_argument("--livestatus", action="store_true",
                              help="With --daemon: also require Livestatus (--host/--port)")
     args = parser.parse_args()

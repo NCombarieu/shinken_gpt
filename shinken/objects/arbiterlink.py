@@ -69,26 +69,6 @@ class ArbiterLink(SatelliteLink):
             self.con = None
             return False
 
-    def get_satellite_list(self, daemon_type):
-        if self.con is None:
-            self.create_connection()
-        try:
-            r = self.con.get_satellite_list(daemon_type)
-            return r
-        except HTTPExceptions:
-            self.con = None
-            return []
-
-    def get_satellite_status(self, daemon_type, name):
-        if self.con is None:
-            self.create_connection()
-        try:
-            r = self.con.get_satellite_status(daemon_type, name)
-            return r
-        except HTTPExceptions:
-            self.con = None
-            return {}
-
     def get_all_states(self):
         if self.con is None:
             self.create_connection()

@@ -42,9 +42,9 @@ class TestSchedulerNewConf(ShinkenTest):
             'override_conf': {'satellitemap': satellitemap or {}}, 'modules': [],
             'satellites': {'pollers': pollers, 'reactionners': reactionners},
             'skip_initial_broks': False, 'accept_passive_unknown_check_results': False,
-            'api_key': '', 'secret': '', 'http_proxy': '', 'statsd_host': '', 'statsd_port': 0,
-            'statsd_prefix': '', 'statsd_enabled': False, 'statsd_interval': 5,
-            'statsd_types': None, 'statsd_pattern': '', 'harakiri_threshold': None}
+            'statsd_host': '', 'statsd_port': 0, 'statsd_prefix': '', 'statsd_enabled': False,
+            'statsd_interval': 5, 'statsd_types': None, 'statsd_pattern': '',
+            'harakiri_threshold': None}
         d.setup_new_conf()
         return d
 

@@ -48,9 +48,10 @@ class Records(logging.Handler):
 class TestLogsWithoutSecrets(unittest.TestCase):
     def setUp(self):
         self.records = Records()
-        for attribute in ('handlers', 'name'):
+        for attribute in ('handlers', 'name', 'log_set'):
             self.addCleanup(setattr, logger, attribute, getattr(logger, attribute))
         logger.handlers = [self.records]
+        logger.log_set = True
         patcher = mock.patch.object(logger, 'isEnabledFor', return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)

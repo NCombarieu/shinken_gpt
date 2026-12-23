@@ -200,8 +200,8 @@ class CherootBackend:
 
 class HTTPDaemon:
     # Endpoints open to anybody: the health checks only need to know that the
-    # daemon answers
-    PUBLIC_ENDPOINTS = frozenset(['ping'])
+    # daemon answers, and for how long its main loop has not
+    PUBLIC_ENDPOINTS = frozenset(['ping', 'main_loop_age'])
 
     def __init__(self, host, port, http_backend, use_ssl, ca_cert,
                  ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size,

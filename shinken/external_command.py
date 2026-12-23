@@ -1850,6 +1850,19 @@ class ExternalCommandManager:
     def REMOVE_SVC_ACKNOWLEDGEMENT(self, service):
         service.unacknowledge_problem()
 
+    @staticmethod
+    def _run_and_wait(command_line):
+        # Ok get an event handler command that will run in 15min max
+        e = EventHandler(command_line, timeout=900)
+        # Ok now run it
+        e.execute()
+        # And wait for the command to finish
+        while e.status not in ('done', 'timeout'):
+            e.check_finished(64000)
+            # Up to 0.1s, or this loop would take a whole core
+            time.sleep(e.wait_time)
+        return e
+
     # RESTART_PROGRAM
     def RESTART_PROGRAM(self):
         restart_cmd = self.commands.find_by_name('restart-shinken')
@@ -1859,14 +1872,7 @@ class ExternalCommandManager:
             return
         restart_cmd_line = restart_cmd.command_line
         logger.warning("RESTART command : %s", restart_cmd_line)
-
-        # Ok get an event handler command that will run in 15min max
-        e = EventHandler(restart_cmd_line, timeout=900)
-        # Ok now run it
-        e.execute()
-        # And wait for the command to finish
-        while e.status not in ('done', 'timeout'):
-            e.check_finished(64000)
+        e = self._run_and_wait(restart_cmd_line)
         if e.status == 'timeout' or e.exit_status != 0:
             logger.error("Cannot restart Shinken : the 'restart-shinken' command failed with"
                          " the error code '%d' and the text '%s'.", e.exit_status, e.output)
@@ -1888,14 +1894,7 @@ class ExternalCommandManager:
             return
         reload_cmd_line = reload_cmd.command_line
         logger.warning("RELOAD command : %s", reload_cmd_line)
-
-        # Ok get an event handler command that will run in 15min max
-        e = EventHandler(reload_cmd_line, timeout=900)
-        # Ok now run it
-        e.execute()
-        # And wait for the command to finish
-        while e.status not in ('done', 'timeout'):
-            e.check_finished(64000)
+        e = self._run_and_wait(reload_cmd_line)
         if e.status == 'timeout' or e.exit_status != 0:
             logger.error("Cannot reload Shinken configuration: the 'reload-shinken' command failed"
                          " with the error code '%d' and the text '%s'." % (e.exit_status, e.output))

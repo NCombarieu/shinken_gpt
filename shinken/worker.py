@@ -24,19 +24,7 @@
 
 from shinken.imports import Empty
 
-# In android, we should use threads, not process
-is_android = True
-try:
-    import android
-except ImportError:
-    is_android = False
-
-if not is_android:
-    from multiprocessing import Process, Queue
-else:
-    from Queue import Queue
-    from threading import Thread as Process
-
+from multiprocessing import Process, Queue
 import os
 import time
 import sys
@@ -99,8 +87,7 @@ class Worker(object):
         daemon listening socket, so that a daemon killed with SIGKILL can be
         restarted on the same port.
         """
-        if not is_android:
-            leave_parent_daemon(self._parent_pid, self.http_daemon)
+        leave_parent_daemon(self._parent_pid, self.http_daemon)
         real_work(*args)
 
     def is_mortal(self):
@@ -115,9 +102,7 @@ class Worker(object):
     # AND close correctly the queues (input and output)
     # each queue got a thread, so close it too....
     def terminate(self):
-        # We can just terminate process, not threads
-        if not is_android:
-            self._process.terminate()
+        self._process.terminate()
         # Is we are with a Manager() way
         # there should be not such functions
         if hasattr(self._c, 'close'):
@@ -269,9 +254,7 @@ class Worker(object):
     # c = Control Queue for the worker
     def do_work(self, s, returns_queue, c):
         # restore default signal handler for the workers:
-        # but on android, we are a thread, so don't do it
-        if not is_android:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
         self.set_proctitle()
 
@@ -323,7 +306,7 @@ class Worker(object):
 
             # Our daemon was killed (no 'Die' message could be sent): exit
             # instead of becoming an orphan
-            if not is_android and parent_is_gone(self._parent_pid):
+            if parent_is_gone(self._parent_pid):
                 logger.warning("[%d] My parent daemon is gone, I exit", self.id)
                 break
 

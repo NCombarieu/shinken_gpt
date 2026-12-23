@@ -5,7 +5,6 @@ import threading
 
 import pytest
 
-from shinken import stats
 from shinken.http_client import HTTPClient, HTTPException
 
 
@@ -82,10 +81,3 @@ def test_configured_proxy_is_used(web_server):
     client.get("ping")
     assert [url.rstrip("?") for url in proxy.requests] == [daemon.url + "ping"] * 2
     assert daemon.requests == []
-
-
-def test_export_to_the_external_host_keeps_the_proxy_of_the_environment(web_server, monkeypatch):
-    proxy = web_server()
-    monkeypatch.setenv("http_proxy", proxy.url)
-    stats.Stats().con.get("/ping")
-    assert [url.rstrip("?") for url in proxy.requests] == ["http://kernel.shinken.io/ping"]

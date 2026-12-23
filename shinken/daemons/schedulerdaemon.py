@@ -194,6 +194,12 @@ class IForArbiter(IArb):
     run_external_commands.method = 'POST'
 
 
+    doc = 'Get the state of the daemon: modules, queues, number of objects, latency, commands'
+    def get_stats_struct(self):
+        return self.app.sched.get_stats_struct()
+    get_stats_struct.doc = doc
+
+
     def put_conf(self, conf):
         self.app.sched.die()
         super(IForArbiter, self).put_conf(conf)
@@ -368,9 +374,6 @@ class Shinken(BaseSatellite):
         push_flavor = pk['push_flavor']
         skip_initial_broks = pk['skip_initial_broks']
         accept_passive_unknown_check_results = pk['accept_passive_unknown_check_results']
-        api_key = pk['api_key']
-        secret = pk['secret']
-        http_proxy = pk['http_proxy']
         statsd_host = pk['statsd_host']
         statsd_port = pk['statsd_port']
         statsd_prefix = pk['statsd_prefix']
@@ -382,9 +385,6 @@ class Shinken(BaseSatellite):
 
         # horay, we got a name, we can set it in our stats objects
         statsmgr.register(self.sched, instance_name, 'scheduler',
-                          api_key=api_key,
-                          secret=secret,
-                          http_proxy=http_proxy,
                           statsd_host=statsd_host,
                           statsd_port=statsd_port,
                           statsd_prefix=statsd_prefix,
@@ -547,11 +547,7 @@ class Shinken(BaseSatellite):
     def main(self):
         try:
             self.load_config_file()
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             self.look_for_early_exit()
             self.load_parent_config()

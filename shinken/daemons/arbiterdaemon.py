@@ -27,6 +27,7 @@ import os
 import re
 import time
 import socket
+import stat
 import traceback
 import pickle
 from shinken.safepickle import SafeUnpickler
@@ -174,7 +175,8 @@ class IForArbiter(Interface):
 class Arbiter(Daemon):
 
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
-                 debug_file, profile=None, analyse=None, migrate=None, arb_name=''):
+                 debug_file, profile=None, analyse=None, arb_name='',
+                 dump_config_file=None):
 
         super(Arbiter, self).__init__('arbiter', config_files[0], is_daemon, do_replace,
                                       debug, debug_file)
@@ -183,8 +185,8 @@ class Arbiter(Daemon):
         self.config_files = config_files
         self.verify_only = verify_only
         self.analyse = analyse
-        self.migrate = migrate
         self.arb_name = arb_name
+        self.dump_config_file = dump_config_file
 
         self.broks = []
         self.is_master = False
@@ -308,9 +310,6 @@ class Arbiter(Daemon):
                 else:
                     logger.info("I am a spare Arbiter: %s", arb.get_name())
                 # export this data to our statsmgr object :)
-                api_key = getattr(self.conf, 'api_key', '')
-                secret = getattr(self.conf, 'secret', '')
-                http_proxy = getattr(self.conf, 'http_proxy', '')
                 statsd_host = getattr(self.conf, 'statsd_host', 'localhost')
                 statsd_port = getattr(self.conf, 'statsd_port', 8125)
                 statsd_interval = getattr(self.conf, 'statsd_interval', 5)
@@ -319,7 +318,6 @@ class Arbiter(Daemon):
                 statsd_types = getattr(self.conf, 'statsd_types', None)
                 statsd_pattern = getattr(self.conf, 'statsd_pattern', '')
                 statsmgr.register(self, arb.get_name(), 'arbiter',
-                                  api_key=api_key, secret=secret, http_proxy=http_proxy,
                                   statsd_host=statsd_host, statsd_port=statsd_port,
                                   statsd_prefix=statsd_prefix,
                                   statsd_enabled=statsd_enabled,
@@ -368,11 +366,6 @@ class Arbiter(Daemon):
 
         # Manage all post-conf modules
         self.hook_point('early_configuration')
-
-        # Ok here maybe we should stop because we are in a pure migration run
-        if self.migrate:
-            logger.info("Migration MODE. Early exiting from configuration relinking phase")
-            return
 
         # Load all file triggers
         self.conf.load_triggers()
@@ -462,6 +455,9 @@ class Arbiter(Daemon):
         # Clean objects of temporary/unnecessary attributes for live work:
         self.conf.clean()
 
+        if self.dump_config_file:
+            self.dump_config()
+
         # Exit if we are just here for config checking
         if self.verify_only:
             self.warn_about_shared_secret()
@@ -479,6 +475,7 @@ class Arbiter(Daemon):
         # Ok, here we must check if we go on or not.
         # TODO: check OK or not
         self.log_level = self.conf.log_level
+        self.log_backup_count = self.conf.log_backup_count
         self.use_local_log = self.conf.use_local_log
         self.local_log = self.conf.local_log
         self.pidfile = os.path.abspath(self.conf.lock_file)
@@ -553,6 +550,20 @@ class Arbiter(Daemon):
 
 
 
+    def dump_config(self):
+        logger.info("Dumping the configuration in %s", self.dump_config_file)
+        try:
+            # It holds passwords: for us only, even if the file was already there
+            fd = os.open(self.dump_config_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with open(fd, 'w', encoding='utf-8') as dump_file:
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.fchmod(fd, 0o600)
+                self.conf.dump(dump_file)
+        except OSError as exp:
+            logger.error("Cannot write the configuration in %s: %s", self.dump_config_file, exp)
+            sys.exit(2)
+
+
     def launch_analyse(self):
 
         logger.info("We are doing an statistic analysis on the dump file %s", self.analyse)
@@ -580,21 +591,14 @@ class Arbiter(Daemon):
     # Main loop function
     def main(self):
         try:
-            # Setting log level
-            logger.setLevel('INFO')
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level('INFO')
 
             # Log will be broks
             for line in self.get_header():
                 logger.info(line)
 
             self.load_config_file()
-            logger.setLevel(self.log_level)
-            # Maybe we are in a migration phase. If so, we will bailout here
-            if self.migrate:
-                self.go_migrate()
+            self.init_log_level(self.log_level)
 
             # Look if we are enabled or not. If ok, start the daemon mode
             self.look_for_early_exit()
@@ -730,6 +734,8 @@ class Arbiter(Daemon):
         if self.conf.human_timestamp_log:
             logger.set_human_format()
         logger.info("Begin to dispatch configurations to satellites")
+        # A spare which takes the lead too: it can wait for each dead satellite
+        self.loading = True
         self.dispatcher = Dispatcher(self.conf, self.me)
         self.dispatcher.check_alive()
         self.dispatcher.check_dispatch()
@@ -876,7 +882,7 @@ class Arbiter(Daemon):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
         # call the daemon one
@@ -893,6 +899,6 @@ class Arbiter(Daemon):
         metrics = res['metrics']
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
 
         return res

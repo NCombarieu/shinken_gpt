@@ -29,7 +29,6 @@ dependencies = [
   "Bottle>=0.13.4,<0.14",
   "cheroot>=11.1.2,<12",
   "pycurl>=7.45.2",
-  "Pyro5>=5.15",
 ]
 
 [project.optional-dependencies]
@@ -72,6 +71,10 @@ pythonpath = ["test"]
 addopts = "-ra --strict-config --strict-markers --import-mode=importlib"
 filterwarnings = [
   "default::DeprecationWarning",
+  # The modules named shinken* and livestatus* do not use what Python will remove
+  "error::DeprecationWarning:(shinken|livestatus)",
+  # Its successor needs a pycurl more recent than the one of the distributions
+  "ignore:HTTPPOST is deprecated:DeprecationWarning",
 ]
 
 [tool.ruff]
