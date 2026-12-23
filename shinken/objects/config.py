@@ -1006,10 +1006,10 @@ class Config(Item):
             # Remove comments
             line = split_semicolon(line)[0].strip()
 
-            # A backslash means, there is more to come
-            if re.search(r"\\s*$", line) is not None:
+            # A backslash means, there is more to come (the line is already stripped)
+            if line.endswith('\\'):
                 continuation_line = True
-                line = re.sub(r"\\s*$", "", line)
+                line = line[:-1]
                 line = re.sub(r"^\s+", " ", line)
                 tmp_line += line
                 continue
