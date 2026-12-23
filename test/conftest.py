@@ -29,6 +29,40 @@ def _assert_regexp_matches(self, text, expected_regexp, msg=None):
 unittest.TestCase.assertRegexpMatches = _assert_regexp_matches
 
 
+# What a machine may not have. A test skipped for another reason is a failure, so
+# that nobody forgets a test that was only disabled for some time.
+ACCEPTED_SKIPS = re.compile(
+    r"Skipped: (needs |no IPv6|localhost does not resolve to ::1|cannot bind ::1"
+    r"|(named pipes are )?POSIX only|retired DB layer|DBMysql is no longer part of)")
+
+
+def refuse_unexpected_skip(report):
+    if report.skipped and isinstance(report.longrepr, tuple):
+        path, line, reason = report.longrepr
+        if not ACCEPTED_SKIPS.match(reason):
+            report.outcome = "failed"
+            report.longrepr = "%s\n%s:%s: this reason is not in ACCEPTED_SKIPS of conftest.py" % (
+                reason, path, line)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report():
+    refuse_unexpected_skip((yield).get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport():
+    refuse_unexpected_skip((yield).get_result())
+
+
+def pytest_collection_modifyitems(items):
+    phantoms = [item.nodeid for item in items if item.name == "runTest"]
+    if phantoms:
+        raise pytest.UsageError(
+            "A runTest method counts as one more test in each file that imports its class, "
+            "remove it:\n" + "\n".join(phantoms))
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item):
     """Give each test the clock and the signals of a new process.
