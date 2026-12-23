@@ -2414,6 +2414,8 @@ class Config(Item):
             cur_conf.id = i
             # The modules of the broker look for the schedulers that did not send their objects
             cur_conf.nb_instances = nb_parts
+            # The retention modules look for the ones that may have the same file, spares included
+            cur_conf.nb_schedulers = len(self.schedulers)
             cur_conf.commands = self.commands
             cur_conf.timeperiods = self.timeperiods
             # Create hostgroups with just the name and same id, but no members
@@ -2521,11 +2523,11 @@ class Config(Item):
 
 
         # Now we fill other_elements by host (service are with their host
-        # so they are not tagged)
+        # so they are not tagged). The retention modules forget the hosts that are nowhere
         for i in self.confs:
             for h in self.confs[i].hosts:
                 for j in [j for j in self.confs if j != i]:  # So other than i
-                    self.confs[i].other_elements[h.get_name()] = i
+                    self.confs[j].other_elements[h.get_name()] = i
 
         # We tag conf with instance_id
         for i in self.confs:

@@ -289,7 +289,8 @@ jobs:
   e2e:
     # Six daemons started natively: checks, Livestatus, e-mail notification,
     # nagios.cmd and retention across a scheduler restart. Then nine:
-    # failover, ten on two machines, one of them silent, and six again: what Livestatus shows.
+    # failover, ten on two machines, one of them silent, seven: schedulers with the same
+    # retention file, and six again: what Livestatus shows.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -314,6 +315,8 @@ jobs:
         run: python integration/e2e_smoke.py --installed --tls --workdir "$RUNNER_TEMP/e2e-tls"
       - name: Kill the daemons that lead, then lose one machine out of two
         run: python integration/e2e_ha.py --installed --workdir "$RUNNER_TEMP/e2e-ha"
+      - name: Stop, kill and move schedulers that have the same retention file
+        run: python integration/e2e_retention.py --installed --workdir "$RUNNER_TEMP/e2e-retention"
       - name: Look at Livestatus while a scheduler is down, then removed
         run: python integration/e2e_broker.py --installed --workdir "$RUNNER_TEMP/e2e-broker"
       - name: Upload e2e logs

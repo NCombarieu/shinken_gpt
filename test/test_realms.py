@@ -103,6 +103,14 @@ class TestRealms(ShinkenTest):
         self.assertGreater(len(confs), 1)
         self.assertEqual(set(range(len(confs))), set(confs))
         self.assertEqual({len(confs)}, {conf.nb_instances for conf in confs.values()})
+        # The spare ones too have the retention file of the others
+        self.assertEqual({len(self.conf.schedulers)},
+                         {conf.nb_schedulers for conf in confs.values()})
+        # They forget a host only if no other scheduler has it
+        names = {i: {host.get_name() for host in conf.hosts} for i, conf in confs.items()}
+        for i, conf in confs.items():
+            self.assertEqual({name: j for j in names if j != i for name in names[j]},
+                             conf.other_elements)
 
         def sent_by_the_scheduler():
             brok = self.sched.get_program_status_brok()

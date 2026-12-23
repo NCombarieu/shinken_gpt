@@ -26,6 +26,9 @@ the restoration (no notification during a restored downtime).
 import pickle
 
 from shinken_test import *
+from shinken.action import Action
+from shinken.comment import Comment
+from shinken.notification import Notification
 from shinken.property import BoolProp
 
 
@@ -199,6 +202,55 @@ class TestRetentionRoundTrip(ShinkenTest):
         self.sched.update_downtimes_and_comments()
         self.assertEqual([], host.comments)
         self.assertEqual({}, self.sched.comments)
+
+    def test_numbers_of_another_scheduler(self):
+        """An object that comes from another scheduler: its numbers are maybe already used"""
+        host, svc = self._objects()
+        now = int(time.time())
+        self.scheduler_loop(3, [[host, 2, 'DOWN'], [svc, 2, 'CRITICAL']])
+        for name in ('HOST_DOWNTIME;test_host_0', 'SVC_DOWNTIME;test_host_0;test_ok_0'):
+            self.sched.run_external_command('[%d] SCHEDULE_%s;%d;%d;1;0;0;admin;x' % (
+                now, name, now, now + 600))
+        self.sched.update_downtimes_and_comments()
+        data = pickle.loads(pickle.dumps(self.sched.get_retention_data()))
+        first = Action.id + 1000
+        for item in (data['hosts']['test_host_0'], data['services'][('test_host_0', 'test_ok_0')]):
+            notifications = list(item['notifications_in_progress'].values())
+            self.assertGreater(len(notifications), 0)
+            for number, notification in enumerate(notifications, first):
+                notification.id = number
+            item['notifications_in_progress'] = {n.id: n for n in notifications}
+            comment, = item['comments']
+            comment.id = item['downtimes'][0].comment_id = 5
+
+        self.setUp()
+        # A second module that has the same states of an object changes nothing
+        again = {'hosts': pickle.loads(pickle.dumps(data['hosts']))}
+        self.sched.restore_retention_data(data)
+        self.sched.restore_retention_data(again)
+        host, svc = self._objects()
+        notifications = {}
+        for item in (host, svc):
+            for number, notification in item.notifications_in_progress.items():
+                self.assertIs(item, notification.ref)
+                self.assertEqual(number, notification.id)
+                self.assertIs(notification, self.sched.actions[number])
+                notifications[number] = notification
+            comment, = item.comments
+            self.assertIs(comment, self.sched.comments[comment.id])
+            self.assertEqual(comment.id, item.downtimes[0].comment_id)
+        self.assertEqual(notifications, self.sched.actions)
+        self.assertEqual(len(host.notifications_in_progress) + len(svc.notifications_in_progress),
+                         len(notifications))
+        self.assertIn(first, host.notifications_in_progress)
+        # The next ones have other numbers
+        self.assertNotIn(Notification(ref=host).id, notifications)
+        host.add_comment(Comment(host, True, 'admin', 'y', 1, 1, 0, False, 0))
+        self.assertEqual(3, len({c.id for item in (host, svc) for c in item.comments}))
+        # The end of a downtime only removes its own comment
+        self.sched.run_external_command('[%d] DEL_SVC_DOWNTIME;%d' % (now, svc.downtimes[0].id))
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([2, 0], [len(host.comments), len(svc.comments)])
 
 
 if __name__ == '__main__':

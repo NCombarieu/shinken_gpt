@@ -103,6 +103,7 @@ des recréations de conteneurs. Il fait partie de la
 | `retention.dat.bak` | sauvegarde précédente |
 | `retention.dat.corrupt-<date>` | fichier dont le contenu est illisible, mis de côté |
 | `retention.dat.unreadable-<date>` | fichier que le daemon n'a pas pu ouvrir (droits, disque), mis de côté |
+| `retention.dat.lock` | verrou, toujours vide, présent seulement avec [plusieurs schedulers](#plusieurs-schedulers). Ne le supprimez pas pendant qu'ils tournent. |
 
 Quand `retention.dat` est inutilisable, le scheduler le renomme, écrit une
 erreur dans son journal et charge `retention.dat.bak`. Rien n'est écrasé. Les
@@ -121,7 +122,8 @@ scheduler, renommez-le `retention.dat`, redémarrez.
 ### Repartir de zéro
 
 Arrêtez le scheduler, supprimez `retention.dat`, redémarrez. Tous les objets
-reviennent à PENDING ; les acquittements et les downtimes sont perdus.
+reviennent à PENDING ; les acquittements et les downtimes sont perdus. Si plusieurs
+schedulers ont ce fichier, arrêtez-les tous.
 
 ```bash
 podman-compose stop scheduler
@@ -141,10 +143,61 @@ perd son état. Les autres sont restaurés.
 
 ## Plusieurs schedulers
 
-Chaque scheduler lit et écrit **son** fichier. Un hôte qui change de scheduler
-(ajout d'un scheduler, reprise par un remplaçant) repart sans état si le
-nouveau scheduler ne lit pas le même fichier. Voir
-[architecture distribuée](20-architecture-distribuee.md).
+Donnez le **même fichier** à tous les schedulers, de secours compris : même `path`,
+dans un dossier commun. Un hôte qui change de scheduler (ajout d'un scheduler,
+reprise par un remplaçant) garde alors son état. C'est déjà le cas pour les
+conteneurs d'une même pile, qui ont le même volume. Sur plusieurs machines, il faut un
+système de fichiers partagé.
+
+Avec des fichiers séparés, chaque scheduler retrouve ses hôtes après un redémarrage,
+mais un hôte qui change de scheduler repart sans état, même s'il revient plus tard sur le
+premier : ce que celui-ci sait de lui est dépassé.
+
+| Question | Réponse |
+|---|---|
+| Que remplace un scheduler quand il enregistre ? | l'état de **ses** hôtes et de leurs services. Il garde ceux des autres. |
+| Deux schedulers enregistrent en même temps ? | l'un attend l'autre, avec le verrou `retention.dat.lock` |
+| Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre : son dernier enregistrement date de moins de `retention_update_interval` plus un quart |
+| Un hôte est supprimé de la configuration ? | son état disparaît à l'enregistrement suivant |
+| Un scheduler est arrêté longtemps ? | l'état de ses hôtes reste 30 jours dans le fichier. Ce délai ne court pas quand tout est arrêté. |
+| Un scheduler ajouté est mort avant son premier enregistrement ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |
+
+Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
+le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
+retard : le nouveau lit alors l'enregistrement précédent, jusqu'à une heure plus vieux.
+Pour ne rien perdre, envoyez la
+[commande externe](15-checks-passifs-commandes-externes.md) `SAVE_STATE_INFORMATION`
+et attendez quelques secondes avant de recharger une configuration qui ajoute des hôtes ou
+un scheduler.
+
+### Très gros parcs
+
+Chaque scheduler relit et réécrit l'état de **tous** les hôtes, l'un après l'autre. À un
+arrêt commun, ces durées s'ajoutent : comptez 1,5 seconde par scheduler et par tranche de
+20 000 services au total. Mesures sur une machine de quatre cœurs :
+
+| Parc | Attente du dernier scheduler | Mémoire de chaque scheduler pendant l'enregistrement |
+|---|---|---|
+| 2 schedulers, 20 000 services au total | 3 secondes | 0,4 Go |
+| 4 schedulers, 80 000 services au total | 22 secondes | 1,3 Go |
+| 8 schedulers, 64 000 services au total | 36 secondes | 1,1 Go |
+
+Un scheduler ne répond pas pendant ce temps. Il attend son tour 45 secondes au plus,
+car il est tué 60 secondes après la demande d'arrêt. Si vous approchez de 30 secondes,
+donnez plutôt un fichier à chaque scheduler, commun avec son secours. Un hôte qui
+change de scheduler repart alors sans état. Les enregistrements périodiques, eux, sont
+répartis dans le temps : ils ne s'attendent pas.
+
+Si le verrou n'est pas possible, ou n'arrive pas en 45 secondes, le scheduler enregistre
+sans lui et écrit ce message. Deux enregistrements au même moment peuvent alors
+s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement précédent :
+
+```
+[PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …
+```
+
+Voir aussi [architecture distribuée](20-architecture-distribuee.md) et
+[haute disponibilité](../exploitation/15-haute-disponibilite.md).
 
 ## Reprise d'un fichier de Shinken 2.4 (Python 2)
 

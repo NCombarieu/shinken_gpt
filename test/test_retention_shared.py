@@ -1,0 +1,835 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Several schedulers save their states in the same retention file."""
+
+import errno
+import fcntl
+import itertools
+import multiprocessing
+import os
+import pickle
+import re
+import shutil
+import signal
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+from unittest import mock
+
+from fake_satellites import (ARBITERS, CONTACT, HOSTS, SATELLITES, FakeSatellitesTest,
+                             daemon)
+from shinken_test import time_hacker, unittest
+from test_mod_retention_pickle import MODULES_DIR, REPO, make_module, retention_mod
+
+from shinken.comment import Comment
+from shinken.daemons.schedulerdaemon import Shinken
+
+DAY = 86400
+ALL_HOSTS = ('a', 'b', 'c')
+
+
+class FakeScheduler:
+    """A scheduler that has just received its configuration, with the states that the test gives,
+    and its module. The other schedulers have the other hosts of ALL_HOSTS."""
+
+    def __init__(self, path, hosts, schedulers=2, spares=0, name=None):
+        self.module = make_module(path)
+        parts = {host: number for number, host in enumerate(ALL_HOSTS)}
+        self.conf = SimpleNamespace(
+            nb_instances=schedulers, nb_schedulers=schedulers + spares,
+            instance_name=name or 'scheduler of ' + hosts[0], instance_id=parts.get(hosts[0]),
+            other_elements={host: parts[host] for host in ALL_HOSTS if host not in hosts},
+            retention_update_interval=60)
+        self.sched_daemon = SimpleNamespace(cur_conf=self.conf)
+        self.must_run = True
+        self.hosts = [SimpleNamespace(host_name=name) for name in hosts]
+        self.program = {}
+        self.change('new')
+
+    def change(self, state):
+        self.states = {host.host_name: state for host in self.hosts}
+        self.contact = state
+
+    def get_retention_data(self):
+        return {'hosts': {name: {'state': state} for name, state in self.states.items()},
+                'services': {(name, 'ping'): {'state': state}
+                             for name, state in self.states.items()},
+                'contacts': {'admin': {'state': self.contact}}, 'program': self.program}
+
+    def restore_retention_data(self, data):
+        for host in self.hosts:
+            name = host.host_name
+            self.states[name] = data['hosts'].get(name, {}).get('state')
+            service = data['services'].get((name, 'ping'), {}).get('state')
+            assert service == self.states[name]
+        self.contact = data['contacts']['admin']['state']
+
+    def save(self):
+        assert self.module.update_retention_objects(self)
+
+    def load(self):
+        return self.module.hook_load_retention(self)
+
+    def give_back(self):
+        """The arbiter asks to wait for a new configuration"""
+        self.must_run, self.sched_daemon.cur_conf = False, None
+        self.save()
+
+
+def save_in_a_loop(path, number, rounds, barrier):
+    sched = FakeScheduler(path, ['h%d' % number, 'g%d' % number], schedulers=4)
+    for state in range(rounds):
+        sched.change(state)
+        barrier.wait()  # all together
+        sched.save()
+        barrier.wait()  # let the test look at the file
+
+
+class TestSharedRetentionFile(unittest.TestCase):
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+        self.path = os.path.join(self.tmpdir, 'retention.dat')
+        self.lock_timeout = retention_mod.LOCK_TIMEOUT
+        for name, value in {'MOVE_DELAY': 0, 'LOCK_TIMEOUT': 10}.items():
+            patcher = mock.patch.object(retention_mod, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(retention_mod, 'logger')
+        self.logger = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def content(self):
+        with open(self.path, 'rb') as handle:
+            return pickle.load(handle)
+
+    def states(self):
+        """What the file has: the state of each host, checked with its service."""
+        content = self.content()
+        states = {name: host['state'] for name, host in content['hosts'].items()}
+        self.assertEqual(states, {name: service['state'] for (name, _), service
+                                  in content['services'].items()})
+        return states
+
+    @staticmethod
+    def days_ago(days):
+        date = time.time() - days * DAY
+        return mock.patch.object(retention_mod.time, 'time', lambda: date)
+
+    def warnings(self):
+        return [call.args[0] % call.args[1:] for call in self.logger.warning.call_args_list]
+
+    # ------------------------------------------------------------------ who saves what
+    def test_each_scheduler_keeps_the_hosts_of_the_others(self):
+        one, two = FakeScheduler(self.path, ['a', 'b']), FakeScheduler(self.path, ['c'])
+        one.save()
+        two.save()
+        self.assertEqual({'a': 'new', 'b': 'new', 'c': 'new'}, self.states())
+        one.change('changed')
+        one.save()
+        self.assertEqual({'a': 'changed', 'b': 'changed', 'c': 'new'}, self.states())
+        # The next ones, and the next start of the first one
+        for sched in one, two:
+            sched.change(None)
+            self.assertTrue(sched.load())
+        self.assertEqual({'a': 'changed', 'b': 'changed'}, one.states)
+        self.assertEqual({'c': 'new'}, two.states)
+        self.assertEqual([], self.warnings())
+
+    def test_single_scheduler(self):
+        """The usual case: the file only has what the scheduler saves, there is no lock."""
+        FakeScheduler(self.path, ['removed', 'b']).save()
+        sched = FakeScheduler(self.path, ['a', 'b'], schedulers=1)
+        with mock.patch.object(sched.module, 'read_retention_file') as read:
+            sched.save()
+        read.assert_not_called()
+        self.assertEqual(sched.get_retention_data(), self.content())
+        os.unlink(self.path + '.lock')
+        sched.save()
+        self.assertTrue(sched.load())
+        self.assertEqual({'retention.dat', 'retention.dat.bak'}, set(os.listdir(self.tmpdir)))
+
+    def test_unknown_number_of_schedulers(self):
+        """Another daemon, or an arbiter of an older version: as before"""
+        sched = FakeScheduler(self.path, ['a'])
+        sched.save()
+        sched = FakeScheduler(self.path, ['b'])
+        del sched.conf.nb_instances, sched.conf.nb_schedulers
+        sched.save()
+        del sched.conf, sched.sched_daemon, sched.must_run
+        sched.save()
+        self.assertEqual(sched.get_retention_data(), self.content())
+
+    def test_schedulers_that_stop_together(self):
+        """In processes, like the daemons, then in threads"""
+        rounds, count = 25, 4
+        fork = multiprocessing.get_context('fork')
+        for make, make_barrier in ((fork.Process, fork.Barrier),
+                                   (threading.Thread, threading.Barrier)):
+            barrier = make_barrier(count + 1, timeout=30)
+            writers = [make(target=save_in_a_loop, args=(self.path, number, rounds, barrier))
+                       for number in range(count)]
+            for writer in writers:
+                writer.start()
+            for state in range(rounds):
+                barrier.wait()
+                barrier.wait()
+                self.assertEqual({name + str(number): state for name in 'gh'
+                                  for number in range(count)}, self.states())
+            for writer in writers:
+                writer.join()
+        self.assertEqual({'retention.dat', 'retention.dat.bak', 'retention.dat.lock'},
+                         set(os.listdir(self.tmpdir)))
+
+    def test_spare_of_several_schedulers(self):
+        """It finds the states of the one that it replaces, and gives them back"""
+        one, two = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        one.save()
+        two.save()
+        spare = FakeScheduler(self.path, ['a'], name='spare')
+        self.assertTrue(spare.load())
+        self.assertEqual({'a': 'new'}, spare.states)
+        spare.change('by the spare')
+        two.save()
+        spare.give_back()
+        self.assertTrue(one.load())
+        self.assertEqual({'a': 'by the spare'}, one.states)
+        self.assertEqual({'a': 'by the spare', 'b': 'new'}, self.states())
+
+    def test_older_versions_read_the_file(self):
+        """They ignore the name of the savers, and read protocol 2"""
+        FakeScheduler(self.path, ['a']).save()
+        FakeScheduler(self.path, ['b']).save()
+        content = self.content()
+        self.assertEqual({'a', 'b'}, set(content.pop('savers')))
+        self.assertEqual({'hosts', 'services', 'contacts', 'program'}, set(content))
+        self.assertEqual({'state': 'new'}, content['hosts']['a'])
+        with open(self.path, 'rb') as handle:
+            self.assertEqual(b'\x80\x02', handle.read(2))
+        # One of them writes it again
+        with open(self.path, 'wb') as handle:
+            del content['contacts'], content['program']
+            pickle.dump(content, handle, 2)
+        FakeScheduler(self.path, ['b']).save()
+        self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+
+    # ------------------------------------------------------------------ what is forgotten
+    def test_removed_host(self):
+        """It is not in the configuration any more: forget it, like a single scheduler"""
+        one = FakeScheduler(self.path, ['a', 'removed'])
+        two = FakeScheduler(self.path, ['b'])
+        one.save()
+        two.save()
+        # The one that has not received the new configuration yet does not know it
+        self.assertEqual({'a': 'new', 'b': 'new', 'removed': 'new'}, self.states())
+        for host in 'a', 'b':
+            one.save()
+            FakeScheduler(self.path, [host]).save()
+            self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+        # It comes back, on any scheduler: its old problem does not
+        for host in 'a', 'b':
+            sched = FakeScheduler(self.path, [host, 'removed'])
+            sched.load()
+            self.assertEqual({host: 'new', 'removed': None}, sched.states)
+
+    def test_host_that_an_old_configuration_does_not_know(self):
+        """The arbiter added it while this scheduler was cut from the network"""
+        master = FakeScheduler(self.path, ['a'], 1, 1)
+        spare = FakeScheduler(self.path, ['a', 'added'], 1, 1, name='spare')
+        for save in spare.save, spare.give_back:
+            save()
+            master.save()
+            self.assertEqual({'a': 'new', 'added': 'new'}, self.states())
+            restarted = FakeScheduler(self.path, ['a', 'added'], 1, 1)
+            restarted.load()
+            self.assertEqual({'a': 'new', 'added': 'new'}, restarted.states)
+
+    def test_host_that_comes_back(self):
+        """It was on another scheduler meanwhile"""
+        other_path = self.path + '-two'
+        for path in other_path, self.path:
+            with self.subTest(path):
+                FakeScheduler(path, ['c']).save()
+                one = FakeScheduler(self.path, ['a', 'b'])
+                one.change('acknowledged')
+                one.save()
+                two = FakeScheduler(path, ['c', 'b'])
+                two.load()
+                self.assertEqual({'b': None if path == other_path else 'acknowledged',
+                                  'c': 'new'}, two.states)
+                # Its scheduler saves without it once, or again and again
+                for _ in range(2):
+                    one = FakeScheduler(self.path, ['a'])
+                    one.load()
+                    one.save()
+                    one = FakeScheduler(self.path, ['a', 'b'])
+                    one.load()
+                    # Each one has its own file: it knows nothing about what happened. With the
+                    # same file, the other one is only late, and will save its states
+                    self.assertEqual({'a': 'acknowledged',
+                                      'b': None if path == other_path else 'acknowledged'},
+                                     one.states)
+
+    def test_host_that_comes_back_in_an_old_file(self):
+        """An older version saved some hosts in the file of this scheduler"""
+        FakeScheduler(self.path, ['a', 'c']).save()
+        content = self.content()
+        del content['savers']
+        with open(self.path, 'wb') as handle:
+            pickle.dump(content, handle, 2)
+        for hosts in 'ab', 'a':
+            FakeScheduler(self.path, hosts).save()
+        sched = FakeScheduler(self.path, ['a', 'b', 'c'])
+        sched.load()
+        self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+
+    def test_host_that_comes_back_when_the_spare_works(self):
+        """The active scheduler and its spare one have a file, the other scheduler has another"""
+        for names in itertools.product((None, 'spare'), repeat=3):
+            with self.subTest(names):
+                for name, hosts in zip(names, ('abc', 'ab', 'a')):
+                    FakeScheduler(self.path, hosts, name=name).save()
+                for name in None, 'spare':
+                    sched = FakeScheduler(self.path, 'abc', name=name)
+                    sched.load()
+                    self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+
+    def test_host_that_comes_back_from_a_dead_scheduler(self):
+        """The configuration changed while this one was dead: it never had the host"""
+        with self.days_ago(2):
+            FakeScheduler(self.path, ['c']).save()
+        FakeScheduler(self.path, ['a', 'b']).save()
+        FakeScheduler(self.path, ['a']).save()
+        one = FakeScheduler(self.path, ['a', 'b', 'c'])
+        one.load()
+        self.assertEqual({'a': 'new', 'b': 'new', 'c': 'new'}, one.states)
+
+    def test_host_that_waits_for_its_scheduler(self):
+        """It moved to a scheduler that starts the day after. The other one still saves, or not"""
+        for hours in 23, 1:
+            with self.subTest(hours), self.days_ago(1):
+                FakeScheduler(self.path, ['a', 'b']).save()
+            with self.days_ago(hours / 24):
+                FakeScheduler(self.path, ['a']).save()
+            two = FakeScheduler(self.path, ['b'])
+            two.load()
+            self.assertEqual({'b': 'new'}, two.states)
+
+    def test_long_stop(self):
+        """Everything was stopped for a month, or the file comes from an old backup"""
+        with self.days_ago(31):
+            for name in 'a', 'b':
+                FakeScheduler(self.path, [name]).save()
+        # The first one that starts already saves its states before the other one starts
+        one, two = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        one.load()
+        one.save()
+        two.load()
+        self.assertEqual({'b': 'new'}, two.states)
+
+    def test_long_stop_of_one_scheduler(self):
+        """The others save again and again meanwhile"""
+        one, two = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        two.save()
+        for days, hosts in (8, {'a', 'b'}), (29, {'a', 'b'}), (31, {'a'}):
+            for _ in range(2):
+                with self.days_ago(-days):
+                    one.save()
+            self.assertEqual(hosts, set(self.states()))
+
+    def test_wrong_clock(self):
+        """A scheduler saved its states a year ahead, before its machine got the right time"""
+        one, two = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        with self.days_ago(-365):
+            two.save()
+        for sched in one, two, one, two:
+            sched.save()
+            self.assertEqual({'a', 'b'}, set(self.states()))
+
+    def test_removed_service(self):
+        """Its host is still there: forget it at once"""
+        sched = FakeScheduler(self.path, ['a'])
+        data = sched.get_retention_data()
+        data['services'][('a', 'removed')] = {}
+        with mock.patch.object(sched, 'get_retention_data', return_value=data):
+            sched.save()
+        self.assertIn(('a', 'removed'), self.content()['services'])
+        sched.save()
+        self.assertEqual([('a', 'ping')], list(self.content()['services']))
+
+    # ------------------------------------------------------------------ same hosts
+    def replace(self, schedulers):
+        """A scheduler does not answer, frozen or cut from the arbiter: a spare one has its hosts"""
+        master = FakeScheduler(self.path, ['a', 'b'], schedulers, spares=1)
+        master.save()
+        spare = FakeScheduler(self.path, ['a', 'b'], schedulers, spares=1, name='spare')
+        spare.load()
+        spare.change('by the spare')
+        spare.program = {'enable_notifications': False}
+        if schedulers == 2:
+            other = FakeScheduler(self.path, ['c'], schedulers, spares=1)
+            other.save()
+        master.change('by the master')
+        return master, spare
+
+    def assert_saved(self, state):
+        content = self.content()
+        self.assertEqual({state}, {self.states()[name] for name in 'ab'})
+        self.assertEqual({'state': state}, content['contacts']['admin'])
+        self.assertEqual({'enable_notifications': False} if state == 'by the spare' else {},
+                         content['program'])
+        self.assertEqual('c' in content['hosts'], len(content['hosts']) == 3)
+
+    def test_scheduler_with_old_states(self):
+        """The spare one works. The first one stops, or is told to wait: its states are old"""
+        for schedulers in 1, 2:
+            for end in 'give back', 'stop', 'save':
+                with self.subTest(end, schedulers=schedulers):
+                    master, spare = self.replace(schedulers)
+                    spare.save()
+                    if end == 'give back':
+                        master.give_back()
+                    else:
+                        master.must_run = end == 'save'
+                        master.save()
+                    self.assert_saved('by the spare')
+                    self.assertIn('received 2 of my 2 hosts after me', str(
+                        [call.args[0] % call.args[1:] for call in self.logger.info.call_args_list]))
+                    self.logger.info.reset_mock()
+                    # And so on
+                    for state in 'newer', 'last':
+                        spare.change(state)
+                        spare.save()
+                        if end == 'save':
+                            master.save()
+                        self.assertEqual({state}, {self.states()[name] for name in 'ab'})
+
+    def test_spare_that_gives_the_work_back(self):
+        """The first one saved its states meanwhile. An administrator stops it when he wants to
+        keep the ones of the spare one: see doc/exploitation/15-haute-disponibilite.md"""
+        for schedulers in 1, 2:
+            for saved in False, True:
+                with self.subTest(schedulers=schedulers, saved=saved):
+                    master, spare = self.replace(schedulers)
+                    if saved:
+                        spare.save()
+                    master.must_run = False
+                    master.save()
+                    spare.give_back()
+                    self.assert_saved('by the spare')
+                    # The first one starts again
+                    master = FakeScheduler(self.path, ['a', 'b'], schedulers, spares=1)
+                    master.load()
+                    self.assertEqual({'by the spare'}, set(master.states.values()))
+                    master.change('by the master')
+                    master.save()
+                    self.assert_saved('by the master')
+
+    def test_first_scheduler_that_goes_on(self):
+        """The network is back, the arbiter prefers the scheduler that did not stop"""
+        for schedulers in 1, 2:
+            with self.subTest(schedulers=schedulers):
+                master, spare = self.replace(schedulers)
+                spare.save()
+                spare.give_back()
+                master.save()
+                self.assert_saved('by the master')
+
+    def test_spare_that_was_killed(self):
+        """Nobody told the first scheduler that it is alone again: it sees it"""
+        for schedulers in 1, 2:
+            with self.subTest(schedulers=schedulers):
+                master, spare = self.replace(schedulers)
+                spare.save()
+                for hours, expected in (0.9, 'spare'), (1.1, 'spare'), (1.9, 'master'):
+                    with self.days_ago(-hours / 24):
+                        master.save()
+                        self.assert_saved('by the ' + expected)
+
+    def test_first_scheduler_that_stops_while_the_spare_works(self):
+        """An administrator chose the work of the spare one, and stops the scheduler that was cut
+        from the arbiter. It saw the last save of the spare one, that is killed before the next"""
+        for schedulers in 1, 2:
+            with self.subTest(schedulers=schedulers):
+                master, spare = self.replace(schedulers)
+                for minutes, sched in enumerate((spare, master, spare, master)):
+                    with self.days_ago(-30 * minutes / 1440):
+                        sched.save()
+                        self.assert_saved('by the spare')
+                master.must_run = False
+                with self.days_ago(-1.75 / 24):
+                    master.save()
+                self.assert_saved('by the spare')
+
+    def test_spare_with_a_wrong_clock(self):
+        """It saved its states a year ahead, then it was killed"""
+        master, _ = self.replace(1)
+        with self.days_ago(-365):
+            spare = FakeScheduler(self.path, ['a', 'b'], 1, 1, name='spare')
+            spare.change('by the spare')
+            spare.save()
+        master.save()
+        self.assertEqual({'by the spare'}, set(self.states().values()))
+        master.save()
+        self.assert_saved('by the master')
+
+    def test_host_that_left_a_scheduler(self):
+        """Its last save comes late: the other one already saved what it did with this host"""
+        old = FakeScheduler(self.path, ['a', 'b'])
+        new = FakeScheduler(self.path, ['b'])
+        new.change('newer')
+        new.save()
+        old.save()
+        self.assertEqual({'a': 'new', 'b': 'newer'}, self.states())
+
+    # ------------------------------------------------------------------ moved hosts
+    def test_host_that_moves(self):
+        """All the schedulers get their new configurations at the same time"""
+        one = FakeScheduler(self.path, ['a', 'b'])
+        one.save()
+        one.change('last')
+        two = FakeScheduler(self.path, ['b'])
+        # It is another process
+        with mock.patch.object(retention_mod.PickleRetentionFile, 'saved_hosts', {}), \
+                mock.patch.object(retention_mod.time, 'sleep', side_effect=lambda _: one.save()):
+            two.load()
+        self.assertEqual({'b': 'last'}, two.states)
+        # Its own hosts: it has just saved them, no need to wait
+        two.save()
+        two.module = make_module(self.path)
+        with mock.patch.object(retention_mod.time, 'sleep') as sleep:
+            two.load()
+            two.conf.nb_instances = 1
+            two.hosts.append(SimpleNamespace(host_name='other'))
+            two.load()
+            sleep.assert_not_called()
+
+    # ------------------------------------------------------------------ problems of files
+    def test_damaged_file(self):
+        """A save must not lose the states of the others because it cannot read them"""
+        one, two = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        one.save()
+        two.save()
+        two.save()
+        with open(self.path, 'r+b') as handle:
+            handle.truncate(20)
+        one.change('changed')
+        one.save()
+        self.assertEqual({'a': 'changed', 'b': 'new'}, self.states())
+        self.assertEqual(1, len([name for name in os.listdir(self.tmpdir) if 'corrupt' in name]))
+        for path in self.path, self.path + '.bak':
+            with open(path, 'wb') as handle:
+                handle.write(b'broken')
+        one.save()
+        self.assertEqual({'a': 'changed'}, self.states())
+        self.assertEqual(0o600, os.stat(self.path).st_mode & 0o777)
+
+    def test_strange_file(self):
+        """Its content cannot be merged: this must not prevent a scheduler from saving"""
+        for key, value in {'savers': 3, 'services': {7: {}}}.items():
+            with self.subTest(key), open(self.path, 'wb') as handle:
+                pickle.dump({'hosts': {'b': {}}, 'services': {}, key: value}, handle)
+            FakeScheduler(self.path, ['a']).save()
+            self.assertEqual({'a': 'new'}, self.states())
+            self.assertIn('Cannot keep the states of the other schedulers',
+                          self.logger.error.call_args.args[0])
+            self.logger.error.reset_mock()
+
+    def test_lock_that_nobody_releases(self):
+        FakeScheduler(self.path, ['a']).save()
+        with open(self.path + '.lock', 'w') as handle, \
+                mock.patch.object(retention_mod, 'LOCK_TIMEOUT', 0.3):
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            start = time.monotonic()
+            sched = FakeScheduler(self.path, ['b'])
+            sched.save()
+            self.assertTrue(sched.load())
+            self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+        self.assertEqual(2, len(self.warnings()))
+        self.assertIn('Cannot lock %s.lock: no answer in 0 seconds' % self.path,
+                      self.warnings()[0])
+        # The requests that nobody waits for must not keep the lock
+        for thread in threading.enumerate():
+            if thread is not threading.current_thread():
+                thread.join(10)
+        sched.save()
+        self.assertEqual(2, len(self.warnings()))
+
+    def test_wait_shorter_than_a_stop(self):
+        """A scheduler that is killed while it waits saves nothing. The write takes some time"""
+        delays = {}
+        for path, pattern in (('compose.yaml', r'stop_grace_period: (\d+)s'),
+                              ('deploy/quadlet/shinken-scheduler.container',
+                               r'--stop-timeout=(\d+)'),
+                              ('packaging/systemd/shinken-scheduler.service',
+                               r'TimeoutStopSec=(\d+)')):
+            with open(os.path.join(REPO, path), encoding='utf-8') as handle:
+                delays[path] = int(re.search(pattern, handle.read()).group(1))
+        self.assertLessEqual(self.lock_timeout + 15, min(delays.values()), delays)
+
+    def test_network_lock_that_hangs(self):
+        """Even the request that should not wait does not come back"""
+        answer = threading.Event()
+        self.addCleanup(answer.set)
+        with mock.patch.object(retention_mod.fcntl, 'flock',
+                               side_effect=lambda *_: answer.wait()), \
+                mock.patch.object(retention_mod, 'LOCK_TIMEOUT', 0.1):
+            FakeScheduler(self.path, ['a']).save()
+        self.assertEqual({'a': 'new'}, self.states())
+        self.assertEqual(1, len(self.warnings()))
+
+    def test_file_system_without_lock(self):
+        FakeScheduler(self.path, ['a']).save()
+        with mock.patch.object(retention_mod.fcntl, 'flock',
+                               side_effect=OSError(errno.ENOLCK, 'No locks available')):
+            FakeScheduler(self.path, ['b']).save()
+        self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+        self.assertIn('No locks available', self.warnings()[0])
+
+    def test_no_thread_for_the_lock(self):
+        with mock.patch.object(threading.Thread, 'start',
+                               side_effect=RuntimeError("can't start new thread")):
+            FakeScheduler(self.path, ['a']).save()
+        self.assertEqual({'a': 'new'}, self.states())
+        self.assertIn("can't start new thread", self.warnings()[0])
+
+
+class TestRealSchedulers(FakeSatellitesTest):
+    """The real daemons and modules, with the configurations of the real dispatcher."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = os.path.join(directory.name, 'retention.dat')
+        self.apps = {}
+
+    def configure(self, hosts=HOSTS, **spares):
+        """The arbiter starts with these schedulers: name=is it a spare one?"""
+        self.objects = hosts + CONTACT + ARBITERS + SATELLITES + (
+            'define module{\n module_name retention-pickle\n module_type '
+            'pickle_retention_file\n path %s\n}\n' % self.path) + ''.join(
+            daemon('scheduler', name, 7768, spare=spare, modules='retention-pickle')
+            for name, spare in spares.items())
+        super().setUp()
+        self.tick()
+
+    def start_scheduler(self, name):
+        app = self.apps[name] = Shinken(None, False, False, False, None, '')
+        app.load_config_file()
+        app.modules_dir = MODULES_DIR
+        app.http_daemon = mock.Mock()
+        app.load_modules_manager()
+
+    def run_scheduler(self, name, *turns):
+        """Run the main loop with the last configuration until a turn, a function, stops it."""
+        app, turns = self.apps[name], list(turns)
+        app.interface.put_conf(pickle.loads(pickle.dumps(self.daemons[name].confs[-1])))
+
+        def handle_requests(timeout):
+            time_hacker.time_warp(1)
+            turns.pop(0)()
+            return 0, [], 0
+        # The other schedulers are other processes
+        with mock.patch.object(app, 'handleRequests', handle_requests), \
+                mock.patch.object(retention_mod.PickleRetentionFile, 'saved_hosts', {}):
+            app.do_loop_turn()
+        self.assertEqual([], turns)
+
+    def stop(self, name):
+        return lambda: self.apps[name].manage_signal(signal.SIGTERM, None)
+
+    def give_back(self, name):
+        return lambda: self.apps[name].interface.wait_new_conf()
+
+    def send(self, name, *commands):
+        """Send commands for each host of a scheduler: %s is the name of the host"""
+        self.apps[name].interface.run_external_commands([
+            '[%d] %s' % (time.time(), command % host.get_name())
+            for command in commands for host in self.apps[name].sched.hosts])
+
+    def make_problems(self, name, end):
+        """Its hosts are down, in a downtime, acknowledged and with a comment"""
+        now = time.time()
+
+        def lost():
+            self.send(name, 'PROCESS_HOST_CHECK_RESULT;%s;2;lost')
+        self.run_scheduler(name, lost, lambda: None, lost, lambda: self.send(
+            name, 'SCHEDULE_HOST_DOWNTIME;%%s;%d;%d;1;0;0;admin;works' % (now, now + 9999),
+            'ADD_HOST_COMMENT;%s;1;admin;note of ' + name,
+            'ACKNOWLEDGE_HOST_PROBLEM;%s;1;0;1;admin;seen'), lambda: None, end)
+
+    @staticmethod
+    def problem(name):
+        """What look() gives for a host after make_problems(name)"""
+        return 'DOWN', 'HARD', True, True, ('note of ' + name, 'period.', 'seen')
+
+    def look(self, *names):
+        """The states of the hosts when these schedulers start again"""
+        seen = {}
+
+        def look():
+            sched = self.apps[name].sched
+            self.assertEqual({c.id: c for host in sched.hosts for c in host.comments},
+                             sched.comments)
+            seen.update({host.get_name(): (
+                host.state, host.state_type, host.problem_has_been_acknowledged,
+                host.in_scheduled_downtime,
+                tuple(sorted(c.comment if c.entry_type != 2 else c.comment.split()[-1]
+                             for c in host.comments)))
+                for host in sched.hosts})
+        for name in names:
+            self.start_scheduler(name)
+            self.run_scheduler(name, look, self.stop(name))
+        return seen
+
+    def hosts_of(self, name):
+        return {host.get_name() for host in self.apps[name].sched.hosts}
+
+    def test_whole_stack_stops_and_starts(self):
+        self.configure(one=0, two=0)
+        for name in 'one', 'two':
+            self.start_scheduler(name)
+            self.make_problems(name, self.stop(name))
+        expected = {host: self.problem(name) for name in ('one', 'two')
+                    for host in self.hosts_of(name)}
+        self.assertEqual(4, len(expected))
+        # Each stop writes the states of the other one again
+        for names in ('one', 'two'), ('two', 'one'), ('one', 'two'):
+            self.assertEqual(expected, self.look(*names))
+
+    def test_single_scheduler_and_its_spare(self):
+        self.configure(one=0, spare=1)
+        self.start_scheduler('one')
+        self.make_problems('one', self.stop('one'))
+        with open(self.path, 'rb') as handle:
+            self.assertEqual({'hosts', 'services', 'contacts', 'program', 'savers'},
+                             set(pickle.load(handle)))
+        self.kill('one')
+        self.tick_until(lambda: self.manager() == 'spare', 300)
+        self.assertEqual({self.problem('one')}, set(self.look('spare').values()))
+
+    def test_single_scheduler(self):
+        self.configure(one=0)
+        self.start_scheduler('one')
+        self.make_problems('one', self.stop('one'))
+        self.assertEqual({self.problem('one')}, set(self.look('one').values()))
+        with open(self.path, 'rb') as handle:
+            self.assertEqual({'hosts', 'services', 'contacts', 'program'},
+                             set(pickle.load(handle)))
+        self.assertEqual({'retention.dat', 'retention.dat.bak'},
+                         set(os.listdir(os.path.dirname(self.path))))
+
+    def test_spare_that_replaces_one_of_two(self):
+        self.configure(one=0, two=0, spare=1)
+        for name in 'one', 'two':
+            self.start_scheduler(name)
+            self.make_problems(name, self.stop(name))
+        self.kill('one')
+        self.tick_until(lambda: self.daemons['spare'].managed, 300)
+        self.assertEqual({host: self.problem('one') for host in self.hosts_of('one')},
+                         self.look('spare'))
+        self.start_scheduler('spare')
+        self.make_problems('spare', self.stop('spare'))
+        self.assertEqual({('note of one', 'note of spare', 'period.', 'period.', 'seen', 'seen')},
+                         {comments for (*_, comments) in self.look('two', 'one').values()
+                          if 'note of one' in comments})
+
+    def test_scheduler_that_was_frozen(self):
+        """The spare worked meanwhile. The other one must not write its old states"""
+        for schedulers in {'one': 0, 'spare': 1}, {'one': 0, 'two': 0, 'spare': 1}:
+            with self.subTest(schedulers):
+                self.configure(**schedulers)
+                self.start_scheduler('one')
+                self.start_scheduler('spare')
+
+                def freeze():
+                    self.kill('one')
+                    self.tick_until(lambda: self.daemons['spare'].managed, 300)
+                    self.make_problems('spare', self.stop('spare'))
+                    self.give_back('one')()
+                self.run_scheduler('one', lambda: self.send('one', 'ADD_HOST_COMMENT;%s;1;a;old'),
+                                   freeze)
+                self.assertEqual({host: self.problem('spare') for host in self.hosts_of('one')},
+                                 self.look('spare'))
+                os.unlink(self.path)
+
+    def test_periodic_saves_do_not_meet(self):
+        """Each one holds the lock. These schedulers get their configurations together"""
+        def save(_):
+            saves[-1].append(len(turns))
+        for names, expected in ((['one'], [[60, 120]]),
+                                (['one', 'two'], [[30, 90], [60, 120]]),
+                                (['one', 'two', 'three'], [[20, 80], [40, 100], [60, 120]])):
+            self.configure(**dict.fromkeys(names, 0))
+            saves = []
+            for name in names:
+                self.start_scheduler(name)
+                self.daemons[name].confs[-1]['override_conf']['retention_update_interval'] = 1
+                saves.append([])
+                turns = []
+                with mock.patch.object(retention_mod.PickleRetentionFile, 'hook_save_retention',
+                                       side_effect=save):
+                    self.run_scheduler(name, *[lambda: turns.append(1)] * 129, self.stop(name))
+                self.assertEqual(129, saves[-1].pop())  # the stop
+            self.assertEqual(expected, sorted(saves))
+
+    def test_removed_host(self):
+        """It is new when it comes back: if it has a problem, nobody has acknowledged this one"""
+        for spares in {}, {'spare': 1}, {'two': 0}:
+            with self.subTest(spares):
+                self.configure(one=0, **spares)
+                for name in self.daemons:
+                    if name in ('one', 'two'):
+                        self.start_scheduler(name)
+                        self.make_problems(name, self.stop(name))
+                names = [name for name in ('one', 'two') if name in self.apps]
+                first = HOSTS.index('define host', 1)
+                self.configure(HOSTS[first:], one=0, **spares)
+                self.assertNotIn('host-0', self.look(*names))
+                self.configure(one=0, **spares)
+                seen = self.look(*names)
+                self.assertEqual(('PENDING', 'HARD', False, False, ()), seen.pop('host-0'))
+                self.assertEqual(3, len(seen))
+                self.assertLessEqual(set(seen.values()), set(map(self.problem, names)))
+                os.unlink(self.path)
+
+    def test_host_that_moves_to_a_new_scheduler(self):
+        """Its states come with it, with numbers that the other hosts may have too"""
+        self.configure(one=0, two=0)
+        self.start_scheduler('one')
+
+        def run_the_other():
+            # In its process, the numbers start from the same one
+            with mock.patch.object(Comment, 'id', self.first_id):
+                self.start_scheduler('two')
+                self.make_problems('two', self.stop('two'))
+        self.first_id = Comment.id
+        self.make_problems('one', lambda: run_the_other() or self.stop('one')())
+        expected = {host: self.problem(name) for name in ('one', 'two')
+                    for host in self.hosts_of(name)}
+        self.configure(two=0)
+        self.assertEqual(expected, self.look('two'))
+        self.configure(one=0, two=0)
+        self.assertEqual(expected, self.look('one', 'two'))
+
+
+if __name__ == '__main__':
+    unittest.main()
