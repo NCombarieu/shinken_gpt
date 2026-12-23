@@ -334,7 +334,8 @@ class Timeperiod(Item):
         for dr in self.dateranges:
             d = dr.is_correct()
             if not d:
-                logger.error("[timeperiod::%s] invalid daterange ", self.get_name())
+                logger.error("[timeperiod::%s] invalid daterange with the hours '%s'",
+                             self.get_name(), dr.other)
             b &= d
 
         for w in self.configuration_warnings:
@@ -416,7 +417,7 @@ class Timeperiod(Item):
             return
 
         res = re.search(
-            r'([a-z]*) ([\d-]+) ([a-z]*) - ([a-z]*) ([\d-]+) ([a-z]*) / (\d+)[\s\t]*([0-9:, -]+)',
+            r'([a-z]*) (-?\d+) ([a-z]*) - ([a-z]*) (-?\d+) ([a-z]*) / (\d+)[\s\t]*([0-9:, -]+)',
             entry
         )
         if res is not None:
@@ -429,7 +430,7 @@ class Timeperiod(Item):
             )
             return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([a-z]*) ([\d-]+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 6"
             (t0, smday, t1, emday, skip_interval, other) = res.groups()
@@ -458,7 +459,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([\d-]+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 7"
             (t0, smday, emday, skip_interval, other) = res.groups()
@@ -488,7 +489,7 @@ class Timeperiod(Item):
                 return
 
         res = re.search(
-            r'([a-z]*) ([\d-]+) ([a-z]*) - ([a-z]*) ([\d-]+) ([a-z]*) [\s\t]*([0-9:, -]+)', entry
+            r'([a-z]*) (-?\d+) ([a-z]*) - ([a-z]*) (-?\d+) ([a-z]*) [\s\t]*([0-9:, -]+)', entry
         )
         if res is not None:
             # print "Good catch 8"
@@ -500,7 +501,7 @@ class Timeperiod(Item):
             )
             return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([\d-]+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 9"
             (t0, smday, emday, other) = res.groups()
@@ -530,7 +531,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) - ([a-z]*) ([\d-]+)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 10"
             (t0, smday, t1, emday, other) = res.groups()
@@ -559,7 +560,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+) ([a-z]*)[\s\t]*([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+) ([a-z]*)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 11"
             (t0, swday_offset, t1, other) = res.groups()
@@ -575,7 +576,7 @@ class Timeperiod(Item):
                 )
                 return
 
-        res = re.search(r'([a-z]*) ([\d-]+)[\s\t]+([0-9:, -]+)', entry)
+        res = re.search(r'([a-z]*) (-?\d+)[\s\t]+([0-9:, -]+)', entry)
         if res is not None:
             # print "Good catch 12"
             (t0, smday, other) = res.groups()

@@ -114,5 +114,59 @@ class TestEntriesWithTheSameFirstWord(unittest.TestCase):
         self.assertTrue(workhours.is_time_valid(at(2026, 11, 2, 12)))
 
 
+class TestInvalidEntries(unittest.TestCase):
+
+    def get_errors(self, *lines):
+        tps = load(period('p', *lines))
+        # The invalid hours are looked at in shinken.daterange
+        with mock.patch('shinken.daterange.logger') as logger:
+            correct, logs = get_logs(tps.is_correct)
+        errors = [c[0][0] % c[0][1:] for c in logger.error.call_args_list] + logs['error']
+        self.assertEqual(correct, not errors)
+        return errors
+
+    def test_invalid_hours(self):
+        for hours, reason in (
+                ('09:00-99', 'not a range of hours'),
+                ('25:00-99:99', '25:00 is not a valid hour'),
+                ('00:30-05:60', '05:60 is not a valid hour'),
+                ('00:00-24:01', '24:01 is not a valid hour'),
+                # Night hours: they were never valid, without a word
+                ('22:00-06:00', '22:00-24:00 for this day and 00:00-06:00 for the next one'),
+                # The second range was ignored
+                ('09:00-12:00 14:00-18:00', 'separated by commas'),
+                ('09:00-12:00,14:00-99:00', '99:00 is not a valid hour')):
+            for days in ('monday', 'day 3', 'monday 3', 'august 3', 'monday 3 august',
+                         'monday 1 august - tuesday 2 august', '2026-08-03'):
+                with self.subTest('%s %s' % (days, hours)):
+                    errors = self.get_errors('%s %s' % (days, hours))
+                    self.assertEqual(2, len(errors), errors)
+                    self.assertIn(reason, errors[0])
+                    self.assertIn('[timeperiod::p]', errors[1])
+
+    def test_valid_hours(self):
+        # 00:00-00:00 comes from the sample configuration of Nagios
+        self.assertEqual([], self.get_errors(
+            'monday 00:00-24:00', 'tuesday 00:00-00:00', 'wednesday 00:00-07:30, 21:00-24:00',
+            'july 4 00:00-00:00', '2026-02-01 - 2026-02-31 23:59-24:00'))
+
+    def test_invalid_days(self):
+        self.assertIn('2026-13-01 is not a valid date', self.get_errors(
+            '2026-13-01 00:00-24:00')[0])
+        self.assertIn('smarch is not a valid month', self.get_errors(
+            'monday 1 smarch - tuesday 2 april 00:00-24:00')[0])
+        for days in ('day 0', 'monday 0', 'july 0 - 5', 'monday 0 july'):
+            with self.subTest(days):
+                self.assertIn('0 is not a valid day', self.get_errors(days + ' 00:00-24:00')[0])
+
+    def test_dash_without_spaces(self):
+        # A ValueError stopped the arbiter on this one
+        tps = load(period('p', 'day 1-5 00:00-24:00', 'monday 00:00-24:00'))
+        correct, logs = get_logs(tps.is_correct)
+        self.assertTrue(correct)
+        self.assertEqual(1, len(logs['warning']))
+        self.assertIn('day 1-5 00:00-24:00', logs['warning'][0])
+
+
 if __name__ == '__main__':
     unittest.main()

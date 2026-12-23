@@ -98,8 +98,9 @@ class Timerange(object):
 
     # entry is like 00:00-24:00
     def __init__(self, entry):
+        self.entry = entry
         pattern = r'(\d\d):(\d\d)-(\d\d):(\d\d)'
-        m = re.match(pattern, entry)
+        m = re.fullmatch(pattern, entry)
         self.is_valid = m is not None
         if self.is_valid:
             self.hstart, self.mstart, self.hend, self.mend = map(int, m.groups())
@@ -127,7 +128,22 @@ class Timerange(object):
                 self.hend * 3600 + self.mend * 60)
 
     def is_correct(self):
-        return self.is_valid
+        if not self.is_valid:
+            logger.error("Error: '%s' is not a range of hours like 09:00-12:00. Several ranges "
+                         "are separated by commas", self.entry)
+            return False
+        for hour, minute in ((self.hstart, self.mstart), (self.hend, self.mend)):
+            if minute > 59 or hour * 60 + minute > 24 * 60:
+                logger.error("Error: %02d:%02d is not a valid hour in '%s'",
+                             hour, minute, self.entry)
+                return False
+        # 00:00-00:00 is allowed: "never in this day" in a lot of Nagios configurations
+        if self.get_sec_from_morning() > self.get_end_sec_from_morning():
+            logger.error("Error: '%s' ends before its start. For hours over midnight write two "
+                         "ranges, %02d:%02d-24:00 for this day and 00:00-%02d:%02d for the next "
+                         "one", self.entry, self.hstart, self.mstart, self.hend, self.mend)
+            return False
+        return True
 
 
 
@@ -173,10 +189,8 @@ class Daterange(object):
 
 
     def is_correct(self):
-        for tr in self.timeranges:
-            if not tr.is_correct():
-                return False
-        return True
+        # Check them all, to give all the errors at once
+        return all([tr.is_correct() for tr in self.timeranges])
 
     @classmethod
     def get_month_id(cls, month):
@@ -324,6 +338,15 @@ class Daterange(object):
 
 """ TODO: Add some comment about this class for the doc"""
 class CalendarDaterange(Daterange):
+    def is_correct(self):
+        b = Daterange.is_correct(self)
+        for year, month, day in ((self.syear, self.smon, self.smday),
+                                 (self.eyear, self.emon, self.emday)):
+            if not (1 <= int(month) <= 12 and 1 <= day <= 31):
+                logger.error("Error: %s-%s-%02d is not a valid date", year, month, day)
+                b = False
+        return b
+
     def get_days(self, now):
         smon, emon = int(self.smon), int(self.emon)
         # Like for the other ranges, June 31st is the last day of June
@@ -365,6 +388,16 @@ class RecurringDaterange(Daterange):
     The object lives for months in the daemons, and is asked about any time: what is computed
     for a time must never be kept in the object.
     """
+
+    # The days are counted from 1, or from -1 for the last one
+    def is_correct(self):
+        b = Daterange.is_correct(self)
+        for day in (self.swday_offset if self.swday else self.smday,
+                    self.ewday_offset if self.ewday else self.emday):
+            if day == 0:
+                logger.error("Error: 0 is not a valid day")
+                b = False
+        return b
 
     def get_months(self, year, month):
         """The (start month, end month, next end month) of the occurrences to look at, in order,
@@ -422,17 +455,17 @@ class MonthlyDaterange(RecurringDaterange):
 class MonthWeekDayDaterange(YearlyDaterange):
     """monday 1 september, tuesday 1 april - friday 2 may"""
 
-    # It's correct only if the weekday (Sunday, etc) is a valid one
+    # It's correct only if the weekdays (Sunday, etc) and the months are valid ones
     def is_correct(self):
-        b = True
-        b &= self.swday in Daterange.weekdays
-        if not b:
-            logger.error("Error: %s is not a valid day", self.swday)
-
-        b &= self.ewday in Daterange.weekdays
-        if not b:
-            logger.error("Error: %s is not a valid day", self.ewday)
-
+        b = YearlyDaterange.is_correct(self)
+        for day in (self.swday, self.ewday):
+            if day not in Daterange.weekdays:
+                logger.error("Error: %s is not a valid day", day)
+                b = False
+        for month in (self.smon, self.emon):
+            if month not in Daterange.months:
+                logger.error("Error: %s is not a valid month", month)
+                b = False
         return b
 
 
