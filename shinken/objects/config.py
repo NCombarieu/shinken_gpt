@@ -33,7 +33,6 @@ import sys
 import string
 import os
 import socket
-import itertools
 import time
 import random
 import tempfile
@@ -2261,12 +2260,6 @@ class Config(Item):
         nb_elements_all_realms = 0
         for r in self.realms:
             # print "Load balancing realm", r.get_name()
-            packs = {}
-            # create roundrobin iterator for id of cfg
-            # So dispatching is loadbalanced in a realm
-            # but add a entry in the roundrobin tourniquet for
-            # every weight point schedulers (so Weight round robin)
-            weight_list = []
             no_spare_schedulers = [s for s in r.schedulers if not s.spare]
             nb_schedulers = len(no_spare_schedulers)
 
@@ -2286,66 +2279,7 @@ class Config(Item):
                 r.packs = []  # Dumb pack
                 continue
 
-            packindex = 0
-            packindices = {}
-            for s in no_spare_schedulers:
-                packindices[s.id] = packindex
-                packindex += 1
-                for i in range(0, s.weight):
-                    weight_list.append(s.id)
-
-            rr = itertools.cycle(weight_list)
-
-            # We must have nb_schedulers packs
-            for i in range(0, nb_schedulers):
-                packs[i] = []
-
-            # Try to load the history association dict so we will try to
-            # send the hosts in the same "pack"
-            assoc = {}
-
-            # Now we explode the numerous packs into nb_packs reals packs:
-            # we 'load balance' them in a roundrobin way
-            for pack in r.packs:
-                valid_value = False
-                old_pack = -1
-                for elt in pack:
-                    # print 'Look for host', elt.get_name(), 'in assoc'
-                    old_i = assoc.get(elt.get_name(), -1)
-                    # print 'Founded in ASSOC: ', elt.get_name(),old_i
-                    # Maybe it's a new, if so, don't count it
-                    if old_i == -1:
-                        continue
-                    # Maybe it is the first we look at, if so, take it's value
-                    if old_pack == -1 and old_i != -1:
-                        # print 'First value set', elt.get_name(), old_i
-                        old_pack = old_i
-                        valid_value = True
-                        continue
-                    if old_i == old_pack:
-                        # print 'I found a match between elements', old_i
-                        valid_value = True
-                    if old_i != old_pack:
-                        # print 'Outch found a change sorry', old_i, old_pack
-                        valid_value = False
-                # print 'Is valid?', elt.get_name(), valid_value, old_pack
-                i = None
-                # If it's a valid sub pack and the pack id really exist, use it!
-                if valid_value and old_pack in packindices:
-                    # print 'Use a old id for pack', old_pack, [h.get_name() for h in pack]
-                    i = old_pack
-                else:  # take a new one
-                    # print 'take a new id for pack', [h.get_name() for h in pack]
-                    i = next(rr)
-
-                for elt in pack:
-                    # print 'We got the element', elt.get_full_name(), ' in pack', i, packindices
-                    packs[packindices[i]].append(elt)
-                    assoc[elt.get_name()] = i
-
-            # Now in packs we have the number of packs [h1, h2, etc]
-            # equal to the number of schedulers.
-            r.packs = packs
+            r.packs = self.spread_packs(r, no_spare_schedulers)
         logger.info("Total number of hosts : %d",
                     nb_elements_all_realms)
         if len(self.hosts) != nb_elements_all_realms:
@@ -2354,6 +2288,37 @@ class Config(Item):
             self.add_error("There are %d hosts defined, and %d hosts dispatched in the realms. "
                            "Some hosts have been "
                            "ignored" % (len(self.hosts), nb_elements_all_realms))
+
+
+    def spread_packs(self, realm, schedulers):
+        """Share the packs of a realm between its schedulers.
+
+        The biggest packs first, each one goes to the scheduler that will be the
+        least loaded for its weight. The load is the number of hosts and services.
+        The same configuration always gives the same result.
+
+        :param realm: its packs are lists of hosts that must stay together
+        :param schedulers: the schedulers that are not spare
+        :return: the hosts of each scheduler, by the position of the scheduler
+        """
+        spread = {i: [] for i in range(len(schedulers))}
+        # A scheduler with a weight of 0 has no host
+        weights = {i: s.weight for (i, s) in enumerate(schedulers) if s.weight > 0}
+        if realm.packs and not weights:
+            self.add_error("The realm %s has hosts but all the schedulers have a weight of 0!"
+                           % realm.get_name())
+            return spread
+
+        def get_load(pack):
+            return len(pack) + sum(len(h.services) for h in pack)
+
+        loads = dict.fromkeys(weights, 0)
+        for pack in sorted(realm.packs, key=get_load, reverse=True):
+            pack_load = get_load(pack)
+            i = min(weights, key=lambda i: (loads[i] + pack_load) / weights[i])
+            spread[i].extend(pack)
+            loads[i] += pack_load
+        return spread
 
 
     # Use the self.conf and make nb_parts new confs.
