@@ -292,7 +292,7 @@ class Shinken(BaseSatellite):
         # Now all checks and actions
         for c in self.sched.actions.values():
             # Already launch checks should not be touch
-            if c.status == 'scheduled':
+            if c.status == 'scheduled' and c.t_to_go is not None:
                 t_to_go = c.t_to_go
 
                 #  Event handler do not have ref

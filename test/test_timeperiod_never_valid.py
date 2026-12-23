@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from shinken_test import ShinkenTest
+from shinken.notification import Notification
 
 MODULES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'modules')
 if MODULES_DIR not in sys.path:
@@ -79,6 +80,48 @@ class TestTimeperiodNeverValid(ShinkenTest):
             host.schedule_state_check()
         self.assertEqual(0, logger.warning.call_count)
         self.assertEqual(1, logger.info.call_count)
+
+    def test_no_notification_is_created(self):
+        for host_name in ('host_none', 'host_past'):
+            host, svc = self.get_items(host_name)
+            self.send_results(host_name, 0, loops=2)
+            self.send_results(host_name, 2, loops=3)
+            self.assertEqual(('DOWN', 'HARD'), (host.state, host.state_type))
+            self.assertEqual(('CRITICAL', 'HARD'), (svc.state, svc.state_type))
+            for item in (host, svc):
+                self.assertEqual({}, item.notifications_in_progress)
+            self.send_results(host_name, 0, loops=2)
+            self.assertEqual('UP', host.state)
+            for item in (host, svc):
+                self.assertEqual({}, item.notifications_in_progress)
+                self.assertEqual(0, item.current_notification_number)
+        self.assertEqual([], [a for a in self.sched.actions.values() if a.is_a == 'notification'])
+        self.assert_no_log_match('NOTIFICATION')
+
+    def test_recovery_after_the_end_of_the_period_resets_the_counter(self):
+        host = self.get_items('host_past')[0]
+        host.current_notification_number = 3
+        host.create_notifications('RECOVERY')
+        self.assertEqual(0, host.current_notification_number)
+        self.assertEqual({}, host.notifications_in_progress)
+
+    def test_problem_never_notified_is_logged(self):
+        with mock.patch('shinken.objects.schedulingitem.logger') as logger:
+            self.get_items('host_none')[0].create_notifications('PROBLEM')
+            self.assertEqual(0, logger.warning.call_count)
+            self.get_items('host_past')[0].create_notifications('PROBLEM')
+            self.assertEqual(1, logger.warning.call_count)
+
+    def test_notification_without_time_to_go(self):
+        host = self.get_items('host_silent')[0]
+        notif = Notification('PROBLEM', 'scheduled', 'VOID', None, host, None, None)
+        self.assertFalse(notif.is_launchable(time.time()))
+        self.sched.add(notif)
+        self.sched.scatter_master_notifications()
+        self.sched.get_to_run_checks(False, True)
+        # A change of the system clock does not touch it either
+        self.sched.sched_daemon.compensate_system_time_change(3600)
+        self.assertIsNone(notif.t_to_go)
 
     def test_livestatus_shows_no_next_check(self):
         # One object without a next check must not break the queries on all of them

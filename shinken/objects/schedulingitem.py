@@ -1540,6 +1540,15 @@ class SchedulingItem(Item):
             # downtime/flap/etc do not change the notification number
             next_notif_nb = self.current_notification_number
 
+        # The notification period has no future valid time: this notification can never be
+        # sent. An empty period (like "none") is a choice, nothing to say about it.
+        if t is None:
+            if type == 'PROBLEM' and self.notification_period.dateranges:
+                logger.warning("[%s::%s] no valid time within a year in the notification "
+                               "period '%s', this problem is not notified", self.my_type,
+                               self.get_full_name(), self.notification_period.get_name())
+            return
+
         n = Notification(type, 'scheduled', 'VOID', None, self, None, t,
                          timeout=cls.notification_timeout,
                          notif_nb=next_notif_nb)

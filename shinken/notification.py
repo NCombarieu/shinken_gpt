@@ -163,7 +163,8 @@ class Notification(Action, metaclass=AutoSlots):
 
 
     def is_launchable(self, t):
-        return t >= self.t_to_go
+        # No time to go (it can come from the retention): never launched
+        return self.t_to_go is not None and t >= self.t_to_go
 
 
     def is_administrative(self):
