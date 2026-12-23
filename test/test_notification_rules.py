@@ -1244,6 +1244,25 @@ define service{
             self.wait(60)
             self.assertEqual([], self.messages())
 
+    def test_command_for_a_host(self):
+        self.start("""
+define host{
+    use                     a-host
+    host_name               web
+    notification_period     day
+    check_interval          5
+}
+""", '20:00')
+        self.wait(6)
+        self.codes[self.host('web')] = DOWN
+        self.wait(30)
+        self.assertEqual([], self.messages())
+        self.command('CHANGE_HOST_NOTIFICATION_TIMEPERIOD;web;24x7')
+        self.wait(1)
+        self.assertEqual(['web DOWN'], self.messages())
+        self.command('CHANGE_HOST_NOTIFICATION_TIMEPERIOD;web;nowhere')
+        self.assertEqual('24x7', self.host('web').notification_period.get_name())
+
     def test_other_way(self):
         self.start_problem()
         self.command('CHANGE_SVC_NOTIFICATION_TIMEPERIOD;srv;web;24x7')

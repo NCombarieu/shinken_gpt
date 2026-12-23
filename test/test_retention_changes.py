@@ -96,13 +96,7 @@ class TestRetentionChanges(ConfFromText):
     def change_all(self):
         for _, kind, name in self.items:
             for line in COMMANDS:
-                if kind == 'HOST' and '_NOTIFICATION_TIMEPERIOD' in line:
-                    continue
                 self.command(line % {'kind': kind, 'name': name})
-        # There is no command for this one: like the command for a service
-        if self.host.notification_period.get_name() != 'work':
-            self.host.set_modified('notification_period')
-            self.host.notification_period = self.sched.timeperiods.find_by_name('work')
 
     def values(self, item):
         return (item.check_interval, item.retry_interval, item.max_check_attempts,

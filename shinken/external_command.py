@@ -154,6 +154,8 @@ class ExternalCommandManager:
             {'global': False, 'args': ['host', 'command']},
         'CHANGE_HOST_MODATTR':
             {'global': False, 'args': ['host', 'to_int']},
+        'CHANGE_HOST_NOTIFICATION_TIMEPERIOD':
+            {'global': False, 'args': ['host', 'time_period']},
         'CHANGE_MAX_HOST_CHECK_ATTEMPTS':
             {'global': False, 'args': ['host', 'to_int']},
         'CHANGE_MAX_SVC_CHECK_ATTEMPTS':
@@ -1130,6 +1132,16 @@ class ExternalCommandManager:
     def CHANGE_HOST_MODATTR(self, host, value):
         self.change_modified_attributes(host, value)
 
+    def change_notification_period(self, item, notification_timeperiod):
+        item.set_modified("MODATTR_NOTIFICATION_TIMEPERIOD")
+        item.notification_period = notification_timeperiod
+        item.plan_waiting_notifications()
+        self.sched.get_and_register_status_brok(item)
+
+    # CHANGE_HOST_NOTIFICATION_TIMEPERIOD;<host_name>;<notification_timeperiod>
+    def CHANGE_HOST_NOTIFICATION_TIMEPERIOD(self, host, notification_timeperiod):
+        self.change_notification_period(host, notification_timeperiod)
+
     # CHANGE_MAX_HOST_CHECK_ATTEMPTS;<host_name>;<check_attempts>
     def CHANGE_MAX_HOST_CHECK_ATTEMPTS(self, host, check_attempts):
         if self.is_below(check_attempts, 1, "maximum number of check attempts", host):
@@ -1219,10 +1231,7 @@ class ExternalCommandManager:
     # CHANGE_SVC_NOTIFICATION_TIMEPERIOD;<host_name>;
     # <service_description>;<notification_timeperiod>
     def CHANGE_SVC_NOTIFICATION_TIMEPERIOD(self, service, notification_timeperiod):
-        service.set_modified("MODATTR_NOTIFICATION_TIMEPERIOD")
-        service.notification_period = notification_timeperiod
-        service.plan_waiting_notifications()
-        self.sched.get_and_register_status_brok(service)
+        self.change_notification_period(service, notification_timeperiod)
 
     @staticmethod
     def delay_notification(item, notification_time):
