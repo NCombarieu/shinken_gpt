@@ -76,5 +76,54 @@ define checkmodulation{
         self.assertNotIn('secret', self.logs())
 
 
+class TestUnknownOptionalCommands(ConfFromText):
+    """The scheduler died the first time that it used one of them."""
+
+    def run_checks(self, params='', host='', service=''):
+        self.load(HOST % (host, service), params)
+        self.assert_correct()
+        self.host = self.sched.hosts.find_by_name('h1')
+        self.service = self.sched.services.find_srv_by_name_and_hostname('h1', 's1')
+        self.host.act_depend_of = []
+        self.service.act_depend_of = []
+        self.scheduler_loop(2, [[self.host, 2, 'down | a=1'], [self.service, 2, 'bad | a=1']])
+        self.assertEqual(('DOWN', 'CRITICAL'), (self.host.state, self.service.state))
+
+    def test_commands_of_shinken_cfg(self):
+        for prop, option in (('ocsp_command', 'obsess_over_services'),
+                             ('ochp_command', 'obsess_over_hosts'),
+                             ('host_perfdata_command', 'process_performance_data'),
+                             ('service_perfdata_command', 'process_performance_data'),
+                             ('global_host_event_handler', 'enable_event_handlers'),
+                             ('global_service_event_handler', 'enable_event_handlers')):
+            with self.subTest(prop=prop):
+                self.run_checks('%s=nothing!secret\n%s=1\n' % (prop, option),
+                                'event_handler_enabled 1\n obsess_over_host 1',
+                                'event_handler_enabled 1\n obsess_over_service 1')
+                self.assertIn("the %s 'nothing' is ignored, it is not a defined command" % prop,
+                              self.logs())
+                self.assertNotIn('secret', self.logs())
+
+    def test_snapshot_command(self):
+        options = ('snapshot_command nothing!secret\n snapshot_enabled 1\n'
+                   ' snapshot_period 24x7\n snapshot_criteria ')
+        self.run_checks(host=options + 'd', service=options + 'c')
+        for name in ('host::h1', 'service::s1'):
+            self.assertIn("[%s] the snapshot_command 'nothing' is ignored" % name, self.logs())
+        self.assertNotIn('secret', self.logs())
+
+    def test_maintenance_check_command(self):
+        for command in ('maintenance_check_command nothing!secret', ''):
+            with self.subTest(command=command):
+                options = ('%s\n maintenance_checks_enabled 1\n maintenance_check_period 24x7\n'
+                           ' maintenance_check_interval 5' % command)
+                self.run_checks(host=options, service=options)
+                for item in (self.host, self.service):
+                    item.schedule_standard_check('maintenance', force=True)
+                self.assertEqual(bool(command),
+                                 "maintenance_check_command 'nothing' is ignored" in self.logs())
+                self.assertIn('maintenance_checks_enabled is ignored without', self.logs())
+
+
 if __name__ == '__main__':
     unittest.main()

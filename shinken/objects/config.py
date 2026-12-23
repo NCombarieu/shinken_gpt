@@ -820,6 +820,7 @@ class Config(Item):
         random.seed(time.time())
         self.magic_hash = random.randint(1, 100000)
         self.configuration_errors = []
+        self.configuration_warnings = []
         self.triggers_dirs = []
         self.triggers = Triggers({})
         self.packs_dirs = []
@@ -1274,12 +1275,11 @@ class Config(Item):
         self.services.optimize_service_search(self.hosts)
 
         # First linkify myself like for some global commands
-        self.linkify_one_command_with_commands(self.commands, 'ocsp_command')
-        self.linkify_one_command_with_commands(self.commands, 'ochp_command')
-        self.linkify_one_command_with_commands(self.commands, 'host_perfdata_command')
-        self.linkify_one_command_with_commands(self.commands, 'service_perfdata_command')
-        self.linkify_one_command_with_commands(self.commands, 'global_host_event_handler')
-        self.linkify_one_command_with_commands(self.commands, 'global_service_event_handler')
+        for prop in ('ocsp_command', 'ochp_command', 'host_perfdata_command',
+                     'service_perfdata_command', 'global_host_event_handler',
+                     'global_service_event_handler'):
+            self.linkify_one_command_with_commands(self.commands, prop)
+            self.ignore_unknown_command(prop)
 
         # print "Hosts"
         # link hosts with timeperiods and commands
@@ -1978,6 +1978,9 @@ class Config(Item):
             r = False
             logger.error("[config] conflict_policy must be loose or strict, not '%s'",
                          self.conflict_policy)
+
+        for warning in self.configuration_warnings:
+            logger.warning("[config] %s", warning)
 
         # These ones do not show the errors of their container below
         for container in (self.modules, self.timeperiods, self.triggers):

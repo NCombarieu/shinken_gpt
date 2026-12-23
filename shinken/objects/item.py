@@ -687,6 +687,20 @@ Like temporary attributes such as "imported_from", etc.. """
                 setattr(self, prop, None)
 
 
+    def ignore_unknown_command(self, prop):
+        """Forget the command of a directive when no command has this name.
+
+        The scheduler would die the first time that it uses it. It is only a
+        warning, as such a configuration has always been accepted.
+        """
+        command = getattr(self, prop, None)
+        if command and not command.is_valid():
+            self.configuration_warnings.append(
+                "the %s '%s' is ignored, it is not a defined command"
+                % (prop, command.get_command_name()))
+            setattr(self, prop, None)
+
+
     # We look at the 'trigger' prop and we create a trigger for it
     def explode_trigger_string_into_triggers(self, triggers):
         src = getattr(self, 'trigger', '')
@@ -1397,6 +1411,20 @@ class Items(object):
                     setattr(i, prop, cmdCall)
                 else:
                     setattr(i, prop, None)
+
+
+    def linkify_optional_commands(self, commands):
+        """Link the commands that a host or a service can live without."""
+        for prop in ('snapshot_command', 'maintenance_check_command'):
+            self.linkify_one_command_with_commands(commands, prop)
+            for i in self:
+                i.ignore_unknown_command(prop)
+        for i in self:
+            if getattr(i, 'maintenance_checks_enabled', False) and \
+                    getattr(i, 'maintenance_check_command', None) is None:
+                i.configuration_warnings.append(
+                    'maintenance_checks_enabled is ignored without a maintenance_check_command')
+                i.maintenance_checks_enabled = False
 
 
     # Link a command list (commands with , between) in real CommandCalls

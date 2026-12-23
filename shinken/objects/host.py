@@ -1493,8 +1493,7 @@ class Hosts(Items):
         self.linkify_h_by_hg(hostgroups)
         self.linkify_one_command_with_commands(commands, 'check_command')
         self.linkify_one_command_with_commands(commands, 'event_handler')
-        self.linkify_one_command_with_commands(commands, 'snapshot_command')
-        self.linkify_one_command_with_commands(commands, 'maintenance_check_command')
+        self.linkify_optional_commands(commands)
 
         self.linkify_with_contacts(contacts)
         self.linkify_h_by_realms(realms)
