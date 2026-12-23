@@ -453,6 +453,25 @@ define service{
         self.wait(24 * 60)
         self.assertEqual([], self.messages())
 
+    def test_first_notification_delay_without_period(self):
+        self.start("""
+define host{
+    use                         a-host
+    host_name                   web
+    notification_period         null
+    first_notification_delay    30
+}
+""")
+        web = self.host('web')
+        self.assertIsNone(web.notification_period)
+        self.wait(6)
+        self.codes[web] = DOWN
+        self.wait(20)
+        self.assertEqual('HARD', web.state_type)
+        self.assertEqual([], self.messages())
+        self.wait(20)
+        self.assertEqual(['web DOWN'], self.messages())
+
 
 class TestOneNotification(NotificationTest):
     """notification_interval 0: one message by problem, but one for each problem."""

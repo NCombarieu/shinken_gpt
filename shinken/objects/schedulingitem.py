@@ -1626,7 +1626,7 @@ class SchedulingItem(Item):
                     t_wished = last_time_non_ok_or_up + \
                         self.first_notification_delay * cls.interval_length
             if self.notification_period is None:
-                t = int(now)
+                t = int(t_wished)
             else:
                 t = self.notification_period.get_next_valid_time_from_t(t_wished)
         else:
