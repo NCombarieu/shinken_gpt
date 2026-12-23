@@ -100,8 +100,8 @@ python integration/e2e_ha.py                    # environ 2 minutes, absent de l
 bash integration/podman-lab.sh                  # construit l'image et lance six conteneurs
 ```
 
-`e2e_smoke.py` et `e2e_ha.py` lancent de vrais daemons : arrêtez d'abord un Shinken qui
-tourne sur la même machine, ou donnez `--port-offset 10000` au premier.
+`e2e_smoke.py` prend les ports habituels : si un Shinken tourne déjà sur la machine,
+ajoutez `--port-offset 10000`. `e2e_ha.py` prend des ports libres.
 
 Construisez et essayez les paquets de chaque distribution :
 
@@ -136,7 +136,8 @@ version.
 
 ## 7. Construire ce qui sera installé
 
-Partez du commit étiqueté, sans modification locale (`git status` vide) :
+Partez du commit étiqueté, sans modification locale (`git status` vide). Reconstruisez
+les paquets à partir de ce commit, avec la boucle de l'étape 5, puis :
 
 ```bash
 git checkout py3-<numéro>
