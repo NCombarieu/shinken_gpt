@@ -302,6 +302,12 @@ class TestActionCollection(unittest.TestCase):
         lines = [a.output] + a.long_output.splitlines()
         self.assertEqual(['out %06d %s' % (i, 'x' * 100) for i in range(3000)], lines)
 
+    def test_command_with_a_huge_output_is_not_slowed_down(self):
+        a = self.run_command("echo OK; head -c 20000000 /dev/zero | tr '\\0' x; echo end >&2")
+        self.assertEqual(('done', 'OK'), (a.status, a.output))
+        self.assertIn('output truncated', a.long_output)
+        self.assertLess(self.duration, 5)
+
     def test_output_encodings(self):
         # Written in octal by printf: UTF-8, latin-1, cp1252 quote, both in one output
         for written, expected in ((r'caf\303\251 25\302\260C | t=1', 'caf\xe9 25\xb0C'),

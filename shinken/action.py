@@ -140,10 +140,11 @@ class __Action(object):
                 data += chunk[:room]
                 if len(chunk) > room:
                     self._truncated_at = limit
-                elif len(chunk) >= READ_SIZE // 2:
+                if len(chunk) >= READ_SIZE // 2:
                     # The pipe can be full (pages may be half used), so the
-                    # command may be waiting for us: come back soon
-                    self.wait_time = 0.0001
+                    # command may be waiting for us: come back soon. A little
+                    # later if the output is dropped: it may never stop
+                    self.wait_time = 0.0001 if self._truncated_at is None else 0.002
             else:
                 at_the_end = False
         return at_the_end
