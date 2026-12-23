@@ -197,7 +197,8 @@ lui, une seule expression mal choisie peut bloquer le module.
 
 - `Sort:` et `Offset:` ne sont pas pris en charge : l'en-tête est ignoré. Triez
   du côté du client.
-- Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur.
+- Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur : des clients
+  comme Multisite en demandent, et ont besoin des autres colonnes.
 - Une attente (`WaitCondition`) sans `WaitTimeout` s'arrête, sans réponse, dès
   que le client ferme son envoi, ce que fait `nc -N`. Ajoutez
   `WaitTimeout: <millisecondes>`.
