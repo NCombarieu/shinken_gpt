@@ -171,6 +171,40 @@ class TestNumbers(ConfFromText):
         self.assertEqual(['old'], [c.comment for c in hosts[1].comments if c.entry_type == 1])
         self.assertEqual(([], 1), (hosts[0].downtimes, len(hosts[1].downtimes)))
 
+    def test_downtimes_of_the_contacts(self):
+        """Each scheduler has a copy of them: one number, whatever they did before"""
+        one, two = self.start_scheduler(0), self.start_scheduler(1)
+        now = int(time.time())
+        command = 'SCHEDULE_CONTACT_DOWNTIME;%%s;%d;%d;admin;away' % (now, now + 600)
+        self.command('SCHEDULE_CONTACT_DOWNTIME;bob;1;2;admin;over', scheds=[one])
+        self.assertEqual({}, one.contact_downtimes)
+        self.command(command % 'ann', scheds=[one, two])
+        self.command(command % 'bob', scheds=[two, one])
+
+        def look():
+            for sched in one, two:
+                downtimes = {name: sched.contacts.find_by_name(name).downtimes
+                             for name in ('ann', 'bob')}
+                self.assertEqual({dt.id: dt for name in downtimes for dt in downtimes[name]},
+                                 sched.contact_downtimes)
+                yield {name: [(dt.id, dt.is_in_effect) for dt in downtimes[name]]
+                       for name in downtimes}
+        first, second = look()
+        self.assertEqual(first, second)
+        self.assertEqual([1, 1], [len(first['ann']), len(first['bob'])])
+        self.command('DEL_CONTACT_DOWNTIME;%d' % first['ann'][0][0], scheds=[one, two])
+        for downtimes in look():
+            self.assertEqual({'ann': [], 'bob': first['bob']}, downtimes)
+        # The same one, twice, and again after its end
+        self.command(command % 'ann', command % 'ann', scheds=[one, two])
+        self.assertEqual([first, first], list(look()))
+        for lines in ['DEL_CONTACT_DOWNTIME;%d' % first['ann'][0][0]], [command % 'ann']:
+            for sched in one, two:
+                sched.run_external_command('[%d] %s' % (now, lines[0]))
+        for sched in one, two:
+            sched.update_downtimes_and_comments()
+        self.assertEqual([first, first], list(look()))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -418,6 +418,8 @@ Shinken ChangeLog
         Fix: avec plusieurs schedulers, effacer un commentaire ou un downtime n'efface plus
              celui d'un autre hôte : leurs numéros sont tous différents. Les commentaires
              déjà posés gardent leur petit numéro.
+        Fix: DEL_CONTACT_DOWNTIME enlève le même downtime de contact dans tous les
+             schedulers.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
         Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
              le plus ancien se chargent à plusieurs.

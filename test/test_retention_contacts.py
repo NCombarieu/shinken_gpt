@@ -8,8 +8,6 @@ import time
 
 from conf_from_text import ConfFromText, contacts, unittest
 
-from shinken.contactdowntime import ContactDowntime
-
 PERIODS = """
 define timeperiod{
     timeperiod_name never
@@ -83,7 +81,6 @@ class TestRetentionContacts(ConfFromText):
                      'SCHEDULE_CONTACT_DOWNTIME;ann;%d;%d;admin;later' % (now + 5000, now + 6000))
         self.sched.update_downtimes_and_comments()
         ids = [dt.id for dt in self.contact('ann').downtimes]
-        ContactDowntime.id = 1
 
         ann = self.restart()[0]
         self.assertEqual(ids, [dt.id for dt in ann.downtimes])
@@ -95,7 +92,7 @@ class TestRetentionContacts(ConfFromText):
         self.assertEqual([], self.contact('bob').downtimes)
         # A new one does not take the id of another one
         self.command('SCHEDULE_CONTACT_DOWNTIME;bob;%d;%d;admin;x' % (now, now + 600))
-        self.assertGreater(self.contact('bob').downtimes[0].id, max(ids))
+        self.assertNotIn(self.contact('bob').downtimes[0].id, ids)
 
         # It is effective, it ends, and the other one can be cancelled
         self.assertFalse(self.notified())

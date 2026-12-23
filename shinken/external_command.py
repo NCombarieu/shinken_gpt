@@ -1978,6 +1978,8 @@ class ExternalCommandManager:
     # SCHEDULE_CONTACT_DOWNTIME;<contact_name>;<start_time>;<end_time>;<author>;<comment>
     def SCHEDULE_CONTACT_DOWNTIME(self, contact, start_time, end_time, author, comment):
         dt = ContactDowntime(contact, start_time, end_time, author, comment)
+        # The same command, a second time
+        self.sched.del_contact_downtime(dt.id)
         contact.add_downtime(dt)
         self.sched.add(dt)
         self.sched.get_and_register_status_brok(contact)
