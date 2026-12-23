@@ -100,21 +100,30 @@ class RateLimiter(object):
     period.
     """
 
+    MIN_LIMIT = 100
+
     def __init__(self, period=60):
         self.period = period
         self.last_times = {}
+        # Above this number of subjects, forget the old ones
+        self.limit = self.MIN_LIMIT
 
     def allows(self, subject):
         now = time.monotonic()
         if now - self.last_times.get(subject, -self.period) < self.period:
             return False
-        # Forget the old subjects, so that the table does not grow. A new table each time:
-        # another thread can be reading this one.
-        last_times = {other: last for other, last in self.last_times.items()
-                      if now - last < self.period}
-        last_times[subject] = now
-        self.last_times = last_times
+        self.last_times[subject] = now
+        if len(self.last_times) > self.limit:
+            self.forget_old_subjects(now)
         return True
+
+    def forget_old_subjects(self, now):
+        """The table does not grow for ever. Not called for each new subject: it is long."""
+        # copy() is atomic: another thread can be adding a subject. No lock, a process that is
+        # forked at the wrong time would wait for ever.
+        self.last_times = {subject: last for subject, last in self.last_times.copy().items()
+                           if now - last < self.period}
+        self.limit = max(self.MIN_LIMIT, 2 * len(self.last_times))
 
 
 # One warning per hour and per queue

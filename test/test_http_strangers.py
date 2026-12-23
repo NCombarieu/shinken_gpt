@@ -407,19 +407,45 @@ def test_malformed_address_does_not_write_a_traceback(port, capfd):
     assert "Traceback" not in capfd.readouterr().err
 
 
-def test_table_of_a_rate_limiter_never_changes():
-    """The threads of the server share it: one could be reading the table."""
+class HashedSubject(str):
+    """Calls something each time a table looks for it, or stores it"""
+
+    on_hash = staticmethod(lambda: None)
+
+    def __hash__(self):
+        self.on_hash()
+        return super().__hash__()
+
+
+def test_rate_limiter_with_several_threads(monkeypatch):
+    """The threads of the server share it: one can add a subject at any time."""
     limiter = RateLimiter()
-    tables = []
+    others = iter(range(10 ** 6))
+    monkeypatch.setattr(HashedSubject, "on_hash", staticmethod(
+        lambda: limiter.last_times.update({next(others): time.monotonic()})))
+    subjects = [HashedSubject(number) for number in range(1000)]
+    assert all([limiter.allows(subject) for subject in subjects])
+    assert not any([limiter.allows(subject) for subject in subjects])
 
-    class Subject(str):
-        def __hash__(self):
-            tables.append((limiter.last_times, len(limiter.last_times)))
-            return super().__hash__()
 
-    assert limiter.allows(Subject("a")) and limiter.allows(Subject("b"))
-    assert not limiter.allows("a")
-    assert [len(table) for table, _ in tables] == [length for _, length in tables]
+def test_rate_limiter_with_many_subjects(monkeypatch):
+    """A new subject has the same cost whatever the number of the others is."""
+    hashes = []
+    monkeypatch.setattr(HashedSubject, "on_hash", staticmethod(lambda: hashes.append(1)))
+    limiter = RateLimiter()
+    assert all([limiter.allows(HashedSubject(number)) for number in range(5000)])
+    assert len(hashes) < 10 * 5000
+
+
+def test_rate_limiter_forgets_the_old_subjects(monkeypatch):
+    limiter = RateLimiter(period=60)
+    now = [1000]
+    monkeypatch.setattr("shinken.misc.common.time.monotonic", lambda: now[0])
+    for _ in range(50):
+        now[0] += 60
+        assert all([limiter.allows((now[0], number)) for number in range(1000)])
+        assert not limiter.allows((now[0], 0))
+        assert len(limiter.last_times) <= 3000
 
 
 def test_shutdown_does_not_wait_for_silent_clients(api):
