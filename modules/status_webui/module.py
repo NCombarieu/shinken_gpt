@@ -21,6 +21,7 @@ from typing import Any
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
+from shinken.misc.reloadwatch import ReloadWatch
 
 properties = {
     "daemons": ["broker"],
@@ -65,10 +66,6 @@ CONFIGURATION_BROKS = frozenset((
 # Broks that only a living scheduler sends: the arbiter and the broker send some
 # too, logs for example. Without a check, the last one comes every 10 seconds.
 SCHEDULER_BROKS = CONFIGURATION_BROKS | frozenset(STATUS_BROKS) | {"update_program_status"}
-# During a reload, a host can go from one scheduler to another. If its previous one is the first
-# to send its new objects, the page keeps the host until the others have sent theirs, or for
-# this number of seconds
-RELOAD_TIME = 30
 # After this number of seconds, the page says that the scheduler is silent
 SILENT_AFTER = 60
 
@@ -163,10 +160,11 @@ class StatusWebUI(BaseModule):
         # any more
         self._owners: dict[tuple[str, str], Any] = {}
         self._received: dict[Any, set[tuple[str, str]]] = {}
-        # The objects that their scheduler does not have any more, and until when we wait for
-        # another one to give them; when each scheduler gave all its objects
-        self._missing: dict[tuple[str, str], float] = {}
-        self._reloaded: dict[Any, float] = {}
+        # During a reload, an object can go from one scheduler to another. If its previous one
+        # is the first to send its new objects, the page keeps it until we know that nobody
+        # will send it
+        self._missing: set[tuple[str, str]] = set()
+        self._reloads = ReloadWatch()
         self._events: deque[dict[str, Any]] = deque(maxlen=200)
         self._server: StatusServer | None = None
         self._server_thread: threading.Thread | None = None
@@ -262,13 +260,15 @@ class StatusWebUI(BaseModule):
                 self._update_status(brok_type, brok.data, instance_id, now)
             elif brok_type == "program_status":
                 self._received[instance_id] = set()
+                self._reloads.started(instance_id, brok.data)
             elif brok_type == "initial_broks_done":
-                self._reloaded[instance_id] = time.monotonic()
+                self._reloads.done(instance_id)
                 self._note_missing(instance_id)
             elif brok_type == "clean_all_my_instance_id" and brok.data.get("removed"):
                 # The arbiter does not know this scheduler any more
                 self._received[instance_id] = set()
                 self._note_missing(instance_id)
+                self._reloads.removed(instance_id)
                 self._schedulers.pop(instance_id, None)
 
     def _update_status(self, brok_type, data, instance_id, now):
@@ -283,7 +283,7 @@ class StatusWebUI(BaseModule):
             return
         if brok_type in CONFIGURATION_BROKS:
             self._owners[kind, name] = instance_id
-            self._missing.pop((kind, name), None)
+            self._missing.discard((kind, name))
         elif self._owners.setdefault((kind, name), instance_id) != instance_id:
             return  # it was reloaded, and now another scheduler has this object
         entries = self._hosts if kind == "host" else self._services
@@ -302,21 +302,17 @@ class StatusWebUI(BaseModule):
         received = self._received.pop(instance_id, None)
         if received is None:  # we did not see the beginning
             return
-        deadline = time.monotonic() + RELOAD_TIME
-        for key, owner in self._owners.items():
-            if owner == instance_id and key not in received:
-                self._missing.setdefault(key, deadline)
+        self._missing.update(key for key, owner in self._owners.items()
+                             if owner == instance_id and key not in received)
 
     def _forget_deleted(self):
         """Remove the objects that no scheduler has any more."""
-        now = time.monotonic()
-        complete = all(self._reloaded.get(instance_id, float("-inf")) + RELOAD_TIME > now
-                       for instance_id in self._schedulers)
-        for key in [key for key, deadline in self._missing.items()
-                    if complete or now > deadline]:
-            del self._missing[key], self._owners[key]
-            kind, name = key
+        if not self._reloads.is_over():
+            return
+        for kind, name in self._missing:
+            del self._owners[kind, name]
             del (self._hosts if kind == "host" else self._services)[name]
+        self._missing.clear()
 
     def health(self, now=None):
         """Return ``(healthy, reason)`` for the /healthz endpoint.

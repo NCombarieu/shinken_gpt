@@ -44,10 +44,11 @@ class ReloadTest(BigLivestatusTest):
 
     def setUp(self):
         super(ReloadTest, self).setUp()
-        patch = mock.patch('shinken.misc.regenerator.time', types.SimpleNamespace(
-            time=time.time, monotonic=lambda: ReloadTest.clock))
-        patch.start()
-        self.addCleanup(patch.stop)
+        for module in ('regenerator', 'reloadwatch'):
+            patch = mock.patch('shinken.misc.%s.time' % module, types.SimpleNamespace(
+                time=time.time, monotonic=lambda: ReloadTest.clock))
+            patch.start()
+            self.addCleanup(patch.stop)
         self.play(self.initial_broks())
         self.addCleanup(self.play, self.initial_broks())
 
@@ -252,6 +253,11 @@ class TestReload(ReloadTest):
 class TestReloadOfOneInstance(ReloadTest):
     """Two schedulers: the reload of one of them must not disturb the other."""
 
+    def setUp(self):
+        super(TestReloadOfOneInstance, self).setUp()
+        # The other tests of this class have the same regenerator
+        self.addCleanup(self.remove, 1)
+
     def stream(self, instance, is_mine):
         """What the scheduler of this instance sends."""
         broks = []
@@ -338,6 +344,99 @@ class TestReloadOfOneInstance(ReloadTest):
         self.assertEqual([], self.rows(hosts))
         self.assertEqual([[0]], self.rows(services))
         self.assertEqual(2, len(self.rows('GET status\n')))
+
+    def of_instances(self, count, instance, is_mine):
+        """The stream of a scheduler, when the arbiter knows this number of them."""
+        broks = self.stream(instance, is_mine)
+        for brok in broks:
+            if brok.type == 'program_status':
+                brok.data['nb_instances'] = count
+        return broks
+
+    def is_alive(self, instance):
+        brok = Brok('update_program_status', {'instance_id': instance})
+        brok.prepare()
+        self.play([brok])
+
+    def remove(self, instance):
+        brok = Brok('clean_all_my_instance_id', {'instance_id': instance, 'removed': True})
+        brok.prepare()
+        self.play([brok])
+
+    def test_new_scheduler(self):
+        """The first one gives a half of its hosts to a scheduler that we do not know yet."""
+        def nobody(host_name):
+            return False
+
+        self.play(self.of_instances(1, 0, nobody))
+        expected = self.answers()
+        self.assertEqual(12, len(expected[HOSTS]))
+
+        def check():
+            self.assertEqual(expected, self.answers())
+
+        self.later(3600)
+        self.play(self.of_instances(2, 0, self.odd), check)
+        self.later(2)
+        self.is_alive(0)
+        self.play(self.of_instances(2, 1, self.odd), check)
+        self.assertEqual({'test_host_00%d' % i for i in range(1, 10, 2)} | {'test_router_1'},
+                         {host.host_name for host in self.rg.hosts if host.instance_id == 1})
+        self.assertEqual({0, 1}, {host.instance_id for host in self.rg.hosts})
+
+        # It never comes: down, or another broker has it
+        self.remove(1)
+        self.play(self.of_instances(1, 0, nobody))
+        self.later(3600)
+        self.play(self.of_instances(2, 0, self.odd), check)
+        self.later(29)
+        self.is_alive(0)
+        check()
+        self.later(2)
+        self.is_alive(0)
+        self.assertEqual(6, len(self.rows(HOSTS)))
+
+    def test_deleted_host_with_all_the_schedulers(self):
+        """Nobody to wait for: it disappears with the last objects."""
+        def nobody(host_name):
+            return False
+
+        self.play(self.of_instances(1, 0, nobody))
+        self.later(3600)
+        self.play([brok for brok in self.of_instances(1, 0, nobody)
+                   if brok.data.get('host_name') != 'test_host_002'])
+        self.assertEqual(11, len(self.rows(HOSTS)))
+
+    def test_two_reloads_together(self):
+        def is_mine(host_name):
+            return self.odd(host_name) != (host_name in moved)
+
+        moved = ()
+        for instance in (0, 1):
+            self.play(self.of_instances(2, instance, is_mine))
+        expected = self.answers()
+
+        def check():
+            self.assertEqual(expected, self.answers())
+
+        for order, host_name in (((0, 1), 'test_host_002'), ((1, 0), 'test_host_003'),
+                                 ((1, 0), 'test_host_002'), ((0, 1), 'test_host_004')):
+            with self.subTest(order=order, host_name=host_name):
+                self.later(15)
+                moved = () if moved else (host_name,)
+                for instance in order:
+                    self.play(self.of_instances(2, instance, is_mine), check)
+                    self.later(1)
+                    self.is_alive(0)
+                    check()
+                for host in self.rg.hosts:
+                    self.assertEqual(int(is_mine(host.host_name)), host.instance_id)
+
+        # A host that is really deleted disappears with the last objects
+        self.later(5)
+        for instance, count in ((0, 12), (1, 11)):
+            self.play(self.stream_without('test_host_002', instance))
+            self.assertEqual(count, len(self.rows(HOSTS)))
 
     def test_ids_of_the_other_instance(self):
         """The arbiter numbers all the hosts again, but one scheduler is late, or down."""
@@ -431,16 +530,11 @@ class TestReloadOfOneInstance(ReloadTest):
         self.play(broks)
         self.assertIn(['deleted'], self.rows(OTHERS[2]))
 
-        def remove(instance):
-            brok = Brok('clean_all_my_instance_id', {'instance_id': instance, 'removed': True})
-            brok.prepare()
-            self.play([brok])
-
-        remove(7)  # we never had it
+        self.remove(7)  # we never had it
         self.assertEqual(12, len(self.rows(HOSTS)))
         # The other scheduler may be about to send its hosts
         self.later(60)
-        remove(1)
+        self.remove(1)
         self.assertEqual(1, len(self.rows('GET status\n')))
         self.assertEqual(12, len(self.rows(HOSTS)))
         self.play(self.stream(0, self.odd))

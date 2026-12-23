@@ -243,9 +243,9 @@ class TestPublicFields(WebUITest, ConfFromText):
 
 class TestDeletedObjects(WebUITest):
 
-    def initial_broks(self, instance_id, names):
+    def initial_broks(self, instance_id, names, nb_instances=0):
         self.brok('clean_all_my_instance_id', {'instance_id': instance_id})
-        self.brok('program_status', {'instance_id': instance_id})
+        self.brok('program_status', {'instance_id': instance_id, 'nb_instances': nb_instances})
         for name in names:
             self.brok('initial_host_status', {'instance_id': instance_id, 'host_name': name})
             self.brok('initial_service_status', {'instance_id': instance_id, 'host_name': name,
@@ -262,10 +262,11 @@ class TestDeletedObjects(WebUITest):
         self.initial_broks(1, ['srv-1', 'srv-2'])
         self.initial_broks(2, ['srv-3'])
         self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
-        self.initial_broks(1, ['srv-1', 'srv-4'])
-        self.assertEqual(['srv-1', 'srv-3', 'srv-4'], self.names())
-        self.initial_broks(1, [])
-        self.assertEqual(['srv-3'], self.names())
+        for names, expected in ((['srv-1', 'srv-4'], ['srv-1', 'srv-3', 'srv-4']),
+                                ([], ['srv-3'])):
+            self.initial_broks(1, names)
+            self.initial_broks(2, ['srv-3'])
+            self.assertEqual(expected, self.names())
 
     def test_host_moved_to_another_scheduler(self):
         self.initial_broks(1, ['srv-1', 'srv-2'])
@@ -292,6 +293,47 @@ class TestDeletedObjects(WebUITest):
             self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
             clock[0] += 31
             self.assertEqual(['srv-2', 'srv-3'], self.names())
+
+    def test_host_that_moves_to_a_new_scheduler(self):
+        clock = [100000.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.initial_broks(0, ['srv-1', 'srv-2'], 1)
+            clock[0] += 3600
+            self.initial_broks(0, ['srv-1'], 2)
+            clock[0] += 9
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            self.initial_broks(1, ['srv-2'], 2)
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            # The next one never comes: it is down, or another broker has it
+            clock[0] += 3600
+            self.initial_broks(0, [], 3)
+            self.initial_broks(1, ['srv-2'], 3)
+            clock[0] += 29
+            self.assertEqual(['srv-1', 'srv-2'], self.names())
+            clock[0] += 2
+            self.assertEqual(['srv-2'], self.names())
+
+    def test_host_that_moves_with_two_reloads_together(self):
+        clock = [100000.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            self.initial_broks(0, ['srv-1', 'srv-2', 'srv-4'], 2)
+            self.initial_broks(1, ['srv-3'], 2)
+            for new in ({0: ['srv-1'], 1: ['srv-2', 'srv-3', 'srv-4']},
+                        {1: ['srv-3', 'srv-4'], 0: ['srv-1', 'srv-2']},
+                        {1: ['srv-3'], 0: ['srv-1', 'srv-2', 'srv-4']}):
+                clock[0] += 10
+                for instance_id, names in new.items():
+                    self.initial_broks(instance_id, names, 2)
+                    self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            # The second one begins before the end of the first one: wait again
+            for _ in range(2):
+                clock[0] += 25
+                self.initial_broks(0, ['srv-1', 'srv-2'], 2)
+                self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            clock[0] += 25
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
+            self.initial_broks(1, ['srv-3', 'srv-4'], 2)
+            self.assertEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4'], self.names())
 
     def test_late_result_of_the_previous_scheduler(self):
         self.initial_broks(1, ['srv-1', 'srv-2'])

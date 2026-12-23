@@ -205,6 +205,7 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 | `shinken/trigger_functions.py`, `shinken/objects/trigger.py` | triggers : code Python lancé par le scheduler après un résultat |
 | `shinken/discovery/` | outil de découverte, peu couvert par les tests |
 | `shinken/misc/regenerator.py`, `shinken/misc/datamanager.py` | reconstruit l'état de la supervision à partir des broks, pour les modules du broker |
+| `shinken/misc/reloadwatch.py` | dit aux modules du broker, pendant un rechargement, quand un hôte est vraiment supprimé |
 | `containers/entrypoint.sh` | point d'entrée de l'image |
 
 ## Pour commencer à lire le code

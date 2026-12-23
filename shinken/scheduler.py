@@ -1418,6 +1418,8 @@ class Scheduler(object):
         data = {"is_running": 1,
                 "instance_id": self.instance_id,
                 "instance_name": self.instance_name,
+                # 0: an old arbiter did not say it
+                "nb_instances": getattr(self.conf, 'nb_instances', 0),
                 "last_alive": now,
                 "interval_length": self.conf.interval_length,
                 "program_start": self.program_start,

@@ -2395,6 +2395,8 @@ class Config(Item):
             # we need a deepcopy because each conf
             # will have new hostgroups
             cur_conf.id = i
+            # The modules of the broker look for the schedulers that did not send their objects
+            cur_conf.nb_instances = nb_parts
             cur_conf.commands = self.commands
             cur_conf.timeperiods = self.timeperiods
             # Create hostgroups with just the name and same id, but no members
