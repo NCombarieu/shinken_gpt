@@ -15,9 +15,11 @@ ROLES = ("scheduler", "poller", "reactionner", "broker", "receiver", "arbiter")
 @pytest.fixture
 def container(tmp_path, monkeypatch):
     """Environment of the entrypoint, with daemons that show the secret they would use."""
-    for name in ("bin", "data", "etc"):
-        (tmp_path / name).mkdir()
+    for name in ("bin", "data", "etc/daemons"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "etc" / "shinken.cfg").touch()
     for role in ROLES:
+        (tmp_path / "etc" / "daemons" / ("%sd.ini" % role)).touch()
         daemon = tmp_path / "bin" / ("shinken-%s" % role)
         daemon.write_text('#!/bin/sh\necho "$SHINKEN_SHARED_SECRET_FILE"\n'
                           'cat "$SHINKEN_SHARED_SECRET_FILE"\n')
