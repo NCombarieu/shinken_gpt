@@ -1368,9 +1368,9 @@ class SchedulingItem(Item):
         else:
             logger.error(
                 "[%s] got an invalid return code (%s) from maintenance check "
-                "command %s, defaulting to production state" % (
-                    self.get_full_name(), c.exit_status,
-                    self.maintenance_last_check_command))
+                "command %s, defaulting to production state. Its output: %s",
+                self.get_full_name(), c.exit_status,
+                self.maintenance_last_check_command, c.output)
             self.maintenance_state = "PRODUCTION"
             self.maintenance_state_id = 0
 

@@ -197,7 +197,7 @@ Le code retour de la commande décide :
 |---|---|
 | 0 | en production : le downtime automatique prend fin |
 | 2 | en maintenance : un downtime est posé, puis prolongé |
-| 1, 3 ou autre | erreur écrite dans le journal du scheduler, l'objet est considéré en production |
+| 1, 3, autre, ou programme impossible à lancer | erreur écrite dans le journal du scheduler, avec la sortie de la commande ; l'objet est considéré en production |
 | délai dépassé | résultat ignoré, l'objet reste comme il était |
 
 La maintenance dure tant que le **dernier résultat reçu** vaut 2, même si la
@@ -206,11 +206,15 @@ retirez toutes les directives `maintenance_check_*`, pas seulement
 `maintenance_checks_enabled` : sans `maintenance_check_period`, le downtime en
 cours expire après trois fois l'ancien intervalle.
 
-> **Attention** — Un programme **introuvable ou non exécutable** donne le code
-> 2, donc une maintenance permanente : plus aucune alerte ne part. Testez la
-> commande dans le conteneur du poller avant de l'activer, et surveillez la
-> ligne `SERVICE MAINTENANCE ALERT` (ou `HOST MAINTENANCE ALERT`) du journal
-> du scheduler.
+Un programme introuvable ou non exécutable ne met donc jamais l'objet en
+maintenance. Mettez le script lui-même dans `command_line`, pas son
+interpréteur.
+
+> **Attention** — `python3 /chemin/script.py` rend le code 2 si le script
+> n'existe pas : pour Shinken, c'est une maintenance, et plus aucune alerte ne
+> part. Testez la commande dans le conteneur du poller avant de l'activer, et
+> surveillez la ligne `SERVICE MAINTENANCE ALERT` (ou `HOST MAINTENANCE ALERT`)
+> du journal du scheduler.
 
 ### Reconnaître un downtime automatique
 

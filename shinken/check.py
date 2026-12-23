@@ -126,7 +126,8 @@ class Check(Action):
         """
 
         # We create a dummy check with nothing in it, just defaults values
-        return self.copy_shell__(Check('', '', '', '', '', id=self.id))
+        return self.copy_shell__(Check('', '', '', '', '', id=self.id,
+                                       check_variant=self.check_variant))
 
     def get_return_from(self, c):
         self.exit_status = c.exit_status

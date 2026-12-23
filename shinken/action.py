@@ -298,7 +298,10 @@ if os.name != 'nt':
                 # passwords: not for everybody who reads the logs
                 logger.error("Fail launching the command of the action %s: %s", self.id, exp)
                 logger.debug("The command of the action %s is: %s", self.id, self.command)
-                self.abort(str(exp), exit_status=2)
+                # Not launched is a problem, but 2 means "in maintenance" for a maintenance
+                # check: nobody would be notified any more
+                is_maintenance = getattr(self, 'check_variant', 'state') == 'maintenance'
+                self.abort(str(exp), exit_status=3 if is_maintenance else 2)
                 if exp.errno == 24:
                     return 'toomanyopenfiles'
             except ValueError as exp:
