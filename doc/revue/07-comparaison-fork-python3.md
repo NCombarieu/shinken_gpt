@@ -6,7 +6,7 @@ qui veut savoir d'où vient une correction.
 Les deux projets portent Shinken 2.4 en Python 3 et partent du même commit du
 projet d'origine, `62039bef9` (26/04/2024). Ils ont ensuite avancé séparément.
 
-- **Cette version** : état du 23/12/2026, commit `94388b85c`.
+- **Cette version** : état du 23/12/2026, commit `599741e8b`.
 - **Le fork** : branche `python3`, commit `9e174bd37` du 22/12/2026, version
   `3.0.0rc1`, avec ses modules publiés à part : `mod-livestatus` (`678052c`) et
   `mod-logstore-sqlite` (`2bfda04`).
@@ -26,7 +26,7 @@ bout n'ont pas été relancés ici, et les résultats de sa CI n'ont pas été c
 | Rétention, Livestatus, historique, `nagios.cmd` et page d'état dans le même dépôt | **cette version** |
 | Découverte automatique (`shinken-discovery`) | **cette version** : le fork l'a retirée |
 | Python 3.11 (Debian 12) | **cette version** : le fork demande Python 3.12 |
-| Haute disponibilité essayée avec de vrais daemons | **cette version** |
+| Haute disponibilité essayée avec de vrais daemons | **cette version**, à chaque envoi de code |
 | Documentation en anglais, héritée du projet d'origine | **le fork** |
 | Documentation en français, vérifiée avec le code | **cette version** |
 
@@ -48,6 +48,8 @@ diffère. On choisit l'une ou l'autre pour toute l'installation. La configuratio
 | Compte des daemons | `shinken` | `nagios` |
 | Unités systemd | `Type=exec`, isolées sauf poller et reactionner | `Type=forking`, sans isolation |
 | Rotation des journaux | par Shinken | par Shinken et `logrotate` |
+| Essais avec de vrais daemons dans la CI | six daemons (HTTP et TLS), haute disponibilité avec la perte d'une machine, Livestatus et page d'état | supervision complète avec un vrai Thruk, sur les paquets rpm |
+| Couverture minimale imposée par la CI | 80 % de `shinken/` | aucune |
 | Modules fournis | Livestatus, logstore-sqlite, retention-pickle, named-pipe, status-webui | exemples `dummy_*` ; Livestatus et logstore-sqlite dans des dépôts à part |
 | `nagios.cmd` | module `named-pipe` | ouvert par l'arbiter lui-même |
 | Documentation | français | anglais |
@@ -60,9 +62,9 @@ même issue de secours `http_allow_unauthenticated`. Ils diffèrent sur ces poin
 
 | Sujet | Cette version | Le fork |
 |---|---|---|
-| Appels ouverts sans secret | `/ping`, `/main_loop_age`, `/` | `ping`, `get_running_id` |
+| Appels ouverts sans secret | `/ping`, `/main_loop_age`, `/secret_problem`, `/` | `ping`, `get_running_id` |
 | TLS | désactivé par défaut ; 1.2 au minimum | désactivé par défaut ; 1.3 seulement |
-| Certificat des autres daemons | vérifié si `ca_cert` est rempli | vérifié par défaut, `tls_verify=0` pour l'éviter |
+| Certificat des autres daemons, avec TLS | vérifié par défaut avec `/etc/shinken/certs/ca.pem` ; un `ca_cert` vide l'évite | vérifié par défaut, `tls_verify=0` pour l'éviter |
 | Classes acceptées dans un pickle | une liste, valable partout | listes plus courtes selon l'échange ; code accepté seulement dans une configuration authentifiée |
 | Commandes de Livestatus | acceptées, tracées (`allow_commands=1`) | refusées par défaut |
 | Droit d'envoyer une commande | non contrôlé selon l'auteur | contrôlé selon l'auteur annoncé (`enforce_command_authorization`) |
@@ -162,7 +164,7 @@ priorités, par exemple une sécurité stricte plutôt que Thruk sans réglage.
 
 L'audit a trouvé dans les deux codes des défauts qui viennent, pour la plupart, du
 projet d'origine. Ils sont corrigés ici. Au commit indiqué plus haut, le fork les a
-encore :
+encore. « Lu » veut dire vu dans le code, sans l'exécuter :
 
 | Défaut | Où le voir dans le fork |
 |---|---|
@@ -170,6 +172,9 @@ encore :
 | Des modèles partagent leurs listes entre objets | héritage dans `shinken/objects/item.py` |
 | Une période sans horaire valide, comme `none`, arrête le scheduler (essayé) | `shinken/daterange.py` et planification |
 | Annuler un downtime futur fausse le compteur (essayé) | `shinken/downtime.py` |
+| Avec `notification_interval 0`, un problème confirmé pendant un blocage (downtime, hôte DOWN, période fermée) n'est jamais notifié (lu) | `create_notifications`, `shinken/objects/schedulingitem.py` |
+| `DISABLE_HOST_CHECK` termine un check en cours avec un faux résultat (lu) | `disable_active_checks`, `shinken/objects/schedulingitem.py` |
+| `check_external_commands=0` ne refuse rien (lu) | l'option n'est que déclarée, dans `shinken/objects/config.py` |
 
 Les corrections correspondantes sont ici, avec leurs tests : voir
 l'[état des lieux](06-etat-des-lieux.md). Elles peuvent servir au fork.
