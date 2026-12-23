@@ -151,7 +151,7 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
             self.assertEqual(503, error.exception.status_code)
         app.cur_conf, app.new_conf = {}, None
         for _ in range(2):
-            # A receiver does not name its batches, and gives them to the arbiter if it fails
+            # The batch is optional
             self.master.interface.run_external_commands(['receiver'])
             self.master.interface.run_external_commands(['x'], 'batch-1')
         self.assertEqual(['receiver', 'x', 'receiver'], self.master.applied)

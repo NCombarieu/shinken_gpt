@@ -80,7 +80,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
 
 `batch_id` évite d'appliquer deux fois un lot dont la réponse s'est perdue : le scheduler
-retient les 100 derniers. Un receiver n'en envoie pas. Les conséquences sont dans
+retient les 1 000 derniers. L'arbiter et les receivers en envoient. Les conséquences sont dans
 [haute disponibilité](../exploitation/15-haute-disponibilite.md#commandes-externes--ce-qui-est-garanti).
 
 ### Travail et données

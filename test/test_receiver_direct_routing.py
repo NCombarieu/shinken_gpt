@@ -17,21 +17,36 @@
 
 """Receiver with direct_routing=1: no command is lost, whatever its target is."""
 
+from unittest import mock
+
 from shinken_test import *
-from shinken.http_client import HTTPException
+from shinken.daemons.schedulerdaemon import IForArbiter
+from shinken.http_client import (HTTPException, HTTPNobodyThere, HTTPNotReady,
+                                 HTTPSecretRefused)
 
 COMMANDS = ExternalCommandManager.commands
 
 
 class FakeCon:
+    """A connection to the real interface of a scheduler"""
+
     def __init__(self, error=None):
         self.error = error
+        # It takes the commands, but its answer is lost
+        self.loses_answers = False
+        self.nb_calls = 0
         self.sent = []
+        app = mock.Mock(new_conf=None)
+        app.sched.run_external_commands = lambda cmds: self.sent.extend(cmds)
+        self.interface = IForArbiter(app)
 
     def post(self, path, args):
+        self.nb_calls += 1
         if self.error:
             raise self.error
-        self.sent.extend(args['cmds'])
+        self.interface.run_external_commands(**args)
+        if self.loses_answers:
+            raise HTTPException('timeout')
 
 
 class TestReceiverDirectRouting(ShinkenTest):
@@ -42,6 +57,10 @@ class TestReceiverDirectRouting(ShinkenTest):
         self.receiver = Receiver(None, False, False, False, None)
         self.receiver.direct_routing = True
         self.receiver.pynag_con_init = lambda sched_id: None
+        self.clock = 1000
+        patcher = mock.patch('time.monotonic', lambda: self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.cons = [FakeCon(), FakeCon()]
         for i in (0, 1):
             self.receiver.schedulers[i] = {'external_commands': [], 'con': self.cons[i],
@@ -117,16 +136,87 @@ class TestReceiverDirectRouting(ShinkenTest):
         self.assertEqual({'host-1': 0, 'host-2': 0, 'host-3': 1}, self.receiver.host_assoc)
 
     def test_scheduler_that_does_not_answer(self):
-        """Its commands are given to the arbiter, the other schedulers have theirs"""
+        """It may have run its commands: they wait for it, the other schedulers have theirs"""
         lines = ['[1] DISABLE_HOST_CHECK;host-%d' % i for i in (0, 1)]
-        for error in (HTTPException('timeout'), AttributeError('x'), RuntimeError('unknown')):
+        self.cons[0].error = HTTPException('timeout')
+        self._push(*lines)
+        self._push('[2] DISABLE_HOST_CHECK;host-0')
+        self.assertEqual(lines[1:], self.cons[1].sent)
+        # Each try costs some seconds
+        self.assertEqual(1, self.cons[0].nb_calls)
+        self.cons[0].error = None
+        for _ in range(8):
+            self.clock += 1
+            self._push()
+        self.assertEqual([lines[0], '[2] DISABLE_HOST_CHECK;host-0'], self.cons[0].sent)
+        self.assertEqual([], self._for_arbiter())
+
+    def test_lost_answer(self):
+        """The commands are run once"""
+        line = '[1] PROCESS_HOST_CHECK_RESULT;host-0;2;DOWN'
+        self.cons[0].loses_answers = True
+        self._push(line)
+        for _ in range(12):
+            self.clock += 1
+            self._push()
+        self.cons[0].loses_answers = False
+        self.clock += 6
+        self._push()
+        self.assertGreaterEqual(self.cons[0].nb_calls, 3)
+        self._push('[2] DISABLE_HOST_CHECK;host-0')
+        self.assertEqual([line, '[2] DISABLE_HOST_CHECK;host-0'], self.cons[0].sent)
+        self.assertEqual([], self._for_arbiter())
+
+    def test_scheduler_that_did_not_get_the_commands(self):
+        """The arbiter takes them at once: maybe another scheduler has the hosts now"""
+        lines = ['[1] DISABLE_HOST_CHECK;host-%d' % i for i in (0, 1)]
+        for error in (HTTPNobodyThere('refused'), HTTPNotReady('503'), HTTPSecretRefused('401'),
+                      RuntimeError('unknown')):
             self.cons[0].error = error
+            self.clock += 10
+            self.receiver.schedulers[0]['con'] = self.cons[0]
             self._push(*lines)
             self.assertEqual(lines[1:], self.cons[1].sent)
             self.assertEqual(lines[:1], self._for_arbiter())
-            self.assertEqual([], self.receiver.schedulers[0]['external_commands'])
+            # No connection any more
+            self._push(lines[0])
+            self.assertEqual(lines[:1] * 2, self._for_arbiter())
             self.cons[1].sent = []
             self.receiver.external_commands = []
+
+    def test_commands_that_wait_for_a_scheduler_that_goes_away(self):
+        """Another scheduler takes its hosts, or nobody does"""
+        lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(3)]
+        for is_replaced in (True, False):
+            self.cons[0].error = HTTPException('timeout')
+            for line in lines:
+                self._push(line)
+            self.assertEqual([], self._for_arbiter())
+            # The new configuration resets the state of the scheduler that changed
+            if is_replaced:
+                spare = FakeCon()
+                self.receiver.schedulers[0] = {'external_commands': [], 'con': spare,
+                                               'active': True}
+                self._push()
+                self._push()
+                self.assertEqual(lines, spare.sent)
+                self.receiver.schedulers[0]['con'] = self.cons[0]
+            else:
+                del self.receiver.schedulers[0]
+                self._push()
+                self.assertEqual(lines, self._for_arbiter())
+
+    def test_too_many_waiting_commands(self):
+        lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(20)]
+        self.cons[0].error = HTTPException('timeout')
+        self._push(lines[0])
+        with mock.patch.object(Receiver, 'MAX_WAITING_COMMANDS', 10):
+            self._push(*lines[1:])
+        self.cons[0].error = None
+        self.clock += 6
+        self._push()
+        self._push()
+        self.assertEqual(lines[:1] + lines[-10:], self.cons[0].sent)
 
 
 if __name__ == '__main__':
