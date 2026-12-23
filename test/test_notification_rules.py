@@ -98,6 +98,7 @@ class NotificationTest(ConfFromText):
         self.codes = {}  # result of the checks by object, OK by default
         self.sent = []  # (minute, contact, message)
         self.minute = 0
+        self.poller_clock = 0  # difference with the one of the scheduler, in seconds
 
     def restart(self, old='', new=''):
         """Restart the scheduler with its retention, and maybe another configuration"""
@@ -160,7 +161,7 @@ class NotificationTest(ConfFromText):
     def run_checks(self):
         for check in self.sched.get_to_run_checks(True, False, worker_name='poller'):
             item = self.sched.checks[check.id].ref
-            check.check_time = time.time()
+            check.check_time = time.time() + self.poller_clock
             check.exit_status = self.codes.get(item, OK)
             check.get_outputs('output', 9000)
             check.status = 'done'
@@ -764,7 +765,13 @@ define host{
 
     def test_check_launched_before_the_end(self):
         """The timeout of a check of the host that was down comes after the return of the host"""
+        for poller_clock in (0, -3600, 3600):
+            with self.subTest(poller_clock=poller_clock):
+                self.check_check_launched_before_the_end(poller_clock)
+
+    def check_check_launched_before_the_end(self, poller_clock):
         web = self.start_web(5, 0)
+        self.poller_clock = poller_clock
         host = self.host()
         self.codes[host] = DOWN
         self.codes[web] = CRITICAL
@@ -773,7 +780,7 @@ define host{
         check = web.get_checks_in_progress()[0]
         check.t_to_go = time.time()
         check = self.sched.get_to_run_checks(True, False, worker_name='slow')[0]
-        check.check_time = time.time()
+        check.check_time = time.time() + poller_clock
         self.codes[host] = self.codes[web] = OK
         self.wait_for('UP', host)
         check.exit_status = CRITICAL
@@ -784,6 +791,32 @@ define host{
         self.assertEqual('CRITICAL', web.state)
         self.wait(20)
         self.assertEqual(['srv UP'], self.messages())
+
+    def test_check_launched_after_the_end(self):
+        """The daily check fails just after the return of the host: it is told at once"""
+        for poller_clock in (0, -10, -300, -3600, 3600):
+            with self.subTest(poller_clock=poller_clock):
+                web = self.start_web(1440, 0)
+                self.poller_clock = poller_clock
+                self.codes[self.host()] = DOWN
+                self.wait_for('DOWN', self.host())
+                self.wait(10)
+                self.codes[self.host()] = UP
+                self.wait_for('UP', self.host())
+                self.wait(1)
+                self.codes[web] = CRITICAL
+                web.schedule(force_time=time.time())
+                self.wait(1)
+                self.assertEqual(['srv DOWN', 'srv UP', 'web CRITICAL'], self.messages())
+
+    def test_host_never_down(self):
+        """New installation: the first check of the host is not its return"""
+        web = self.start_web(5, 0)
+        self.poller_clock = -3600
+        self.wait(20)
+        self.codes[web] = CRITICAL
+        self.wait_for('CRITICAL', web)
+        self.assertEqual(['web CRITICAL'], self.messages())
 
     def test_restart_during_the_check(self):
         """Its result is lost: wait for the next one, but not for the one of the next day"""

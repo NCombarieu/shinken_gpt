@@ -1711,8 +1711,13 @@ class SchedulingItem(Item):
         A check of a host that is down can last one minute: its failure says nothing. A passive
         result has no duration.
         """
+        # Its start is a date of the poller, whose clock can be wrong. If it is not between the
+        # moment when the poller took the check and now, use this moment
+        started_at, taken_at = c.check_time, getattr(c, 'polled_at', 0)
+        if not taken_at <= started_at <= time.time():
+            started_at = taken_at
         return c.check_type == 0 and any(
-            dep.last_state_change > c.check_time and dep.last_state != 'PENDING'
+            dep.last_state_change > started_at and dep.last_state != 'PENDING'
             for (dep, _, _, _, _) in self.act_depend_of)
 
     def confirm_problem_notification(self, c):
