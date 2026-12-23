@@ -1137,9 +1137,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_notification_log_entry(self, n):
         contact = n.contact
         command = n.command_call
-        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'CUSTOM',
-                      'ACKNOWLEDGEMENT', 'FLAPPINGSTART', 'FLAPPINGSTOP',
-                      'FLAPPINGDISABLED'):
+        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED',
+                      'CUSTOM', 'ACKNOWLEDGEMENT', 'FLAPPINGSTART',
+                      'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             state = '%s (%s)' % (n.type, self.state)
         else:
             state = self.state

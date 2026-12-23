@@ -147,6 +147,27 @@ class TestCustomNotifications(CustomNotificationsTest):
                              [a.command for a in actions if kind in a.command])
             self.svc.problem_has_been_acknowledged = False
 
+    def test_log_of_a_cancelled_downtime(self):
+        """The type was in the log for a service, but not for a host"""
+        now = int(time.time())
+        self.scheduler_loop(1, [[self.host, 0, 'UP'], [self.svc, 0, 'OK']])
+        for item, name in ((self.host, 'HOST_DOWNTIME;test_host_0'),
+                           (self.svc, 'SVC_DOWNTIME;test_host_0;test_ok_0')):
+            for obj in (item, self.sched.contacts.find_by_name('test_contact')):
+                for notif_way in getattr(obj, 'notificationways', [obj]):
+                    for prop in ('notification_options', 'host_notification_options',
+                                 'service_notification_options'):
+                        if hasattr(notif_way, prop):
+                            setattr(notif_way, prop, ['s'])
+            self.sched.run_external_command('[%d] SCHEDULE_%s;%d;%d;1;0;0;admin;x' % (
+                now, name, now, now + 600))
+            self.scheduler_loop(1, [])
+            self.clear_logs()
+            self.sched.run_external_command('[%d] DEL_%s;%d' % (
+                now, name.split(';')[0], item.downtimes[0].id))
+            self.scheduler_loop(1, [])
+            self.assert_any_log_match('NOTIFICATION: test_contact;.*;DOWNTIMECANCELLED \\(')
+
     def test_notification_of_an_older_retention(self):
         n = Notification()
         state = n.__getstate__()
