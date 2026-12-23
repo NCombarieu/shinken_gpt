@@ -44,9 +44,6 @@ class ArbiterLink(SatelliteLink):
     def get_name(self):
         return self.arbiter_name
 
-    def get_config(self):
-        return self.con.get('get_config')
-
 
     # Look for ourself as an arbiter. If we search for a specific arbiter name, go forit
     # If not look be our fqdn name, or if not, our hostname
