@@ -341,6 +341,9 @@ class PickleRetentionFile(BaseModule):
         and True if the host left it: it saved again without this host. A single scheduler and
         the older versions do not write it, and ignore it.
 
+        The hosts that left are apart, in ``left``. The older versions ignore it too: after a
+        rollback, a scheduler that gets these hosts back must not find their old states.
+
         :param dict data: what this scheduler saves, see ``Scheduler.get_retention_data()``
         :param conf: its configuration, that names the hosts of the other schedulers
         :param since: when it received it, or 0 if it does not have it any more
@@ -379,7 +382,17 @@ class PickleRetentionFile(BaseModule):
                               if key[0] not in kept}
         merged['services'].update((key, service) for key, service in others['services'].items()
                                   if key[0] in kept)
+        left = self.take_hosts(merged, {name for name, saver in kept.items() if saver[-1]})
+        if left['hosts']:
+            merged['left'] = left
         return merged
+
+    @staticmethod
+    def take_hosts(data, names):
+        """Remove these hosts and their services from ``data``, and return them."""
+        return {'hosts': {name: data['hosts'].pop(name) for name in names & set(data['hosts'])},
+                'services': {key: data['services'].pop(key) for key in list(data['services'])
+                             if key[0] in names}}
 
     def update_retention_objects(self, sched):
         """Save ``sched.get_retention_data()``; return True on success."""
@@ -420,6 +433,9 @@ class PickleRetentionFile(BaseModule):
         if not isinstance(data, dict) or not isinstance(data.get('hosts'), dict) \
                 or not isinstance(data.get('services'), dict):
             raise ValueError("unexpected format")
+        # The hosts that left their scheduler, see merge()
+        for key, objects in data.pop('left', {}).items():
+            data[key].update(objects)
         return data
 
     def read_last_good_file(self):
@@ -474,10 +490,7 @@ class PickleRetentionFile(BaseModule):
         """
         if not all(saver[-1] or self.is_mine(saver, conf) for saver in self.savers.values()):
             return
-        left = {name for name, saver in self.savers.items() if saver[-1]}
-        data['hosts'] = {name: host for name, host in data['hosts'].items() if name not in left}
-        data['services'] = {key: service for key, service in data['services'].items()
-                            if key[0] not in left}
+        self.take_hosts(data, {name for name, saver in self.savers.items() if saver[-1]})
 
     def load_retention_objects(self, sched):
         """Load the retention file into ``sched``; return True on success."""

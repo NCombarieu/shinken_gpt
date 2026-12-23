@@ -151,7 +151,9 @@ système de fichiers partagé.
 
 Avec des fichiers séparés, chaque scheduler retrouve ses hôtes après un redémarrage,
 mais un hôte qui change de scheduler repart sans état, même s'il revient plus tard sur le
-premier : ce que celui-ci sait de lui est dépassé.
+premier : ce que celui-ci sait de lui est dépassé. Si vous remettez en service un
+scheduler que vous aviez retiré, supprimez d'abord son fichier : un ancien acquittement
+ferait taire un nouveau problème.
 
 | Question | Réponse |
 |---|---|

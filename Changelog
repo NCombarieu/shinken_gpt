@@ -111,7 +111,8 @@ Shinken ChangeLog
              Pyro5 doit être adapté. Des fonctions de shinken.util ont aussi disparu.
         Un retour en arrière reste possible : le fichier de rétention se lit dans les
         deux sens. Seules les valeurs données par les commandes CHANGE_* et les réglages
-        globaux faits par une commande externe sont alors perdus.
+        globaux faits par une commande externe sont alors perdus, et l'état des hôtes qui
+        changent de scheduler si les schedulers n'ont pas le même fichier de rétention.
 
         PORTAGE PYTHON 3
         Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.14 (sans six).

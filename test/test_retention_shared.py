@@ -229,7 +229,28 @@ class TestSharedRetentionFile(unittest.TestCase):
             del content['contacts'], content['program']
             pickle.dump(content, handle, 2)
         FakeScheduler(self.path, ['b']).save()
+        one = FakeScheduler(self.path, ['a'])
+        one.load()
+        self.assertEqual({'a': 'new'}, one.states)
+        one.save()
         self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+
+    def test_older_versions_do_not_see_the_hosts_that_left(self):
+        """After a rollback the hosts are shared as before, and they do not know the savers"""
+        FakeScheduler(self.path, ['a', 'c']).save()
+        one = FakeScheduler(self.path, ['a'])
+        for days in 0, 1, 29:
+            with self.days_ago(-days):
+                one.save()
+            self.assertEqual({'a': 'new'}, self.states())
+            self.assertEqual({'hosts': {'c': {'state': 'new'}},
+                              'services': {('c', 'ping'): {'state': 'new'}}},
+                             self.content()['left'])
+        with self.days_ago(-31):
+            one.save()
+            one.save()
+        self.assertEqual({'a'}, set(self.content()['savers']))
+        self.assertNotIn('left', self.content())
 
     # ------------------------------------------------------------------ what is forgotten
     def test_removed_host(self):
