@@ -392,7 +392,6 @@ class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -402,47 +401,39 @@ class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):
         self.test_basic_logging_info()
 
 
+class Terminal(StringIO):
+    """The output of a daemon started by hand"""
+
+    def isatty(self):
+        return True
+
+
 class TestColorConsoleLogger(NoSetup, ShinkenTest, LogCollectMixin):
 
-    def test_basic_logging_info_colored(self):
-        return
-        shinken_logger.setLevel(INFO)
+    def _prepare_logging(self):
         self._collector = Collector()
-        sys.stdout = StringIO()
-        shinken_logger.handlers[0].stream = sys.stdout
+        sys.stdout = Terminal()
+        patcher = patch.object(shinken_logger, 'handlers', [ColorStreamHandler(sys.stdout)])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        shinken_logger.setLevel(INFO)
         shinken_logger.load_obj(self._collector)
-        if isinstance(shinken_logger.handlers[0], ColorStreamHandler):
-            self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
-        else:
-            self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO:\s+Some log-message$',
-                              r'^\[.+?\] INFO:\s+Some log-message$'])
+
+    def test_basic_logging_info_colored(self):
+        self._prepare_logging()
+        self.generic_tst(shinken_logger.info, 'Some log-message',
+                         [1, 1],
+                         [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
+                          r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
 
     def test_human_timestamp_format(self):
-        return
         "test output using the human timestamp format"
-        shinken_logger.setLevel(INFO)
-        self._collector = Collector()
-        sys.stdout = StringIO()
-        shinken_logger.handlers[0].stream = sys.stdout
-        shinken_logger.load_obj(self._collector)
+        self._prepare_logging()
         shinken_logger.set_human_format(True)
-        if isinstance(shinken_logger.handlers[0], ColorStreamHandler):
-            loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
-        else:
-            loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\[.+?\] INFO: \[Shinken\] Some log-message$'])
-
-
+        loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
+                         [1, 1],
+                         [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
+                          r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
         times = loglist[1][0].split(' INFO: ', 1)[0]
         _, time2 = times.rsplit('[', 1)
         time.strptime(time2.rsplit(']')[0], '%a %b %d %H:%M:%S %Y')
@@ -450,7 +441,6 @@ class TestColorConsoleLogger(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -557,7 +547,6 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -605,7 +594,6 @@ class TestNamedCollector(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         # ensure human timestamp format is set and working
         self.test_human_timestamp_format()
         # turn of human timestamp format
