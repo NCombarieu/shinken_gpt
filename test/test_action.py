@@ -29,6 +29,7 @@ import pickle
 import resource
 import shlex
 import sys
+import tempfile
 import threading
 import time
 from queue import Queue
@@ -267,6 +268,21 @@ class TestActionCollection(unittest.TestCase):
         self.assertLess(self.longest_call, 1)
         self.assertEqual(threads, threading.active_count())
         self.assertEqual(fds, len(os.listdir('/proc/self/fd')))
+
+    def test_last_lines_written_by_a_child_after_the_end(self):
+        """The usual way to write a log in bash: the tee ends after the script"""
+        with tempfile.TemporaryDirectory() as directory:
+            script = os.path.join(directory, 'check.sh')
+            with open(script, 'w') as fd:
+                fd.write('exec > >(sleep 0.05; tee -a %s/log) 2>&1\n'
+                         'echo "OK - all good | a=1"\necho details\nexit 1\n' % directory)
+            a = self.run_command('bash %s' % script)
+        self.assertEqual(('done', 1), (a.status, a.exit_status))
+        self.assertEqual(('OK - all good', 'a=1', 'details'),
+                         (a.output, a.perf_data, a.long_output.strip()))
+        # No time is lost once everything is read. The child is not in the execution time
+        self.assertLess(self.duration, 0.9)
+        self.assertLess(a.execution_time, self.duration - 0.03)
 
     def test_timeout_with_a_child_out_of_the_process_group(self):
         a = self.run_command('setsid sleep 8 & echo partial; sleep 30', timeout=1)

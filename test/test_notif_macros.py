@@ -120,7 +120,9 @@ class TestHostileOutput(ShinkenTest):
         n = self.get_notification(svc, output, 'printf "%%s" %s >%s/mail' % (macros, self.dir))
         n.execute()
         n.process.wait(20)
-        n.check_finished(8000)
+        # A background command can still have the output open
+        while n.status == 'launched':
+            n.check_finished(8000)
         self.assertEqual('done', n.status)
         created = os.path.exists(self.marker)
         if created:

@@ -53,6 +53,10 @@ MAX_READS = 16
 # Raised to 4 bytes (the longest UTF-8 character) for each character of
 # max_plugins_output_length when this option is very high.
 MAX_KEPT_OUTPUT = 1024 * 1024
+# Seconds left, once a command has exited, to the children that still have its
+# output open: "exec > >(tee log)" in bash gives the last lines to a tee that
+# ends some milliseconds after the command
+OUTPUT_GRACE = 1
 
 
 class __Action(object):
@@ -95,7 +99,7 @@ class __Action(object):
     def abort(self, output, exit_status=3):
         """End an action that cannot be run, with the reason as output."""
         # Nothing of the process may stay on an object that will be pickled
-        for prop in ('process', '_collected', '_truncated_at'):
+        for prop in ('process', '_collected', '_truncated_at', '_exited_after'):
             self.__dict__.pop(prop, None)
         self.output = output
         self.exit_status = exit_status
@@ -110,21 +114,25 @@ class __Action(object):
         """
         self._collected = (bytearray(), bytearray())
         self._truncated_at = None
+        # Execution time, known when the process has exited
+        self._exited_after = None
         for pipe in (self.process.stdout, self.process.stderr):
             os.set_blocking(pipe.fileno(), False)
 
     def _collect_output(self, max_plugins_output_length):
         """Read what the command wrote so far, without waiting for more.
 
-        The end of file is never expected: a background process started by the
-        command can keep the pipes open for hours.
+        Return True at the end of the output. It may never come: a background
+        process started by the command can keep the pipes open for hours.
         """
         limit = max(MAX_KEPT_OUTPUT, 4 * max_plugins_output_length)
+        at_the_end = True
         for pipe, data in zip((self.process.stdout, self.process.stderr), self._collected):
             for _ in range(MAX_READS):
                 try:
                     chunk = os.read(pipe.fileno(), READ_SIZE)
                 except BlockingIOError:
+                    at_the_end = False
                     break
                 if not chunk:
                     break
@@ -136,6 +144,9 @@ class __Action(object):
                     # The pipe can be full (pages may be half used), so the
                     # command may be waiting for us: come back soon
                     self.wait_time = 0.0001
+            else:
+                at_the_end = False
+        return at_the_end
 
     def _release_process(self):
         """Close the pipes, forget the process and return its decoded output."""
@@ -153,7 +164,7 @@ class __Action(object):
                            "were kept", self.id, self._truncated_at)
             self.long_output = ('%s\n[output truncated, only the first %d bytes were kept]'
                                 % (self.long_output, self._truncated_at)).lstrip('\n')
-        del self._truncated_at
+        del self._truncated_at, self._exited_after
 
     def get_outputs(self, out, max_plugins_output_length):
         out = out[:max_plugins_output_length]
@@ -185,13 +196,16 @@ class __Action(object):
             return
         self.last_poll = time.monotonic()
         _, _, child_utime, child_stime, _ = os.times()
-        finished = self.process.poll() is not None
-        if not finished:
-            self.wait_time = min(self.wait_time * 2, 0.1)
-        # When the process is over, all it wrote is already in the pipes
-        self._collect_output(max_plugins_output_length)
-        if not finished:
-            elapsed = self._elapsed_execution_time()
+        elapsed = self._elapsed_execution_time()
+        if self._exited_after is None and self.process.poll() is not None:
+            self._exited_after = self.execution_time = elapsed
+            _, _, n_child_utime, n_child_stime, _ = os.times()
+            self.u_time = n_child_utime - child_utime
+            self.s_time = n_child_stime - child_stime
+            self.wait_time = 0.0001
+        self.wait_time = min(self.wait_time * 2, 0.1)
+        at_the_end = self._collect_output(max_plugins_output_length)
+        if self._exited_after is None:
             if elapsed > self.timeout:
                 if self.kill__():
                     try:
@@ -209,6 +223,8 @@ class __Action(object):
                 _, _, n_child_utime, n_child_stime, _ = os.times()
                 self.u_time = n_child_utime - child_utime
                 self.s_time = n_child_stime - child_stime
+            return
+        if not at_the_end and elapsed - self._exited_after < OUTPUT_GRACE:
             return
 
         self.exit_status = self.process.returncode
@@ -232,10 +248,6 @@ class __Action(object):
 
         self._set_outputs(stdoutdata, max_plugins_output_length)
         self.status = 'done'
-        self.execution_time = self._elapsed_execution_time()
-        _, _, n_child_utime, n_child_stime, _ = os.times()
-        self.u_time = n_child_utime - child_utime
-        self.s_time = n_child_stime - child_stime
 
     def copy_shell__(self, new_i):
         for prop in only_copy_prop:
