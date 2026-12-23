@@ -10,12 +10,16 @@
 
 """Livestatus tables and queries (from test_livestatus.py of mod-livestatus)."""
 
+import copy
 import time
 
 from shinken_modules import LivestatusTest, independent_checks, livestatus_mod
 from shinken_test import unittest
 
+from shinken.brok import Brok
 from shinken.objects.brokerlink import BrokerLink
+from shinken.objects.contact import Contact
+from shinken.objects.contactgroup import Contactgroup
 from shinken.objects.pollerlink import PollerLink
 from shinken.objects.reactionnerlink import ReactionnerLink
 from shinken.objects.schedulerlink import SchedulerLink
@@ -245,6 +249,75 @@ class TestLivestatusTables(SmallConfigTest):
                               [name + '-2', 'othernode', 1, port, 1]], before)
             self.assertEqual([[name + '-1', 'localhost', 1, port, 0],
                               [name + '-2', 'othernode', 0, port, 1]], after)
+
+    def test_same_headers_for_every_table(self):
+        """Filter, Limit and Columns hold for any table, not for hosts and services only."""
+        now = int(time.time())
+        for i in range(2):
+            for host in ('test_host_0', 'test_router_0'):
+                self.command('[%d] SCHEDULE_HOST_DOWNTIME;%s;%d;%d;1;0;60;admin;text %d'
+                             % (now, host, now + 60, now + 120, i))
+        self.checks(1)
+        for table, name, cls in (
+                ('schedulers', 'scheduler', SchedulerLink), ('pollers', 'poller', PollerLink),
+                ('reactionners', 'reactionner', ReactionnerLink),
+                ('brokers', 'broker', BrokerLink)):
+            self.check_satellites(table, 'name', [
+                cls({name + '_name': name + '-' + i, 'address': 'localhost', 'spare': '0'})
+                for i in '12'])
+        for i in range(2):
+            self.livestatus_broker.manage_brok(Brok('log', {
+                'log': '[%d] HOST ALERT: test_host_0;DOWN;HARD;%d;text' % (now, i)}))
+        for host in self.rg.hosts:
+            host.is_problem = True
+        config = copy.copy(next(iter(self.rg.configs.values())))
+        config.program_start = 1
+        self.rg.configs['other'] = config
+        self.rg.contacts['other'] = Contact({'contact_name': 'other'})
+        self.rg.contactgroups['other'] = Contactgroup({'contactgroup_name': 'other'})
+        self.rg.timeperiods['other'] = Timeperiod({'timeperiod_name': 'other'})
+        self.rg.before_publish()
+
+        for table, column, value in (
+                ('hosts', 'name', 'test_host_0'), ('services', 'description', 'test_ok_0'),
+                ('hostgroups', 'name', 'router'), ('servicegroups', 'name', 'ok'),
+                ('contacts', 'name', 'other'), ('contactgroups', 'name', 'other'),
+                ('commands', 'name', 'notify-host'), ('timeperiods', 'name', 'other'),
+                ('comments', 'host_name', 'test_host_0'), ('downtimes', 'comment', 'text 1'),
+                ('schedulers', 'name', 'scheduler-1'), ('pollers', 'name', 'poller-2'),
+                ('reactionners', 'name', 'reactionner-1'), ('brokers', 'name', 'broker-2'),
+                ('hostsbygroup', 'hostgroup_name', 'router'),
+                ('servicesbygroup', 'servicegroup_name', 'ok'),
+                ('servicesbyhostgroup', 'hostgroup_name', 'up'),
+                ('problems', 'source', 'test_host_0'), ('status', 'program_start', 1),
+                ('log', 'attempt', 1), ('columns', 'table', 'hosts')):
+            with self.subTest(table=table):
+                request = 'GET %s\nColumns: %s\n' % (table, column)
+                rows = self.rows(request)
+                if table != 'services':  # there is only one
+                    self.assertLess(1, len(rows))
+                self.assertEqual(rows[:1], self.rows(request + 'Limit: 1\n'))
+                expected = [row for row in rows if row == [value]]
+                self.assertTrue(expected)
+                if table != 'services':
+                    self.assertNotEqual(expected, rows)
+                self.assertEqual(expected, self.rows(
+                    request + 'Filter: %s = %s\n' % (column, value)))
+                # What the Stats count has no limit
+                self.assertEqual([[len(expected)]], self.rows(
+                    'GET %s\nStats: %s = %s\nLimit: 1\n' % (table, column, value)))
+
+    def test_table_of_columns(self):
+        rows = self.rows('GET columns\n')
+        self.assertEqual([
+            ['A description of the column', 'description', 'columns', 'string'],
+            ['The name of the column within the table', 'name', 'columns', 'string'],
+            ['The name of the table', 'table', 'columns', 'string'],
+            ['The data type of the column (int, float, string, list)', 'type', 'columns',
+             'string']], rows[:4])
+        self.assertEqual(len(rows), len({(table, name) for _, name, table, _ in rows}))
+        self.assertIn(['acknowledged', 'int'], self.rows(
+            'GET columns\nColumns: name type\nFilter: table = hosts\n'))
 
     def test_all_columns_of_a_satellite_table(self):
         self.check_satellites('pollers', 'name', [

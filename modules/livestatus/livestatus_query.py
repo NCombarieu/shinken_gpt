@@ -26,6 +26,7 @@ import os
 import re
 import time
 import copy
+from itertools import islice
 from statistics import pstdev
 
 try:
@@ -36,42 +37,13 @@ except ImportError:
     regex = None
 
 from shinken.log import logger
-from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem
+from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem, Column
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
 from .livestatus_constraints import LiveStatusConstraints
 from .livestatus_query_metainfo import LiveStatusQueryMetainfo, STATS_AGGREGATORS
 from .livestatus_response import Separators
 from .livestatus_query_error import LiveStatusQueryError
-
-#############################################################################
-
-def gen_all(values):
-    for val in values:
-        yield val
-
-def gen_filtered(values, filterfunc):
-    for val in values:
-        if filterfunc(val):
-            yield val
-
-def gen_limit(values, maxelements):
-    ''' This is a generator which returns up to <limit> elements '''
-    loopcnt = 1
-    for val in values:
-        if loopcnt > maxelements:
-            return
-        yield val
-        loopcnt += 1
-
-# This is a generator which returns up to <limit> elements
-# which passed the filter. If the limit has been reached
-# it is no longer necessary to loop through the original list.
-def gen_limit_filtered(values, maxelements, filterfunc):
-    for val in gen_limit(gen_filtered(values, filterfunc), maxelements):
-        yield val
-
-#############################################################################
 
 class LiveStatusQuery(object):
 
@@ -397,10 +369,6 @@ class LiveStatusQuery(object):
             if self.stats_query:
                 result = self.statsify_result(result)
                 # statsify_result returns a dict with column numbers as keys
-            elif self.table == 'columns':
-                # With stats_request set to True, format_output expects result
-                # to be a list of dicts instead a list of objects
-                self.stats_query = True
 
         except Exception as e:
             import traceback
@@ -421,163 +389,101 @@ class LiveStatusQuery(object):
 
         return result
 
-    def get_hosts_or_services_livedata(self, cs):
-        # Get an iterator which will return the list of elements belonging to a specific table.
+    # What each table contains, before the Filter and Limit headers
+
+    def get_objects(self):
+        return list(getattr(self.datamgr.rg, self.table))
+
+    def get_sorted_objects(self):
         # Depending on the hints in the query's metainfo, the list can be only a subset.
-        self.metainfo.query_hints["qclass"] = self.__class__.__name__
-        items = getattr(self.datamgr.rg, self.table).__itersorted__(self.metainfo.query_hints)
-        # Pass the elements through more generators if necessary.
-        if not cs.without_filter:
-            items = gen_filtered(items, cs.filter_func)
-        if self.limit:
-            items = gen_limit(items, self.limit)
-        return items
-        # todo-list
-        #  not possible in the moment, but perhaps with a proxy-function. something for next weekend...
-        #  pool = multiprocessing.Pool(processes=4)
-        #  return pool.map(cs.filter_func, getattr(self.datamgr.rg, self.table).__itersorted__())
+        return getattr(self.datamgr.rg, self.table).__itersorted__(self.metainfo.query_hints)
 
-    def get_hosts_livedata(self, cs):
-        return self.get_hosts_or_services_livedata(cs)
-
-    def get_services_livedata(self, cs):
-        return self.get_hosts_or_services_livedata(cs)
-
-    def get_simple_livedata(self, cs):
-        return [obj for obj in getattr(self.datamgr.rg, self.table)]
-
-    def get_filtered_livedata(self, cs):
-        items = getattr(self.datamgr.rg, self.table).__itersorted__(self.metainfo.query_hints)
-        if cs.without_filter:
-            return [x for x in items]
-        else:
-            return [x for x in items if cs.filter_func(x)]
-
-    def get_list_livedata(self, cs):
-        """The comments or the downtimes of the services and hosts, which the AuthUser can see"""
+    def get_comments_or_downtimes(self):
+        """Those of the services and hosts which the AuthUser can see"""
         hints = self.metainfo.query_hints
-        return [item for objs in (self.datamgr.rg.services, self.datamgr.rg.hosts)
+        return (item for objs in (self.datamgr.rg.services, self.datamgr.rg.hosts)
                 for obj in objs.__itersorted__(hints)
-                for item in getattr(obj, self.table)
-                if cs.without_filter or cs.filter_func(item)]
+                for item in getattr(obj, self.table))
 
-    def get_group_livedata(self, cs, objs, groupattr1, groupattr2, sorter):
+    def get_members(self, objs, get_groups, attribute):
         """
-        return a list of elements from a "group" of 'objs'. group can be a hostgroup or a servicegroup.
-        if an element of objs (a host or a service) is member of groups
-        (which means, it has >1 entry in its host/servicegroup attribute (groupattr1))
-        then for each of these groups there will be a copy of the original element with a new attribute called groupattr2
-        which points to the group
-        objs: the objects to get elements from.
-        groupattr1: the attribute where an element's groups can be found
-        groupattr2: the attribute name to set on result.
-        group_key: the key to be used to sort the group members.
+        For each group of each host or service, a copy of this host or service
+        with the group in this new attribute. They are sorted by group.
         """
+        members = []
+        for obj in objs.__itersorted__(self.metainfo.query_hints):
+            for group in get_groups(obj):
+                member = copy.copy(obj)
+                setattr(member, attribute, group)
+                members.append(member)
+        return sorted(members, key=lambda member: getattr(member, attribute).get_name())
 
-        def factory(obj, attribute, groupobj):
-            setattr(obj, attribute, groupobj)
+    def get_hosts_by_group(self):
+        return self.get_members(self.datamgr.rg.hosts, lambda h: h.hostgroups, 'hostgroup')
 
-        return sorted((
-            factory(og[0], groupattr2, og[1]) or og[0] for og in ( # host, attr, hostgroup or host
-                (copy.copy(inner_list0[0]), item0) for inner_list0 in ( # host', hostgroup
-                    (h, getattr(h, groupattr1)) for h in objs if (cs.without_filter or cs.filter_func(h))  # 1 host, [seine hostgroups]
-                ) for item0 in inner_list0[1] # item0 ist einzelne hostgroup
-            )
-        ), key=sorter)
+    def get_services_by_group(self):
+        return self.get_members(
+            self.datamgr.rg.services, lambda s: s.servicegroups, 'servicegroup')
 
-    def get_hostsbygroup_livedata(self, cs):
-        sorter = lambda k: k.hostgroup.hostgroup_name
-        return self.get_group_livedata(cs, self.datamgr.rg.hosts.__itersorted__(self.metainfo.query_hints), 'hostgroups', 'hostgroup', sorter)
+    def get_services_by_hostgroup(self):
+        return self.get_members(
+            self.datamgr.rg.services, lambda s: s.host.hostgroups, 'hostgroup')
 
-    def get_servicesbygroup_livedata(self, cs):
-        sorter = lambda k: k.servicegroup.servicegroup_name
-        return self.get_group_livedata(cs, self.datamgr.rg.services.__itersorted__(self.metainfo.query_hints), 'servicegroups', 'servicegroup', sorter)
+    def get_problems(self):
+        hints = self.metainfo.query_hints
+        return (Problem(obj, obj.impacts)
+                for objs in (self.datamgr.rg.hosts, self.datamgr.rg.services)
+                for obj in objs.__itersorted__(hints) if obj.is_problem)
 
-    def get_problem_livedata(self, cs):
-        # We will create a problems list first with all problems and source in it
-        # TODO: create with filter
-        problems = []
-        for h in self.datamgr.rg.hosts.__itersorted__(self.metainfo.query_hints):
-            if h.is_problem:
-                pb = Problem(h, h.impacts)
-                problems.append(pb)
-        for s in self.datamgr.rg.services.__itersorted__(self.metainfo.query_hints):
-            if s.is_problem:
-                pb = Problem(s, s.impacts)
-                problems.append(pb)
-        # Then return
-        return problems
+    def get_status(self):
+        return list(self.datamgr.rg.configs.values())
 
-    def get_status_livedata(self, cs):
-        return [c for c in list(self.datamgr.rg.configs.values())]
-
-    def get_columns_livedata(self, cs):
-        result = []
-        # The first 5 lines must be hard-coded
-        # description;name;table;type
-        # A description of the column;description;columns;string
-        # The name of the column within the table;name;columns;string
-        # The name of the table;table;columns;string
-        # The data type of the column (int, float, string, list);type;columns;string
-        result.append({
-            'description': 'A description of the column', 'name': 'description', 'table': 'columns', 'type': 'string'})
-        result.append({
-            'description': 'The name of the column within the table', 'name': 'name', 'table': 'columns', 'type': 'string'})
-        result.append({
-            'description': 'The name of the table', 'name': 'table', 'table': 'columns', 'type': 'string'})
-        result.append({
-            'description': 'The data type of the column (int, float, string, list)', 'name': 'type', 'table': 'columns', 'type': 'string'})
-        tablenames = ['hosts', 'services', 'hostgroups', 'servicegroups', 'contacts', 'contactgroups', 'commands', 'downtimes', 'comments', 'timeperiods', 'status', 'log', 'hostsbygroup', 'servicesbygroup', 'servicesbyhostgroup', 'status']
-        for table in tablenames:
+    def get_columns(self):
+        tables = ['columns', 'hosts', 'services', 'hostgroups', 'servicegroups', 'contacts',
+                  'contactgroups', 'commands', 'downtimes', 'comments', 'timeperiods', 'status',
+                  'log', 'hostsbygroup', 'servicesbygroup', 'servicesbyhostgroup']
+        for table in tables:
             cls = self.table_class_map[table][1]
-            for attribute in cls.lsm_columns:
-                result.append({
-                    'description': getattr(cls, 'lsm_' + attribute).description,
-                    'name': attribute,
-                    'table': table,
-                    'type': {
-                        int: 'int',
-                        float: 'float',
-                        bool: 'int',
-                        list: 'list',
-                        str: 'string',
-                    }[getattr(cls, 'lsm_' + attribute).datatype],
-                })
-        self.columns = ['description', 'name', 'table', 'type']
-        return result
+            for name in cls.lsm_columns:
+                yield Column(table, name, getattr(cls, 'lsm_' + name))
 
-    def get_servicesbyhostgroup_livedata(self, cs):
-        objs = self.datamgr.rg.services.__itersorted__(self.metainfo.query_hints)
-        return sorted([x for x in (
-            setattr(svchgrp[0], 'hostgroup', svchgrp[1]) or svchgrp[0] for svchgrp in (
-                (copy.copy(inner_list0[0]), item0) for inner_list0 in ( # 2 service clone and a hostgroup
-                    (s, s.host.hostgroups) for s in objs if (cs.without_filter or cs.filter_func(s))  # 1 service, and it's host
-                ) for item0 in inner_list0[1] if inner_list0[1] # 2b only if the service's (from all services->filtered in the innermost loop) host has groups
-            )
-        )], key=lambda svc: svc.hostgroup.hostgroup_name)
-
-    objects_get_handlers = {
-        'hosts':                get_hosts_livedata,
-        'services':             get_services_livedata,
-        'commands':             get_filtered_livedata,
-        'schedulers':           get_simple_livedata,
-        'brokers':              get_simple_livedata,
-        'pollers':              get_simple_livedata,
-        'reactionners':         get_simple_livedata,
-        'contacts':             get_filtered_livedata,
-        'contactgroups':        get_filtered_livedata,
-        'hostgroups':           get_filtered_livedata,
-        'servicegroups':        get_filtered_livedata,
-        'timeperiods':          get_filtered_livedata,
-        'downtimes':            get_list_livedata,
-        'comments':             get_list_livedata,
-        'hostsbygroup':         get_hostsbygroup_livedata,
-        'servicesbygroup':      get_servicesbygroup_livedata,
-        'problems':             get_problem_livedata,
-        'status':               get_status_livedata,
-        'columns':              get_columns_livedata,
-        'servicesbyhostgroup':  get_servicesbyhostgroup_livedata
+    objects_getters = {
+        'hosts':                get_sorted_objects,
+        'services':             get_sorted_objects,
+        'commands':             get_sorted_objects,
+        'schedulers':           get_objects,
+        'brokers':              get_objects,
+        'pollers':              get_objects,
+        'reactionners':         get_objects,
+        'contacts':             get_sorted_objects,
+        'contactgroups':        get_sorted_objects,
+        'hostgroups':           get_sorted_objects,
+        'servicegroups':        get_sorted_objects,
+        'timeperiods':          get_sorted_objects,
+        'downtimes':            get_comments_or_downtimes,
+        'comments':             get_comments_or_downtimes,
+        'hostsbygroup':         get_hosts_by_group,
+        'servicesbygroup':      get_services_by_group,
+        'problems':             get_problems,
+        'status':               get_status,
+        'columns':              get_columns,
+        'servicesbyhostgroup':  get_services_by_hostgroup,
     }
+
+    def select(self, items, cs):
+        """Apply the Filter and Limit headers to the objects of any table"""
+        if not cs.without_filter:
+            items = filter(cs.filter_func, items)
+        # The limit is for the lines of the answer, not for what the Stats count
+        if self.limit and not self.stats_query:
+            items = islice(items, self.limit)
+        return items
+
+    def get_filtered_objects(self, cs):
+        return self.select(self.objects_getters[self.table](self), cs)
+
+    # The function to call for each table
+    objects_get_handlers = dict.fromkeys(objects_getters, get_filtered_objects)
 
     def get_live_data(self, cs):
         """Find the objects which match the request.
@@ -602,16 +508,8 @@ class LiveStatusQuery(object):
             logger.warning("[Livestatus Query] Got unhandled table: %s" % (self.table))
             return []
 
-        result = handler(self, cs)
-        # Now we have a list of full objects (Host, Service, ....)
-
-        #if self.limit:
-        #    if isinstance(res, list):
-        #        res = res[:self.limit]
-        #    else:
-        #        res = list(res)[:self.limit]
-
-        return result
+        # The full objects (Host, Service, ....)
+        return handler(self, cs)
 
     def prepare_output(self, item):
         """Convert an object to a dict with selected keys."""
@@ -643,24 +541,15 @@ class LiveStatusQuery(object):
                     or (not line.service_description and line.host_name in hosts)):
                 yield line
 
-    def _get_live_data_log(self, cs):
-        lines = self.db.get_live_data_log()
-        if self.authuser is not None:
-            lines = self.visible_log_lines(lines)
-        for x in lines:
-            z = x.fill(self.datamgr)
-            if cs.without_filter or cs.filter_func(z):
-                yield z
-
     def get_live_data_log(self, cs):
         '''
         :param cs: The `LiveStatusConstraints´ instance to use for the live data logs.
         :return: a generator which yields logs matching the given "cs" constraints.
         '''
-        items = self._get_live_data_log(cs)
-        if self.limit:
-            items = gen_limit(items, self.limit)
-        return items
+        lines = self.db.get_live_data_log()
+        if self.authuser is not None:
+            lines = self.visible_log_lines(lines)
+        return self.select((line.fill(self.datamgr) for line in lines), cs)
 
     def statsify_result(self, filtresult):
         """Applies the stats filter functions to the result.

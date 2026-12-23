@@ -59,6 +59,18 @@ class Problem:
         self.impacts = impacts
 
 
+class Column:
+    """A line of the table columns"""
+
+    type_names = {int: 'int', float: 'float', bool: 'int', list: 'list', str: 'string'}
+
+    def __init__(self, table, name, function):
+        self.table = table
+        self.name = name
+        self.description = function.description
+        self.type = self.type_names[function.datatype]
+
+
 def modified_attributes_names(self):
     names_list = set()
 
@@ -3455,6 +3467,24 @@ livestatus_attribute_map = {
             'datatype': int,
         },
     },
+    'Column': {
+        'description': {
+            'description': 'A description of the column',
+            'function': lambda item, req: item.description,
+        },
+        'name': {
+            'description': 'The name of the column within the table',
+            'function': lambda item, req: item.name,
+        },
+        'table': {
+            'description': 'The name of the table',
+            'function': lambda item, req: item.table,
+        },
+        'type': {
+            'description': 'The data type of the column (int, float, string, list)',
+            'function': lambda item, req: item.type,
+        },
+    },
     'Config': {
         'accept_passive_host_checks': {
             'description': 'Whether passive host checks are accepted in general (0/1)',
@@ -4363,7 +4393,7 @@ table_class_map = {
     'reactionners': ('ReactionnerLink', ReactionnerLink),
     'brokers': ('BrokerLink', BrokerLink),
     'problems': ('Problem', Problem),
-    'columns': ('Config', Config),  # just a dummy
+    'columns': ('Column', Column),
     None: ('', type('commandclass', (object,), {'lsm_columns': []})),
 }
 
@@ -4427,7 +4457,7 @@ def catchall_factory(name, req):
 
 
 #print "FINISHING THE ATTRIBUTE MAPPING>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>"
-for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config']:
+for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
     setattr(cls, 'livestatus_attributes', [])
     for attribute in livestatus_attribute_map[objtype]:
@@ -4506,7 +4536,7 @@ for objtype in ['Host', 'Service']:
             getattr(cls, 'lsm_hostgroup_'+attribute).datatype = getattr(Hostgroup, 'lsm_'+attribute).datatype
 
 # Finally set some default values for the different datatypes
-for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config']:
+for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
     for attribute in livestatus_attribute_map[objtype]:
         entry =  livestatus_attribute_map[objtype][attribute]
@@ -4523,7 +4553,7 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
         elif getattr(cls, 'lsm_'+attribute).datatype == bool:
             getattr(cls, 'lsm_'+attribute).default = False
 
-for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config']:
+for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
     cls.lsm_columns = []
     for attribute in sorted([x for x in livestatus_attribute_map[objtype]]):
