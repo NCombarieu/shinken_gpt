@@ -713,8 +713,7 @@ class Arbiter(Daemon):
                 self.setup_new_conf()
                 master_timeout = self.get_master_timeout()
 
-            sys.stdout.write(".")
-            sys.stdout.flush()
+            self.show_waiting()
 
             # Now check if master is dead or not. It calls do_not_run while it leads
             if time.monotonic() - self.last_master_speack > master_timeout:

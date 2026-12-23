@@ -26,7 +26,6 @@
 import os
 import time
 import traceback
-import sys
 import base64
 import zlib
 import pickle
@@ -339,8 +338,7 @@ class Receiver(Satellite):
 
 
     def do_loop_turn(self):
-        sys.stdout.write(".")
-        sys.stdout.flush()
+        self.show_waiting()
 
         # Begin to clean modules
         self.check_and_del_zombie_modules()

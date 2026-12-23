@@ -322,9 +322,9 @@ class Daemon(object):
             if not hasattr(self, 'sched'):
                 self.hook_point('save_retention')
             # And we quit
-            print('Stopping all modules')
+            logger.info('Stopping all modules')
             self.modules_manager.stop_all()
-            print('Stopping inter-process message')
+            logger.info('Stopping inter-process message')
         if self.manager:
             try:
                 self.manager.shutdown()
@@ -342,10 +342,7 @@ class Daemon(object):
     def request_stop(self):
         self.unlink()
         self.do_stop()
-        # Brok facilities are no longer available simply print the message to STDOUT
-        msg = "Stopping daemon. Exiting"
-        logger.info(msg)
-        print(msg)
+        logger.info("Stopping daemon. Exiting")
         sys.exit(0)
 
 
@@ -1249,6 +1246,14 @@ class Daemon(object):
                 if cur_timeout > 0:
                     continue
                 cur_timeout = timeout
+            self.show_waiting()
+
+
+    # A dot per turn, only for somebody who looks at the terminal. Elsewhere (container, systemd,
+    # file) it would be at the start of the next line of the log
+    @staticmethod
+    def show_waiting():
+        if sys.stdout.isatty():
             sys.stdout.write(".")
             sys.stdout.flush()
 
