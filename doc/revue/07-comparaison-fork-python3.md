@@ -168,11 +168,22 @@ encore :
 |---|---|
 | L'arbiter tourne en boucle quand un broker refuse ses données (essayé) | `push_broks_to_broker`, `shinken/daemons/arbiterdaemon.py` |
 | Des modèles partagent leurs listes entre objets | héritage dans `shinken/objects/item.py` |
-| Une valeur `0` ou vide d'un modèle est ignorée (essayé) | `if value:`, même fichier |
 | Une période sans horaire valide, comme `none`, arrête le scheduler (essayé) | `shinken/daterange.py` et planification |
 | Annuler un downtime futur fausse le compteur (essayé) | `shinken/downtime.py` |
-| Les échanges avec un poller passif échouent (`serialize` et `deserilize` inconnus) | `shinken/scheduler.py` |
-| `notify_by_email.py` ne démarre pas en Python 3 (`email.MIMEImage`) | `libexec/notify_by_email.py` |
 
 Les corrections correspondantes sont ici, avec leurs tests : voir
 l'[état des lieux](06-etat-des-lieux.md). Elles peuvent servir au fork.
+
+## Défauts du fork seulement
+
+Cette version ne les avait pas, même avant décembre 2026 :
+
+| Défaut | Où le voir dans le fork |
+|---|---|
+| Une valeur `0` ou vide d'un modèle est ignorée (essayé) | `if value:`, `shinken/objects/item.py` |
+| Les échanges avec un poller passif échouent (`serialize` et `deserilize` inconnus) | `shinken/scheduler.py` |
+| `notify_by_email.py` ne démarre pas en Python 3 (`email.MIMEImage`) | `libexec/notify_by_email.py` |
+
+L'inverse existe aussi : la limite de 100 Ko par envoi et le worker bloqué par un
+processus en arrière-plan étaient propres à cette version. Voir le
+[bilan des deux projets](08-bilan-des-deux-projets.md).

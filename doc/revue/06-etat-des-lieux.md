@@ -57,8 +57,8 @@ quatre processeurs : seul le rapport avant/après compte.
 | Commits entre les deux | | 313, dont 14 fusions |
 | Fichiers modifiés | | 543 (+32 267 / −15 571 lignes) |
 | Fichiers de tests | | 283 |
-| Tests de la suite complète | la commande de la CI échouait et ne finissait pas | 1 956 passés, 2 ignorés, 0 échec sur chacune des quatre versions de Python |
-| Faux tests comptés | 199 | 0 |
+| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 1 956 passés, 2 ignorés, 0 échec sur chacune des quatre versions de Python |
+| Faux tests, comptés parmi les passés | 164 | 0 |
 | Couverture (lignes et branches) | non mesurée | 77 % |
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |
 | Contrôles de `integration/e2e_ha.py` | n'existait pas | 11, avec neuf daemons, environ 2 min |
@@ -400,8 +400,9 @@ poller et le reactionner ne sont pas isolés du système, à cause des plugins.
 
 ## Tests et CI
 
-**Avant.** La commande de la CI échouait et ne se terminait pas. 199 faux tests
-gonflaient le total et quatre suites étaient désactivées sans bruit. Les tests ne
+**Avant.** La CI était verte, mais elle ne voyait pas les pannes décrites plus haut. 164
+faux tests, sans contenu, gonflaient le total et quatre suites étaient désactivées sans
+bruit. Les tests ne
 passaient pas la configuration par la sérialisation, comme le fait la production :
 plusieurs pannes étaient donc invisibles.
 

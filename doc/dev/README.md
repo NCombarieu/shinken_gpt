@@ -13,4 +13,5 @@
 | [Pièges du portage Python 3](historique-portage-python3.md) | bugs rencontrés et méthode de recherche |
 | [État des lieux](../revue/06-etat-des-lieux.md) | avant et après les corrections, preuves, ce qui reste |
 | [Comparaison avec le fork](../revue/07-comparaison-fork-python3.md) | différences avec `Guillaume001/shinken`, branche `python3` |
+| [Bilan des deux projets](../revue/08-bilan-des-deux-projets.md) | avantages et inconvénients au départ, travail de réunion |
 | [Outils de la documentation](../tools/) | génération de la référence, vérification des liens |
