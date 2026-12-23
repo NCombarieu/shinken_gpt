@@ -649,6 +649,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # Manage ADDRESSX macros by adding them dynamically
     for _i in range(32):
         macros['HOSTADDRESS%d' % _i] = 'address%d' % _i
+        # Only what is declared here is sent to the schedulers
+        properties['address%d' % _i] = StringProp(default='')
 
     # This tab is used to transform old parameters name into new ones
     # so from Nagios2 format, to Nagios3 ones.
@@ -813,13 +815,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                 return 'UNNAMEDHOSTTEMPLATE'
 
 
+    # The name of only one hostgroup, see get_groupnames() for all of them
     def get_groupname(self):
-        groupname = ''
-        for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupname : %s %s %s' % (hg.id, hg.alias, hg.get_name()))
-            # groupname = "%s [%s]" % (hg.alias, hg.get_name())
-            groupname = hg.alias
-        return groupname
+        return self.hostgroups[0].get_name() if self.hostgroups else ''
 
 
     def get_groupnames(self):
@@ -1604,11 +1602,6 @@ class Hosts(Items):
                 cc = getattr(h, prop, None)
                 if cc:
                     cc.late_linkify_with_command(commands)
-
-            # Ok also link checkmodulations
-            for cw in h.checkmodulations:
-                cw.late_linkify_cw_by_commands(commands)
-                print(cw)
 
 
     # Create dependencies:

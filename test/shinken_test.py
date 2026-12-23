@@ -41,6 +41,7 @@ from shinken.dispatcher import Dispatcher
 from shinken.log import logger, cprint
 from shinken.util import safe_print
 from shinken.modulesctx import modulesctx
+from shinken.safepickle import SafeUnpickler
 from shinken.scheduler import Scheduler
 from shinken.macroresolver import MacroResolver
 from shinken.external_command import ExternalCommandManager, ExternalCommand
@@ -150,6 +151,13 @@ class Pluginconf(object):
 
 
 class ShinkenTest(unittest.TestCase):
+    # In production the arbiter pickles the configuration for the schedulers, and
+    # this is not neutral: undeclared properties are lost, and the commands become
+    # names that the scheduler links again. Do the same. Only a test of a program
+    # that uses the configuration without an arbiter, like the discovery, should
+    # set this to False.
+    pickle_conf = True
+
     def runTest(self):
         # unittest2 on Python 3.13 expects a default test method
         # even when explicit test_* methods are provided.
@@ -241,9 +249,11 @@ class ShinkenTest(unittest.TestCase):
         scheddaemon.load_modules_manager()
         # Remember to clean the logs we just created before launching tests
         self.clear_logs()
+        if self.pickle_conf:
+            self.conf = self.get_scheduler_conf(self.conf)
         m = MacroResolver()
         m.init(self.conf)
-        self.sched.load_conf(self.conf, in_test=True)
+        self.sched.load_conf(self.conf, in_test=not self.pickle_conf)
         e = ExternalCommandManager(self.conf, 'applyer')
         self.sched.external_command = e
         e.load_scheduler(self.sched)
@@ -255,6 +265,18 @@ class ShinkenTest(unittest.TestCase):
         self.sched.schedule()
     
     
+    # Return the configuration of the arbiter as a scheduler receives it
+    def get_scheduler_conf(self, arbiter_conf):
+        conf = SafeUnpickler.loads(arbiter_conf.whole_conf_pack)
+        # A real scheduler does not have these ones. Here they are the ones of the
+        # dispatcher, for the tests of the arbiter.
+        for prop in ('realms', 'arbiters', 'schedulers', 'pollers', 'reactionners',
+                     'brokers', 'receivers'):
+            setattr(conf, prop, getattr(arbiter_conf, prop))
+        conf.explode_global_conf()
+        return conf
+
+
     def add(self, b):
         if isinstance(b, Brok):
             self.broks.append(b)

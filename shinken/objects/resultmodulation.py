@@ -87,7 +87,8 @@ class Resultmodulations(Items):
     # and replace the name by the tp
     def linkify_rm_by_tp(self, timeperiods):
         for rm in self:
-            mtp_name = rm.modulation_period.strip()
+            # No period: it is always active
+            mtp_name = (rm.modulation_period or '').strip()
 
             # The new member list, in id
             mtp = timeperiods.find_by_name(mtp_name)

@@ -93,7 +93,7 @@ class Notification(Action, metaclass=AutoSlots):
 
     macros = {
         'NOTIFICATIONTYPE':         'type',
-        'NOTIFICATIONRECIPIENTS':   'recipients',
+        'NOTIFICATIONRECIPIENTS':   'get_recipients',
         'NOTIFICATIONISESCALATED':  'escalated',
         'NOTIFICATIONAUTHOR':       'author',
         'NOTIFICATIONAUTHORNAME':   'author_name',
@@ -201,6 +201,11 @@ class Notification(Action, metaclass=AutoSlots):
 
     def get_id(self):
         return self.id
+
+
+    # There is one notification by contact
+    def get_recipients(self):
+        return self.contact.get_name() if self.contact is not None else ''
 
 
     def get_return_from(self, n):

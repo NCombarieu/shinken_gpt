@@ -47,7 +47,7 @@ class Contactgroup(Itemgroup):
 
     macros = {
         'CONTACTGROUPALIAS': 'alias',
-        'CONTACTGROUPMEMBERS': 'get_members'
+        'CONTACTGROUPMEMBERS': 'members'
     }
 
     def get_contacts(self):
@@ -115,6 +115,12 @@ class Contactgroups(Itemgroups):
 
     def linkify(self, contacts):
         self.linkify_cg_by_cont(contacts)
+        # The contacts must know all their groups, for $CONTACTGROUPNAMES$, also the
+        # ones that are only written in the definition of the group
+        for cg in self:
+            for contact in cg.get_contacts():
+                if cg.get_name() not in contact.contactgroups:
+                    contact.contactgroups = contact.contactgroups + [cg.get_name()]
 
     # We just search for each host the id of the host
     # and replace the name by the id

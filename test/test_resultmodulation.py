@@ -66,6 +66,20 @@ class TestConfig(ShinkenTest):
         self.scheduler_loop(2, [[svc2, 2, 'BAD | value1=0 value2=0']])
         self.assertEqual('WARNING', svc2.state)
 
+    def test_resultmodulation_without_period(self):
+        self.assertTrue(self.conf.conf_is_correct)
+        rm = self.sched.conf.resultmodulations.find_by_name('unknown_is_critical')
+        self.assertIs(None, rm.modulation_period)
+        self.assertEqual([0, 1, 2, 2], [rm.module_return(code) for code in range(4)])
+
+        svc = self.get_svc()
+        svc.resultmodulations = [rm]
+        self.scheduler_loop(2, [[self.get_host(), 0, 'UP'], [svc, 3, 'BAD']])
+        self.assertEqual('CRITICAL', svc.state)
+
+        rm = self.sched.conf.resultmodulations.find_by_name('nothing')
+        self.assertEqual([0, 1, 2, 3], [rm.module_return(code) for code in range(4)])
+
 
 if __name__ == '__main__':
     unittest.main()

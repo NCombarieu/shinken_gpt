@@ -64,6 +64,7 @@ from shinken.contactdowntime import ContactDowntime
 from shinken.comment import Comment
 from shinken.commandcall import CommandCall
 from shinken.log import logger, naglog_result
+from shinken.macroresolver import MacroResolver
 from shinken.objects.pollerlink import PollerLink
 from shinken.eventhandler import EventHandler
 from shinken.notification import Notification
@@ -1041,20 +1042,24 @@ class ExternalCommandManager:
         self.set_contact_period(contact, 'service_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
+    # The values set by the 3 CHANGE_CUSTOM_*_VAR commands do not come from the
+    # administrator like the ones of the configuration: they are filtered like
+    # the plugin outputs, to be safe in a command line.
+
     # CHANGE_CUSTOM_CONTACT_VAR;<contact_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_CONTACT_VAR(self, contact, varname, varvalue):
         contact.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        contact.customs[varname.upper()] = varvalue
+        contact.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
 
     # CHANGE_CUSTOM_HOST_VAR;<host_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_HOST_VAR(self, host, varname, varvalue):
         host.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        host.customs[varname.upper()] = varvalue
+        host.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
 
     # CHANGE_CUSTOM_SVC_VAR;<host_name>;<service_description>;<varname>;<varvalue>
     def CHANGE_CUSTOM_SVC_VAR(self, service, varname, varvalue):
         service.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        service.customs[varname.upper()] = varvalue
+        service.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
 
     # CHANGE_GLOBAL_HOST_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_HOST_EVENT_HANDLER(self, event_handler_command):

@@ -116,6 +116,12 @@ class CheckModulations(Items):
         self.linkify_with_timeperiods(timeperiods, 'check_period')
         self.linkify_one_command_with_commands(commands, 'check_command')
 
+    # In the scheduler we need to relink the commandCall with
+    # the real commands
+    def late_linkify_cw_by_commands(self, commands):
+        for cw in self:
+            cw.late_linkify_cw_by_commands(commands)
+
 
     def new_inner_member(self, name=None, params={}):
         if name is None:

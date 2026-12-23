@@ -59,11 +59,15 @@ class Trigger(Item):
     # ctx is the object we are evaluating the code. In the code
     # it will be "self".
     def eval(myself, ctx):
-        namespace = {'self': ctx}
+        # Only one namespace: with separate locals, the functions, lambdas and
+        # generator expressions of the trigger do not see "self" nor its variables.
+        # The names of this module (re, logger...) are given for the old triggers.
+        namespace = dict(globals())
+        namespace['self'] = ctx
         namespace.update(trigger_functions)
 
         try:
-            exec(myself.code_bin, globals(), namespace)
+            exec(myself.code_bin, namespace)
         except Exception as err:
             set_value(ctx, "UNKNOWN: Trigger error: %s" % err, "", 3)
             logger.error('%s Trigger %s failed: %s ; '

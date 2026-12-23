@@ -616,6 +616,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             return self.name
         return 'SERVICE-DESCRIPTION-MISSING'
 
+    # The name of only one servicegroup, see get_groupnames() for all of them
+    def get_groupname(self):
+        return self.servicegroups[0].get_name() if self.servicegroups else ''
+
     # Get the servicegroups names
     def get_groupnames(self):
         return ','.join([sg.get_name() for sg in self.servicegroups])
@@ -1723,7 +1727,7 @@ class Services(Items):
         # Now really create the services
         if is_complex_expr(hname):
             hnames = self.evaluate_hostgroup_expression(
-                hname.strip(), hosts, hosts.templates, look_in='templates')
+                service, hname.strip(), hosts, hosts.templates, look_in='templates')
             for name in hnames:
                 self._local_create_service(hosts, name, service)
         else:

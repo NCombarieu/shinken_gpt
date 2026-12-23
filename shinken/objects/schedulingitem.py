@@ -1826,13 +1826,13 @@ class SchedulingItem(Item):
                 rule = '!'.join(elts[1:])
             # Only (re-)evaluate the business rule if it has never been
             # evaluated before, or it contains a macro.
-            if re.match(r"\$[\w\d_-]+\$", rule) or self.business_rule is None:
+            if re.search(r"\$[\w\d_-]+\$", rule) or self.business_rule is None:
                 data = self.get_data_for_checks()
                 m = MacroResolver()
                 rule = m.resolve_simple_macros_in_string(rule, data)
                 prev = getattr(self, "processed_business_rule", "")
 
-                if rule == prev:
+                if self.business_rule is not None and rule == prev:
                     # Business rule did not change (no macro was modulated)
                     return
 
@@ -1874,11 +1874,8 @@ class SchedulingItem(Item):
         m = MacroResolver()
 
         # Extracts children template strings
-        elts = re.findall(r"\$\((.*)\)\$", output_template)
-        if not len(elts):
-            child_template_string = ""
-        else:
-            child_template_string = elts[0]
+        elts = re.split(r"\$\((.*)\)\$", output_template, maxsplit=1)
+        child_template_string = elts[1] if len(elts) > 1 else ""
 
         # Processes child services output
         children_output = ""
@@ -1891,15 +1888,17 @@ class SchedulingItem(Item):
                 ok_count += 1
                 continue
             data = item.get_data_for_checks()
-            children_output += m.resolve_simple_macros_in_string(child_template_string, data)
+            children_output += m.resolve_text(child_template_string, data).strip()
 
         if ok_count == len(items):
             children_output = "all checks were successful."
 
-        # Replaces children output string
-        template_string = re.sub(r"\$\(.*\)\$", children_output, output_template)
+        # Replaces children output string. It is a result, not a template: it can
+        # contain backslashes, "$"... that mean nothing here.
         data = self.get_data_for_checks()
-        output = m.resolve_simple_macros_in_string(template_string, data)
+        output = m.resolve_text(elts[0], data)
+        if len(elts) > 1:
+            output += children_output + m.resolve_text(elts[2], data)
         return output.strip()
 
 
