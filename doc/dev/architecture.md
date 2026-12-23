@@ -37,7 +37,7 @@ Autres programmes de `bin/` :
 
 Dans un daemon, la boucle principale et le serveur HTTP tournent dans des
 threads différents. Une route attend que la boucle principale rende le
-verrou, sauf si sa méthode porte `need_lock = False`.
+verrou, à la fin du tour en cours, sauf si sa méthode porte `need_lock = False`.
 
 ## Flux de la configuration
 

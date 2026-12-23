@@ -325,8 +325,8 @@ jobs:
         with:
           name: e2e-logs-${{ matrix.python-version }}
           path: |
-            ${{ runner.temp }}/e2e*/log
-            ${{ runner.temp }}/e2e*/out
-            ${{ runner.temp }}/e2e*/etc
+            ${{ runner.temp }}/e2e*/**/log
+            ${{ runner.temp }}/e2e*/**/out
+            ${{ runner.temp }}/e2e*/**/etc
           if-no-files-found: warn
           retention-days: 7

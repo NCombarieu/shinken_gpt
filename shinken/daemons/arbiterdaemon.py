@@ -97,6 +97,14 @@ class IForArbiter(Interface):
     do_not_run.doc = doc
 
 
+    doc = 'Is it the master arbiter, at work even if its current turn is long'
+    # The spare arbiter asks before it takes the lead
+    def is_leading(self):
+        return self.app.is_leading()
+    is_leading.need_lock = False
+    is_leading.doc = doc
+
+
     doc = 'Get the satellite names sort by type'
     # Here a function called by check_shinken to get daemons list
     def get_satellite_list(self, daemon_type=''):
@@ -195,6 +203,10 @@ class Arbiter(Daemon):
     # A spare arbiter waits more and more if the master leads without speaking to it
     MAX_PATIENCE = 10
 
+    # After this number of seconds in the same turn, the main loop is stuck: a spare arbiter
+    # can take the lead. It is also the default limit of shinken-healthcheck
+    MAX_TURN_TIME = 180
+
     # Seconds given to the schedulers to take the last external commands, when we stop
     LAST_COMMANDS_TIME = 5
 
@@ -232,6 +244,7 @@ class Arbiter(Daemon):
         self.external_commands = []
         # Maybe a script always sends the same ones to the two arbiters
         self.dropped_commands_warnings = RateLimiter(period=3600)
+        self.silent_master_warnings = RateLimiter(period=3600)
         # Rank of the next satellite that is asked for its external commands
         self.next_sat_asked = 0
 
@@ -812,6 +825,26 @@ class Arbiter(Daemon):
         return master_timeout * self.patience
 
 
+    # The answer of the master to a spare arbiter. If it can not reach the schedulers, the spare
+    # one, on another machine, maybe can
+    def is_leading(self):
+        return (self.is_master and not self.interrupted
+                and self.main_loop_age() < self.MAX_TURN_TIME
+                and (self.dispatcher is None or self.dispatcher.can_give_all_confs()))
+
+
+    # The master calls do_not_run once per turn of its loop. A turn is long if a daemon is slow
+    # to take its configuration, for example. Its HTTP server still answers, so ask it. If two
+    # arbiters lead, they take the schedulers from each other
+    def is_master_leading(self):
+        for arb in self.conf.arbiters:
+            if not arb.spare:
+                arb.set_arbiter_satellitemap(self.me.satellitemap.get(arb.get_name(), {}))
+                if arb.is_leading():
+                    return True
+        return False
+
+
     # We wait (block) for arbiter to send us something
     def wait_for_master_death(self):
         logger.info("Waiting for master death")
@@ -846,6 +879,15 @@ class Arbiter(Daemon):
 
             # Now check if master is dead or not. It calls do_not_run while it leads
             if now - heard - absence > self.get_master_timeout():
+                if self.is_master_leading():
+                    if self.silent_master_warnings.allows('master'):
+                        logger.warning("The master arbiter has not called me for %d seconds, but "
+                                       "it answers that it leads: I still wait", now - heard)
+                    # The answer is worth a call
+                    self.interface.do_not_run()
+                # It may also have called us while we were asking
+                if self.last_master_speack != heard or self.interrupted:
+                    continue
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:
@@ -931,10 +973,12 @@ class Arbiter(Daemon):
         self.loading = True
         self.dispatcher = Dispatcher(self.conf, self.me)
         self.dispatcher.check_alive()
-        self.dispatcher.check_dispatch()
-        # REF: doc/shinken-conf-dispatching.png (3)
-        self.dispatcher.dispatch()
-        self.dispatcher.push_host_names()
+        # As in the loop below: the master may have spoken during these checks
+        if self.must_run:
+            self.dispatcher.check_dispatch()
+            # REF: doc/shinken-conf-dispatching.png (3)
+            self.dispatcher.dispatch()
+            self.dispatcher.push_host_names()
 
         suppl_socks = None
 
@@ -1044,6 +1088,7 @@ class Arbiter(Daemon):
                 self.dump_memory()
                 self.need_dump_memory = False
 
+        self.dispatcher.assign_running_confs()
         self.send_last_commands()
         # The command that stops us is about to end: log what it says
         end = time.monotonic() + 1

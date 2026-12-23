@@ -324,11 +324,16 @@ Shinken ChangeLog
         Fix: l'arbiter de secours charge la configuration du maître, prend et rend la
              main, y compris une deuxième fois. Il la rend aussi quand seul le lien entre les
              deux arbiters est coupé, et ne la prend pas s'il se réveille après un gel.
+        Fix: l'arbiter de secours ne prend plus la main pendant un long tour de boucle du
+             maître : il lui demande d'abord s'il travaille encore (appel HTTP /is_leading).
+             Il doit donc joindre le port de l'arbiter maître. Il prend quand même la main si
+             le maître ne joint plus aucun scheduler pour une partie des hôtes.
         Fix: quand une machine entière ne répond plus, la seconde reprend tout le travail.
         Enh: un daemon qui refuse le secret partagé de l'arbiter est déclaré mort, et son
              secours prend sa place.
         Fix: les commandes écrites dans le nagios.cmd d'un arbiter de secours en attente sont
              supprimées avec un avertissement, et non plus exécutées à la bascule suivante.
+             Celles qui suivent la mort du maître sont exécutées, même s'il revient aussitôt.
         Fix: un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne
              d'un autre, quand une machine ne revient pas après un arrêt complet, et quand
              un scheduler est ajouté ou retiré dans un autre realm.
@@ -340,6 +345,10 @@ Shinken ChangeLog
         Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
              daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
              un scheduler.
+        Fix: quand une machine démarre, l'arbiter attend quelques secondes les daemons dont
+             le port est encore fermé. Il donnait leur travail à un secours, qui le gardait.
+        Fix: un broker prend sa nouvelle configuration à la fin de sa boucle en cours. Il
+             pouvait faire attendre l'arbiter 10 secondes ou plus.
         Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
              envoyées à lui ou à son secours. Un rechargement ou un arrêt ne perd plus les
              dernières commandes de l'arbiter, du receiver et du broker, sauf si personne

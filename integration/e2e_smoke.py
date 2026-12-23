@@ -410,10 +410,12 @@ class Smoke:
             print("\nLogs: %s/log and %s/out" % (self.work, self.work))
             for path in sorted((self.work / "log").glob("*.log")):
                 lines = path.read_text(errors="replace").splitlines()
-                errors = [ln for ln in lines if "ERROR" in ln or "Traceback" in ln]
-                if errors:
-                    print("\n--- %s (errors, last 15) ---" % path.name)
-                    print("\n".join(errors[-15:]))
+                # A failover, a slow daemon: the arbiter tells it with warnings
+                problems = [ln for ln in lines
+                            if any(text in ln for text in ("ERROR", "WARNING", "Traceback"))]
+                if problems:
+                    print("\n--- %s (errors and warnings, last 30) ---" % path.name)
+                    print("\n".join(problems[-30:]))
         elif not self.args.keep and not self.args.workdir:
             shutil.rmtree(self.work, ignore_errors=True)
         return 1 if failed else 0

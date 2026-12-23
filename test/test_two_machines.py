@@ -82,6 +82,19 @@ class TestLostMachine(TwoMachines):
                 self.start_arbiter('arbiter-spare')
                 self.assertLess(self.tick_until(self.machine_b_works, 3600), 25)
 
+    def test_a_daemon_that_never_runs(self):
+        """The arbiter waits for it, as it may start at the same time, but not for long"""
+        for interval in (2, 10, 60):
+            with self.subTest(check_interval=interval):
+                self.objects = (HOSTS + CONTACT + ARBITERS + daemon('reactionner', 'off', 7769)
+                                + machine('a', check_interval=interval)
+                                + machine('b', spare=1, check_interval=interval))
+                FakeSatellitesTest.setUp(self)
+                self.lose_machine_a()
+                self.kill('off')
+                self.start_arbiter('arbiter-spare')
+                self.assertLess(self.tick_until(lambda: self.manager() == 'scheduler-b0', 60), 20)
+
     def test_the_arbiter_survives(self):
         """Three attempts for each daemon, that takes 4 seconds if it does not answer"""
         for copies, interval in ((1, 2), (1, 10), (1, 60), (4, 5), (4, 60)):
@@ -147,6 +160,20 @@ class TestSilentSchedulers(FakeSatellitesTest):
 
     def test_two_silent_schedulers(self):
         self.check_nothing_moves('scheduler-1', 'scheduler-2')
+
+    def test_the_other_arbiter_is_needed(self):
+        """No scheduler can take a configuration any more, although the others answer. An arbiter
+        that reaches more machines must lead, see Arbiter.is_leading"""
+        self.assertTrue(self.dispatcher.can_give_all_confs())
+        for name, expected in (('scheduler-1', True), ('scheduler-2', False)):
+            self.daemons[name].error = TIMEOUT
+            self.tick(65)
+            self.assertIs(expected, self.dispatcher.can_give_all_confs())
+            self.tick(180)
+            self.assertIs(expected, self.dispatcher.can_give_all_confs())
+        self.daemons['scheduler-2'].error = None
+        self.tick(65)
+        self.assertTrue(self.dispatcher.can_give_all_confs())
 
     def test_first_dispatch_does_not_wait_for_ever(self):
         """Each silent scheduler is only asked once before it"""

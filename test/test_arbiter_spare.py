@@ -24,11 +24,12 @@ import time
 import unittest
 from unittest import mock
 
-from fake_satellites import FakeSatellitesTest
+from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest
 from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPAbandoned, HTTPException, HTTPSecretRefused
 
 
 class TestArbiterSpare(FakeSatellitesTest):
@@ -136,6 +137,150 @@ class TestArbiterSpare(FakeSatellitesTest):
         speaks = [(date, spare.interface.do_not_run) for date in range(10, 101, 10)]
         self.assertEqual(130, self.wait_master(spare, *speaks))
 
+    def test_master_with_a_long_turn(self):
+        """A daemon is slow to take its configuration, for example. The master does not call the
+        spare in the meantime, but its HTTP server still answers"""
+        spare = self.get_waiting_spare()
+        # It comes from the master: its links were never used
+        spare.interface.put_conf(self.arbiter_conf.whole_conf_pack)
+        spare.setup_new_conf()
+        for arb in spare.conf.arbiters:
+            arb.check_interval, arb.max_check_attempts = 10, 3
+        # The link was cut, and both arbiters led
+        spare.patience = 4
+        master = self.daemons['arbiter-master']
+        master.answers['is_leading'] = True
+        self.assertIn(self.wait_master(
+            spare, (15, lambda: self.write('ENABLE_EVENT_HANDLERS')),
+            (400, lambda: self.kill('arbiter-master')),
+            (401, lambda: self.write('DISABLE_NOTIFICATIONS'))), range(401, 432))
+        # Not at each turn: after 120 seconds, then each 30 seconds
+        self.assertIn(master.count('is_leading'), range(9, 12))
+        self.assertEqual(1, len(self.get_log_match(
+            'WARNING.* has not called me for 120 seconds, but it answers that it leads')))
+        # The command received while the master works is not for the spare
+        self.assertEqual(['DISABLE_NOTIFICATIONS'], [
+            c.cmd_line.partition(' ')[2] for c in spare.external_commands])
+
+    def test_address_of_the_master(self):
+        """The one that the spare uses for the daemons is maybe not the one of the others"""
+        spare = self.get_waiting_spare()
+        spare.me.satellitemap = {'arbiter-master': {'address': 'nat.example.com', 'port': 17770}}
+        self.assertEqual(30, self.wait_master(spare))
+        self.assertEqual(['is_leading'], self.daemons['nat.example.com'].calls)
+        self.assertEqual([], self.daemons['arbiter-master'].calls)
+
+    def test_master_that_does_not_lead_any_more(self):
+        """Its main loop is stuck, it is an older version, its machine is lost or it refuses our
+        secret"""
+        for answer, expected in ((False, 30), (HTTPException('404'), 30), (TIMEOUT, 33),
+                                 (HTTPSecretRefused('401'), 30)):
+            with self.subTest(answer=answer):
+                spare = self.get_waiting_spare()
+                self.daemons['arbiter-master'].answers['is_leading'] = answer
+                self.assertEqual(expected, self.wait_master(spare))
+                self.assertTrue(spare.must_run)
+
+    def test_master_that_calls_while_the_spare_asks(self):
+        """It was only slow to answer"""
+        spare = self.get_waiting_spare()
+        master = self.daemons['arbiter-master']
+        answer = master.answer
+
+        def call(path, args):
+            if path == 'is_leading' and master.count(path) == 0:
+                spare.interface.do_not_run()
+            return answer(path, args)
+        master.answer = call
+        self.assertAlmostEqual(30 + 30, self.wait_master(spare), delta=2)
+
+    def test_signal_while_the_spare_asks(self):
+        spare = self.get_waiting_spare()
+        master = self.daemons['arbiter-master']
+
+        def interrupt(path, args):
+            spare.manage_signal(signal.SIGTERM, None)
+            raise HTTPAbandoned('Callback aborted')
+        master.answer = interrupt
+        self.assertEqual(30, self.wait_master(spare))
+        self.assertFalse(spare.must_run)
+
+    def test_answer_of_the_master(self):
+        master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        spare = self.get_spare()
+        master.is_master = True
+        for arbiter in (master, spare):
+            arbiter.handleRequests(0)
+        self.assertTrue(master.interface.is_leading())
+        # The main loop holds the lock during its turn
+        self.assertFalse(master.interface.is_leading.need_lock)
+        # A spare one that would ask itself: the address of the master is localhost
+        self.assertFalse(spare.interface.is_leading())
+        time_hacker.time_warp(170)
+        self.assertTrue(master.interface.is_leading())
+        time_hacker.time_warp(20)
+        self.assertFalse(master.interface.is_leading())
+        master.handleRequests(0)
+        self.assertTrue(master.interface.is_leading())
+        master.manage_signal(signal.SIGTERM, None)
+        self.assertFalse(master.interface.is_leading())
+
+    def get_master(self):
+        master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        self.log.load_obj(self.sched)
+        master.is_master = True
+        master.dispatcher = self.dispatcher
+
+        def leads():
+            # Its main loop is not stuck
+            master.handleRequests(0)
+            return master.interface.is_leading()
+        return leads
+
+    def test_master_that_does_not_reach_the_schedulers(self):
+        """A firewall, no DNS, or another secret. The spare arbiter maybe reaches them"""
+        leads = self.get_master()
+        # Not checked yet
+        self.assertTrue(leads())
+        self.tick(3)
+        self.assertTrue(leads())
+        self.daemons['scheduler-master'].error = TIMEOUT
+        self.tick(65)
+        self.assertTrue(self.link('scheduler-master').alive)
+        # Another one can take its place
+        self.assertTrue(leads())
+        self.daemons['scheduler-spare'].refuses_secret = True
+        self.tick(65)
+        self.assertFalse(leads())
+        self.daemons['scheduler-master'].error = None
+        self.tick(65)
+        self.assertTrue(leads())
+        # The one that takes the configuration of a dead one is needed too
+        self.daemons['scheduler-spare'].refuses_secret = False
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertTrue(leads())
+        self.kill('scheduler-spare')
+        self.tick(65)
+        self.assertFalse(leads())
+
+    def test_master_that_gives_a_configuration(self):
+        """The scheduler takes it for two minutes, and nobody has it in the meantime"""
+        leads = self.get_master()
+        answers = []
+        for name in ('scheduler-master', 'scheduler-spare'):
+            def answer(path, args, real=self.daemons[name].answer):
+                if path == 'put_conf':
+                    answers.append(leads())
+                return real(path, args)
+            self.daemons[name].answer = answer
+        self.tick(3)
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual([True, True], answers)
+
     def test_spare_that_was_frozen(self):
         """With its machine for example. It could not hear the master, that works"""
         for freeze in (10, 29, 45, 600):
@@ -199,6 +344,42 @@ class TestArbiterSpare(FakeSatellitesTest):
                 calls = self.daemons['scheduler-master'].commands
                 self.assertEqual(sent, [c.partition(' ')[2] for c in calls])
                 calls.clear()
+
+    def test_commands_when_the_master_is_back_at_once(self):
+        """The spare arbiter took the lead, and stops before it gave the configurations. They
+        still run, so the schedulers can take the commands"""
+        sched = self.daemons['scheduler-master']
+        poller = self.daemons['poller-1']
+        for wait in ('checks', 'daemon that starts', 'other arbiter'):
+            with self.subTest(wait):
+                spare = self.get_waiting_spare()
+                sched.managed = {0: 12}
+                sent = ['DISABLE_NOTIFICATIONS', 'DISABLE_HOST_CHECK;host-0']
+                self.wait_master(spare, (20, lambda c=sent: self.write(*c)))
+                self.assertEqual(2, len(spare.external_commands))
+
+                def master_is_back(path, args, real=poller.answer):
+                    spare.interface.do_not_run()
+                    return real(path, args)
+                if wait == 'checks':
+                    with mock.patch.object(poller, 'answer', master_is_back):
+                        spare.run()
+                elif wait == 'daemon that starts':
+                    poller.error = REFUSED
+                    self.wait_run(spare, turns=2, last=spare.interface.do_not_run)
+                    poller.error = None
+                else:
+                    self.link('scheduler-master').check_interval = 1
+
+                    def master_gives():
+                        sched.managed = {0: 13}
+                        self.write(*sent)
+                    self.wait_run(spare, turns=5, last=master_gives)
+                    sent *= 2
+                self.assertFalse(spare.must_run)
+                self.assertEqual(sent, [c.partition(' ')[2] for c in sched.commands])
+                self.assert_no_log_match('lost')
+                sched.commands.clear()
 
     def test_too_many_commands(self):
         """The master does not speak to it for a long time, but leads: see patience"""
@@ -283,6 +464,24 @@ class TestArbiterSpare(FakeSatellitesTest):
         self.assertEqual({0: -1}, sched.managed)
         self.assertEqual(1, len(sched.confs))
         self.assert_no_log_match('Another arbiter')
+
+    def test_the_master_is_back_during_the_first_checks(self):
+        """The spare arbiter takes the lead, and gave nothing yet"""
+        spare = self.get_waiting_spare()
+        spare.must_run = True
+        sched = self.daemons['scheduler-master']
+        sched.managed = {0: 12}
+        poller = self.daemons['poller-1']
+        answer = poller.answer
+
+        def master_is_back(path, args):
+            spare.interface.do_not_run()
+            return answer(path, args)
+        poller.answer = master_is_back
+        spare.run()
+        self.assertFalse(spare.must_run)
+        self.assertEqual([], [name for name, daemon in self.daemons.items() if daemon.confs])
+        self.assertEqual({0: 12}, sched.managed)
 
     def test_time_of_the_system_changes(self):
         """The master did not stop to speak"""
