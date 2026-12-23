@@ -101,6 +101,27 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual('scheduler-master', self.manager())
         self.assertEqual(2, len(self.master.confs))
 
+    def test_dead_scheduler_that_is_back(self):
+        self.kill('scheduler-master')
+        self.kill('scheduler-spare')
+        self.tick(70)
+        self.assertIsNone(self.manager())
+        self.assertTrue(10 <= self.pings(self.master, 60) <= 13)
+        self.start('scheduler-spare')
+        self.assertLessEqual(self.tick_until(lambda: self.manager() == 'scheduler-spare', 60), 6)
+
+    def test_silent_dead_scheduler_does_not_slow_down_the_arbiter(self):
+        """Each attempt costs 3 seconds, if nothing answers at this address"""
+        self.master.error = TIMEOUT
+        self.tick(200)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual(10, self.pings(self.master, 600))
+
+    def test_time_of_the_system_is_set_back(self):
+        for name in ('scheduler-master', 'poller-1'):
+            self.link(name).last_check += 24 * 3600
+            self.assertEqual(1, self.pings(self.daemons[name], 1))
+
 
 class TestSpareArbiter(FakeSatellitesTest):
     """The master gives its configuration to the spare, and prevents it from running"""

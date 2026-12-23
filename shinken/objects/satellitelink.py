@@ -45,10 +45,16 @@ class SatelliteLink(Item):
     # A daemon that does not answer blocks us for the timeout of the request. We do
     # not talk to it again before some time, this number of times what we have lost
     REST_FACTOR = 5
+    # The ones that are dead are tried again after this number of seconds, or more
+    # if they cost us time
+    DEAD_CHECK_INTERVAL = 5
+    DEAD_REST_FACTOR = 20
 
     # About the last failures. This is not sent to the other daemons
     # The last ping was refused: nobody listens
     nobody_there = False
+    # Seconds between two attempts to ping it, if it is dead
+    dead_check_interval = DEAD_CHECK_INTERVAL
     # When it can be asked something again (time.monotonic)
     rest_until = 0.0
 
@@ -138,6 +144,8 @@ class SatelliteLink(Item):
             # A refusal costs nothing
             if lost > 0.1:
                 self.rest_until = start + lost + min(self.check_interval, self.REST_FACTOR * lost)
+            self.dead_check_interval = min(
+                self.check_interval, max(self.DEAD_CHECK_INTERVAL, self.DEAD_REST_FACTOR * lost))
             raise
 
 
@@ -217,11 +225,19 @@ class SatelliteLink(Item):
     # and not cry for a little timeout.
     # But if nobody listens on its port, it is dead or it restarts: the next
     # attempts are done at once, there is no slow answer to wait for.
+    # And we do not wait so long to see that a dead one is back.
     def update_infos(self):
         # First look if it's not too early to ping
         now = time.time()
         since_last_check = now - self.last_check
-        if since_last_check < self.check_interval and not (self.alive and self.nobody_there):
+        if not self.alive:
+            interval = min(self.check_interval, self.dead_check_interval)
+        elif self.nobody_there:
+            interval = 0
+        else:
+            interval = self.check_interval
+        # It can be negative, if someone changed the time of the system
+        if 0 <= since_last_check < interval:
             return
 
         self.last_check = now
