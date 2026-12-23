@@ -98,7 +98,8 @@ class NotificationTest(ConfFromText):
         self.codes = {}  # result of the checks by object, OK by default
         self.sent = []  # (minute, contact, message)
         self.minute = 0
-        self.poller_clock = 0  # difference with the one of the scheduler, in seconds
+        # Differences with the clock of the scheduler, in seconds
+        self.poller_clock = self.reactionner_clock = 0
 
     def restart(self, old='', new=''):
         """Restart the scheduler with its retention, and maybe another configuration"""
@@ -169,7 +170,7 @@ class NotificationTest(ConfFromText):
 
     def send_notifications(self):
         for action in self.sched.get_to_run_checks(False, True, worker_name='reactionner'):
-            action.check_time = time.time()
+            action.check_time = time.time() + self.reactionner_clock
             action.exit_status = 0
             action.status = 'done'
             notification = self.sched.actions[action.id]
@@ -1748,21 +1749,26 @@ define service{
 
     def test_queue_too_long(self):
         """The reminders go on, at their pace"""
-        for interval in (0, 60):
-            self.start_problem(interval)
-            self.wait(20)
-            minute = self.minutes()[0]
-            web = self.service('web')
-            for n in list(web.notifications_in_progress.values()):
-                web.remove_in_progress_notification(n)
-                del self.sched.actions[n.id]
-            self.wait(60)
-            minutes = self.minutes()
-            if interval:
-                self.assertEqual(2, len(minutes))
-                self.assertIn(minutes[1] - minute, range(60, 67))
-            else:
-                self.assertEqual([minute], minutes)
+        for interval, reactionner_clock in ((0, 0), (60, 0), (60, 3600), (60, -3600)):
+            with self.subTest(interval=interval, reactionner_clock=reactionner_clock):
+                self.check_queue_too_long(interval, reactionner_clock)
+
+    def check_queue_too_long(self, interval, reactionner_clock):
+        self.start_problem(interval)
+        self.reactionner_clock = reactionner_clock
+        self.wait(20)
+        minute = self.minutes()[0]
+        web = self.service('web')
+        for n in list(web.notifications_in_progress.values()):
+            web.remove_in_progress_notification(n)
+            del self.sched.actions[n.id]
+        self.wait(60)
+        minutes = self.minutes()
+        if interval:
+            self.assertEqual(2, len(minutes))
+            self.assertIn(minutes[1] - minute, range(60, 67))
+        else:
+            self.assertEqual([minute], minutes)
 
 
 class TestDependencies(NotificationTest):

@@ -544,6 +544,7 @@ def test_rate_limiter_forgets_the_old_subjects(monkeypatch):
         assert all([limiter.allows((now[0], number)) for number in range(1000)])
         assert not limiter.allows((now[0], 0))
         assert len(limiter.last_times) <= 3000
+        assert len(limiter.refusals) <= 3
 
 
 def test_shutdown_does_not_wait_for_silent_clients(api):

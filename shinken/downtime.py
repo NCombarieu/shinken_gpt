@@ -22,9 +22,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-import datetime
 import time
-from shinken.comment import Comment
+from shinken.comment import Comment, new_id
 from shinken.property import BoolProp, IntegerProp, StringProp
 from shinken.brok import Brok
 
@@ -73,9 +72,7 @@ class Downtime:
 
 
     def __init__(self, ref, start_time, end_time, fixed, trigger_id, duration, author, comment):
-        now = datetime.datetime.now()
-        self.id = int(time.mktime(now.timetuple()) * 1e6 + now.microsecond)
-        self.__class__.id = self.id + 1
+        self.id = new_id(self.__class__, ref)
         self.ref = ref  # pointer to srv or host we are apply
         self.activate_me = []  # The other downtimes i need to activate
         self.entry_time = int(time.time())

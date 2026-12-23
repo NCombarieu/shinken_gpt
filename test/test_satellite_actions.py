@@ -382,6 +382,40 @@ class TestSatelliteActions(unittest.TestCase):
             self.assertEqual(expected, len(satellite.schedulers[3]['wait_homerun']))
             self.assertEqual(expected, len(satellite.schedulers[3]['actions']))
 
+    def test_scheduler_that_is_stopped_does_not_fill_the_log(self):
+        """It is called at each turn, two times when results wait"""
+        satellite = self.satellite
+        satellite.assign_to_a_queue = mock.Mock()
+        self.scheduler.update(uri='http://192.0.2.1:7768/', running_id=0, timeout=3,
+                              data_timeout=120, hard_ssl_name_check=False,
+                              wait_homerun=[make_check(1)])
+        clock = [10 ** 6]
+        with mock.patch('shinken.satellite.load_objects', return_value=[]), \
+                mock.patch('shinken.satellite.HTTPClient') as http_client, \
+                mock.patch('time.monotonic', lambda: clock[0]), \
+                mock.patch.multiple(logger, info=mock.DEFAULT, warning=mock.DEFAULT,
+                                    error=mock.DEFAULT) as log:
+            def turns(count, error=None):
+                con = http_client.return_value
+                con.get.side_effect = con.post.side_effect = error
+                con.get.return_value, con.post.return_value = '10.0', True
+                for method in log.values():
+                    method.reset_mock()
+                for _ in range(count):
+                    clock[0] += 1
+                    satellite.do_manage_returns()
+                    satellite.do_get_new_actions()
+                return [log[level].call_count for level in ('info', 'warning', 'error')]
+            stopped = HTTPException('Connection refused')
+            self.assertEqual([1, 1, 0], turns(60, stopped))
+            self.assertEqual([1, 1, 0], turns(59, stopped))
+            self.assertEqual(1, len(self.scheduler['wait_homerun']))
+            # The next stop is said at once, even some seconds later
+            self.assertEqual([1, 0, 0], turns(3))
+            self.assertIn('Connection OK', log['info'].call_args.args[0])
+            self.assertEqual([], self.scheduler['wait_homerun'])
+            self.assertEqual([1, 1, 0], turns(3, stopped))
+
     def finish(self, action_id, sched_id):
         """The worker gives the result of an action that has this configuration id."""
         for worker_id in self.satellite.workers:

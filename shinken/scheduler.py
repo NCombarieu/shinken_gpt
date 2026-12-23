@@ -40,7 +40,7 @@ from shinken.eventhandler import EventHandler
 from shinken.brok import Brok
 from shinken.downtime import Downtime
 from shinken.contactdowntime import ContactDowntime
-from shinken.comment import Comment
+from shinken.comment import Comment, new_id
 from shinken.acknowledge import Acknowledge
 from shinken.log import logger
 from shinken.util import nighty_five_percent, get_memory
@@ -768,7 +768,10 @@ class Scheduler(object):
                 item = self.actions[c.id].ref
                 item.remove_in_progress_notification(c)
                 self.actions[c.id].status = 'zombie'
-                item.last_notification = c.check_time
+                # c.check_time comes from the clock of the reactionner, that can be wrong: use
+                # the date when it took the notification
+                notification = self.actions[c.id]
+                item.last_notification = getattr(notification, 'polled_at', notification.t_to_go)
 
                 # And we ask the item to update it's state
                 self.get_and_register_status_brok(item)
@@ -1264,11 +1267,15 @@ class Scheduler(object):
         for c in o.comments:
             c.ref = o
             if self.is_id_of_another(self.comments, c):
-                c.id = Comment.id
+                c.id = new_id(Comment, o)
             self.add(c)
             Comment.id = max(Comment.id, c.id + 1)
         for dt in o.downtimes:
             dt.ref = o
+            if self.is_id_of_another(self.downtimes, dt):
+                old_id, dt.id = dt.id, new_id(Downtime, o)
+                if o.in_maintenance == old_id:
+                    o.in_maintenance = dt.id
             # It will be deleted with the downtime
             dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
             if dt.extra_comment:
@@ -1297,8 +1304,9 @@ class Scheduler(object):
             o.notified_contacts = new_notified_contacts
 
 
-    # Each scheduler gives its own numbers, and some hosts come from another scheduler with
-    # theirs. Two elements with the same number would hide each other
+    # Some hosts come from another scheduler, with its numbers. It can have the same ones as this
+    # one for its notifications, and for the comments and downtimes of an older version. Two
+    # elements with the same number would hide each other
     @staticmethod
     def is_id_of_another(elements, elt):
         other = elements.get(elt.id)

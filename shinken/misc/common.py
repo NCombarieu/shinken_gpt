@@ -105,17 +105,24 @@ class RateLimiter(object):
     def __init__(self, period=60):
         self.period = period
         self.last_times = {}
+        # How many times each subject was refused since it was allowed
+        self.refusals = {}
         # Above this number of subjects, forget the old ones
         self.limit = self.MIN_LIMIT
 
     def allows(self, subject):
         now = time.monotonic()
         if now - self.last_times.get(subject, -self.period) < self.period:
+            self.refusals[subject] = self.refusals.get(subject, 0) + 1
             return False
         self.last_times[subject] = now
         if len(self.last_times) > self.limit:
             self.forget_old_subjects(now)
         return True
+
+    def pop_refusals(self, subject):
+        """Return how many messages were not logged, to call when this one is allowed."""
+        return self.refusals.pop(subject, 0)
 
     def forget_old_subjects(self, now):
         """The table does not grow for ever. Not called for each new subject: it is long."""
@@ -123,6 +130,8 @@ class RateLimiter(object):
         # forked at the wrong time would wait for ever.
         self.last_times = {subject: last for subject, last in self.last_times.copy().items()
                            if now - last < self.period}
+        self.refusals = {subject: count for subject, count in self.refusals.copy().items()
+                         if subject in self.last_times}
         self.limit = max(self.MIN_LIMIT, 2 * len(self.last_times))
 
 
