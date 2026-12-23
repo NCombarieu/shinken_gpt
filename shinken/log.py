@@ -139,8 +139,9 @@ class Log(logging.Logger):
                 raise TypeError('log level must be an integer')
         # The one asked for: self.level can be lower
         self.requested_level = level
-        # Not very useful, all we have to do is no to set the level > info for the brok handler
-        self.level = min(level, logging.INFO)
+        # Never above INFO, for the brok handler. The method of the parent also forgets
+        # the answers that isEnabledFor() keeps in its cache
+        logging.Logger.setLevel(self, min(level, logging.INFO))
         # Only set level to file and/or console handler
         for handler in self.handlers:
             if isinstance(handler, BrokHandler):

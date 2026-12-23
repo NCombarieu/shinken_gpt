@@ -98,6 +98,20 @@ class TestLevels(NoSetup, ShinkenTest):
         self.assertEqual(logger.level, min(CRITICAL, INFO))
 
 
+    def test_level_can_change_after_the_first_message(self):
+        # Python keeps the answers of isEnabledFor() in a cache
+        logger = logging.getLogger('test of the level changes')
+        self.assertIsInstance(logger, Log)
+        logger.log_set = True
+        logger.propagate = False
+        handler = StreamHandler(StringIO())
+        logger.addHandler(handler)
+        for level, wanted in ((INFO, ''), (DEBUG, 'message\n'), (INFO, 'message\n')):
+            logger.setLevel(level)
+            logger.debug('message')
+            self.assertEqual(level == DEBUG, logger.isEnabledFor(DEBUG))
+            self.assertEqual(wanted, handler.stream.getvalue())
+
     def test_load_obj_again_does_not_duplicate_the_broks(self):
         # A broker or a receiver calls it at each configuration
         logger = Log(name=None, log_set=True)
