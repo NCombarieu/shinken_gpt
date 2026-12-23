@@ -5,11 +5,28 @@ from pathlib import Path
 
 import pytest
 
-WORKFLOWS = sorted((Path(__file__).resolve().parents[1] / ".github" / "workflows").glob("*.y*ml"))
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 
 
 def test_there_is_a_workflow():
     assert WORKFLOWS
+
+
+def test_the_suite_has_a_coverage_floor():
+    floors = [int(floor) for path in WORKFLOWS
+              for floor in re.findall(r"--cov-fail-under=(\d+)", path.read_text(encoding="utf-8"))]
+    assert floors and min(floors) >= 80
+
+
+def test_every_trial_with_real_daemons_is_run():
+    text = "".join(re.sub(r"(?m)^ *#.*", "", path.read_text(encoding="utf-8"))
+                   for path in WORKFLOWS)
+    trials = [path.name for pattern in ("e2e_*.py", "*-lab.sh")
+              for path in (ROOT / "integration").glob(pattern)]
+    assert "e2e_ha.py" in trials
+    assert [name for name in trials if "integration/%s " % name not in text + " "
+            and "integration/%s\n" % name not in text] == []
 
 
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
