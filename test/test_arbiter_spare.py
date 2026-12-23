@@ -180,6 +180,37 @@ class TestArbiterSpare(FakeSatellitesTest):
         # The link is repaired, then the master dies
         self.assertEqual(40, self.wait_master(spare, (10, spare.interface.do_not_run)))
 
+    def test_the_master_is_back_during_the_checks(self):
+        """They are long if some daemons are silent"""
+        spare = self.get_waiting_spare()
+        self.link('scheduler-master').check_interval = 5
+        sched = self.daemons['scheduler-master']
+        spare.modules_manager = mock.Mock(instances=[])
+        spare.modules_manager.get_external_from_queues.return_value = []
+        spare.must_run = True
+        answer = sched.answer
+
+        def master_is_back(path, args):
+            if len(turns) == 10 and path == 'ping':
+                spare.interface.do_not_run()
+                sched.managed = {0: -1}
+            return answer(path, args)
+
+        def handle_requests(timeout, socks=None):
+            time_hacker.time_warp(timeout)
+            turns.append(1)
+            self.assertLess(len(turns), 20)
+            # The check of the scheduler is late
+            self.link('scheduler-master').last_check = 1 if len(turns) == 10 else time.time()
+            return 0, [], 0
+        turns = []
+        sched.answer = master_is_back
+        with mock.patch.object(spare, 'handleRequests', handle_requests):
+            spare.run()
+        self.assertEqual({0: -1}, sched.managed)
+        self.assertEqual(1, len(sched.confs))
+        self.assert_no_log_match('Another arbiter')
+
     def test_time_of_the_system_changes(self):
         """The master did not stop to speak"""
         spare = self.get_waiting_spare()

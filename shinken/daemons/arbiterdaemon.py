@@ -904,6 +904,11 @@ class Arbiter(Daemon):
             self.dispatcher.check_alive()
             statsmgr.timing('core.arbiter.check-alive', time.time() - _t, 'perf')
 
+            # If some daemons are silent, this took some seconds. The master may have spoken
+            # meanwhile, and what we would give now would replace what it gives
+            if not self.must_run:
+                break
+
             _t = time.time()
             self.dispatcher.check_dispatch()
             statsmgr.timing('core.arbiter.check-dispatch', time.time() - _t, 'perf')
