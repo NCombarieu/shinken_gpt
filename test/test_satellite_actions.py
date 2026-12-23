@@ -33,6 +33,7 @@ from shinken.check import Check
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.eventhandler import EventHandler
+from shinken.http_client import HTTPException
 from shinken.notification import Notification
 
 # time may be replaced by the fake clock of shinken_test in the same process
@@ -229,6 +230,29 @@ class TestSatelliteActions(unittest.TestCase):
         self.satellite.returns_queue.put(other)
         self.satellite.get_workers_results()
         self.assertEqual([], self.scheduler['wait_homerun'])
+
+    def test_results_are_sent_to_the_other_schedulers_when_one_is_down(self):
+        satellite = self.satellite
+        satellite.pynag_con_init = mock.Mock()
+        for sched_id in (4, 5):
+            satellite.schedulers[sched_id] = dict(self.scheduler, wait_homerun=[], actions={})
+        for sched_id, scheduler in satellite.schedulers.items():
+            scheduler['con'] = mock.Mock()
+            scheduler['con'].post.return_value = 'true'
+        # Nothing to send
+        satellite.do_manage_returns()
+        for scheduler in satellite.schedulers.values():
+            scheduler['con'].post.assert_not_called()
+        satellite.pynag_con_init.assert_not_called()
+
+        for sched_id in (3, 4):
+            satellite.schedulers[sched_id]['wait_homerun'].append(make_check(sched_id))
+        satellite.schedulers[3]['con'].post.side_effect = HTTPException('down')
+        satellite.do_manage_returns()
+        satellite.pynag_con_init.assert_called_once_with(3)
+        self.assertEqual([1, 0, 0], [len(s['wait_homerun']) for s in satellite.schedulers.values()])
+        self.assertEqual([1, 1, 0], [s['con'].post.call_count
+                                     for s in satellite.schedulers.values()])
 
     def get_conf(self):
         """A configuration, as sent by the arbiter."""

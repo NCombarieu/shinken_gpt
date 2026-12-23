@@ -455,21 +455,22 @@ class Satellite(BaseSatellite):
             else:
                 batch = len(sched['wait_homerun'])
             ret = sched['wait_homerun'][:batch]
-            if ret is not []:
-                try:
-                    con = sched['con']
-                    if con is not None:  # None = not initialized
-                        send_ok = con.post('put_results', {'results': ret})
-                        # Not connected or sched is gone
-                except (HTTPExceptions, KeyError) as exp:
-                    logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                    self.pynag_con_init(sched_id)
-                    return
-                except AttributeError as exp:  # the scheduler must  not be initialized
-                    logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                except Exception as exp:
-                    logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
-                    raise
+            if not ret:
+                continue
+            try:
+                con = sched['con']
+                if con is not None:  # None = not initialized
+                    send_ok = con.post('put_results', {'results': ret})
+                    # Not connected or sched is gone
+            except (HTTPExceptions, KeyError) as exp:
+                logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
+                self.pynag_con_init(sched_id)
+                continue
+            except AttributeError as exp:  # the scheduler must  not be initialized
+                logger.error('manage_returns exception:: %s,%s ', type(exp), str(exp))
+            except Exception as exp:
+                logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
+                raise
 
             # We clean ONLY if the send is OK
             if send_ok:
