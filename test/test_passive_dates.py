@@ -75,8 +75,8 @@ class TestPassiveDates(ConfFromText):
             for _ in range(3):
                 self.result(command, 2, 'old', -30)
             self.assertEqual(('new', 0), (item.output, item.state_id))
-            self.assertRegex(self.logs(), "WARNING.*A passive result of the %s '%s' is ignored: its "
-                                          "date" % (item.my_type, item.get_full_name()))
+            self.assertRegex(self.logs(), "WARNING.*A passive result of the %s '%s' is ignored: "
+                                          "its date" % (item.my_type, item.get_full_name()))
         self.assertEqual(2, self.logs().count('is ignored'))
 
     def test_last_check_in_the_future(self):

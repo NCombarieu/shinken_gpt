@@ -84,7 +84,8 @@ class TestModifiedAttributes(ConfFromText):
         self.change_all()
         self.command('DISABLE_HOST_CHECK;h')
         self.command('DISABLE_SVC_CHECK;h;s')
-        self.restart(OBJECTS.replace('_ROOM               a', '_ROOM  b\n    max_check_attempts  4'))
+        self.restart(OBJECTS.replace('_ROOM               a',
+                                     '_ROOM  b\n    max_check_attempts  4'))
         for item, kind, name in self.items:
             self.assertFalse(item.active_checks_enabled)
             self.modattr(kind, name, 0)
