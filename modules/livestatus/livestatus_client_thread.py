@@ -3,6 +3,7 @@
 
 
 import time
+import re
 import socket
 import threading
 import errno
@@ -20,6 +21,13 @@ from .livestatus_response import LiveStatusResponse
 #############################################################################
 
 RECV_SIZE = 8192
+
+# A request ends with an empty line. Each line ends with a line feed, which
+# may follow a carriage return.
+END_OF_REQUEST = re.compile(rb'\r?\n\r?\n')
+
+# Default size limit of one request, in bytes
+MAX_REQUEST_SIZE = 1024 * 1024
 
 #############################################################################
 
@@ -61,6 +69,9 @@ class LiveStatusClientThread(threading.Thread):
         super(LiveStatusClientThread, self).__init__()
         self.client_sock = client_sock
         self.client_address = client_address
+        # For the logs: an accepted unix socket has an empty address
+        self.client_name = ('%s:%s' % client_address[:2] if isinstance(client_address, tuple)
+                            else 'unix socket')
         broker = self.livestatus_broker = livestatus_broker
         broker_db = copy.copy(broker.db)
         broker_db.max_logs_age = 0
@@ -68,7 +79,9 @@ class LiveStatusClientThread(threading.Thread):
                                      broker_db, broker.pnp_path, broker.from_q,
                                      counters=broker.livestatus.counters)
         self.stop_requested = False
-        self.buffer_list = []
+        self.buffer = bytearray()  # data received and not handled yet
+        self.searched = 0  # no end of request before this position of the buffer
+        self.max_request_size = broker.max_request_size
         now = time.time()
         self.start_time = now
         self.last_read = self.last_write = now
@@ -83,27 +96,43 @@ class LiveStatusClientThread(threading.Thread):
     def get_request(self):
         ''' Try to get the next request available in our input buffer.
         If there is one:
-            -> returns it (with its ending \n\n) and clear the input buffer of it.
+            -> returns it (with its ending empty line) and clear the input buffer of it.
         If none is yet fully available:
             -> returns None.
         '''
-        buf = b''
-        for idx, data in enumerate(self.buffer_list):
-            buf += data
-            endline = buf.find(b'\n\n')
-            sz = 2
-            if endline < 0:
-                endline = buf.find(b'\r\n\r\n')
-                sz = 4
-            if endline >= 0:
-                for di in range(idx):
-                    del self.buffer_list[0]
-                self.buffer_list[0] = self.buffer_list[0][endline + sz:]
-                if not self.buffer_list[0]:
-                    del self.buffer_list[0]
-                self.requests_received += 1
-                return buf[:endline + sz]
-        return None
+        while True:
+            end = END_OF_REQUEST.search(self.buffer, self.searched)
+            if end is None:
+                # The end of request may be cut between two reads: its first
+                # 3 bytes at most (CR LF CR) are already there.
+                self.searched = max(0, len(self.buffer) - 3)
+                return None
+            request = self._pop_request(end.end())
+            if request.strip():  # else only empty lines before the request
+                return request
+
+    def _pop_request(self, size):
+        ''' Remove the first `size´ bytes from the input buffer and return them. '''
+        request = bytes(self.buffer[:size])
+        del self.buffer[:size]
+        self.searched = 0
+        self.requests_received += 1
+        return request
+
+    def _get_last_request(self):
+        ''' The client has closed its sending side: like MK Livestatus, take the
+        end of the input as the end of the request.
+        '''
+        last_line = self.buffer.rfind(b'\n') + 1
+        if self.buffer.startswith(b'COMMAND', last_line):
+            # The client may have died in the middle of the line: never run
+            # a command which may be cut (on another host, for example).
+            self.logger.warning("[Livestatus] Command from %s dropped: the connection was closed "
+                                "before the end of its line", self.client_name)
+            del self.buffer[last_line:]
+        if not self.buffer.strip():
+            raise Error.client_left
+        return self._pop_request(len(self.buffer))
 
     def _read(self, size=RECV_SIZE):
         '''Read at most `size´ bytes of data.
@@ -142,25 +171,16 @@ class LiveStatusClientThread(threading.Thread):
                 try:
                     data = self._read()
                 except Error.ClientLeft:
-                    # special case : if we already got some data,
-                    # AND it ends by a '\n' :
-                    if (self.buffer_list and self.buffer_list[-1]
-                            and self.buffer_list[-1][-1] == '\n'):
-                        # then try to consider it as a valid query
-                        self.logger.debug(
-                            "Have a query not fully terminated but input closed by remote side.. "
-                            "Let's consider this as a valid query and try process it..")
-                        ret = b''.join(self.buffer_list)
-                        del self.buffer_list[:]
-                        return ret
-                    # otherwise simply let the ClientLeft propagate:
-                    raise
+                    return self._get_last_request()
 
-                self.buffer_list.append(data)
+                self.buffer += data
                 request = self.get_request()
                 if request is not None:
                     self.last_query_time = time.time()
                     return request
+                if len(self.buffer) > self.max_request_size:
+                    raise Error.ClientError('Request larger than %d bytes refused'
+                                            % self.max_request_size)
                 continue
             if time.time() > timeout_time:
                 raise Error.ClientTimeout('Timeout reading full request from client')
@@ -267,10 +287,11 @@ class LiveStatusClientThread(threading.Thread):
         except Error.Interrupted:
             pass
         except Error.ClientLeft as err:
-            if self.buffer_list:
-                self.logger.error('Client left while some data remaining in input buffer: %s', err)
+            if self.buffer.strip():
+                self.logger.error('Client %s left while some data remaining in input buffer: %s',
+                                  self.client_name, err)
         except LiveStatusClientError as err:
-            self.logger.error('LiveStatusClientError: %s', err)
+            self.logger.error('LiveStatusClientError from %s: %s', self.client_name, err)
         except Exception as err:
             self.logger.error('Unexpected error: %s ; traceback: %s', err, traceback.format_exc())
         finally:

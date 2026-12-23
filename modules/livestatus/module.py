@@ -72,7 +72,7 @@ from shinken.misc.datamanager import datamgr
 from .livestatus_obj import LiveStatus
 from .livestatus_regenerator import LiveStatusRegenerator
 from .livestatus_query_cache import LiveStatusQueryCache
-from .livestatus_client_thread import LiveStatusClientThread
+from .livestatus_client_thread import LiveStatusClientThread, MAX_REQUEST_SIZE
 
 # actually "sub-"imported by logstore_sqlite or some others
 # until they are corrected to import from the good place we need them here:
@@ -135,6 +135,14 @@ class BuiltinNullLogStore(BaseModule):
         return []
 
 
+def get_int_option(modconf, name, default):
+    """Read an option of the module which must be a positive integer."""
+    value = str(getattr(modconf, name, default)).strip()
+    if not value.isdecimal() or int(value) == 0:
+        raise ValueError("livestatus: %s must be a positive integer, not %r" % (name, value))
+    return int(value)
+
+
 def full_safe_close(socket):
     try:
         socket.shutdown(2)
@@ -173,6 +181,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(ips))
             logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(self.allowed_hosts))
             raise
+        self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
         self.pnp_path = getattr(modconf, 'pnp_path', '')
         self.debug = getattr(modconf, 'debug', None)
         self.debug_queries = (getattr(modconf, 'debug_queries', '0') == '1')

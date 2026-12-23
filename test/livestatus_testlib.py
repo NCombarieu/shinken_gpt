@@ -86,7 +86,8 @@ def read_fixed16(sock, timeout=10):
 
 
 class LivestatusTest(ShinkenTest):
-    """One host (test_host_0) and one service behind a Livestatus module."""
+    """Two hosts (test_host_0, test_router_0) and one service (test_ok_0)
+    behind a Livestatus module."""
 
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp()
