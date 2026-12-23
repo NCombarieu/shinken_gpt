@@ -57,6 +57,10 @@ class HTTPNobodyThere(HTTPException):
     stopped: the daemon is not only slow to answer, it does not run."""
 
 
+class HTTPAbandoned(HTTPException):
+    """We stop, so we did not wait for the answer: see abandon_requests_if."""
+
+
 # Keep this alias for callers while exposing an exception class.  A tuple here
 # cannot be nested in clauses such as ``except (HTTPExceptions, KeyError)`` on
 # Python 3.
@@ -205,6 +209,8 @@ class HTTPClient(object):
                     or exp.args[0] == pycurl.E_COULDNT_CONNECT \
                     and con.getinfo(pycurl.OS_ERRNO) == errno.ECONNREFUSED:
                 exception_class = HTTPNobodyThere
+            elif exp.args[0] == pycurl.E_ABORTED_BY_CALLBACK:
+                exception_class = HTTPAbandoned
         # Do NOT close the connection, we want a keep alive
         code = con.getinfo(pycurl.HTTP_CODE)
         if code == 200 and error is None:

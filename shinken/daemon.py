@@ -911,6 +911,10 @@ class Daemon(object):
 
     # modules can have process, and they can die
     def check_and_del_zombie_modules(self):
+        # We stop. A service manager sends the signal to all our processes: they do not
+        # need to be restarted
+        if self.interrupted:
+            return
         # Active children make a join with every one, useful :)
         self.modules_manager.check_alive_instances()
         # and try to restart previous dead :)

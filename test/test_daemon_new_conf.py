@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import bottle
 from fake_satellites import REFUSED, FakeSatellitesTest, daemon
 
 from shinken.daemons.arbiterdaemon import Arbiter
@@ -151,6 +152,26 @@ class TestNewConf(FakeSatellitesTest):
             app.do_loop_turn()
         self.assertTrue(app.interrupted)
         run.assert_not_called()
+
+    def test_satellite_that_stops(self):
+        """All its processes may have got the signal: none of them is restarted"""
+        app = self.create('poller-1')
+        self.put_conf(app, 'poller-1')
+        app.setup_new_conf()
+        app.modules_manager = mock.Mock()
+        app.returns_queue = mock.Mock(empty=lambda: True)
+        app.timeout = 0
+        app.interrupted = True
+        with mock.patch.multiple(app, create_and_launch_worker=mock.DEFAULT,
+                                 get_new_actions=mock.DEFAULT, manage_returns=mock.DEFAULT) as calls:
+            app.do_loop_turn()
+        self.assertEqual([0, 0, 1], [calls[name].call_count for name in (
+            'create_and_launch_worker', 'get_new_actions', 'manage_returns')])
+        app.check_and_del_zombie_modules()
+        self.assertEqual([], app.modules_manager.method_calls)
+        with self.assertRaises(bottle.HTTPError) as error:
+            app.scheduler_interface.push_actions([], 0)
+        self.assertEqual(503, error.exception.status_code)
 
     def test_spare_arbiter(self):
         app = Arbiter([''], False, False, False, False, None)

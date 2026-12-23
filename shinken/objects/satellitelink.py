@@ -30,7 +30,7 @@ from shinken.util import get_obj_name_two_args_and_void
 from shinken.objects.item import Item, Items
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp, DictProp, AddrProp
 from shinken.log import logger
-from shinken.http_client import HTTPClient, HTTPExceptions, HTTPNobodyThere
+from shinken.http_client import HTTPAbandoned, HTTPClient, HTTPExceptions, HTTPNobodyThere
 
 
 
@@ -264,6 +264,8 @@ class SatelliteLink(Item):
         try:
             with self.connection() as con:
                 r = con.get('ping')
+        except HTTPAbandoned:
+            return
         except HTTPExceptions as exp:
             self.nobody_there = isinstance(exp, HTTPNobodyThere)
             self.add_failed_check_attempt(reason=str(exp))

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from http_test_server import http_daemon_serving, unused_local_port
 
-from shinken.http_client import (HTTPClient, HTTPException, HTTPExceptions, HTTPNobodyThere,
-                                 abandon_requests_if)
+from shinken.http_client import (HTTPAbandoned, HTTPClient, HTTPException, HTTPExceptions,
+                                 HTTPNobodyThere, abandon_requests_if)
 from shinken.satellite import Satellite
 from shinken.scheduler import Scheduler
 
@@ -111,7 +111,7 @@ def test_signal_during_a_request():
             client = HTTPClient("127.0.0.1", sock.getsockname()[1], data_timeout=20)
             start = time.monotonic()
             signal.setitimer(signal.ITIMER_REAL, 0.2)
-            with pytest.raises(HTTPException):
+            with pytest.raises(HTTPAbandoned):
                 client.get("ping", wait="long")
         assert signals
         assert time.monotonic() - start < 5

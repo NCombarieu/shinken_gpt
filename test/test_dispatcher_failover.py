@@ -21,7 +21,7 @@ import unittest
 
 from fake_satellites import REFUSED, TIMEOUT, FakeDaemon, FakeSatellitesTest, daemon
 
-from shinken.http_client import HTTPException
+from shinken.http_client import HTTPAbandoned, HTTPException
 
 
 class TestSchedulerFailover(FakeSatellitesTest):
@@ -79,6 +79,12 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual('scheduler-spare', self.manager())
         self.assertEqual((1, 2), (len(self.spare.confs), len(self.poller.confs)))
         self.assertEqual('scheduler-spare', self.poller.confs[-1]['schedulers'][0]['name'])
+
+    def test_arbiter_that_stops(self):
+        """It does not wait for the answers: this tells nothing about the scheduler"""
+        self.master.error = HTTPAbandoned()
+        self.assertEqual(1, self.pings(self.master, 60))
+        self.assertEqual(0, self.link('scheduler-master').attempt)
 
     def test_scheduler_that_lost_its_configuration(self):
         self.master.managed = {}

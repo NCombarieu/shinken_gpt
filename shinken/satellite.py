@@ -58,6 +58,8 @@ import zlib
 import base64
 import threading
 
+import bottle
+
 from shinken.http_client import HTTPClient, HTTPExceptions
 
 from shinken.imports import Empty
@@ -195,6 +197,9 @@ class ISchedulers(Interface):
     doc = 'Push new actions to the scheduler (internal)'
     # A Scheduler send me actions to do
     def push_actions(self, actions, sched_id):
+        # The scheduler will give them to someone else
+        if self.app.interrupted:
+            raise bottle.HTTPError(503, 'I am stopping')
         self.app.add_actions(actions, int(sched_id))
     push_actions.method = 'post'
     push_actions.doc = doc
@@ -991,6 +996,14 @@ class Satellite(BaseSatellite):
         logger.debug(" ======================== ")
 
         self.timeout = self.polling_interval
+
+        # We stop, and our workers too: do not replace them, do not take actions that
+        # nobody will do, but give the results that we have
+        if self.interrupted:
+            self.get_workers_results()
+            if not self.passive:
+                self.manage_returns()
+            return
 
         # Check if zombies workers are among us :)
         # If so: KILL THEM ALL!!!
