@@ -346,6 +346,20 @@ class TestMacroResolver(ShinkenTest):
         for macro in ('$_SERVICEFOO$', '$_HOSTFOO$', '$_HOSTFOO:test_host_0$'):
             self.assertEqual(value + ' plugins', self.resolve(macro), macro)
 
+    # But a value received from an external command is not from the administrator
+    def test_custom_macros_changed_by_a_command_are_cleaned(self):
+        (svc, hst) = self.get_hst_svc()
+        contact = self.sched.contacts.find_by_name('test_contact')
+        now = int(time.time())
+        for command in ('CHANGE_CUSTOM_SVC_VAR;test_host_0;test_ok_0',
+                        'CHANGE_CUSTOM_HOST_VAR;test_host_0',
+                        'CHANGE_CUSTOM_CONTACT_VAR;test_contact'):
+            self.sched.run_external_command(
+                '[%d] %s;_FOO;a `b` $(c) $USER1$ "d"' % (now, command))
+        self.assertEqual('a b (c) USER1 d', contact.customs['_FOO'])
+        for macro in ('$_SERVICEFOO$', '$_HOSTFOO$', '$_CONTACTFOO:test_contact$'):
+            self.assertEqual('a b (c) USER1 d', self.resolve(macro), macro)
+
     def test_perfdata_macros_stay_valid(self):
         self.conf.illegal_macro_output_chars = \
             Config.properties['illegal_macro_output_chars'].default
