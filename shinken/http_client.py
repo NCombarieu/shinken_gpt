@@ -67,6 +67,10 @@ HTTPExceptions = HTTPException
 # once, before its first connection
 _client_defaults = {'shared_secret': '', 'ca_cert': ''}
 
+# Called about each second during a request, and more often when data is
+# exchanged. If it returns True, the request is abandoned: see abandon_requests_if
+_is_stopping = None
+
 _refusals = RateLimiter()
 _unverified = RateLimiter(period=24 * 3600)
 
@@ -74,6 +78,22 @@ _unverified = RateLimiter(period=24 * 3600)
 def set_client_defaults(shared_secret='', ca_cert=''):
     """Set what the clients of this process use to talk to the other daemons."""
     _client_defaults.update(shared_secret=shared_secret, ca_cert=ca_cert)
+
+
+def abandon_requests_if(is_stopping):
+    """Do not wait for the end of the requests of this process when it has to stop.
+
+    A signal is only handled between two instructions of Python: without this, the
+    process would see it at the end of the request, 120 seconds later at worst.
+
+    :param is_stopping: a function that returns True when the process has to stop
+    """
+    global _is_stopping
+    _is_stopping = is_stopping
+
+
+def _progress(*_sizes):
+    return 1 if _is_stopping is not None and _is_stopping() else 0
 
 
 class FileReader:
@@ -142,6 +162,8 @@ class HTTPClient(object):
         con.setopt(pycurl.FAILONERROR, True)
         con.setopt(pycurl.CONNECTTIMEOUT, self.timeout)
         con.setopt(pycurl.HTTP_VERSION, pycurl.CURL_HTTP_VERSION_1_1)
+        con.setopt(pycurl.NOPROGRESS, 0)
+        con.setopt(pycurl.XFERINFOFUNCTION, _progress)
         
         # An empty string makes curl ignore http_proxy, https_proxy and all_proxy:
         # the environment of a daemon must not divert the exchanges between daemons

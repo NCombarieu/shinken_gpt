@@ -37,6 +37,7 @@ import bottle
 from shinken.objects.config import Config
 from shinken.external_command import ExternalCommandManager
 from shinken.dispatcher import Dispatcher
+from shinken.http_client import abandon_requests_if
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.daemon import Daemon, Interface
 from shinken.log import logger
@@ -625,6 +626,9 @@ class Arbiter(Daemon):
             self.do_daemon_init_and_start()
 
             self.uri_arb = self.http_daemon.register(self.interface)
+
+            # What we send can be sent again by the next arbiter
+            abandon_requests_if(lambda: self.interrupted)
 
             # ok we are now fully daemonized (if requested)
             # now we can start our "external" modules (if any):

@@ -1,11 +1,14 @@
 import base64
+import signal
 import socket
+import time
 from types import SimpleNamespace
 
 import pytest
 from http_test_server import http_daemon_serving, unused_local_port
 
-from shinken.http_client import HTTPClient, HTTPException, HTTPExceptions, HTTPNobodyThere
+from shinken.http_client import (HTTPClient, HTTPException, HTTPExceptions, HTTPNobodyThere,
+                                 abandon_requests_if)
 from shinken.satellite import Satellite
 from shinken.scheduler import Scheduler
 
@@ -96,6 +99,26 @@ def test_daemon_that_does_not_run_is_not_a_slow_daemon():
         sock.bind(("127.0.0.1", port))
         sock.listen()
         assert failure("127.0.0.1", port) is HTTPException
+
+
+def test_signal_during_a_request():
+    """A daemon that does not answer must not prevent the arbiter from stopping"""
+    signals = []
+    previous = signal.signal(signal.SIGALRM, lambda *args: signals.append(args))
+    abandon_requests_if(lambda: bool(signals))
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as sock:
+            client = HTTPClient("127.0.0.1", sock.getsockname()[1], data_timeout=20)
+            start = time.monotonic()
+            signal.setitimer(signal.ITIMER_REAL, 0.2)
+            with pytest.raises(HTTPException):
+                client.get("ping", wait="long")
+        assert signals
+        assert time.monotonic() - start < 5
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        abandon_requests_if(None)
 
 
 def test_satellite_round_robin_can_index_python3_dict_items():
