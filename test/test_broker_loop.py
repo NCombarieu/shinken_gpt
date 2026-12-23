@@ -26,6 +26,7 @@ from unittest import mock
 from shinken.brok import Brok
 from shinken.daemons.brokerdaemon import Broker
 from shinken.external_command import ExternalCommand
+from shinken.log import logger
 
 
 def make_broker():
@@ -124,6 +125,52 @@ class TestBrokerLoop(unittest.TestCase):
         broker.schedulers[0] = Scheduler(push_flavor=0)
         managed = broker.interface.what_i_managed()
         self.assertEqual({i: i for i in range(99)}, {i: managed[i] for i in range(99)})
+
+    def get_conf(self, schedulers=True):
+        """A configuration, as sent by the arbiter: one link of each kind."""
+        conf = dict.fromkeys(('api_key', 'secret', 'http_proxy', 'statsd_host', 'statsd_prefix',
+                              'statsd_pattern', 'statsd_types'), '')
+        conf.update(broker_name='broker-1', broks_batch=0, statsd_enabled=False, statsd_port=8125,
+                    statsd_interval=5, harakiri_threshold=None, use_timezone='NOTSET', modules=[],
+                    satellitemap={'poller-1': {'address': '198.51.100.7', 'port': 17771}})
+        result = {'global': conf}
+        for port, kind in enumerate(('arbiter', 'scheduler', 'poller', 'reactionner', 'receiver')):
+            result[kind + 's'] = {0: {
+                'name': kind + '-1', 'address': '192.0.2.1', 'port': 7770 + port, 'active': True,
+                'use_ssl': kind == 'receiver', 'hard_ssl_name_check': False, 'timeout': 3,
+                'data_timeout': 120, 'instance_id': 0}}
+        if not schedulers:
+            result['schedulers'] = {}
+        return result
+
+    def test_each_link_keeps_its_own_running_id(self):
+        broker = make_broker()
+        # The broker takes the logs as broks, not after this test
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.addCleanup(setattr, logger, 'name', logger.name)
+        broker.aggressive_memory_management = False
+        broker.pynag_con_init = mock.Mock()
+        kinds = {'arbiters': broker.arbiters, 'schedulers': broker.schedulers,
+                 'pollers': broker.pollers, 'reactionners': broker.reactionners,
+                 'receivers': broker.receivers}
+
+        # The first configuration of a broker may have no scheduler at all
+        for conf in (self.get_conf(schedulers=False), self.get_conf()):
+            broker.new_conf = conf
+            broker.setup_new_conf()
+        self.assertEqual({0}, {links[0]['running_id'] for links in kinds.values()})
+        for number, links in enumerate(kinds.values()):
+            links[0]['running_id'] = number
+            links[0]['broks'].append('brok-%d' % number)
+
+        broker.new_conf = self.get_conf()
+        broker.setup_new_conf()
+        for number, (kind, links) in enumerate(kinds.items()):
+            self.assertEqual(number, links[0]['running_id'], kind)
+            self.assertEqual(['brok-%d' % number], links[0]['broks'], kind)
+        self.assertEqual('http://198.51.100.7:17771/', broker.pollers[0]['uri'])
+        self.assertEqual('http://192.0.2.1:7773/', broker.reactionners[0]['uri'])
+        self.assertEqual('https://192.0.2.1:7774/', broker.receivers[0]['uri'])
 
 
 if __name__ == '__main__':
