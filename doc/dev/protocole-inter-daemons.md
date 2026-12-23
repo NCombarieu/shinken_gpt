@@ -114,7 +114,7 @@ retient les 1 000 derniers. L'arbiter et les receivers en envoient. Les conséqu
 | `/get_checks` | GET | scheduler | poller, reactionner | travail à faire |
 | `/put_results` | POST | scheduler | poller, reactionner | résultats |
 | `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif (voir `push_flavor` ci-dessous) |
-| `/fill_initial_broks` | GET | scheduler | broker | demander l'état complet |
+| `/fill_initial_broks` | GET | scheduler | broker | demander l'état complet. Il remplace les broks en attente, sauf les lignes de journal (`log`), qui ne sont nulle part ailleurs |
 | `/get_broks` | GET | scheduler, poller, reactionner, receiver | broker | broks en attente |
 
 En mode passif, le scheduler envoie aussi `push_flavor` : le numéro que l'arbiter a donné à

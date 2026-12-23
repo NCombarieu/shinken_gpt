@@ -63,6 +63,13 @@ rapport) : utile pour un broker secondaire ou des tests. Si `logstore-sqlite`
 ne peut pas être chargé, Livestatus se rabat sur `logstore-null` et le
 signale dans le journal du broker.
 
+Pendant un arrêt du broker, chaque scheduler garde les alertes et les notifications, et les
+donne au broker quand il revient : l'historique n'a pas de trou. Deux limites :
+
+- un scheduler garde 10 000 lignes de journal, ou 5 par hôte et service s'il en a plus de
+  2 000. Au-delà, les plus anciennes sont perdues ;
+- ces lignes sont en mémoire : un scheduler qui s'arrête les perd.
+
 Les autres paramètres sont dans la
 [référence des modules](reference/parametres-modules.md). Une base endommagée est mise
 de côté sous le nom `<database_file>.corrupt-AAAAMMJJ-HHMMSS`, et une base neuve est
