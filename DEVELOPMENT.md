@@ -187,7 +187,7 @@ def test_accents():
 | `python integration/e2e_smoke.py --tls` | la même chose en HTTPS, certificats vérifiés | une minute |
 | `python integration/e2e_ha.py` | neuf daemons : panne et retour d'un scheduler et d'un arbiter ; puis dix : perte et retour d'une machine sur deux | quatre minutes |
 | `python integration/e2e_broker.py` | six daemons : Livestatus et la page d'état quand un scheduler tombe, revient ou disparaît de la configuration | deux minutes |
-| `python integration/e2e_retention.py` | sept daemons : trois schedulers avec le même fichier de rétention ; arrêts, secours, hôtes déplacés, rien n'est perdu | deux à trois minutes |
+| `python integration/e2e_retention.py` | sept daemons : trois schedulers avec le même fichier de rétention ; arrêts, secours, hôtes déplacés, rien n'est perdu ; un commentaire effacé par son numéro | deux à trois minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 

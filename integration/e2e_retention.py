@@ -8,7 +8,8 @@ has a downtime, an acknowledgement and a comment that must never be lost.
 
 Checks (each reported PASS/FAIL, exit code 1 if any fails):
 
-1. start      each scheduler has a part of the hosts, their problems are notified
+1. start      each scheduler has a part of the hosts, their problems are notified, and a
+              comment is deleted by its number without the ones of the other scheduler
 2. stop       SIGTERM to the two schedulers in the same second, then start them, five times
 3. spare      kill -9 one of them: the spare one has its hosts, with their states
 4. return     the arbiter restarts, and gives them to the first one again
@@ -120,7 +121,24 @@ class Retention(HighAvailability):
             time.time(), time.time() + 3600))
         self.send_for_each("ACKNOWLEDGE_HOST_PROBLEM;%s;1;0;1;admin;seen")
         self.send_for_each("ADD_HOST_COMMENT;%s;1;admin;a note")
-        return self.check("commands", ("the commands are applied", lambda: self.shown(3), 30))
+        return self.check("commands", ("the commands are applied", lambda: self.shown(3), 30)) \
+            and self.check_numbers()
+
+    def check_numbers(self):
+        """The two schedulers receive the command, with only the number of the comment"""
+        def notes():
+            rows = self.livestatus("GET comments\nColumns: host_name comment_id\n"
+                                   "Filter: comment = a note")
+            return dict(rows)
+        before = notes()
+        self.send("arbiter-master", "DEL_HOST_COMMENT;%d" % before.pop(HOSTS[0]))
+        self.wait_for(lambda: HOSTS[0] not in notes(), 20)
+        time.sleep(3)  # the time that the other scheduler needs to do the same
+        after = notes()
+        self.record("numbers", after == before, "comments: %s, expected: %s" % (after, before))
+        self.send("arbiter-master", "ADD_HOST_COMMENT;%s;1;admin;a note" % HOSTS[0])
+        return after == before and self.check(
+            "new comment", ("it is added", lambda: self.shown(3), 20))
 
     def check_common_stop(self):
         for number in range(1, 6):
