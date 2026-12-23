@@ -341,6 +341,23 @@ def test_malformed_requests_get_an_answer_at_once(port):
 
 # -------------------------------------------------------------------------- TLS
 
+def test_lost_connection_does_not_break_the_others(tls_port, certificates):
+    """OpenSSL keeps an error in the thread, which the next connection took for its own."""
+    tls = certificates["ca_cert"]
+    for data in (b"", b"GET /pi"):
+        for _ in range(10):
+            with connected(tls_port, data, tls=tls) as sock:
+                time.sleep(0.02)
+                for _ in range(4):
+                    with connected(tls_port, b"GET /ping" + HEAD + TRUSTED + b"\r\n", tls=tls):
+                        pass  # Leaves without reading the answer
+                    time.sleep(0.01)
+                for part in (b"GET /pi"[len(data):], b"ng", HEAD, b"\r\n"):
+                    sock.sendall(part)
+                    time.sleep(0.01)
+                assert b'"pong"' in read_all(sock)
+
+
 def test_refused_tls_connection_is_logged_once(tls_port, caplog):
     for _ in range(5):
         with connected(tls_port, b"GET /ping" + HEAD + b"\r\n") as sock:

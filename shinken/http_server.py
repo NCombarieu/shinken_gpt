@@ -136,6 +136,12 @@ class Connection(HTTPConnection):
         self.deadline = None
 
     def communicate(self):
+        if self.server.ssl_adapter is not None:
+            # OpenSSL puts its errors in a queue of the thread. CPython does not always empty
+            # it after a lost connection: the next one served by this thread would then take
+            # the old error for its own. The creation of an SSL object empties the queue.
+            self.server.ssl_adapter.context.wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO(),
+                                                     server_side=True)
         if self.deadline is None:
             self.deadline = time.monotonic() + self.server.timeout
         try:
