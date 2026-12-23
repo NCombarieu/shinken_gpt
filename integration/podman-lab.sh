@@ -1,8 +1,9 @@
 #!/bin/bash
 # Runs the six daemons in containers with the options of compose.yaml, and
-# checks that: real checks reach Livestatus and the status page, a reload with a
-# broken configuration changes nothing, a valid one restarts the arbiter, and
-# all containers stop with the exit code 0.
+# checks that: real checks reach Livestatus and the status page, the shipped HTTPS
+# commands judge a certificate as documented, a reload with a broken configuration
+# changes nothing, a valid one restarts the arbiter, and all containers stop with
+# the exit code 0.
 #
 # SHINKEN_LAB_IMAGE: tag of the image. It is built first, unless
 # SHINKEN_LAB_BUILD=0 (image already there).
@@ -13,7 +14,8 @@ IMAGE=${SHINKEN_LAB_IMAGE:-localhost/shinken:integration}
 NETWORK=${SHINKEN_LAB_NETWORK:-shinken-integration}
 CONFIG_DIR=$(mktemp -d)
 STATE_DIR=$(mktemp -d)
-CONTAINERS=(lab-arbiter lab-scheduler lab-poller lab-reactionner lab-broker lab-receiver lab-http)
+CONTAINERS=(lab-arbiter lab-scheduler lab-poller lab-reactionner lab-broker lab-receiver
+    lab-http lab-https)
 
 cleanup() {
     local status=$?
@@ -282,6 +284,46 @@ echo "Distributed Shinken integration and broker web UI succeeded."
 echo "$markers"
 echo "$status_json"
 podman ps --filter "network=${NETWORK}"
+
+echo "--- shipped HTTPS commands ---"
+# Port 443, that the commands use. The certificate is self-signed.
+podman run -d --name lab-https --network "$NETWORK" --user 0 --entrypoint sh "$IMAGE" -ec '
+    cd /tmp
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 \
+        -subj /CN=lab-https -addext subjectAltName=DNS:lab-https
+    exec openssl s_server -accept 443 -cert cert.pem -key key.pem -www' >/dev/null
+for _ in {1..30}; do
+    podman exec lab-https sh -c 'grep -q ":01BB .* 0A " /proc/net/tcp /proc/net/tcp6' && break
+    sleep 1
+done
+podman exec lab-https cat /tmp/cert.pem \
+    | podman exec -i lab-poller sh -c 'cat >/tmp/lab-https.pem'
+
+check_https() {
+    # The shipped command $1 with the argument $2 must give the exit code $3 (with the
+    # option $4 at the end)
+    local line output code=0
+    line=$(sed -n "/command_name  *$1\$/{n;s/.*command_line  *//p}" etc/commands/check_http.cfg)
+    line=${line//'$NAGIOSPLUGINSDIR$'//usr/lib/nagios/plugins}
+    line=${line//'$HOSTADDRESS$'/lab-https}
+    line=${line//'$ARG1$'/$2}
+    # Not the proxy of this machine, that Podman gives to the containers
+    output=$(podman exec -e https_proxy= -e HTTPS_PROXY= lab-poller sh -c "$line ${4:-}") \
+        || code=$?
+    echo "$1: $code, $output"
+    if [[ -z $line || $code != "$3" ]]; then
+        echo "$1 ended with the code $code instead of $3." >&2
+        return 1
+    fi
+}
+trusted="--ca-cert /tmp/lab-https.pem"
+check_https check_https / 0
+check_https check_https_certificate 30,14 0
+check_https check_https_verified / 2
+check_https check_https_certificate_verified 30,14 2
+check_https check_https_verified / 0 "$trusted"
+check_https check_https_certificate_verified 30,14 0 "$trusted"
+check_https check_https_certificate_verified 400,14 1 "$trusted"
 
 echo "--- reload with a broken configuration ---"
 cat >"$CONFIG_DIR/hosts/broken.cfg" <<'EOF'

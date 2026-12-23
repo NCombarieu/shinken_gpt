@@ -235,9 +235,9 @@ pare-feu de l'hôte.
   simple client.
 - Le nom virtuel (en-tête `Host`) et le SNI sont pris dans l'adresse de
   l'hôte : déclarez l'hôte avec son **nom DNS** comme `address`.
-- `check_http` **ne vérifie pas** le certificat : un site avec un certificat
-  autosigné ou au nom d'un autre reste OK. `check_api_json.py` et
-  `check_curl -D` le vérifient, avec les autorités du conteneur (voir
+- `check_https` **ne vérifie pas** le certificat : un site avec un certificat
+  autosigné ou au nom d'un autre reste OK. `check_https_verified` et
+  `check_api_json.py` le vérifient, avec les autorités du conteneur (voir
   [HTTP/HTTPS](recettes/http-tls.md#3-vérifier-le-certificat)). Une autorité
   interne s'ajoute à l'image, pas en désactivant la vérification.
 - Les secrets (mot de passe Basic, jeton) ne doivent pas apparaître dans

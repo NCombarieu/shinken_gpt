@@ -56,3 +56,18 @@ def test_shipped_commands_can_run(config, objects):
     assert unknown == set()
     # No other worker is shipped for the pollers and the reactionners
     assert {name for name, command in commands.items() if "module_type" in command} == set()
+
+
+def test_https_commands(config, objects):
+    # The first two accept any certificate, as before. integration/podman-lab.sh runs
+    # the four against a self-signed one.
+    lines = {command["command_name"][0]: command["command_line"][0].split()
+             for command in objects["command"]
+             if command["command_name"][0].startswith("check_https")}
+    checks = {name: (line[0].rpartition("/")[2], "-D" in line) for name, line in lines.items()}
+    assert checks == {
+        "check_https": ("check_http", False),
+        "check_https_certificate": ("check_http", False),
+        "check_https_verified": ("check_curl", True),
+        "check_https_certificate_verified": ("check_curl", True),
+    }
