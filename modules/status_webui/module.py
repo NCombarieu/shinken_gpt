@@ -15,7 +15,7 @@ import socket
 import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -339,17 +339,35 @@ class StatusWebUI(BaseModule):
             return False, "unhealthy: no brok received from a scheduler for %d seconds" % age
         return True, "ok"
 
+    def _without_news(self, now):
+        """Return the silent schedulers, and how many objects have their last known state.
+
+        There is an entry for each configuration: a scheduler that works can have another one
+        now, while nobody has the previous one.
+        """
+        counts = Counter((owner, kind) for (kind, _), owner in self._owners.items())
+        return [{"scheduler": scheduler["name"], "last_news": scheduler["last_news"],
+                 "hosts": counts[instance_id, "host"],
+                 "services": counts[instance_id, "service"]}
+                for instance_id, scheduler in self._schedulers.items()
+                if now - scheduler["last_news"] > SILENT_AFTER]
+
     def snapshot(self):
         with self._lock:
             self._forget_deleted()
+            now = time.time()
+            schedulers: dict[str, dict[str, float]] = {}
+            for scheduler in self._schedulers.values():
+                entry = schedulers.setdefault(scheduler["name"], {"last_news": 0})
+                entry["last_news"] = max(entry["last_news"], scheduler["last_news"])
             return {
-                "generated_at": time.time(),
+                "generated_at": now,
                 "uptime": time.time() - self.started_at,
                 # The values are not modified in place, so copy only the entries
                 "hosts": {name: dict(entry) for name, entry in self._hosts.items()},
                 "services": {name: dict(entry) for name, entry in self._services.items()},
-                "schedulers": {scheduler["name"]: {"last_news": scheduler["last_news"]}
-                               for scheduler in self._schedulers.values()},
+                "schedulers": schedulers,
+                "without_news": self._without_news(now),
                 "recent_events": list(self._events),
             }
 
@@ -367,12 +385,19 @@ class StatusWebUI(BaseModule):
             host_rows = '<tr><td colspan="3">No host status received yet</td></tr>'
         if not service_rows:
             service_rows = '<tr><td colspan="3">No service status received yet</td></tr>'
-        warnings = "".join(
-            f'<p class="warning">No news from the scheduler {html.escape(name)} for '
-            f'{int(snapshot["generated_at"] - scheduler["last_news"])} seconds: '
-            'its hosts and services have their last known state</p>\n'
-            for name, scheduler in sorted(snapshot["schedulers"].items())
-            if snapshot["generated_at"] - scheduler["last_news"] > SILENT_AFTER)
+
+        def warning(entry):
+            name = entry["scheduler"]
+            seconds = snapshot["generated_at"] - entry["last_news"]
+            last_news = snapshot["schedulers"][name]["last_news"]
+            works = snapshot["generated_at"] - last_news <= SILENT_AFTER
+            return (f'<p class="warning">No news from the scheduler {html.escape(name)} for '
+                    f'{int(seconds)} seconds about {entry["hosts"]} hosts and '
+                    f'{entry["services"]} services: they have their last known state.'
+                    f'{" It works, but with other hosts." if works else ""}</p>\n')
+
+        warnings = "".join(map(warning, sorted(snapshot["without_news"],
+                                               key=lambda entry: entry["scheduler"])))
 
         return f"""<!doctype html>
 <html lang="en">

@@ -325,12 +325,49 @@ class TestDeletedObjects(WebUITest):
         self.assertEqual({'scheduler-<a>', 'scheduler-b'}, set(schedulers))
         self.assertAlmostEqual(time.time(), schedulers['scheduler-b']['last_news'], delta=60)
         self.assertNotIn('No news from', self.get('/')[1])
+        self.assertEqual([], self.status()['without_news'])
 
         self.module._schedulers[1]['last_news'] -= 100
         page = self.get('/')[1]
         self.assertEqual(1, page.count('No news from'))
-        self.assertIn('No news from the scheduler scheduler-&lt;a&gt; for 100 seconds', page)
+        self.assertIn('No news from the scheduler scheduler-&lt;a&gt; for 100 seconds about 1 '
+                      'hosts and 1 services', page)
+        self.assertNotIn('It works', page)
+        self.assertEqual(['scheduler-<a>'], [entry['scheduler']
+                                             for entry in self.status()['without_news']])
         self.assertEqual(['srv-1', 'srv-2'], self.names())
+
+    def test_scheduler_known_with_two_configurations(self):
+        """scheduler-b is dead, and scheduler-a has the configuration 0 now: nobody runs the 1."""
+        def news(instance_id, name, ago):
+            self.brok('update_program_status', {'instance_id': instance_id, 'instance_name': name})
+            self.module._schedulers[instance_id]['last_news'] -= ago
+
+        for silent, living in ((0, 1), (1, 0)):
+            with self.subTest(silent=silent):
+                self.module._schedulers.clear()
+                self.initial_broks(0, ['srv-1', 'srv-2'] if silent == 0 else ['srv-3'])
+                self.initial_broks(1, ['srv-1', 'srv-2'] if silent == 1 else ['srv-3'])
+                news(silent, 'scheduler-a', 100)
+                news(living, 'scheduler-a', 0)
+                status = self.status()
+                self.assertEqual({'scheduler-a'}, set(status['schedulers']))
+                now = time.time()
+                self.assertAlmostEqual(now, status['schedulers']['scheduler-a']['last_news'],
+                                       delta=60)
+                entry, = status['without_news']
+                self.assertAlmostEqual(now - 100, entry.pop('last_news'), delta=60)
+                self.assertEqual({'scheduler': 'scheduler-a', 'hosts': 2, 'services': 2}, entry)
+                page = self.get('/')[1]
+                self.assertEqual(1, page.count('No news from'))
+                self.assertIn('No news from the scheduler scheduler-a for 100 seconds about 2 '
+                              'hosts and 2 services', page)
+                self.assertIn('It works, but with other hosts', page)
+                # Then it dies too
+                self.module._schedulers[living]['last_news'] -= 80
+                page = self.get('/')[1]
+                self.assertEqual(2, page.count('No news from'))
+                self.assertNotIn('It works', page)
 
     def test_states_during_the_reload(self):
         """The page is never void, and the last known state is kept."""
