@@ -30,6 +30,7 @@ from shinken.safepickle import SafeUnpickler
 
 import threading
 
+from shinken.action import Action
 from shinken.external_command import ExternalCommand
 from shinken.check import Check
 from shinken.notification import Notification
@@ -402,7 +403,8 @@ class Scheduler(object):
 
         max_checks = 5 * (len(self.hosts) + len(self.services))
         max_broks = 5 * (len(self.hosts) + len(self.services))
-        max_actions = 5 * len(self.contacts) * (len(self.hosts) + len(self.services))
+        # NB: without any contact there are still the event handlers
+        max_actions = 5 * max(1, len(self.contacts)) * (len(self.hosts) + len(self.services))
 
         # For checks, it's not very simple:
         # For checks, they may be referred to their host/service
@@ -422,25 +424,30 @@ class Scheduler(object):
                 elt.remove_in_progress_check(c)
                 # Then in dependent checks (I depend on, or check
                 # depend on me)
-                for dependent_checks in c.depend_on_me:
-                    dependent_checks.depend_on.remove(c.id)
-                for c_temp in c.depend_on:
-                    c_temp.depen_on_me.remove(c)
+                # NB: depend_on has the ids of the checks, depend_on_me has the checks
+                for dependent_check in c.depend_on_me:
+                    if i in dependent_check.depend_on:
+                        dependent_check.depend_on.remove(i)
+                for c_id in c.depend_on:
+                    c_temp = self.checks.get(c_id)
+                    if c_temp is not None and c in c_temp.depend_on_me:
+                        c_temp.depend_on_me.remove(c)
                 del self.checks[i]  # Final Bye bye ...
         else:
             nb_checks_drops = 0
 
         # For broks and actions, it's more simple
         # or brosk, manage global but also all brokers queue
-        b_lists = [self.broks]
-        for (bname, e) in self.brokers.items():
-            b_lists.append(e['broks'])
-        nb_broks_drops = 0
-        for broks in b_lists:
-            if len(broks) > max_broks:
-                count = len(broks) - max_broks
-                del broks[-count:]
+        # The oldest ones are dropped: the last states are the good ones
+        nb_broks_drops = max(0, len(self.broks) - max_broks)
+        del self.broks[:nb_broks_drops]
+        for e in self.brokers.values():
+            count = max(0, len(e['broks']) - max_broks)
+            if count > 0:
+                del e['broks'][:count]
                 nb_broks_drops += count
+                # See get_broks()
+                e['lost_broks'] = True
 
         if len(self.actions) > max_actions:
             id_max = max(self.actions.keys())
@@ -544,6 +551,19 @@ class Scheduler(object):
                     self.get_and_register_status_brok(elt)
 
 
+    # The author of a custom notification, an acknowledgement or a downtime is a free text.
+    # If it is a contact, fill the macros with its name and its alias.
+    def set_author_contact(self, n):
+        if not n.author:
+            return
+        contact = self.contacts.find_by_name(n.author)
+        if contact is None:
+            contact = next((c for c in self.contacts if c.alias == n.author), None)
+        if contact is not None:
+            n.author_name = contact.get_name()
+            n.author_alias = contact.alias
+
+
     # Each second we search for master notification that are scatterisable and we do the job
     # we take the sons and we put them into our actions queue
     def scatter_master_notifications(self):
@@ -560,7 +580,9 @@ class Scheduler(object):
                     # notification_commands) which are executed in the reactionner.
                     item = a.ref
                     childnotifications = []
-                    if not item.notification_is_blocked_by_item(a.type, now):
+                    self.set_author_contact(a)
+                    if a.options & Notification.FORCED or \
+                            not item.notification_is_blocked_by_item(a.type, now):
                         # If it is possible to send notifications
                         # of this type at the current time, then create
                         # a single notification for each contact of this item.
@@ -568,6 +590,14 @@ class Scheduler(object):
                         for c in childnotifications:
                             c.status = 'scheduled'
                             self.add(c)  # this will send a brok
+
+                    if a.type == 'CUSTOM':
+                        if not childnotifications:
+                            logger.warning("The custom notification of '%s' for '%s' is not sent: "
+                                           "no contact can receive it now",
+                                           a.author, item.get_full_name())
+                        elif a.options & Notification.INCREMENT:
+                            item.set_notification_number(a.notif_nb)
 
                     # If we have notification_interval then schedule
                     # the next notification (problems only)
@@ -634,6 +664,7 @@ class Scheduler(object):
                     if c.status == 'scheduled' and c.is_launchable(now) and not c.internal:
                         c.status = 'inpoller'
                         c.worker = worker_name
+                        c.polled_at = now
                         # We do not send c, because it is a link (c.ref) to
                         # host/service and poller do not need it. It only
                         # need a shell with id, command and defaults
@@ -665,6 +696,7 @@ class Scheduler(object):
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
                         a.worker = worker_name
+                        a.polled_at = now
                         new_a = a.copy_shell()
                         res.append(new_a)
         return res
@@ -815,58 +847,48 @@ class Scheduler(object):
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
 
+    # Give the links of the passive satellites we can call. For the other ones, only try to
+    # connect again.
+    def get_connected_passives(self, kind):
+        res = []
+        for p in self.get_links_from_type(kind).values():
+            if not p['passive']:
+                continue
+            if p.get('con') is None:
+                self.pynag_con_init(p['instance_id'], type=kind)
+            else:
+                res.append(p)
+        return res
+
+
     # We should push actions to our passives satellites
     def push_actions_to_passives_satellites(self):
-        # We loop for our passive pollers or reactionners
-        for p in filter(lambda p: p['passive'], self.pollers.values()):
-            logger.debug("I will send actions to the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(True, False, poller_tags, worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %s actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='poller')
+        for p in self.get_connected_passives('poller'):
+            lst = self.get_to_run_checks(True, False, p['poller_tags'], worker_name=p['name'])
+            self.push_actions(p, 'poller', lst, self.checks)
 
-        # TODO:factorize
-        # We loop for our passive reactionners
-        for p in filter(lambda p: p['passive'], self.reactionners.values()):
-            logger.debug("I will send actions to the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(False, True,
-                                             reactionner_tags=reactionner_tags,
-                                             worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %d actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+        for p in self.get_connected_passives('reactionner'):
+            lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
+                                         worker_name=p['name'])
+            self.push_actions(p, 'reactionner', lst, self.actions)
+
+
+    # Send the actions lst, that are copies of the ones in the queue, to the passive satellite p
+    def push_actions(self, p, kind, lst, queue):
+        logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
+        try:
+            p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
+        except (HTTPExceptions, KeyError) as exp:
+            logger.warning("Cannot send %d actions to the %s %s: %s", len(lst), kind, p['name'],
+                           exp)
+            p['con'] = None
+            # Nobody has them: without this they would wait for the check of the orphans
+            for a in lst:
+                if a.id in queue:
+                    queue[a.id].status = 'scheduled'
+                    queue[a.id].worker = 'none'
+        else:
+            self.nb_checks_send += len(lst)
 
 
     def get_actions_from_passives_satellites(self):
@@ -875,76 +897,43 @@ class Scheduler(object):
         Passive pollers and reactionners do not push their results: the
         scheduler pulls them with ``get_returns``, which answers with a raw
         pickle of the finished actions. They are unpickled with the
-        restricted unpickler and queued in ``waiting_results``.
+        restricted unpickler and queued in ``waiting_results``. A satellite
+        that fails does not prevent to look at the other ones.
         """
-        # We loop for our passive pollers
-        for p in [p for p in self.pollers.values() if p['passive']]:
-            logger.debug("I will get actions from the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    # The poller answers with the raw pickle bytes: give them
-                    # untouched to the restricted unpickler (converting them
-                    # to str would corrupt the payload)
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    try:
-                        results = SafeUnpickler.loads(results)
-                    except Exception as exp:
-                        logger.error('Cannot load passive results from satellite %s : %s',
-                                     p['name'], str(exp))
-                        continue
+        for kind in ('poller', 'reactionner'):
+            for p in self.get_connected_passives(kind):
+                self.get_results_from_passive(p, kind)
 
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='poller')
 
-        # We loop for our passive reactionners
-        for p in [p for p in self.reactionners.values() if p['passive']]:
-            logger.debug("I will get actions from the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    results = SafeUnpickler.loads(results)
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+    def get_results_from_passive(self, p, kind):
+        con = p['con']
+        try:
+            # Before ask a call that can be long, do a simple ping to be sure it is alive
+            con.get('ping')
+            # The satellite answers with the raw pickle bytes: give them
+            # untouched to the restricted unpickler (converting them
+            # to str would corrupt the payload)
+            payload = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
+        except (HTTPExceptions, KeyError) as exp:
+            logger.warning("Connection problem to the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        try:
+            results = SafeUnpickler.loads(payload)
+            if not isinstance(results, list) or not all(isinstance(r, Action) for r in results):
+                raise ValueError("it is not a list of actions")
+        except Exception as exp:
+            logger.error("Cannot load the passive results of the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        logger.debug("Received %d passive results from the %s %s", len(results), kind, p['name'])
+        self.nb_check_received += len(results)
+        for result in results:
+            result.set_type_passive()
+        with self.waiting_results_lock:
+            self.waiting_results.extend(results)
 
 
     # Some checks are purely internal, like business based one
@@ -963,6 +952,10 @@ class Scheduler(object):
     # Call by brokers to have broks
     # We give them, and clean them!
     def get_broks(self, bname, broks_batch=0):
+        # The queue was too long and some broks were dropped: the last states of some objects
+        # may be in them, so send all the states again
+        if self.brokers[bname].get('lost_broks', False):
+            self.fill_initial_broks(bname)
         res = []
         count = len(self.broks)
         if broks_batch > 0:
@@ -1014,66 +1007,38 @@ class Scheduler(object):
         # of our hosts and services
         all_data = {'hosts': {}, 'services': {}}
         for h in self.hosts:
-            d = {}
-            running_properties = h.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            # and some properties are also like this, like
-            # active checks enabled or not
-            properties = h.__class__.properties
-            for prop, entry in properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            all_data['hosts'][h.host_name] = d
-
-        # Same for services
+            all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
-            d = {}
-            running_properties = s.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(s, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(s, v)
-                    d[prop] = v
-
-            # We consider the service ONLY if it has modified attributes.
-            # If not, then no non-running attributes will be saved for this service.
-            if s.modified_attributes > 0:
-                # Same for properties, like active checks enabled or not
-                properties = s.__class__.properties
-
-                for prop, entry in properties.items():
-                    # We save the value only if the attribute
-                    # is selected for retention AND has been modified.
-                    if entry.retention and \
-                            not (prop in DICT_MODATTR and
-                                 not DICT_MODATTR[prop].value & s.modified_attributes):
-                        v = getattr(s, prop)
-                        # Maybe we should "prepare" the data before saving it
-                        # like get only names instead of the whole objects
-                        f = entry.retention_preparation
-                        if f:
-                            v = f(s, v)
-                        d[prop] = v
-            all_data['services'][(s.host.host_name, s.service_description)] = d
+            all_data['services'][(s.host.host_name, s.service_description)] = \
+                self.get_object_retention_data(s)
         return all_data
+
+
+    # The retention has a property of the configuration, like active_checks_enabled, only if an
+    # external command changed it. If not, a change in the configuration would have no effect.
+    @staticmethod
+    def is_modified_property(prop, modified_attributes):
+        return prop in DICT_MODATTR and DICT_MODATTR[prop].value & modified_attributes != 0
+
+
+    def get_object_retention_data(self, o):
+        """Return the retention data of a single host or service, by property name."""
+        d = {}
+        for props in (o.__class__.running_properties, o.__class__.properties):
+            for prop, entry in props.items():
+                if not entry.retention:
+                    continue
+                if props is o.__class__.properties and \
+                        not self.is_modified_property(prop, o.modified_attributes):
+                    continue
+                v = getattr(o, prop)
+                # Maybe we should "prepare" the data before saving it
+                # like get only names instead of the whole objects
+                f = entry.retention_preparation
+                if f:
+                    v = f(o, v)
+                d[prop] = v
+        return d
 
 
     def restore_retention_data(self, data):
@@ -1106,6 +1071,12 @@ class Scheduler(object):
                     s, ret_services[(ret_s_h_name, ret_s_desc)])
                 objects.append(s)
 
+        # Link again the downtimes with the ones they trigger. The host or service of a
+        # triggered downtime may be gone from the configuration.
+        for dt in self.downtimes.values():
+            dt.activate_me = [self.downtimes[other.id] for other in dt.activate_me
+                              if other.id in self.downtimes]
+
         # Recompute status attributes once all states have been restored
         for o in objects:
             o.reprocess_state()
@@ -1113,9 +1084,9 @@ class Scheduler(object):
     def restore_object_retention_data(self, o, data):
         """Restore the retention data of a single host or service.
 
-        Running properties and configuration properties flagged for
-        retention are set back on the object (the latter override the
-        configuration value), then linked objects (notifications in
+        Running properties flagged for retention are set back on the
+        object, and also the configuration properties if an external
+        command had modified them, then linked objects (notifications in
         progress, downtimes, comments, acknowledgement) are re-attached to
         the object and registered in the scheduler. Object id counters are
         raised so that new objects never reuse a restored id.
@@ -1123,11 +1094,15 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        for props in (o.__class__.running_properties, o.__class__.properties):
-            for prop, entry in props.items():
-                # The saved data may not contain this property: skip it
-                if entry.retention and prop in data:
-                    setattr(o, prop, data[prop])
+        for prop, entry in o.__class__.running_properties.items():
+            # The saved data may not contain this property: skip it
+            if entry.retention and prop in data:
+                setattr(o, prop, data[prop])
+        # The older versions saved these ones for each host, even if they were not modified
+        for prop, entry in o.__class__.properties.items():
+            if entry.retention and prop in data and \
+                    self.is_modified_property(prop, o.modified_attributes):
+                setattr(o, prop, data[prop])
 
         # Re-link the objects loaded from the previous run
         for a in o.notifications_in_progress.values():
@@ -1135,18 +1110,24 @@ class Scheduler(object):
             self.add(a)
             # Also raise the action id, so ids do not overlap
             a.assume_at_least_id(a.id)
-        for dt in o.downtimes:
-            dt.ref = o
-            if getattr(dt, 'extra_comment', None) is not None:
-                dt.extra_comment.ref = o
-            else:
-                dt.extra_comment = None
-            Downtime.id = max(Downtime.id, dt.id + 1)
-            self.add(dt)
         for c in o.comments:
             c.ref = o
             self.add(c)
             Comment.id = max(Comment.id, c.id + 1)
+        comments = {c.id: c for c in o.comments}
+        for dt in o.downtimes:
+            dt.ref = o
+            # It will be deleted with the downtime
+            dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
+            Downtime.id = max(Downtime.id, dt.id + 1)
+            self.add(dt)
+        # The older versions did not save comment_id, and so left the comments of the downtimes
+        # that were over
+        if all(hasattr(dt, 'comment_id') for dt in o.downtimes):
+            used = [dt.extra_comment for dt in o.downtimes]
+            for c in o.comments:
+                if c.entry_type == 2 and c not in used:
+                    c.can_be_deleted = True
         if o.acknowledgement is not None:
             o.acknowledgement.ref = o
             Acknowledge.id = max(Acknowledge.id, o.acknowledgement.id + 1)
@@ -1165,6 +1146,7 @@ class Scheduler(object):
     # Fill the self.broks with broks of self (process id, and co)
     # broks of service and hosts (initial status)
     def fill_initial_broks(self, bname, with_logs=False):
+        self.brokers[bname]['lost_broks'] = False
         # First a Brok for delete all from my instance_id
         b = Brok('clean_all_my_instance_id', {'instance_id': self.instance_id})
         self.add_Brok(b, bname)
@@ -1491,12 +1473,15 @@ class Scheduler(object):
     #     each action type, each for notification, event_handler & check
     #     I think it will be a little more useful that way, not sure tho
     def check_orphaned(self):
+        # NB: look at the time they were taken, not at the time they were planned: after an
+        # outage of the satellites they can be taken very late
         worker_names = {}
         now = int(time.time())
         for c in self.checks.values():
             time_to_orphanage = c.ref.get_time_to_orphanage()
             if time_to_orphanage:
-                if c.status == 'inpoller' and c.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(c, 'polled_at', c.t_to_go)
+                if c.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     c.status = 'scheduled'
                     if c.worker not in worker_names:
                         worker_names[c.worker] = {"checks": 1}
@@ -1508,7 +1493,8 @@ class Scheduler(object):
         for a in self.actions.values():
             time_to_orphanage = a.ref.get_time_to_orphanage()
             if time_to_orphanage:
-                if a.status == 'inpoller' and a.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(a, 'polled_at', a.t_to_go)
+                if a.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     a.status = 'scheduled'
                     if a.worker not in worker_names:
                         worker_names[a.worker] = {"actions": 1}

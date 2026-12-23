@@ -422,10 +422,9 @@ class Shinken(BaseSatellite):
         if self.conf.human_timestamp_log:
             logger.set_human_format()
 
-        # Now We create our pollers
+        # Now We create our pollers, and forget the ones of the previous configuration
+        self.pollers = {}
         for pol_id in satellites['pollers']:
-            # Must look if we already have it
-            already_got = pol_id in self.pollers
             p = satellites['pollers'][pol_id]
             self.pollers[pol_id] = p
 
@@ -441,9 +440,8 @@ class Shinken(BaseSatellite):
             self.pollers[pol_id]['last_connection'] = 0
 
         # Now We create our reactionners
+        self.reactionners = {}
         for reac_id in satellites['reactionners']:
-            # Must look if we already have it
-            already_got = reac_id in self.reactionners
             reac = satellites['reactionners'][reac_id]
             self.reactionners[reac_id] = reac
 
@@ -452,7 +450,7 @@ class Shinken(BaseSatellite):
                 reac.update(override_conf['satellitemap'][reac['name']])
 
             proto = 'http'
-            if p['use_ssl']:
+            if reac['use_ssl']:
                 proto = 'https'
             uri = '%s://%s:%s/' % (proto, reac['address'], reac['port'])
             self.reactionners[reac_id]['uri'] = uri

@@ -69,14 +69,27 @@ class Notification(Action, metaclass=AutoSlots):
         'check_time':          IntegerProp(default=0),
         'module_type':         StringProp(default='fork', fill_brok=['full_status']),
         'worker':              StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':           IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'creation_time':       IntegerProp(default=0),
         'enable_environment_macros': BoolProp(default=False),
         # Keep a list of currently active escalations
         'already_start_escalations':  StringProp(default=set()),
         'priority':            IntegerProp(default=100),
-
+        # For the custom notifications, acknowledgements and downtimes
+        'author':              StringProp(default=''),
+        'author_name':         StringProp(default=''),
+        'author_alias':        StringProp(default=''),
+        'comment':             StringProp(default=''),
+        # Options of a custom notification, see below
+        'options':             IntegerProp(default=0),
     }
+
+    # Bits of the options of a custom notification
+    BROADCAST = 1  # to the normal and to the escalated contacts
+    FORCED = 2  # whatever the periods and the options are
+    INCREMENT = 4  # count it in the notification number
 
     macros = {
         'NOTIFICATIONTYPE':         'type',
@@ -100,7 +113,7 @@ class Notification(Action, metaclass=AutoSlots):
                  start_time=0, end_time=0, notification_type=0, id=None,
                  notif_nb=1, timeout=10, env={}, module_type='fork',
                  reactionner_tag='None', enable_environment_macros=0,
-                 priority=100):
+                 priority=100, author='', comment='', options=0):
 
         self.is_a = 'notification'
         self.type = type
@@ -154,6 +167,12 @@ class Notification(Action, metaclass=AutoSlots):
         self.already_start_escalations = set()
         self.enable_environment_macros = enable_environment_macros
         self.priority = priority
+        self.author = author
+        # Filled if the author is a contact
+        self.author_name = ''
+        self.author_alias = ''
+        self.comment = comment
+        self.options = options
 
     # return a copy of the check but just what is important for execution
     # So we remove the ref and all
@@ -245,3 +264,8 @@ class Notification(Action, metaclass=AutoSlots):
         if not hasattr(self, 'u_time'):
             self.u_time = 0
             self.s_time = 0
+        for prop in ('author', 'author_name', 'author_alias', 'comment'):
+            if not hasattr(self, prop):
+                setattr(self, prop, '')
+        if not hasattr(self, 'options'):
+            self.options = 0

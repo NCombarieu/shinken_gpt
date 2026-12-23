@@ -327,14 +327,13 @@ class Receiver(Satellite):
                     sent = True
                 # Not connected or sched is gone
                 except (HTTPExceptions, KeyError) as exp:
-                    logger.debug('manage_returns exception:: %s,%s ', type(exp), str(exp))
+                    logger.warning("Cannot send %d external commands to the scheduler %s, "
+                                   "the arbiter will do it: %s", len(cmds), sched_id, exp)
                     self.pynag_con_init(sched_id)
-                    return
                 except AttributeError as exp:  # the scheduler must  not be initialized
                     logger.debug('manage_returns exception:: %s,%s ', type(exp), str(exp))
                 except Exception as exp:
                     logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
-                    raise
 
             # Wether we sent the commands or not, clean the scheduler list
             self.schedulers[sched_id]['external_commands'] = []

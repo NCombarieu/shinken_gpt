@@ -76,7 +76,11 @@ class MacroResolver(Borg):
         'SERVICEOUTPUT',
         'SERVICEPERFDATA',
         'SERVICEACKAUTHOR',
-        'SERVICEACKCOMMENT'
+        'SERVICEACKCOMMENT',
+        'NOTIFICATIONAUTHOR',
+        'NOTIFICATIONAUTHORNAME',
+        'NOTIFICATIONAUTHORALIAS',
+        'NOTIFICATIONCOMMENT'
     ]
 
     # This must be called ONCE. It just put links for elements

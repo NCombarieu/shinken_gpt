@@ -133,6 +133,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('log_event_handlers', True),
         ('log_initial_states', True),
         ('log_external_commands', True),
+        ('allow_add_simple_poller', False),
         ('log_passive_checks', True),
         ('global_host_event_handler', ''),
         ('global_service_event_handler', ''),

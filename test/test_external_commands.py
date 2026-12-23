@@ -297,6 +297,15 @@ class TestConfig(ShinkenTest):
         self.assertEqual(1, svc.modified_attributes)
         self.assertFalse(getattr(svc, DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].attribute))
 
+    def test_change_modattr_of_the_perfdata(self):
+        """process_perf_data is the option of a service, process_performance_data the global one"""
+        svc = self.conf.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        for value, expected in ((64, False), (0, True)):
+            self.sched.run_external_command(
+                '[%d] CHANGE_SVC_MODATTR;test_host_0;test_ok_0;%d' % (time.time(), value))
+            self.assertEqual(value, svc.modified_attributes)
+            self.assertIs(expected, svc.process_perf_data)
+
     def test_change_retry_host_check_interval(self):
         excmd = '[%d] CHANGE_RETRY_HOST_CHECK_INTERVAL;test_host_0;42' % time.time()
         self.sched.run_external_command(excmd)

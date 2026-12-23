@@ -45,10 +45,12 @@ manager works in one of three modes:
   method per command (``ACKNOWLEDGE_SVC_PROBLEM``, ``DISABLE_HOST_CHECK``...).
 """
 
+import copy
 import errno
 import os
 import stat
 import time
+import traceback
 import re
 import sys
 
@@ -64,8 +66,23 @@ from shinken.commandcall import CommandCall
 from shinken.log import logger, naglog_result
 from shinken.objects.pollerlink import PollerLink
 from shinken.eventhandler import EventHandler
+from shinken.notification import Notification
 from shinken.brok import Brok
 from shinken.misc.common import DICT_MODATTR
+
+# Limits of the integers accepted in a command. A date after the year 9999 breaks the time
+# functions, later and far from here, in the main loop of the scheduler. The ids of the
+# downtimes are dates in microseconds, and to_int() is exact up to 2^53.
+MAX_INT = 253402300799
+MAX_ID = 2 ** 53
+
+
+def to_limited_int(val, limit):
+    """Convert ``val`` like to_int(), and raise a ValueError if it is above ``limit``."""
+    number = to_int(val)
+    if abs(number) > limit:
+        raise ValueError("%s is out of range" % val)
+    return number
 
 
 class ExternalCommand:
@@ -88,17 +105,19 @@ class ExternalCommandManager:
     :cvar dict commands: the known commands. For each command name:
         ``global`` (True if it does not target a host, service, contact...),
         ``args`` (the type of each argument: ``'host'``, ``'service'``,
-        ``'to_bool'``, ``'to_int'``, ``None`` for a raw string...) and
-        optionally ``internal`` (Shinken specific command).
+        ``'to_bool'``, ``'to_int'``, ``'id'`` for the id of a comment or
+        downtime, ``None`` for a raw string...) and optionally
+        ``internal`` (Shinken specific command) or ``unsupported`` (Nagios
+        command that Shinken refuses, with a warning).
     """
 
     commands = {
         'CHANGE_CONTACT_MODSATTR':
-            {'global': True, 'args': ['contact', None]},
+            {'global': True, 'args': ['contact', 'to_int']},
         'CHANGE_CONTACT_MODHATTR':
-            {'global': True, 'args': ['contact', None]},
+            {'global': True, 'args': ['contact', 'to_int']},
         'CHANGE_CONTACT_MODATTR':
-            {'global': True, 'args': ['contact', None]},
+            {'global': True, 'args': ['contact', 'to_int']},
         'CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD':
             {'global': True, 'args': ['contact', 'time_period']},
         'ADD_SVC_COMMENT':
@@ -170,15 +189,15 @@ class ExternalCommandManager:
         'DEL_ALL_SVC_DOWNTIMES':
             {'global': False, 'args': ['service']},
         'DEL_CONTACT_DOWNTIME':
-            {'global': True, 'args': ['to_int']},
+            {'global': True, 'args': ['id']},
         'DEL_HOST_COMMENT':
-            {'global': True, 'args': ['to_int']},
+            {'global': True, 'args': ['id']},
         'DEL_HOST_DOWNTIME':
-            {'global': True, 'args': ['to_int']},
+            {'global': True, 'args': ['id']},
         'DEL_SVC_COMMENT':
-            {'global': True, 'args': ['to_int']},
+            {'global': True, 'args': ['id']},
         'DEL_SVC_DOWNTIME':
-            {'global': True, 'args': ['to_int']},
+            {'global': True, 'args': ['id']},
         'DISABLE_ALL_NOTIFICATIONS_BEYOND_HOST':
             {'global': False, 'args': ['host']},
         'DISABLE_CONTACTGROUP_HOST_NOTIFICATIONS':
@@ -192,7 +211,7 @@ class ExternalCommandManager:
         'DISABLE_EVENT_HANDLERS':
             {'global': True, 'args': []},
         'DISABLE_FAILURE_PREDICTION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'DISABLE_FLAP_DETECTION':
             {'global': True, 'args': []},
         'DISABLE_HOSTGROUP_HOST_CHECKS':
@@ -268,7 +287,7 @@ class ExternalCommandManager:
         'ENABLE_EVENT_HANDLERS':
             {'global': True, 'args': []},
         'ENABLE_FAILURE_PREDICTION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'ENABLE_FLAP_DETECTION':
             {'global': True, 'args': []},
         'ENABLE_HOSTGROUP_HOST_CHECKS':
@@ -330,7 +349,7 @@ class ExternalCommandManager:
         'ENABLE_SVC_NOTIFICATIONS':
             {'global': False, 'args': ['service']},
         'PROCESS_FILE':
-            {'global': True, 'args': [None, 'to_bool']},
+            {'global': True, 'args': [None, 'to_bool'], 'unsupported': True},
         'PROCESS_HOST_CHECK_RESULT':
             {'global': False, 'args': ['host', 'to_int', None]},
         'PROCESS_HOST_OUTPUT':
@@ -340,7 +359,7 @@ class ExternalCommandManager:
         'PROCESS_SERVICE_OUTPUT':
             {'global': False, 'args': ['service', None]},
         'READ_STATE_INFORMATION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'REMOVE_HOST_ACKNOWLEDGEMENT':
             {'global': False, 'args': ['host']},
         'REMOVE_SVC_ACKNOWLEDGEMENT':
@@ -359,10 +378,10 @@ class ExternalCommandManager:
             {'global': True, 'args': []},
         'SCHEDULE_AND_PROPAGATE_HOST_DOWNTIME':
             {'global': False, 'args': ['host', 'to_int', 'to_int', 'to_bool',
-                                       'to_int', 'to_int', 'author', None]},
+                                       'id', 'to_int', 'author', None]},
         'SCHEDULE_AND_PROPAGATE_TRIGGERED_HOST_DOWNTIME':
             {'global': False, 'args': ['host', 'to_int', 'to_int', 'to_bool',
-                                       'to_int', 'to_int', 'author', None]},
+                                       'id', 'to_int', 'author', None]},
         'SCHEDULE_CONTACT_DOWNTIME':
             {'global': True, 'args': ['contact', 'to_int', 'to_int', 'author', None]},
         'SCHEDULE_FORCED_HOST_CHECK':
@@ -373,30 +392,30 @@ class ExternalCommandManager:
             {'global': False, 'args': ['service', 'to_int']},
         'SCHEDULE_HOSTGROUP_HOST_DOWNTIME':
             {'global': True, 'args': ['host_group', 'to_int', 'to_int',
-                                      'to_bool', 'to_int', 'to_int', 'author', None]},
+                                      'to_bool', 'id', 'to_int', 'author', None]},
         'SCHEDULE_HOSTGROUP_SVC_DOWNTIME':
             {'global': True, 'args': ['host_group', 'to_int', 'to_int', 'to_bool',
-                                      'to_int', 'to_int', 'author', None]},
+                                      'id', 'to_int', 'author', None]},
         'SCHEDULE_HOST_CHECK':
             {'global': False, 'args': ['host', 'to_int']},
         'SCHEDULE_HOST_DOWNTIME':
             {'global': False, 'args': ['host', 'to_int', 'to_int', 'to_bool',
-                                       'to_int', 'to_int', 'author', None]},
+                                       'id', 'to_int', 'author', None]},
         'SCHEDULE_HOST_SVC_CHECKS':
             {'global': False, 'args': ['host', 'to_int']},
         'SCHEDULE_HOST_SVC_DOWNTIME':
             {'global': False, 'args': ['host', 'to_int', 'to_int', 'to_bool',
-                                       'to_int', 'to_int', 'author', None]},
+                                       'id', 'to_int', 'author', None]},
         'SCHEDULE_SERVICEGROUP_HOST_DOWNTIME':
             {'global': True, 'args': ['service_group', 'to_int', 'to_int', 'to_bool',
-                                      'to_int', 'to_int', 'author', None]},
+                                      'id', 'to_int', 'author', None]},
         'SCHEDULE_SERVICEGROUP_SVC_DOWNTIME':
             {'global': True, 'args': ['service_group', 'to_int', 'to_int', 'to_bool',
-                                      'to_int', 'to_int', 'author', None]},
+                                      'id', 'to_int', 'author', None]},
         'SCHEDULE_SVC_CHECK':
             {'global': False, 'args': ['service', 'to_int']},
         'SCHEDULE_SVC_DOWNTIME': {'global': False, 'args': ['service', 'to_int', 'to_int',
-                                                            'to_bool', 'to_int', 'to_int',
+                                                            'to_bool', 'id', 'to_int',
                                                             'author', None]},
         'SEND_CUSTOM_HOST_NOTIFICATION':
             {'global': False, 'args': ['host', 'to_int', 'author', None]},
@@ -407,7 +426,7 @@ class ExternalCommandManager:
         'SET_SVC_NOTIFICATION_NUMBER':
             {'global': False, 'args': ['service', 'to_int']},
         'SHUTDOWN_PROGRAM':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'START_ACCEPTING_PASSIVE_HOST_CHECKS':
             {'global': True, 'args': []},
         'START_ACCEPTING_PASSIVE_SVC_CHECKS':
@@ -566,11 +585,23 @@ class ExternalCommandManager:
         In ``dispatcher`` mode the command is logged (if
         ``log_external_commands``) and forwarded to the scheduler(s); in
         ``applyer`` mode the method named after the command is called with
-        the resolved arguments. Invalid commands are ignored (logged at
-        debug level).
+        the resolved arguments. Invalid commands are ignored (logged as a
+        warning).
+
+        A command comes from outside and is resolved with many others, in
+        the main loop of the daemon: whatever happens with this one, it is
+        logged and never raised to the caller.
 
         :param ExternalCommand excmd: the command to resolve
         """
+        try:
+            self._resolve_command(excmd)
+        except Exception:
+            logger.error("The external command '%s' failed, it is ignored: %s",
+                         getattr(excmd, 'cmd_line', excmd), traceback.format_exc())
+
+
+    def _resolve_command(self, excmd):
         # Maybe the command is invalid. Bailout
         try:
             command = excmd.cmd_line
@@ -624,13 +655,13 @@ class ExternalCommandManager:
 
         # If we are a receiver, just look in the receiver
         if self.mode == 'receiver':
-            logger.info("Receiver looking a scheduler for the external command %s %s",
-                        host_name, command)
             sched = self.receiver.get_sched_from_hname(host_name)
             if sched:
                 host_found = True
-                logger.debug("Receiver found a scheduler: %s", sched)
-                logger.info("Receiver pushing external command to scheduler %s", sched)
+                # Neither at the info level nor with the whole scheduler: it is one line, and
+                # one brok, for each passive check result, and sched has the pending commands
+                logger.debug("Receiver pushing the external command '%s' to the scheduler %s",
+                             command, sched.get('uri'))
                 sched['external_commands'].append(extcmd)
         else:
             for cfg in self.confs.values():
@@ -646,10 +677,13 @@ class ExternalCommandManager:
                     else:
                         logger.warning("Problem: a configuration is found, but is not assigned!")
         if not host_found:
-            if getattr(self, 'receiver',
-                       getattr(self, 'arbiter', None)).accept_passive_unknown_check_results:
+            daemon = getattr(self, 'receiver', getattr(self, 'arbiter', None))
+            b = None
+            if daemon.accept_passive_unknown_check_results:
                 b = self.get_unknown_check_result_brok(command)
-                getattr(self, 'receiver', getattr(self, 'arbiter', None)).add(b)
+            # There is a brok only for the passive check results
+            if b is not None:
+                daemon.add(b)
             else:
                 logger.warning("Passive check result was received for host '%s', "
                                "but the host could not be found!", host_name)
@@ -689,6 +723,22 @@ class ExternalCommandManager:
 
         return b
 
+    # Scheduler side of accept_passive_unknown_check_results
+    def add_unknown_check_result(self, command):
+        """Raise a brok for the passive check result of an unknown host or service.
+
+        :return: False if the option is not set, or if the command is not a
+            passive check result
+        """
+        b = None
+        if self.conf.accept_passive_unknown_check_results:
+            b = self.get_unknown_check_result_brok(command)
+        if b is None:
+            return False
+        self.sched.add_Brok(b)
+        return True
+
+
     # The command is global, so sent it to every schedulers
     def dispatch_global_command(self, command):
         """Send a global command (not tied to an object) to every live scheduler."""
@@ -720,19 +770,19 @@ class ExternalCommandManager:
         elts2 = part1.split(' ')
         # print "Elts2:", elts2
         if len(elts2) != 2:
-            logger.debug("Malformed command '%s'", command)
+            logger.warning("Malformed external command '%s'", command)
             return None
         ts = elts2[0]
         # Now we will get the timestamps as [123456]
         if not ts.startswith('[') or not ts.endswith(']'):
-            logger.debug("Malformed command '%s'", command)
+            logger.warning("Malformed external command '%s'", command)
             return None
         # Ok we remove the [ ]
         ts = ts[1:-1]
         try:  # is an int or not?
-            self.current_timestamp = to_int(ts)
-        except ValueError:
-            logger.debug("Malformed command '%s'", command)
+            self.current_timestamp = to_limited_int(ts, MAX_INT)
+        except (ValueError, OverflowError) as exp:
+            logger.warning("Malformed external command '%s': bad timestamp, %s", command, exp)
             return None
 
         # Now get the command
@@ -740,13 +790,23 @@ class ExternalCommandManager:
 
         # safe_print("Get command name", c_name)
         if c_name not in ExternalCommandManager.commands:
-            logger.debug("Command '%s' is not recognized, sorry", c_name)
+            logger.warning("Unknown external command '%s'", command)
             return None
 
         # Split again based on the number of args we expect. We cannot split
         # on every ; because this character may appear in the perfdata of
         # passive check results.
         entry = ExternalCommandManager.commands[c_name]
+        if entry.get('unsupported'):
+            logger.warning("The external command '%s' is not supported by Shinken, it does "
+                           "nothing", command)
+            return None
+
+        # A receiver only knows the host names: the arbiter takes care of the commands that
+        # do not name a host or a service. It collects them in the receiver.
+        if self.mode == 'receiver' and entry['global']:
+            self.receiver.external_commands.append(extcmd)
+            return None
 
         # Look if the command is purely internal or not
         internal = False
@@ -790,11 +850,12 @@ class ExternalCommandManager:
                             self.search_host_and_dispatch(val, command, extcmd)
                             return None
                         h = self.hosts.find_by_name(val)
-                        if h is not None:
-                            args.append(h)
-                        elif self.conf.accept_passive_unknown_check_results:
-                            b = self.get_unknown_check_result_brok(command)
-                            self.sched.add_Brok(b)
+                        if h is None:
+                            if not self.add_unknown_check_result(command):
+                                logger.warning("A command was received for host '%s', "
+                                               "but the host could not be found!", val)
+                            return None
+                        args.append(h)
 
                     elif type_searched == 'contact':
                         c = self.contacts.find_by_name(val)
@@ -810,7 +871,10 @@ class ExternalCommandManager:
                         args.append(to_bool(val))
 
                     elif type_searched == 'to_int':
-                        args.append(to_int(val))
+                        args.append(to_limited_int(val, MAX_INT))
+
+                    elif type_searched == 'id':
+                        args.append(to_limited_int(val, MAX_ID))
 
                     elif type_searched in ('author', None):
                         args.append(val)
@@ -834,7 +898,7 @@ class ExternalCommandManager:
                             args.append(sg)
 
                     elif type_searched == 'contact_group':
-                        cg = self.contact_groups.find_by_name(val)
+                        cg = self.contactgroups.find_by_name(val)
                         if cg is not None:
                             args.append(cg)
 
@@ -842,10 +906,7 @@ class ExternalCommandManager:
                     # to get the two parts
                     elif type_searched == 'service':
                         in_service = True
-                        tmp_host = elt.strip()
-                        # safe_print("TMP HOST", tmp_host)
-                        if tmp_host[-1] == '\n':
-                            tmp_host = tmp_host[:-1]
+                        tmp_host = val
                         if self.mode == 'dispatcher':
                             self.search_host_and_dispatch(tmp_host, command, extcmd)
                             return None
@@ -854,7 +915,7 @@ class ExternalCommandManager:
                 else:
                     in_service = False
                     srv_name = elt
-                    if srv_name[-1] == '\n':
+                    if srv_name.endswith('\n'):
                         srv_name = srv_name[:-1]
                     # If we are in a receiver, bailout now.
                     if self.mode == 'receiver':
@@ -863,18 +924,16 @@ class ExternalCommandManager:
 
                     # safe_print("Got service full", tmp_host, srv_name)
                     s = self.services.find_srv_by_name_and_hostname(tmp_host, srv_name)
-                    if s is not None:
-                        args.append(s)
-                    elif self.conf.accept_passive_unknown_check_results:
-                        b = self.get_unknown_check_result_brok(command)
-                        self.sched.add_Brok(b)
-                    else:
-                        logger.warning(
-                            "A command was received for service '%s' on host '%s', "
-                            "but the service could not be found!", srv_name, tmp_host)
+                    if s is None:
+                        if not self.add_unknown_check_result(command):
+                            logger.warning(
+                                "A command was received for service '%s' on host '%s', "
+                                "but the service could not be found!", srv_name, tmp_host)
+                        return None
+                    args.append(s)
 
-        except IndexError:
-            logger.debug("Sorry, the arguments are not corrects")
+        except (IndexError, ValueError, OverflowError) as exp:
+            logger.warning("Malformed external command '%s': %s", command, exp)
             return None
         # safe_print('Finally got ARGS:', args)
         if len(args) == len(entry['args']):
@@ -883,25 +942,61 @@ class ExternalCommandManager:
             # f = getattr(self, c_name)
             # apply(f, args)
         else:
-            logger.debug("Sorry, the arguments are not corrects (%s)", str(args))
+            logger.warning("The external command '%s' is ignored: it has a missing argument, "
+                           "or the name of an unknown object", command)
             return None
+
+    @staticmethod
+    def is_below(value, minimum, name, item):
+        """Tell, and log, that ``value`` is too small for the setting ``name`` of ``item``."""
+        if value >= minimum:
+            return False
+        logger.warning("The %s of '%s' cannot be %s, the command is ignored",
+                       name, item.get_full_name(), value)
+        return True
+
 
     # CHANGE_CONTACT_MODSATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODSATTR(self, contact, value):  # TODO
-        contact.modified_service_attributes = int(value)
+        contact.modified_service_attributes = value
 
     # CHANGE_CONTACT_MODHATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODHATTR(self, contact, value):  # TODO
-        contact.modified_host_attributes = int(value)
+        contact.modified_host_attributes = value
 
     # CHANGE_CONTACT_MODATTR;<contact_name>;<value>
     def CHANGE_CONTACT_MODATTR(self, contact, value):
-        contact.modified_attributes = int(value)
+        contact.modified_attributes = value
+
+    @staticmethod
+    def get_all_childs(host):
+        """Return the hosts that are behind ``host``, whatever the level is, once each."""
+        found = {host.id: host}
+        to_look = list(host.childs)
+        while to_look:
+            h = to_look.pop()
+            if h.id not in found:
+                found[h.id] = h
+                to_look.extend(h.childs)
+        del found[host.id]
+        return list(found.values())
+
+
+    @staticmethod
+    def set_contact_period(contact, prop, timeperiod):
+        """Change the ``prop`` notification period of a contact and of its notification ways."""
+        # The contact itself only has the name of the period, for the broks
+        setattr(contact, prop, timeperiod.get_name())
+        # A notification way can be shared: give to this contact its own ones
+        contact.notificationways = [copy.copy(nw) for nw in contact.notificationways]
+        for nw in contact.notificationways:
+            setattr(nw, prop, timeperiod)
+
 
     # CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD;<contact_name>;<notification_timeperiod>
     def CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_host_attributes |= DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        contact.host_notification_period = notification_timeperiod
+        self.set_contact_period(contact, 'host_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # ADD_SVC_COMMENT;<host_name>;<service_description>;<persistent>;<author>;<comment>
@@ -943,7 +1038,7 @@ class ExternalCommandManager:
     def CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_service_attributes |= \
             DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        contact.service_notification_period = notification_timeperiod
+        self.set_contact_period(contact, 'service_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # CHANGE_CUSTOM_CONTACT_VAR;<contact_name>;<varname>;<varvalue>
@@ -963,13 +1058,17 @@ class ExternalCommandManager:
 
     # CHANGE_GLOBAL_HOST_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_HOST_EVENT_HANDLER(self, event_handler_command):
-        # TODO: DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        pass
+        self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        self.conf.global_host_event_handler = CommandCall(self.commands, event_handler_command)
+        self.conf.explode_global_conf()
+        self.sched.get_and_register_update_program_status_brok()
 
-    # CHANGE_GLOBAL_SVC_EVENT_HANDLER;<event_handler_command> # TODO
+    # CHANGE_GLOBAL_SVC_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_SVC_EVENT_HANDLER(self, event_handler_command):
-        # TODO: DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        pass
+        self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
+        self.conf.global_service_event_handler = CommandCall(self.commands, event_handler_command)
+        self.conf.explode_global_conf()
+        self.sched.get_and_register_update_program_status_brok()
 
     # CHANGE_HOST_CHECK_COMMAND;<host_name>;<check_command>
     def CHANGE_HOST_CHECK_COMMAND(self, host, check_command):
@@ -992,10 +1091,12 @@ class ExternalCommandManager:
 
     # CHANGE_HOST_MODATTR;<host_name>;<value>
     def CHANGE_HOST_MODATTR(self, host, value):
-        host.modified_attributes = int(value)
+        host.modified_attributes = value
 
     # CHANGE_MAX_HOST_CHECK_ATTEMPTS;<host_name>;<check_attempts>
     def CHANGE_MAX_HOST_CHECK_ATTEMPTS(self, host, check_attempts):
+        if self.is_below(check_attempts, 1, "maximum number of check attempts", host):
+            return
         host.modified_attributes |= DICT_MODATTR["MODATTR_MAX_CHECK_ATTEMPTS"].value
         host.max_check_attempts = check_attempts
         if host.state_type == 'HARD' and host.state == 'UP' and host.attempt > 1:
@@ -1004,6 +1105,8 @@ class ExternalCommandManager:
 
     # CHANGE_MAX_SVC_CHECK_ATTEMPTS;<host_name>;<service_description>;<check_attempts>
     def CHANGE_MAX_SVC_CHECK_ATTEMPTS(self, service, check_attempts):
+        if self.is_below(check_attempts, 1, "maximum number of check attempts", service):
+            return
         service.modified_attributes |= DICT_MODATTR["MODATTR_MAX_CHECK_ATTEMPTS"].value
         service.max_check_attempts = check_attempts
         if service.state_type == 'HARD' and service.state == 'OK' and service.attempt > 1:
@@ -1012,34 +1115,42 @@ class ExternalCommandManager:
 
     # CHANGE_NORMAL_HOST_CHECK_INTERVAL;<host_name>;<check_interval>
     def CHANGE_NORMAL_HOST_CHECK_INTERVAL(self, host, check_interval):
+        if self.is_below(check_interval, 0, "check interval", host):
+            return
         host.modified_attributes |= DICT_MODATTR["MODATTR_NORMAL_CHECK_INTERVAL"].value
         old_interval = host.check_interval
         host.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
         # a check immediately.
-        if old_interval == 0 and host.checks_enabled:
+        if old_interval == 0 and host.active_checks_enabled:
             host.schedule(force=False, force_time=int(time.time()))
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_NORMAL_SVC_CHECK_INTERVAL;<host_name>;<service_description>;<check_interval>
     def CHANGE_NORMAL_SVC_CHECK_INTERVAL(self, service, check_interval):
+        if self.is_below(check_interval, 0, "check interval", service):
+            return
         service.modified_attributes |= DICT_MODATTR["MODATTR_NORMAL_CHECK_INTERVAL"].value
         old_interval = service.check_interval
         service.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
         # a check immediately.
-        if old_interval == 0 and service.checks_enabled:
+        if old_interval == 0 and service.active_checks_enabled:
             service.schedule(force=False, force_time=int(time.time()))
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_RETRY_HOST_CHECK_INTERVAL;<host_name>;<check_interval>
     def CHANGE_RETRY_HOST_CHECK_INTERVAL(self, host, check_interval):
+        if self.is_below(check_interval, 0, "retry interval", host):
+            return
         host.modified_attributes |= DICT_MODATTR["MODATTR_RETRY_CHECK_INTERVAL"].value
         host.retry_interval = check_interval
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_RETRY_SVC_CHECK_INTERVAL;<host_name>;<service_description>;<check_interval>
     def CHANGE_RETRY_SVC_CHECK_INTERVAL(self, service, check_interval):
+        if self.is_below(check_interval, 0, "retry interval", service):
+            return
         service.modified_attributes |= DICT_MODATTR["MODATTR_RETRY_CHECK_INTERVAL"].value
         service.retry_interval = check_interval
         self.sched.get_and_register_status_brok(service)
@@ -1068,7 +1179,7 @@ class ExternalCommandManager:
         # This is not enough.
         # We need to also change each of the needed attributes.
         previous_value = service.modified_attributes
-        future_value = int(value)
+        future_value = value
         changes = future_value ^ previous_value
 
         for modattr in [
@@ -1100,15 +1211,26 @@ class ExternalCommandManager:
         service.notification_period = notification_timeperiod
         self.sched.get_and_register_status_brok(service)
 
+    @staticmethod
+    def delay_notification(item, notification_time):
+        """Do not send the next problem notification of ``item`` before ``notification_time``."""
+        if notification_time <= time.time():
+            logger.warning("The notifications of '%s' cannot be delayed to %d: it is in the past",
+                           item.get_full_name(), notification_time)
+            return
+        for n in item.notifications_in_progress.values():
+            # Only the "master" one, not the ones that already go to the contacts
+            if n.type == 'PROBLEM' and not n.contact and n.status == 'scheduled':
+                n.t_to_go = max(n.t_to_go, notification_time)
+
+
     # DELAY_HOST_NOTIFICATION;<host_name>;<notification_time>
     def DELAY_HOST_NOTIFICATION(self, host, notification_time):
-        host.first_notification_delay = notification_time
-        self.sched.get_and_register_status_brok(host)
+        self.delay_notification(host, notification_time)
 
     # DELAY_SVC_NOTIFICATION;<host_name>;<service_description>;<notification_time>
     def DELAY_SVC_NOTIFICATION(self, service, notification_time):
-        service.first_notification_delay = notification_time
-        self.sched.get_and_register_status_brok(service)
+        self.delay_notification(service, notification_time)
 
     # DEL_ALL_HOST_COMMENTS;<host_name>
     def DEL_ALL_HOST_COMMENTS(self, host):
@@ -1157,7 +1279,9 @@ class ExternalCommandManager:
 
     # DISABLE_ALL_NOTIFICATIONS_BEYOND_HOST;<host_name>
     def DISABLE_ALL_NOTIFICATIONS_BEYOND_HOST(self, host):
-        pass
+        for child in self.get_all_childs(host):
+            self.DISABLE_HOST_NOTIFICATIONS(child)
+            self.DISABLE_HOST_SVC_NOTIFICATIONS(child)
 
     # DISABLE_CONTACTGROUP_HOST_NOTIFICATIONS;<contactgroup_name>
     def DISABLE_CONTACTGROUP_HOST_NOTIFICATIONS(self, contactgroup):
@@ -1188,15 +1312,6 @@ class ExternalCommandManager:
         if self.conf.enable_event_handlers:
             self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
             self.conf.enable_event_handlers = False
-            self.conf.explode_global_conf()
-            self.sched.get_and_register_update_program_status_brok()
-
-    # DISABLE_FAILURE_PREDICTION
-    def DISABLE_FAILURE_PREDICTION(self):
-        if self.conf.enable_failure_prediction:
-            self.conf.modified_attributes |= \
-                DICT_MODATTR["MODATTR_FAILURE_PREDICTION_ENABLED"].value
-            self.conf.enable_failure_prediction = False
             self.conf.explode_global_conf()
             self.sched.get_and_register_update_program_status_brok()
 
@@ -1254,7 +1369,8 @@ class ExternalCommandManager:
 
     # DISABLE_HOST_AND_CHILD_NOTIFICATIONS;<host_name>
     def DISABLE_HOST_AND_CHILD_NOTIFICATIONS(self, host):
-        pass
+        for h in [host] + self.get_all_childs(host):
+            self.DISABLE_HOST_NOTIFICATIONS(h)
 
     # DISABLE_HOST_CHECK;<host_name>
     def DISABLE_HOST_CHECK(self, host):
@@ -1413,7 +1529,9 @@ class ExternalCommandManager:
 
     # ENABLE_ALL_NOTIFICATIONS_BEYOND_HOST;<host_name>
     def ENABLE_ALL_NOTIFICATIONS_BEYOND_HOST(self, host):
-        pass
+        for child in self.get_all_childs(host):
+            self.ENABLE_HOST_NOTIFICATIONS(child)
+            self.ENABLE_HOST_SVC_NOTIFICATIONS(child)
 
     # ENABLE_CONTACTGROUP_HOST_NOTIFICATIONS;<contactgroup_name>
     def ENABLE_CONTACTGROUP_HOST_NOTIFICATIONS(self, contactgroup):
@@ -1444,15 +1562,6 @@ class ExternalCommandManager:
         if not self.conf.enable_event_handlers:
             self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
             self.conf.enable_event_handlers = True
-            self.conf.explode_global_conf()
-            self.sched.get_and_register_update_program_status_brok()
-
-    # ENABLE_FAILURE_PREDICTION
-    def ENABLE_FAILURE_PREDICTION(self):
-        if not self.conf.enable_failure_prediction:
-            self.conf.modified_attributes |= \
-                DICT_MODATTR["MODATTR_FAILURE_PREDICTION_ENABLED"].value
-            self.conf.enable_failure_prediction = True
             self.conf.explode_global_conf()
             self.sched.get_and_register_update_program_status_brok()
 
@@ -1499,7 +1608,8 @@ class ExternalCommandManager:
 
     # ENABLE_HOST_AND_CHILD_NOTIFICATIONS;<host_name>
     def ENABLE_HOST_AND_CHILD_NOTIFICATIONS(self, host):
-        pass
+        for h in [host] + self.get_all_childs(host):
+            self.ENABLE_HOST_NOTIFICATIONS(h)
 
     # ENABLE_HOST_CHECK;<host_name>
     def ENABLE_HOST_CHECK(self, host):
@@ -1644,10 +1754,6 @@ class ExternalCommandManager:
             service.notifications_enabled = True
             self.sched.get_and_register_status_brok(service)
 
-    # PROCESS_FILE;<file_name>;<delete>
-    def PROCESS_FILE(self, file_name, delete):
-        pass
-
     # TODO: say that check is PASSIVE
     # PROCESS_HOST_CHECK_RESULT;<host_name>;<status_code>;<plugin_output>
     def PROCESS_HOST_CHECK_RESULT(self, host, status_code, plugin_output):
@@ -1731,10 +1837,6 @@ class ExternalCommandManager:
     def PROCESS_SERVICE_OUTPUT(self, service, plugin_output):
         self.PROCESS_SERVICE_CHECK_RESULT(service, service.state_id, plugin_output)
 
-    # READ_STATE_INFORMATION
-    def READ_STATE_INFORMATION(self):
-        pass
-
     # REMOVE_HOST_ACKNOWLEDGEMENT;<host_name>
     def REMOVE_HOST_ACKNOWLEDGEMENT(self, host):
         host.unacknowledge_problem()
@@ -1798,19 +1900,27 @@ class ExternalCommandManager:
 
     # SAVE_STATE_INFORMATION
     def SAVE_STATE_INFORMATION(self):
-        pass
+        self.sched.update_retention_file(forced=True)
 
     # SCHEDULE_AND_PROPAGATE_HOST_DOWNTIME;<host_name>;<start_time>;<end_time>;
     # <fixed>;<trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_AND_PROPAGATE_HOST_DOWNTIME(self, host, start_time, end_time,
                                              fixed, trigger_id, duration, author, comment):
-        pass
+        self.SCHEDULE_HOST_DOWNTIME(host, start_time, end_time, fixed, trigger_id, duration,
+                                    author, comment)
+        for child in self.get_all_childs(host):
+            self.SCHEDULE_HOST_DOWNTIME(child, start_time, end_time, fixed, 0, duration,
+                                        author, comment)
 
     # SCHEDULE_AND_PROPAGATE_TRIGGERED_HOST_DOWNTIME;<host_name>;<start_time>;<end_time>;<fixed>;
     # <trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_AND_PROPAGATE_TRIGGERED_HOST_DOWNTIME(self, host, start_time, end_time, fixed,
                                                        trigger_id, duration, author, comment):
-        pass
+        dt = self.SCHEDULE_HOST_DOWNTIME(host, start_time, end_time, fixed, trigger_id, duration,
+                                         author, comment)
+        for child in self.get_all_childs(host):
+            self.SCHEDULE_HOST_DOWNTIME(child, start_time, end_time, fixed, dt.id, duration,
+                                        author, comment)
 
     # SCHEDULE_CONTACT_DOWNTIME;<contact_name>;<start_time>;<end_time>;<author>;<comment>
     def SCHEDULE_CONTACT_DOWNTIME(self, contact, start_time, end_time, author, comment):
@@ -1880,6 +1990,7 @@ class ExternalCommandManager:
         }
 
         self.sched.add_Brok(Brok('schedule_host_downtime', data))
+        return dt
 
     # SCHEDULE_HOST_SVC_CHECKS;<host_name>;<check_time>
     def SCHEDULE_HOST_SVC_CHECKS(self, host, check_time):
@@ -1944,23 +2055,42 @@ class ExternalCommandManager:
 
     # SEND_CUSTOM_HOST_NOTIFICATION;<host_name>;<options>;<author>;<comment>
     def SEND_CUSTOM_HOST_NOTIFICATION(self, host, options, author, comment):
-        pass
+        self.send_custom_notification(host, options, author, comment)
+
+    def send_custom_notification(self, item, options, author, comment):
+        """Notify the contacts of a host or service at once, whatever its state is.
+
+        :param int options: sum of 1 (also the contacts of the escalations), 2
+            (forced: do not look at the periods and the disabled notifications)
+            and 4 (increment the notification number)
+        """
+        if self.is_below(options, 0, "options of the custom notification", item):
+            return
+        if not options & Notification.FORCED and item.notification_is_blocked_by_item('CUSTOM'):
+            logger.warning("The custom notification of '%s' for '%s' is not sent: the "
+                           "notifications are disabled, or it is out of the notification "
+                           "period. Add 2 to the options to force it.",
+                           author, item.get_full_name())
+            return
+        item.create_notifications('CUSTOM', int(time.time()), author, comment, options)
 
     # SEND_CUSTOM_SVC_NOTIFICATION;<host_name>;<service_description>;<options>;<author>;<comment>
     def SEND_CUSTOM_SVC_NOTIFICATION(self, service, options, author, comment):
-        pass
+        self.send_custom_notification(service, options, author, comment)
 
     # SET_HOST_NOTIFICATION_NUMBER;<host_name>;<notification_number>
     def SET_HOST_NOTIFICATION_NUMBER(self, host, notification_number):
-        pass
+        if self.is_below(notification_number, 0, "notification number", host):
+            return
+        host.set_notification_number(notification_number)
+        self.sched.get_and_register_status_brok(host)
 
     # SET_SVC_NOTIFICATION_NUMBER;<host_name>;<service_description>;<notification_number>
     def SET_SVC_NOTIFICATION_NUMBER(self, service, notification_number):
-        pass
-
-    # SHUTDOWN_PROGRAM
-    def SHUTDOWN_PROGRAM(self):
-        pass
+        if self.is_below(notification_number, 0, "notification number", service):
+            return
+        service.set_notification_number(notification_number)
+        self.sched.get_and_register_status_brok(service)
 
     # START_ACCEPTING_PASSIVE_HOST_CHECKS
     def START_ACCEPTING_PASSIVE_HOST_CHECKS(self):
@@ -2125,6 +2255,11 @@ class ExternalCommandManager:
 
     # ADD_SIMPLE_POLLER;realm_name;poller_name;address;port
     def ADD_SIMPLE_POLLER(self, realm_name, poller_name, address, port):
+        if self.mode != 'dispatcher' or not self.conf.allow_add_simple_poller:
+            logger.warning("ADD_SIMPLE_POLLER refused for the poller '%s' (%s): this command "
+                           "needs allow_add_simple_poller=1 in the configuration of the arbiter",
+                           poller_name, address)
+            return
         logger.debug("I need to add the poller (%s, %s, %s, %s)",
                      realm_name, poller_name, address, port)
 

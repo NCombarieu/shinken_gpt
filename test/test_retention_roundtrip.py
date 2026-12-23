@@ -106,6 +106,99 @@ class TestRetentionRoundTrip(ShinkenTest):
         self.sched.restore_retention_data(data)
         self.assertEqual(0, host.scheduled_downtime_depth)
 
+    def _restart(self, old_version=False):
+        """Restart the scheduler with its retention, but without unmodified checks"""
+        data = self.sched.get_retention_data()
+        if old_version:
+            # All the properties of the hosts were saved
+            for h in self.sched.hosts:
+                for prop, entry in h.__class__.properties.items():
+                    if entry.retention:
+                        data['hosts'][h.get_name()].setdefault(prop, getattr(h, prop))
+        blob = pickle.dumps(data)
+        self.setUp()
+        host, svc = self._objects()
+        for item, obsess in ((host, 'obsess_over_host'), (svc, 'obsess_over_service')):
+            for prop in ('active_checks_enabled', 'passive_checks_enabled',
+                         'flap_detection_enabled', 'process_perf_data', 'notifications_enabled',
+                         'event_handler_enabled', obsess):
+                setattr(item, prop, 'conf')
+        self.sched.restore_retention_data(pickle.loads(blob))
+        return host, svc
+
+    def test_configuration_wins_if_not_modified(self):
+        for old_version in (False, True):
+            for item in self._restart(old_version):
+                for prop, entry in item.__class__.properties.items():
+                    if entry.retention:
+                        self.assertEqual('conf', getattr(item, prop), prop)
+
+    def test_modified_properties_are_kept(self):
+        for old_version in (False, True):
+            self.setUp()
+            for line in ('DISABLE_HOST_CHECK;test_host_0', 'START_OBSESSING_OVER_HOST;test_host_0',
+                         'DISABLE_SVC_CHECK;test_host_0;test_ok_0',
+                         'DISABLE_HOST_EVENT_HANDLER;test_host_0',
+                         'DISABLE_SVC_EVENT_HANDLER;test_host_0;test_ok_0',
+                         'STOP_OBSESSING_OVER_SVC;test_host_0;test_ok_0'):
+                self.sched.run_external_command('[%d] %s' % (time.time(), line))
+            host, svc = self._restart(old_version)
+            self.assertIs(False, host.active_checks_enabled)
+            # Like for the services
+            self.assertIs(False, host.event_handler_enabled)
+            self.assertIs(False, svc.event_handler_enabled)
+            self.assertIs(True, host.obsess_over_host)
+            self.assertIs(False, svc.active_checks_enabled)
+            self.assertIs(False, svc.obsess_over_service)
+            # The other ones were not modified
+            for item in (host, svc):
+                for prop in ('passive_checks_enabled', 'notifications_enabled',
+                             'process_perf_data', 'flap_detection_enabled'):
+                    self.assertEqual('conf', getattr(item, prop), prop)
+
+    def test_comment_of_a_restored_downtime(self):
+        """The automatic comment goes away with its downtime"""
+        now = int(time.time())
+        for name in ('HOST_DOWNTIME;test_host_0', 'SVC_DOWNTIME;test_host_0;test_ok_0'):
+            # One that ends and one that is cancelled
+            for start in (now, now + 10000):
+                self.sched.run_external_command('[%d] SCHEDULE_%s;%d;%d;1;0;0;admin;x' % (
+                    now, name, start, start + 600))
+        self.sched.run_external_command('[%d] ADD_HOST_COMMENT;test_host_0;1;admin;y' % now)
+        self.sched.update_downtimes_and_comments()
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([3, 2], [len(host.comments), len(svc.comments)])
+        time.sleep(601)
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([2, 1], [len(host.comments), len(svc.comments)])
+        for item, name in ((host, 'HOST'), (svc, 'SVC')):
+            self.sched.run_external_command('[%d] DEL_%s_DOWNTIME;%d' % (
+                now, name, item.downtimes[0].id))
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(['y'], [c.comment for c in host.comments])
+        self.assertEqual([], svc.comments)
+        self.assertEqual(['y'], [c.comment for c in self.sched.comments.values()])
+
+    def test_comments_left_by_an_older_version(self):
+        host, svc = self._objects()
+        now = int(time.time())
+        self.sched.run_external_command(
+            '[%d] SCHEDULE_HOST_DOWNTIME;test_host_0;%d;%d;1;0;0;admin;x' % (now, now, now + 600))
+        # Not known: do not delete the comment of the downtime that is still there
+        del host.downtimes[0].comment_id
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(1, len(host.comments))
+        time.sleep(601)
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual(([], 1), (host.downtimes, len(host.comments)))
+        # No more downtime, at the next restart
+        host, svc = self._restart()
+        self.sched.update_downtimes_and_comments()
+        self.assertEqual([], host.comments)
+        self.assertEqual({}, self.sched.comments)
+
 
 if __name__ == '__main__':
     unittest.main()

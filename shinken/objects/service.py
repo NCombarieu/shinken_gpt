@@ -1179,8 +1179,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        return not contact.want_service_notification(self.last_chk, self.state,
-                                                     n.type, self.business_impact, n.command_call)
+        # A custom notification does not come from a check, that can be old
+        t = n.t_to_go if n.type == 'CUSTOM' else self.last_chk
+        return not contact.want_service_notification(t, self.state, n.type, self.business_impact,
+                                                     n.command_call)
 
     def get_duration_sec(self):
         return str(int(self.duration_sec))
@@ -1208,10 +1210,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if t_wished is None:
             t_wished = time.time()
 
-        #  TODO
-        # forced notification
-        # pass if this is a custom notification
-
         # Block if notifications are program-wide disabled
         if not self.enable_notifications:
             return True
@@ -1224,6 +1222,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # Block if notifications are disabled for this service
         if not self.notifications_enabled:
             return True
+
+        # Like in Nagios, the state does not matter for a custom notification
+        if type == 'CUSTOM':
+            return False
 
         # Block if the current status is in the notification_options w,u,c,r,f,s
         if 'n' in self.notification_options:
@@ -1292,7 +1294,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     # command. It must be enabled locally and globally
     def get_obsessive_compulsive_processor_command(self):
         cls = self.__class__
-        if not cls.obsess_over or not self.obsess_over_service:
+        if not cls.obsess_over or not self.obsess_over_service or cls.ocsp_command is None:
             return
 
         m = MacroResolver()

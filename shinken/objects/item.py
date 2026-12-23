@@ -503,7 +503,7 @@ Like temporary attributes such as "imported_from", etc.. """
     def acknowledge_problem(self, sticky, notify, persistent, author, comment, end_time=0):
         if self.state != self.ok_up:
             if notify:
-                self.create_notifications('ACKNOWLEDGEMENT')
+                self.create_notifications('ACKNOWLEDGEMENT', author=author, comment=comment)
             self.problem_has_been_acknowledged = True
             if sticky == 2:
                 sticky = True
@@ -542,7 +542,8 @@ Like temporary attributes such as "imported_from", etc.. """
             self.acknowledgement = None
             # del self.acknowledgement
             # find comments of non-persistent ack-comments and delete them too
-            for c in self.comments:
+            # NB: del_comment() changes self.comments
+            for c in list(self.comments):
                 if c.entry_type == 4 and not c.persistent:
                     self.del_comment(c.id)
             self.broks.append(self.get_update_status_brok())

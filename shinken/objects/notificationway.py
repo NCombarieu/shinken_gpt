@@ -100,7 +100,7 @@ class NotificationWay(Item):
         elif type == 'RECOVERY':
             if type in t:
                 return b and t[type] in self.service_notification_options
-        elif type == 'ACKNOWLEDGEMENT':
+        elif type in ('ACKNOWLEDGEMENT', 'CUSTOM'):
             return b
         elif type in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return b and 'f' in self.service_notification_options
@@ -138,7 +138,7 @@ class NotificationWay(Item):
         elif type == 'RECOVERY':
             if type in t:
                 return b and t[type] in self.host_notification_options
-        elif type == 'ACKNOWLEDGEMENT':
+        elif type in ('ACKNOWLEDGEMENT', 'CUSTOM'):
             return b
         elif type in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return b and 'f' in self.host_notification_options

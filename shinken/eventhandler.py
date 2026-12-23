@@ -55,6 +55,8 @@ class EventHandler(Action, metaclass=AutoSlots):
         'command':        StringProp(default=''),
         'module_type':    StringProp(default='fork'),
         'worker':         StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':      IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'is_snapshot':    BoolProp(default=False),
         'priority':       IntegerProp(default=100),

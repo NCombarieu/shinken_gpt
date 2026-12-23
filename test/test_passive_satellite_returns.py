@@ -26,6 +26,7 @@ import pickle
 from shinken_test import *
 from shinken.check import Check
 from shinken.eventhandler import EventHandler
+from shinken.http_client import HTTPException
 
 
 class FakeCon(object):
@@ -37,7 +38,15 @@ class FakeCon(object):
         self.calls.append(path)
         if path == 'ping':
             return 'pong'
+        if isinstance(self.payload, Exception):
+            raise self.payload
         return self.payload
+
+    def post(self, path, args):
+        self.calls.append(path)
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        self.pushed = args['actions']
 
 
 class TestPassiveSatelliteReturns(ShinkenTest):
@@ -82,6 +91,62 @@ class TestPassiveSatelliteReturns(ShinkenTest):
         self.sched.waiting_results = []
         self.sched.get_actions_from_passives_satellites()
         self.assertEqual([], self.sched.waiting_results)
+
+    def _links(self, *payloads):
+        """Several passive satellites, for the pollers and for the reactionners"""
+        links = {}
+        for i, payload in enumerate(payloads):
+            links[i] = self._link(payload)[1]
+            links[i].update({'instance_id': i, 'name': 'passive-%d' % i, 'last_connection': time.time()})
+        return links
+
+    def test_a_bad_satellite_does_not_stop_the_other_ones(self):
+        host = self.sched.hosts.find_by_name("test_host_0")
+        good = pickle.dumps([EventHandler('handler', ref=host)])
+        for kind in ('poller', 'reactionner'):
+            for bad in (b'garbage', b'', 'text', b"cos\nsystem\n(S'true'\ntR.", pickle.dumps(12),
+                        pickle.dumps(['text']), HTTPException('timeout'), KeyError('x')):
+                links = self._links(bad, good)
+                self.sched.pollers = links if kind == 'poller' else {}
+                self.sched.reactionners = links if kind == 'reactionner' else {}
+                self.sched.waiting_results = []
+                self.clear_logs()
+                self.sched.get_actions_from_passives_satellites()
+                self.assertEqual(1, len(self.sched.waiting_results), (kind, bad))
+                self.assertIsNone(links[0]['con'])
+                self.assertIsNotNone(links[1]['con'])
+                self.assert_any_log_match('%s passive-0' % kind)
+
+    def test_failed_push(self):
+        """The actions are given to the next satellite, not kept until they are orphans"""
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        ev = EventHandler('handler', ref=svc)
+        chk = Check('scheduled', 'check_dummy', svc, 0)
+        for kind, action, queue in (('poller', chk, 'checks'), ('reactionner', ev, 'actions')):
+            links = self._links(HTTPException('refused'), b'')
+            self.sched.pollers = links if kind == 'poller' else {}
+            self.sched.reactionners = links if kind == 'reactionner' else {}
+            setattr(self.sched, queue, {action.id: action})
+            con = links[1]['con']
+            self.sched.push_actions_to_passives_satellites()
+            self.assertEqual([action.id], [a.id for a in con.pushed])
+            self.assertEqual(('inpoller', 'passive-1'), (action.status, action.worker))
+            self.assert_any_log_match('Cannot send 1 actions to the %s passive-0' % kind)
+
+            # All of them are down
+            action.status = 'scheduled'
+            con.payload = KeyError('not initialized')
+            self.sched.push_actions_to_passives_satellites()
+            self.assertEqual(('scheduled', 'none'), (action.status, action.worker))
+            self.assertEqual([None, None], [p['con'] for p in links.values()])
+
+    def test_satellite_never_connected(self):
+        links = self._links(b'')
+        del links[0]['con']
+        self.sched.pollers = links
+        self.sched.reactionners = {}
+        self.sched.push_actions_to_passives_satellites()
+        self.sched.get_actions_from_passives_satellites()
 
 
 if __name__ == '__main__':

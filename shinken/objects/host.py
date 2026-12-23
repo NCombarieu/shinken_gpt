@@ -110,7 +110,7 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'event_handler':
             StringProp(default='', fill_brok=['full_status']),
         'event_handler_enabled':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
             IntegerProp(default=25, fill_brok=['full_status']),
         'high_flap_threshold':
@@ -1137,9 +1137,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_notification_log_entry(self, n):
         contact = n.contact
         command = n.command_call
-        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'CUSTOM',
-                      'ACKNOWLEDGEMENT', 'FLAPPINGSTART', 'FLAPPINGSTOP',
-                      'FLAPPINGDISABLED'):
+        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED',
+                      'CUSTOM', 'ACKNOWLEDGEMENT', 'FLAPPINGSTART',
+                      'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             state = '%s (%s)' % (n.type, self.state)
         else:
             state = self.state
@@ -1287,8 +1287,10 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        return not contact.want_host_notification(self.last_chk, self.state, n.type,
-                                                  self.business_impact, n.command_call)
+        # A custom notification does not come from a check, that can be old
+        t = n.t_to_go if n.type == 'CUSTOM' else self.last_chk
+        return not contact.want_host_notification(t, self.state, n.type, self.business_impact,
+                                                  n.command_call)
 
 
     # MACRO PART
@@ -1308,10 +1310,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         if t_wished is None:
             t_wished = time.time()
 
-        # TODO
-        # forced notification -> false
-        # custom notification -> false
-
         # Block if notifications are program-wide disabled
         if not self.enable_notifications:
             return True
@@ -1324,6 +1322,10 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         # Block if notifications are disabled for this host
         if not self.notifications_enabled:
             return True
+
+        # Like in Nagios, the state does not matter for a custom notification
+        if type == 'CUSTOM':
+            return False
 
         # Block if the current status is in the notification_options d,u,r,f,s
         if 'n' in self.notification_options:
@@ -1390,7 +1392,7 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # command. It must be enabled locally and globally
     def get_obsessive_compulsive_processor_command(self):
         cls = self.__class__
-        if not cls.obsess_over or not self.obsess_over_host:
+        if not cls.obsess_over or not self.obsess_over_host or cls.ochp_command is None:
             return
 
         m = MacroResolver()
