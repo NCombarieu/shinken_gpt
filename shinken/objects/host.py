@@ -1098,15 +1098,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         return False
 
 
-    # The last time when the state was not UP
-    def last_time_non_ok_or_up(self):
-        if self.last_time_down > self.last_time_up:
-            last_time_non_up = self.last_time_down
-        else:
-            last_time_non_up = 0
-        return last_time_non_up
-
-
     # Add a log entry with a HOST ALERT like:
     # HOST ALERT: server;DOWN;HARD;1;I don't know what to say...
     def raise_alert_log_entry(self, check_variant=None):

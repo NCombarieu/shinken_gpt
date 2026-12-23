@@ -175,8 +175,7 @@ class TestNotif(ShinkenTest):
         self.assertEqual(1, self.count_actions())
         now = time.time()
         print(svc.last_time_warning, svc.last_time_critical, svc.last_time_unknown, svc.last_time_ok)
-        last_time_not_ok = svc.last_time_non_ok_or_up()
-        deadline = svc.last_time_non_ok_or_up() + svc.first_notification_delay * svc.__class__.interval_length
+        deadline = svc.last_time_warning + svc.first_notification_delay * svc.__class__.interval_length
         print(("deadline is in %s secs" % (deadline - now)))
         #-----------------------------------------------------------------
         # check fails again and enters hard state.

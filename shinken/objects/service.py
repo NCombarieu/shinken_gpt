@@ -1070,18 +1070,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             return True
         return False
 
-    # The last time when the state was not OK
-    def last_time_non_ok_or_up(self):
-        non_ok_times = list(filter(
-            lambda x: x > self.last_time_ok,
-            [self.last_time_warning, self.last_time_critical, self.last_time_unknown]
-        ))
-        if len(non_ok_times) == 0:
-            last_time_non_ok = 0  # program_start would be better
-        else:
-            last_time_non_ok = min(non_ok_times)
-        return last_time_non_ok
-
     # Add a log entry with a SERVICE ALERT like:
     # SERVICE ALERT: server;Load;UNKNOWN;HARD;1;I don't know what to say...
     def raise_alert_log_entry(self, check_variant=None):

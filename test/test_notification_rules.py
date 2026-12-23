@@ -503,6 +503,25 @@ define service{
         self.wait(24 * 60)
         self.assertEqual([], self.messages())
 
+    def test_first_notification_delay_counts_from_the_hard_state(self):
+        """It counted from the last failure of another severity, if there was one"""
+        web = self.start_web('max_check_attempts 4\n retry_interval 5\n first_notification_delay 30')
+        for codes in ([CRITICAL] * 4, [WARNING, CRITICAL, CRITICAL, CRITICAL],
+                      [WARNING, WARNING, WARNING, CRITICAL], [WARNING, UNKNOWN, CRITICAL, WARNING]):
+            for code in codes:
+                self.codes[web] = code
+                before = web.last_chk
+                while web.last_chk == before:
+                    self.wait(1)
+            hard_at = self.minute
+            self.assertEqual('HARD', web.state_type)
+            # Each result says it again: the delay does not change
+            self.wait(40)
+            self.assertEqual([hard_at + 30], self.minutes())
+            self.codes[web] = OK
+            self.wait(20)
+            self.messages()
+
     def check_delay_of_a_problem_told_again(self, line, delay, codes):
         """The first message leaves after the delay, then each result is told"""
         web = self.start_web('%s\n max_check_attempts 1\n first_notification_delay %d'

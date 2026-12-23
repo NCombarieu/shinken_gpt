@@ -1673,21 +1673,26 @@ class SchedulingItem(Item):
                 if n.type == type and not n.contact]
 
     def get_problem_notification_time(self, now):
-        """Return when a problem found now must be notified, whatever the period is."""
+        """Return when a problem found now must be notified, whatever the period is.
+
+        first_notification_delay counts from the HARD state, whatever the severities of the SOFT
+        states were. Nagios counts from the first failure.
+        """
         if self.current_notification_number != 0:
             return now
-        # 0: this happens at initial
-        failing_since = self.last_time_non_ok_or_up() or now
-        delay = self.first_notification_delay * self.__class__.interval_length
-        return max(now, failing_since + delay)
+        cls = self.__class__
+        # The last HARD state is updated after the notifications
+        is_new = self.last_hard_state in (cls.ok_up, 'PENDING')
+        hard_since = now if is_new else self.last_hard_state_change
+        return max(now, hard_since + self.first_notification_delay * cls.interval_length)
 
     def notify_problem(self, c):
         """Notify a HARD problem that is new, or to tell again: its state is another one, the
         service is volatile, a downtime is over.
 
         If the first message still waits, it does not wait longer: first_notification_delay
-        counts from the start of the problem. Else a problem that is told again at each result
-        would never be notified.
+        counts from the first HARD state of the problem. Else a problem that is told again at
+        each result would never be notified.
 
         :param Check c: the check that gave this result
         """

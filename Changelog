@@ -205,8 +205,9 @@ Shinken ChangeLog
              passif jamais vérifié est périmé après freshness_threshold, et non plus
              quelques secondes après sa création.
         Fix: first_notification_delay n'est plus repoussé par chaque nouveau résultat : un
-             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il est
-             aussi respecté sans notification_period.
+             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il
+             compte toujours depuis l'état HARD, même si la gravité a changé pendant les états
+             SOFT. Il est aussi respecté sans notification_period.
         Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
              pendant que l'objet est de nouveau en panne.
         Fix: une notification_period changée s'applique aussi aux problèmes en attente.

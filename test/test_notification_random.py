@@ -67,7 +67,7 @@ class Judge:
         self.name = name
         self.state = 'PENDING'
         self.problem = False
-        self.last_ok_at = 0
+        self.hard_at = 0  # first HARD state of the problem
         self.changed_at = 0  # last change of HARD state, that must be told
         self.other_state_at = 0  # last change of HARD state, that can be told
         self.result_at = -1  # last result of a check
@@ -159,8 +159,8 @@ class Judge:
             # DOWN or UNREACHABLE: it can be told again, but there is no need to
             if not self.problem or item.my_type == 'service':
                 self.changed_at = now
-        if item.state in ('OK', 'UP', 'PENDING'):
-            self.last_ok_at = now
+        if problem and not self.problem:
+            self.hard_at = now
         self.problem, self.state = problem, item.state
         in_downtime = item.scheduled_downtime_depth > 0
         if self.in_downtime and not in_downtime:
@@ -211,8 +211,7 @@ class Judge:
             if max(now - self.blocked_at, self.free_minutes) < wait - STEP:
                 self.fail('%s is told a problem blocked at %d, too early', contact,
                           self.blocked_at)
-        # The delay counts from the first failure, even SOFT
-        if now < self.last_ok_at + item.first_notification_delay - STEP and not self.told:
+        if now < self.hard_at + item.first_notification_delay - STEP and not self.told:
             self.fail('%s is told before first_notification_delay', contact)
         if contact in self.told and not getattr(item, 'is_volatile', False):
             minute = self.told[contact]
