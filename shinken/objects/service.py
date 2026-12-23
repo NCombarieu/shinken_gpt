@@ -120,9 +120,11 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'process_perf_data':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'retain_status_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the state'),
         'retain_nonstatus_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the comments and the settings'),
         'notification_interval':
             IntegerProp(default=60, fill_brok=['full_status']),
         'first_notification_delay':
@@ -156,7 +158,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'failure_prediction_enabled':
             BoolProp(default=False, fill_brok=['full_status']),
         'parallelize_check':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the checks are always launched in parallel'),
 
         # Shinken specific
         'poller_tag':
@@ -175,7 +178,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'time_to_orphanage':
             IntegerProp(default=300, fill_brok=['full_status']),
         'merge_host_contacts':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], managed=False,
+                     help='a service takes the contacts of its host only when it has none'),
         'labels':
             ListProp(default=[], fill_brok=['full_status'], merging='join'),
         'host_dependency_enabled':

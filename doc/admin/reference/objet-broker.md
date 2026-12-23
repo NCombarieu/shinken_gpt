@@ -33,7 +33,7 @@ Cette déclaration est lue par l'arbiter, sauf mention contraire. Les options du
 
 ## Directives sans effet
 
-Shinken les accepte sans rien dire, mais rien ne les lit.
+Shinken les accepte, mais rien ne les lit.
 
 | Directive | Remarque |
 |---|---|

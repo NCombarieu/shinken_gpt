@@ -18,15 +18,15 @@ Forme héritée de Nagios. Ces directives s'écrivent aussi sur l'hôte, dont la
 | `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |
 | `statusmap_image` | texte |   | Image de l'hôte sur une carte, transmise par Livestatus aux interfaces. |
 | `use` | liste |   | Modèles dont l'objet hérite, séparés par des virgules. Le premier est prioritaire. |
+| `3d_coords` | texte |   | Position `x,y,z` de l'hôte, transmise par Livestatus (`x_3d`, `y_3d`, `z_3d`). |
 
 ## Directives sans effet
 
-Shinken les accepte sans rien dire, mais rien ne les lit.
+Shinken les accepte, mais rien ne les lit.
 
 | Directive | Remarque |
 |---|---|
 | `vrml_image` |   |
 | `2d_coords` |   |
-| `3d_coords` | L'écrire sur l'hôte. |
 
 Retour à l'[index de la référence](README.md).

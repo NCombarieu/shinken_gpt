@@ -79,7 +79,9 @@ class Contact(Item):
         'can_submit_commands': BoolProp(default=False, fill_brok=['full_status']),
         'is_admin':         BoolProp(default=False, fill_brok=['full_status']),
         'expert':           BoolProp(default=False, fill_brok=['full_status']),
-        'retain_status_information': BoolProp(default=True, fill_brok=['full_status']),
+        'retain_status_information': BoolProp(
+            default=True, fill_brok=['full_status'], managed=False,
+            help='the retention always keeps the settings of a contact'),
         'notificationways': ListProp(default=[], fill_brok=['full_status']),
         'password':        StringProp(default='NOPASSWORDSET', fill_brok=['full_status']),
     })

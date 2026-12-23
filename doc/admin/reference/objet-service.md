@@ -91,7 +91,7 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 
 ## Directives sans effet
 
-Shinken les accepte sans rien dire, mais rien ne les lit.
+Shinken les accepte, mais rien ne les lit. `shinken-arbiter -v` avertit quand la valeur de `merge_host_contacts`, `parallelize_check`, `retain_nonstatus_information`, `retain_status_information` demande autre chose que ce qui est toujours fait.
 
 | Directive | Remarque |
 |---|---|

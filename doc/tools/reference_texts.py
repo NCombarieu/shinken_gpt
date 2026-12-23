@@ -174,7 +174,7 @@ UNREAD = {
         'merge_host_contacts', 'parallelize_check', 'aggregation',
     },
     'contact': {'expert', 'retain_status_information'},
-    'hostextinfo': {'vrml_image', '2d_coords', '3d_coords'},
+    'hostextinfo': {'vrml_image', '2d_coords'},
     'arbiter': {'realm', 'manage_sub_realms', 'manage_arbiters', 'polling_interval', 'passive',
                 'use_timezone'},
     'scheduler': {'manage_sub_realms', 'manage_arbiters', 'polling_interval', 'passive'},
@@ -195,7 +195,6 @@ UNREAD_NOTES = {
     'merge_host_contacts': "Un service sans `contacts` ni `contact_groups` prend ceux de son "
                            "hôte.",
     'parallelize_check': "Les checks sont toujours lancés en parallèle.",
-    '3d_coords:hostextinfo': "L'écrire sur l'hôte.",
     'min_workers': "Le daemon lance toujours `max_workers` processus.",
     'realm:arbiter': "L'arbiter gère tous les realms.",
     'use_timezone:arbiter': "Utiliser `use_timezone` de shinken.cfg.",

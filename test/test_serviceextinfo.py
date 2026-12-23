@@ -68,6 +68,24 @@ define hostgroup{
         self.assertIn('a serviceextinfo has been defined without host_name', self.logs())
         self.assertIn('test.cfg:1, it is ignored', self.logs())
 
+    def test_hostextinfo(self):
+        self.load("""define host{
+    use                 gen-host
+    host_name           h1
+    notes               notes of the host
+}
+define hostextinfo{
+    host_name           h1
+    notes               other notes
+    icon_image          linux.png
+    3d_coords           1,2,3
+}
+""")
+        self.assert_correct()
+        host = self.conf.hosts.find_by_name('h1')
+        self.assertEqual(('notes of the host', 'linux.png', '1,2,3'),
+                         (host.notes, host.icon_image, getattr(host, '3d_coords')))
+
 
 if __name__ == '__main__':
     unittest.main()

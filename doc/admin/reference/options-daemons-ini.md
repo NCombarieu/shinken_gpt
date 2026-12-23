@@ -54,7 +54,7 @@ Un chemin relatif part de `workdir`. Les fichiers livrés donnent des chemins co
 
 ## Options sans effet
 
-Le daemon les accepte sans rien dire, mais ne s'en sert pas.
+Le daemon les accepte, mais ne s'en sert pas. Une autre valeur que le défaut donne l'avertissement « The parameter … has no effect ».
 
 | Option | Remarque |
 |---|---|

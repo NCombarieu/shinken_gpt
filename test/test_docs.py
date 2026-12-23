@@ -27,6 +27,7 @@ import check_links  # noqa: E402
 import gen_reference  # noqa: E402
 import reference_texts as texts  # noqa: E402
 
+from shinken.daemon import Daemon  # noqa: E402
 from shinken.objects.config import Config  # noqa: E402
 
 # An option documented as useless, but whose name is somewhere in the code: the files that
@@ -55,8 +56,6 @@ KNOWN_USES = {
     "vrml_image": {"objects/hostextinfo.py"},
     # Changed by duplicate_foreach, then nothing reads it
     "aggregation": {"objects/service.py"},
-    # Livestatus reads the one of the host. Nothing copies the one of the hostextinfo
-    "3d_coords": {"livestatus/mapping.py"},
     # Only written in the log
     "min_workers": {"shinken/satellite.py"},
     # The options below are only read for some of the daemons
@@ -221,6 +220,8 @@ def test_a_text_without_its_name_is_refused(monkeypatch):
 
 @pytest.mark.parametrize("name", sorted(texts.UNREAD_CONFIG))
 def test_directive_of_shinken_cfg_is_unread(name):
+    # "shinken-arbiter -v" names it
+    assert not Config.properties[name].managed
     found = readers(name, Config.properties[name])
     assert found - KNOWN_USES.get(name, set()) == set()
 
@@ -233,6 +234,7 @@ def test_directive_of_an_object_is_unread(obj_type, name):
 
 @pytest.mark.parametrize("name", sorted(texts.UNREAD_INI))
 def test_option_of_an_ini_file_is_unread(name):
+    assert not Daemon.properties[name].managed
     assert readers(name) - KNOWN_USES.get(name, set()) == set()
 
 
