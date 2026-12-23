@@ -240,11 +240,17 @@ class HTTPClient(object):
             c.setopt(c.TIMEOUT, self.data_timeout)
         # if proxy:
         #    c.setopt(c.PROXY, proxy)
-        # Pycurl want a list of tuple as args
-        postargs = [(k, v) for (k, v) in encoded_args.items()]
-        c.setopt(c.HTTPPOST, postargs)
         c.setopt(c.URL, str(self.uri + path))
         c.setopt(c.VERBOSE, 0)
+        # The same bytes are sent in both cases
+        if hasattr(pycurl, 'CurlMime'):
+            with pycurl.CurlMime(c) as form:
+                for (k, v) in encoded_args.items():
+                    form.add_field(k, v)
+                c.setopt(pycurl.MIMEPOST, form)
+                return self.__perform(c).decode("utf-8", "replace")
+        # Before pycurl 7.47. The newer ones announce the end of HTTPPOST at each call
+        c.setopt(c.HTTPPOST, list(encoded_args.items()))
         return self.__perform(c).decode("utf-8", "replace")
     
     
