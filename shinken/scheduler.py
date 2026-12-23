@@ -1011,66 +1011,38 @@ class Scheduler(object):
         # of our hosts and services
         all_data = {'hosts': {}, 'services': {}}
         for h in self.hosts:
-            d = {}
-            running_properties = h.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            # and some properties are also like this, like
-            # active checks enabled or not
-            properties = h.__class__.properties
-            for prop, entry in properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            all_data['hosts'][h.host_name] = d
-
-        # Same for services
+            all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
-            d = {}
-            running_properties = s.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(s, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(s, v)
-                    d[prop] = v
-
-            # We consider the service ONLY if it has modified attributes.
-            # If not, then no non-running attributes will be saved for this service.
-            if s.modified_attributes > 0:
-                # Same for properties, like active checks enabled or not
-                properties = s.__class__.properties
-
-                for prop, entry in properties.items():
-                    # We save the value only if the attribute
-                    # is selected for retention AND has been modified.
-                    if entry.retention and \
-                            not (prop in DICT_MODATTR and
-                                 not DICT_MODATTR[prop].value & s.modified_attributes):
-                        v = getattr(s, prop)
-                        # Maybe we should "prepare" the data before saving it
-                        # like get only names instead of the whole objects
-                        f = entry.retention_preparation
-                        if f:
-                            v = f(s, v)
-                        d[prop] = v
-            all_data['services'][(s.host.host_name, s.service_description)] = d
+            all_data['services'][(s.host.host_name, s.service_description)] = \
+                self.get_object_retention_data(s)
         return all_data
+
+
+    # The retention has a property of the configuration, like active_checks_enabled, only if an
+    # external command changed it. If not, a change in the configuration would have no effect.
+    @staticmethod
+    def is_modified_property(prop, modified_attributes):
+        return prop in DICT_MODATTR and DICT_MODATTR[prop].value & modified_attributes != 0
+
+
+    def get_object_retention_data(self, o):
+        """Return the retention data of a single host or service, by property name."""
+        d = {}
+        for props in (o.__class__.running_properties, o.__class__.properties):
+            for prop, entry in props.items():
+                if not entry.retention:
+                    continue
+                if props is o.__class__.properties and \
+                        not self.is_modified_property(prop, o.modified_attributes):
+                    continue
+                v = getattr(o, prop)
+                # Maybe we should "prepare" the data before saving it
+                # like get only names instead of the whole objects
+                f = entry.retention_preparation
+                if f:
+                    v = f(o, v)
+                d[prop] = v
+        return d
 
 
     def restore_retention_data(self, data):
@@ -1116,9 +1088,9 @@ class Scheduler(object):
     def restore_object_retention_data(self, o, data):
         """Restore the retention data of a single host or service.
 
-        Running properties and configuration properties flagged for
-        retention are set back on the object (the latter override the
-        configuration value), then linked objects (notifications in
+        Running properties flagged for retention are set back on the
+        object, and also the configuration properties if an external
+        command had modified them, then linked objects (notifications in
         progress, downtimes, comments, acknowledgement) are re-attached to
         the object and registered in the scheduler. Object id counters are
         raised so that new objects never reuse a restored id.
@@ -1126,11 +1098,15 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        for props in (o.__class__.running_properties, o.__class__.properties):
-            for prop, entry in props.items():
-                # The saved data may not contain this property: skip it
-                if entry.retention and prop in data:
-                    setattr(o, prop, data[prop])
+        for prop, entry in o.__class__.running_properties.items():
+            # The saved data may not contain this property: skip it
+            if entry.retention and prop in data:
+                setattr(o, prop, data[prop])
+        # The older versions saved these ones for each host, even if they were not modified
+        for prop, entry in o.__class__.properties.items():
+            if entry.retention and prop in data and \
+                    self.is_modified_property(prop, o.modified_attributes):
+                setattr(o, prop, data[prop])
 
         # Re-link the objects loaded from the previous run
         for a in o.notifications_in_progress.values():

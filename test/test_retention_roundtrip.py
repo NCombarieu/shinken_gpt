@@ -106,6 +106,51 @@ class TestRetentionRoundTrip(ShinkenTest):
         self.sched.restore_retention_data(data)
         self.assertEqual(0, host.scheduled_downtime_depth)
 
+    def _restart(self, old_version=False):
+        """Restart the scheduler with its retention, but without unmodified checks"""
+        data = self.sched.get_retention_data()
+        if old_version:
+            # All the properties of the hosts were saved
+            for h in self.sched.hosts:
+                for prop, entry in h.__class__.properties.items():
+                    if entry.retention:
+                        data['hosts'][h.get_name()].setdefault(prop, getattr(h, prop))
+        blob = pickle.dumps(data)
+        self.setUp()
+        host, svc = self._objects()
+        for item, obsess in ((host, 'obsess_over_host'), (svc, 'obsess_over_service')):
+            for prop in ('active_checks_enabled', 'passive_checks_enabled',
+                         'flap_detection_enabled', 'process_perf_data', 'notifications_enabled',
+                         obsess):
+                setattr(item, prop, 'conf')
+        self.sched.restore_retention_data(pickle.loads(blob))
+        return host, svc
+
+    def test_configuration_wins_if_not_modified(self):
+        for old_version in (False, True):
+            for item in self._restart(old_version):
+                for prop, entry in item.__class__.properties.items():
+                    if entry.retention and prop != 'event_handler_enabled':
+                        self.assertEqual('conf', getattr(item, prop), prop)
+
+    def test_modified_properties_are_kept(self):
+        for old_version in (False, True):
+            self.setUp()
+            for line in ('DISABLE_HOST_CHECK;test_host_0', 'START_OBSESSING_OVER_HOST;test_host_0',
+                         'DISABLE_SVC_CHECK;test_host_0;test_ok_0',
+                         'STOP_OBSESSING_OVER_SVC;test_host_0;test_ok_0'):
+                self.sched.run_external_command('[%d] %s' % (time.time(), line))
+            host, svc = self._restart(old_version)
+            self.assertIs(False, host.active_checks_enabled)
+            self.assertIs(True, host.obsess_over_host)
+            self.assertIs(False, svc.active_checks_enabled)
+            self.assertIs(False, svc.obsess_over_service)
+            # The other ones were not modified
+            for item in (host, svc):
+                for prop in ('passive_checks_enabled', 'notifications_enabled',
+                             'process_perf_data', 'flap_detection_enabled'):
+                    self.assertEqual('conf', getattr(item, prop), prop)
+
 
 if __name__ == '__main__':
     unittest.main()
