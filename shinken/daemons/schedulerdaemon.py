@@ -30,6 +30,9 @@ import pickle
 from shinken.safepickle import SafeUnpickler
 import zlib
 import base64
+from collections import deque
+
+import bottle
 
 from shinken.action import Action
 from shinken.scheduler import Scheduler
@@ -187,9 +190,24 @@ class IForArbiter(IArb):
         from the arbiter. The arbiter is the interface to the administrator, so we must listen
         carefully and give him the information he wants. Which could be for another scheduler """
 
+    def __init__(self, app):
+        super(IForArbiter, self).__init__(app)
+        self.last_batches = deque(maxlen=100)
+
+
     # arbiter is sending us a external command.
     # it can send us global command, or specific ones
-    def run_external_commands(self, cmds):
+    # If it did not get our answer it sends the same batch again, but a receiver
+    # gives no batch_id
+    def run_external_commands(self, cmds, batch_id=None):
+        # A spare that waits, or a configuration that we did not load yet: the
+        # commands would be applied to nothing, or to objects that go away
+        if self.app.cur_conf is None or self.app.new_conf is not None:
+            raise bottle.HTTPError(503, 'No configuration is loaded, send the commands later')
+        if batch_id is not None:
+            if batch_id in self.last_batches:
+                return
+            self.last_batches.append(batch_id)
         self.app.sched.run_external_commands(cmds)
     run_external_commands.method = 'POST'
 

@@ -178,6 +178,9 @@ class Arbiter(Daemon):
     # check of a satellite: this is hours without a broker
     MAX_WAITING_BROKS = 50000
 
+    # External commands that wait for each scheduler, when it is dead for example
+    MAX_WAITING_COMMANDS = 10000
+
     # Seconds given to the brokers at each turn, if they are slow
     MAX_PUSH_TIME = 3
 
@@ -719,15 +722,29 @@ class Arbiter(Daemon):
         # good schedulers
         for ext_cmd in self.external_commands:
             self.external_command.resolve_command(ext_cmd)
+        self.external_commands = []
 
-        # Now for all alive schedulers, send the commands
+        # Now send them. The ones that a scheduler does not take, or that have no
+        # scheduler for now, wait for the next turns
         for sched in self.conf.schedulers:
-            cmds = sched.external_commands
-            if len(cmds) > 0 and sched.alive:
-                logger.debug("Sending %d commands to scheduler %s", len(cmds), sched.get_name())
-                sched.run_external_commands(cmds)
-            # clean them
-            sched.external_commands = []
+            sched.push_external_commands()
+        for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
+            limit_queue(holder.external_commands, self.MAX_WAITING_COMMANDS,
+                        'external commands for the schedulers')
+
+
+    # Someone else leads now, or we stop: what we did not send would be run much
+    # too late
+    def forget_waiting_commands(self):
+        nb_lost = 0
+        for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
+            nb_lost += len(holder.external_commands)
+            holder.external_commands = []
+            if holder.commands_batch is not None:
+                nb_lost += len(holder.commands_batch[1])
+                holder.commands_batch = None
+        if nb_lost:
+            logger.warning('%d external commands are lost: no scheduler took them', nb_lost)
 
 
     # We will log if there are time period activations
@@ -844,14 +861,12 @@ class Arbiter(Daemon):
             statsmgr.timing('core.arbiter.push-external-commands', time.time() - _t,
                             'perf')
 
-            # It's sent, do not keep them
-            # TODO: check if really sent. Queue by scheduler?
-            self.external_commands = []
-
             # If asked to dump my memory, I will do it
             if self.need_dump_memory:
                 self.dump_memory()
                 self.need_dump_memory = False
+
+        self.forget_waiting_commands()
 
 
     def get_daemons(self, daemon_type):

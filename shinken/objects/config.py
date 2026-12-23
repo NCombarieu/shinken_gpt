@@ -2301,6 +2301,10 @@ class Config(Item):
             cur_conf.other_elements = {}
             # if a scheduler have accepted the conf
             cur_conf.is_assigned = False
+            # In the arbiter, the external commands wait here if it is not assigned
+            # (see SchedulerLink.push_external_commands)
+            cur_conf.external_commands = []
+            cur_conf.commands_batch = None
 
         logger.info("Creating packs for realms")
 

@@ -170,11 +170,7 @@ class Dispatcher:
                         self.dispatch_ok = False  # so we ask a new dispatching
                         logger.warning("Scheduler %s had the configuration %d but is dead, "
                                        "I am not happy.", sched.get_name(), cfg_id)
-                        sched.conf.assigned_to = None
-                        sched.conf.is_assigned = False
-                        sched.conf.push_flavor = 0
-                        sched.push_flavor = 0
-                        sched.conf = None
+                        self.unassign(sched)
                     # Maybe the scheduler restarts, so is alive but without
                     # the conf we think it was managing so ask it what it is
                     # really managing, and if not, put the conf unassigned.
@@ -184,13 +180,8 @@ class Dispatcher:
                         self.dispatch_ok = False  # so we ask a new dispatching
                         logger.warning("Scheduler %s did not managed its configuration %d, "
                                        "I am not happy.", sched.get_name(), cfg_id)
-                        if sched.conf:
-                            sched.conf.assigned_to = None
-                            sched.conf.is_assigned = False
-                            sched.conf.push_flavor = 0
-                        sched.push_flavor = 0
+                        self.unassign(sched)
                         sched.need_conf = True
-                        sched.conf = None
                     # Else: ok the conf is managed by a living scheduler
 
         # Maybe satellites are alive, but do not have a cfg yet.
@@ -247,6 +238,27 @@ class Dispatcher:
                 if rec.reachable and not rec.got_conf():
                     self.dispatch_ok = False  # so we will redispatch all
                     rec.need_conf = True
+
+
+    # This scheduler does not manage its configuration any more: it is to be
+    # given to another one, with the external commands that it did not take
+    def unassign(self, sched):
+        conf = sched.conf
+        if conf is not None:
+            conf.assigned_to = None
+            conf.is_assigned = False
+            conf.push_flavor = 0
+            self.move_external_commands(sched, conf)
+        sched.push_flavor = 0
+        sched.conf = None
+
+
+    @staticmethod
+    def move_external_commands(source, target):
+        target.external_commands = source.external_commands
+        target.commands_batch = source.commands_batch
+        source.external_commands = []
+        source.commands_batch = None
 
 
     # Imagine a world where... oh no, wait...
@@ -445,6 +457,7 @@ class Dispatcher:
                         sched.need_conf = False
                         conf.is_assigned = True
                         conf.assigned_to = sched
+                        self.move_external_commands(conf, sched)
 
                         # We update all data for this scheduler
                         sched.managed_confs = {conf.id: conf.push_flavor}

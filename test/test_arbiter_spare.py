@@ -29,7 +29,7 @@ class TestArbiterSpare(FakeSatellitesTest):
     def get_spare(self):
         spare = Arbiter([''], False, False, False, False, None, arb_name='arbiter-spare')
         # The daemon took the log lines for itself
-        self.log.load_obj(self)
+        self.log.load_obj(self.sched)
         spare.me = self.link('arbiter-spare')
         spare.host, spare.port = spare.me.address, spare.me.port
         return spare

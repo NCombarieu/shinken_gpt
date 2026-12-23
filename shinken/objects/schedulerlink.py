@@ -22,6 +22,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import uuid
+
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
 from shinken.property import BoolProp, IntegerProp, StringProp
 from shinken.log import logger
@@ -35,6 +37,10 @@ class SchedulerLink(SatelliteLink):
 
     # Ok we lie a little here because we are a mere link in fact
     my_type = 'scheduler'
+
+    # The external commands sent, until the scheduler tells that it has them: an
+    # identifier and a list. Not sent to the other daemons
+    commands_batch = None
 
     properties = SatelliteLink.properties.copy()
     properties.update({
@@ -57,18 +63,37 @@ class SchedulerLink(SatelliteLink):
     def get_name(self):
         return self.scheduler_name
 
-    def run_external_commands(self, commands):
+    def run_external_commands(self, commands, batch_id=None):
+        """Send external commands to the scheduler.
+
+        :param str batch_id: the scheduler runs only once the commands of a batch. It
+            may have received them although we did not get its answer
+        :return: True if it has them, False if we do not know, None if it is dead
+        """
         if self.con is None:
             self.create_connection()
         if not self.alive:
             return None
         logger.debug("[SchedulerLink] Sending %d commands", len(commands))
         try:
-            self.con.post('run_external_commands', {'cmds': commands})
+            self.con.post('run_external_commands', {'cmds': commands, 'batch_id': batch_id})
+            return True
         except HTTPExceptions as exp:
             self.con = None
             logger.debug(exp)
             return False
+
+    # Send the commands that are waiting. If the scheduler does not take them, they
+    # still wait: for it, or for the one that will get its configuration
+    def push_external_commands(self):
+        if self.commands_batch is None:
+            if not self.external_commands:
+                return
+            self.commands_batch = (uuid.uuid4().hex, self.external_commands)
+            self.external_commands = []
+        batch_id, commands = self.commands_batch
+        if self.run_external_commands(commands, batch_id):
+            self.commands_batch = None
 
     def register_to_my_realm(self):
         self.realm.schedulers.append(self)

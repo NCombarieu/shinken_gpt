@@ -668,15 +668,9 @@ class ExternalCommandManager:
             for cfg in self.confs.values():
                 if cfg.hosts.find_by_name(host_name) is not None:
                     logger.debug("Host %s found in a configuration", host_name)
-                    if cfg.is_assigned:
-                        host_found = True
-                        sched = cfg.assigned_to
-                        logger.debug("Sending command to the scheduler %s", sched.get_name())
-                        # sched.run_external_command(command)
-                        sched.external_commands.append(command)
-                        break
-                    else:
-                        logger.warning("Problem: a configuration is found, but is not assigned!")
+                    host_found = True
+                    self.dispatch_to_conf(command, cfg)
+                    break
         if not host_found:
             daemon = getattr(self, 'receiver', getattr(self, 'arbiter', None))
             b = None
@@ -742,12 +736,24 @@ class ExternalCommandManager:
 
     # The command is global, so sent it to every schedulers
     def dispatch_global_command(self, command):
-        """Send a global command (not tied to an object) to every live scheduler."""
-        for sched in self.conf.schedulers:
-            logger.debug("Sending a command '%s' to scheduler %s", command, sched)
-            if sched.alive:
-                # sched.run_external_command(command)
-                sched.external_commands.append(command)
+        """Send a global command (not tied to an object) to every scheduler that has
+        a configuration: a spare that waits has nothing to apply it to."""
+        for cfg in self.confs.values():
+            self.dispatch_to_conf(command, cfg)
+
+
+    @staticmethod
+    def dispatch_to_conf(command, cfg):
+        """Queue a command for the scheduler that manages a configuration.
+
+        If there is none for now, because it is dead and not replaced yet, the
+        command waits with the configuration.
+        """
+        if cfg.is_assigned:
+            logger.debug("Sending the command to the scheduler %s", cfg.assigned_to.get_name())
+            cfg.assigned_to.external_commands.append(command)
+        else:
+            cfg.external_commands.append(command)
 
 
     # We need to get the first part, the command name, and the reference ext command object
