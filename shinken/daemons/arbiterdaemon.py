@@ -213,6 +213,8 @@ class Arbiter(Daemon):
 
         # Now tab for external_commands
         self.external_commands = []
+        # Rank of the next satellite that is asked for its external commands
+        self.next_sat_asked = 0
 
         self.fifo = None
 
@@ -262,18 +264,18 @@ class Arbiter(Daemon):
     # We must take external_commands from all satellites
     # like brokers, pollers, reactionners or receivers
     def get_external_commands_from_satellites(self):
-        sat_lists = [self.conf.brokers, self.conf.receivers,
-                     self.conf.pollers, self.conf.reactionners]
+        sats = [sat for lst in (self.conf.brokers, self.conf.receivers,
+                                self.conf.pollers, self.conf.reactionners) for sat in lst]
         end = time.monotonic() + self.MAX_PUSH_TIME
-        for lst in sat_lists:
-            for sat in lst:
-                if self.interrupted or time.monotonic() > end:
-                    return
-                # Get only if alive of course
-                if sat.is_available():
-                    new_cmds = sat.get_external_commands()
-                    for new_cmd in new_cmds:
-                        self.external_commands.append(new_cmd)
+        for _ in sats:
+            if self.interrupted or time.monotonic() > end:
+                return
+            # Each one in turn, or the last ones would wait forever if the first are slow
+            sat = sats[self.next_sat_asked % len(sats)]
+            self.next_sat_asked += 1
+            # Get only if alive of course
+            if sat.is_available():
+                self.external_commands.extend(sat.get_external_commands())
 
     # Our links to satellites can raise broks. We must send them
     def get_broks_from_satellitelinks(self):

@@ -138,5 +138,41 @@ class TestPushBroks(unittest.TestCase):
         self.assertEqual([], self.waiting())
 
 
+class TestGetExternalCommands(unittest.TestCase):
+
+    def setUp(self):
+        self.addCleanup(setattr, logger, 'handlers', list(logger.handlers))
+        self.arbiter = Arbiter([''], False, False, False, False, None)
+        clock = [1000.0]
+        patcher = mock.patch('time.monotonic', lambda: clock[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.asked = []
+
+        def get_external_commands(name):
+            self.asked.append(name)
+            clock[0] += 2
+            return [name]
+        self.sats = [mock.Mock(is_available=lambda: True,
+                               get_external_commands=lambda i=i: get_external_commands(i))
+                     for i in range(4)]
+        conf = self.arbiter.conf
+        conf.brokers, conf.receivers = self.sats[:2], self.sats[2:3]
+        conf.pollers, conf.reactionners = self.sats[3:], []
+
+    def test_slow_satellites(self):
+        """There is no time for all of them at each turn: each one has its turn"""
+        for expected in ([0, 1], [2, 3], [0, 1]):
+            self.asked.clear()
+            self.arbiter.get_external_commands_from_satellites()
+            self.assertEqual(expected, self.asked)
+        self.assertEqual([0, 1, 2, 3, 0, 1], self.arbiter.external_commands)
+
+    def test_no_satellite(self):
+        self.arbiter.conf.brokers = self.arbiter.conf.receivers = self.arbiter.conf.pollers = []
+        self.arbiter.get_external_commands_from_satellites()
+        self.assertEqual([], self.arbiter.external_commands)
+
+
 if __name__ == '__main__':
     unittest.main()
