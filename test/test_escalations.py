@@ -31,7 +31,6 @@ class TestEscalations(ShinkenTest):
 
     def setUp(self):
         self.setup_with_file('etc/shinken_escalations.cfg')
-        time_hacker.set_real_time()
 
     def test_wildcard_in_service_descrption(self):
         self.print_header()
