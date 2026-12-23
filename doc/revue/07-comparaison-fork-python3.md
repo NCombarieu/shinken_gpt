@@ -13,7 +13,7 @@ projet d'origine, `62039bef9` (26/04/2024). Ils ont ensuite avancé séparément
 
 Le fork évolue vite : ce qui est écrit ici vaut pour ces commits. Son code a été
 lu, et exécuté pour les points marqués « essayé ». Ses propres tests de bout en
-bout n'ont pas été relancés ici.
+bout n'ont pas été relancés ici, et les résultats de sa CI n'ont pas été consultés.
 
 ## En bref
 
@@ -69,7 +69,8 @@ même issue de secours `http_allow_unauthenticated`. Ils diffèrent sur ces poin
 | Sorties des plugins dans les commandes | filtrées | filtrées, ainsi que les macros personnalisées |
 
 Le fork est plus strict par défaut. Cette version choisit des réglages que Thruk
-accepte sans modification, et le dit dans [sécurité](../exploitation/09-securite.md).
+accepte sans modification. Les raisons sont dans le
+[journal des décisions](../dev/decisions.md#sécurité).
 
 ## Ce qui a été repris du fork
 
