@@ -80,6 +80,11 @@ class NotificationWay(Item):
         if not self.service_notifications_enabled:
             return False
 
+        # Nothing is wanted. Look at it first: such a notification way is allowed to have
+        # no period and no command
+        if 'n' in self.service_notification_options:
+            return False
+
         # Maybe the command we ask for are not for us, but for another notification ways
         # on the same contact. If so, bail out
         if cmd and cmd not in self.service_notification_commands:
@@ -90,8 +95,6 @@ class NotificationWay(Item):
             return False
 
         b = self.service_notification_period.is_time_valid(t)
-        if 'n' in self.service_notification_options:
-            return False
         t = {'WARNING': 'w', 'UNKNOWN': 'u', 'CRITICAL': 'c',
              'RECOVERY': 'r', 'FLAPPING': 'f', 'DOWNTIME': 's'}
         if type == 'PROBLEM':
@@ -118,6 +121,11 @@ class NotificationWay(Item):
         if not self.host_notifications_enabled:
             return False
 
+        # Nothing is wanted. Look at it first: such a notification way is allowed to have
+        # no period and no command
+        if 'n' in self.host_notification_options:
+            return False
+
         # If the business_impact is not high enough, we bail out
         if business_impact < self.min_business_impact:
             return False
@@ -128,8 +136,6 @@ class NotificationWay(Item):
             return False
 
         b = self.host_notification_period.is_time_valid(t)
-        if 'n' in self.host_notification_options:
-            return False
         t = {'DOWN': 'd', 'UNREACHABLE': 'u', 'RECOVERY': 'r',
              'FLAPPING': 'f', 'DOWNTIME': 's'}
         if type == 'PROBLEM':
@@ -152,7 +158,7 @@ class NotificationWay(Item):
     def get_notification_commands(self, type):
         # service_notification_commands for service
         notif_commands_prop = type + '_notification_commands'
-        notif_commands = getattr(self, notif_commands_prop)
+        notif_commands = getattr(self, notif_commands_prop, [])
         return notif_commands
 
 

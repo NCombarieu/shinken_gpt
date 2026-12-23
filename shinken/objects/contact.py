@@ -160,10 +160,8 @@ class Contact(Item):
     # Call to get our commands to launch a Notification
     def get_notification_commands(self, type):
         r = []
-        # service_notification_commands for service
-        notif_commands_prop = type + '_notification_commands'
         for nw in self.notificationways:
-            r.extend(getattr(nw, notif_commands_prop))
+            r.extend(nw.get_notification_commands(type))
         return r
 
     # Check is required prop are set:

@@ -123,6 +123,26 @@ class TestTimeperiodNeverValid(ShinkenTest):
         self.sched.sched_daemon.compensate_system_time_change(3600)
         self.assertIsNone(notif.t_to_go)
 
+    def test_contact_that_wants_nothing_needs_no_period(self):
+        self.assertTrue(self.conf.conf_is_correct)
+        for item in self.get_items('host_silent'):
+            self.assertEqual({'silent_contact', 'very_silent_contact'},
+                             set(c.contact_name for c in item.contacts))
+        self.send_results('host_silent', 0, loops=2)
+        self.send_results('host_silent', 2, loops=3)
+        host, svc = self.get_items('host_silent')
+        self.assertEqual(('DOWN', 'HARD'), (host.state, host.state_type))
+        # The problem exists, but nobody is notified about it
+        self.assertEqual(1, len(host.notifications_in_progress))
+        self.send_results('host_silent', 0, loops=2)
+        # Same for the service alone, the state of its host does not hide it
+        self.sched.run_external_command(
+            '[%d] PROCESS_SERVICE_CHECK_RESULT;host_silent;service;2;out' % time.time())
+        self.scheduler_loop(2, [], do_sleep=True, verbose=False)
+        self.assertEqual(('CRITICAL', 'HARD'), (svc.state, svc.state_type))
+        self.assertEqual(1, len(svc.notifications_in_progress))
+        self.assert_no_log_match('NOTIFICATION')
+
     def test_livestatus_shows_no_next_check(self):
         # One object without a next check must not break the queries on all of them
         from livestatus.mapping import livestatus_attribute_map
