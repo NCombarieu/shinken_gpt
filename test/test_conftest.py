@@ -26,9 +26,14 @@ import textwrap
 import time
 import unittest
 
-from shinken_test import ShinkenTest, time_hacker
+import pytest
 
-SIGINT_HANDLER = signal.getsignal(signal.SIGINT)  # before the first test
+from shinken_test import ShinkenTest, time_hacker
+from shinken.log import logger
+
+# Before the first test
+SIGINT_HANDLER = signal.getsignal(signal.SIGINT)
+LOGGER_STATE = logger.name, logger.level, len(logger.handlers)
 
 
 def run_pytest(directory, **files):
@@ -92,6 +97,16 @@ def test_run_test_is_refused(tmp_path):
 def test_there_is_only_one_fake_clock():
     copies = [name for name in sys.modules if name.split('.')[-1] == 'shinken_test']
     assert copies == ['shinken_test']
+
+
+@pytest.mark.parametrize('number', (1, 2))
+def test_logger(number):
+    assert (logger.name, logger.level, len(logger.handlers)) == LOGGER_STATE
+    assert not logger.pre_log_buffer
+    # Like a daemon that starts
+    logger.load_obj([], 'poller-1')
+    logger.setLevel('DEBUG')
+    logger.debug('hello')
 
 
 class TestFakeClock(ShinkenTest):

@@ -1,5 +1,6 @@
 """Pytest compatibility helpers for the legacy Shinken test suite."""
 
+import logging
 import os
 import re
 import signal
@@ -86,6 +87,25 @@ def pytest_runtest_protocol(item):
     yield
     for number, handler in handlers:
         signal.signal(number, handler)
+
+
+@pytest.fixture(autouse=True, scope="class")
+def logger_state():
+    """Give back the logger as it was after each class, or function out of a class.
+
+    There is one logger for all the daemons that the tests create: they give it
+    their name, their level, their file and the object that takes the broks.
+    """
+    from shinken.log import logger
+    state = dict(vars(logger), handlers=logger.handlers[:])
+    handlers = [(handler, handler.level, handler.formatter) for handler in logger.handlers]
+    yield
+    vars(logger).update(state)
+    logger.pre_log_buffer.clear()
+    logging.Logger.setLevel(logger, logger.level)  # for the cache of isEnabledFor()
+    for handler, level, formatter in handlers:
+        handler.setLevel(level)
+        handler.setFormatter(formatter)
 
 
 @pytest.fixture(autouse=True, scope="session")
