@@ -391,6 +391,8 @@ Shinken ChangeLog
              schedulers et without_news ; /healthz ne compte que les schedulers.
         Fix: un fichier de rétention illisible n'est plus écrasé (.corrupt-<date>, .bak) ;
              une base d'historique endommagée est mise de côté.
+        Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
+             notifications en cours avec ceux d'un autre hôte.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
         Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
              le plus ancien se chargent à plusieurs.

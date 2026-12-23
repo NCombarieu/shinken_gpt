@@ -1249,21 +1249,29 @@ class Scheduler(object):
         self.restore_retention_properties(o, self.relink_modified_properties(o, data))
 
         # Re-link the objects loaded from the previous run
-        for a in o.notifications_in_progress.values():
+        for a in list(o.notifications_in_progress.values()):
             a.ref = o
+            if self.is_id_of_another(self.actions, a):
+                del o.notifications_in_progress[a.id]
+                a.id = Action.id
+                o.notifications_in_progress[a.id] = a
             self.add(a)
             # Also raise the action id, so ids do not overlap
-            a.assume_at_least_id(a.id)
+            a.assume_at_least_id(a.id + 1)
         o.plan_waiting_notifications()
+        comments = {c.id: c for c in o.comments}
         for c in o.comments:
             c.ref = o
+            if self.is_id_of_another(self.comments, c):
+                c.id = Comment.id
             self.add(c)
             Comment.id = max(Comment.id, c.id + 1)
-        comments = {c.id: c for c in o.comments}
         for dt in o.downtimes:
             dt.ref = o
             # It will be deleted with the downtime
             dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
+            if dt.extra_comment:
+                dt.comment_id = dt.extra_comment.id
             Downtime.id = max(Downtime.id, dt.id + 1)
             self.add(dt)
         # The older versions did not save comment_id, and so left the comments of the downtimes
@@ -1286,6 +1294,14 @@ class Scheduler(object):
                 if c:
                     new_notified_contacts.add(c)
             o.notified_contacts = new_notified_contacts
+
+
+    # Each scheduler gives its own numbers, and some hosts come from another scheduler with
+    # theirs. Two elements with the same number would hide each other
+    @staticmethod
+    def is_id_of_another(elements, elt):
+        other = elements.get(elt.id)
+        return other is not None and other.ref is not elt.ref
 
 
     def restore_retention_properties(self, o, data):
