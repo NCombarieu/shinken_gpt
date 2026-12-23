@@ -44,6 +44,13 @@ class TestCritMod(ShinkenTest):
         print(svc.business_impact_modulations)
         self.assertIn(cm, svc.business_impact_modulations)
 
+    def test_critmodulation_without_period(self):
+        cm = self.sched.conf.businessimpactmodulations.find_by_name('AlwaysCritMod')
+        self.assertIs(None, cm.modulation_period)
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.business_impact_modulations = [cm]
+        svc.update_business_impact_value()
+        self.assertEqual(4, svc.business_impact)
 
 
 if __name__ == '__main__':
