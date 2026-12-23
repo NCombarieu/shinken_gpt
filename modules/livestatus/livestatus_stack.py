@@ -24,6 +24,7 @@
 
 import queue
 from shinken.log import logger
+from .livestatus_query_error import LiveStatusQueryError
 
 
 class MyLifoQueue(queue.Queue):
@@ -88,12 +89,17 @@ class LiveStatusStack(TopBaseLiveStatusStack):
             return not top_filter(ref)
         self.put_stack(negate_filter)
 
+    def take(self, num):
+        """Take num elements from the stack. The number comes from the client."""
+        if num > self.qsize():
+            raise LiveStatusQueryError(
+                452, 'cannot combine %d filters, there are only %d' % (num, self.qsize()))
+        return [self.get() for _ in range(num)]
+
     def and_elements(self, num):
         """Take num filters from the stack, and them and put the result back"""
         if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
+            filters = self.take(num)
 
             # Take from the stack:
             # Make a combined anded function
@@ -114,9 +120,7 @@ class LiveStatusStack(TopBaseLiveStatusStack):
     def or_elements(self, num):
         """Take num filters from the stack, or them and put the result back"""
         if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
+            filters = self.take(num)
 
             def or_filter(ref):
                 myfilters = filters

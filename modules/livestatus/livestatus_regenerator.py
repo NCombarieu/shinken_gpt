@@ -130,6 +130,8 @@ class LiveStatusRegenerator(Regenerator):
 
     # Option of the module: refuse the queries without an AuthUser header
     require_authuser = False
+    # Option of the module: longest regular expression that a client can use
+    max_regex_length = 2048
 
     def __init__(self, service_authorization_strict=False, group_authorization_strict=True):
         super(LiveStatusRegenerator, self).__init__()

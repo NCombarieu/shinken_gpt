@@ -104,8 +104,7 @@ class LiveStatusQueryMetainfoFilterStack(LiveStatusStack):
     def combine(self, kind, num):
         if num > 1:
             members = []
-            for _ in range(min(num, self.qsize())):
-                node = self.get_stack()
+            for node in self.take(num):
                 # (a and b) and c = a and b and c
                 members.extend(node[1] if node[0] == kind else [node])
             self.put_stack((kind, members))

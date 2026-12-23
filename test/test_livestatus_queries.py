@@ -10,8 +10,14 @@
 
 """Livestatus query language: each header, operator and output format."""
 
+import re
+import time
+from unittest import mock
+
 from shinken_modules import LivestatusTest
 from shinken_test import unittest
+
+from livestatus import livestatus_query
 
 
 class QueryTest(LivestatusTest):
@@ -129,6 +135,71 @@ class TestInvalidHeaders(QueryTest):
         self.host.alias = '\u00b2'
         self.assertEqual(['test_host_0'],
                          self.names('GET hosts\nColumns: name\nFilter: alias = \u00b2\n'))
+
+
+class SlowRegex(object):
+    """Stands for the package regex when it is not installed."""
+
+    error = re.error
+
+    def compile(self, pattern, flags=0):
+        return self
+
+    def search(self, text, timeout, concurrent):
+        if timeout < 1:
+            raise TimeoutError('regex timed out')
+        return None
+
+
+class TestCostOfFilters(QueryTest):
+    """A request cannot block the module, wanted or not."""
+
+    def error(self, header, table='hosts'):
+        start = time.monotonic()
+        answer = self.ask('GET %s\nColumns: name\nResponseHeader: fixed16\n%s\n' % (table, header))
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertRegex(answer, "^452 +[0-9]+\nCompletely invalid GET request '.*'\n$")
+        return answer.split("Completely invalid GET request '")[1][:-2]
+
+    def test_number_of_filters(self):
+        two = 'Filter: name = a\nFilter: name = b\n'
+        for table in ('hosts', 'log'):
+            self.assertEqual('cannot combine 20000000 filters, there are only 0',
+                             self.error('And: 20000000', table))
+            self.assertEqual('cannot combine 3 filters, there are only 2',
+                             self.error(two + 'Or: 3', table))
+            self.assertEqual('cannot combine 2 filters, there are only 1',
+                             self.error(two + 'Or: 2\nAnd: 2', table))
+        self.assertEqual('cannot combine 3 filters, there are only 2',
+                         self.error(two.replace('Filter', 'Stats') + 'StatsAnd: 3'))
+        self.assertEqual('cannot combine 3 filters, there are only 0', self.error('StatsOr: 3'))
+        self.assertEqual('cannot combine 3 filters, there are only 2',
+                         self.error(two.replace('Filter', 'WaitCondition') + 'WaitConditionOr: 3'))
+        # No effect, as before
+        for header in ('And: 0', 'And: 1', 'Or: 1'):
+            self.assertEqual(['test_host_0'], self.names(
+                'GET hosts\nColumns: name\nFilter: name = test_host_0\n%s\n' % header))
+
+    def test_invalid_regex(self):
+        for pattern in ('[', '(', '*', 'a{99999999999}', '(' * 1000 + ')' * 1000):
+            for operator in ('~', '~~', '!~', '!~~'):
+                self.assertTrue(self.error('Filter: name %s %s' % (operator, pattern)).startswith(
+                    "invalid regex '%s': " % pattern))
+
+    def test_length_of_a_regex(self):
+        self.assertEqual('a regex cannot be longer than 2048 characters',
+                         self.error('Filter: name ~ ' + 'x' * 2049))
+        # The search field of an interface can give a long list of names
+        self.assertEqual(['test_host_0'], self.names(
+            'GET hosts\nColumns: name\nFilter: name ~~ ^(%s|TEST_HOST_0)$\n' % ('x' * 2030)))
+
+    def test_time_of_a_regex(self):
+        self.host.output = 'a' * 60 + '!'
+        engine = livestatus_query.regex or SlowRegex()
+        with mock.patch.object(livestatus_query, 'regex', engine), \
+                mock.patch.object(livestatus_query.LiveStatusQuery, 'regex_timeout', 0.3):
+            self.assertEqual("the regex '(a|aa)+$' takes too much time",
+                             self.error('Filter: plugin_output ~ (a|aa)+$'))
 
 
 if __name__ == '__main__':

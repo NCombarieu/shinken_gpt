@@ -28,6 +28,13 @@ import time
 import copy
 from statistics import pstdev
 
+try:
+    # This optional package can stop a search which takes too long, and lets
+    # the other threads work meanwhile. The standard module cannot.
+    import regex
+except ImportError:
+    regex = None
+
 from shinken.log import logger
 from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem
 from .livestatus_response import LiveStatusResponse
@@ -74,6 +81,9 @@ class LiveStatusQuery(object):
     filter_operators = ('=', '>', '>=', '<', '<=', '=~', '~', '~~',
                         '!=', '!>', '!>=', '!<', '!<=', '!=~', '!~', '!~~')
 
+    # Seconds that a request can spend in regular expressions
+    regex_timeout = 10
+
     def __init__(self, datamgr, query_cache, db, pnp_path, return_queue, counters):
         # Runtime data form the global LiveStatus object
         self.datamgr = datamgr
@@ -103,6 +113,7 @@ class LiveStatusQuery(object):
         self.stats_filter_stack = LiveStatusStack()
         self.stats_postprocess_stack = LiveStatusStack()
         self.stats_query = False
+        self.regex_time_left = self.regex_timeout
 
         # When was this query launched?
         self.tic = time.time()
@@ -740,6 +751,29 @@ class LiveStatusQuery(object):
             result = [resultdict]
         return result
 
+    def compile_regex(self, pattern, flags=0):
+        """A function which searches this regular expression in a text."""
+        max_length = self.datamgr.rg.max_regex_length
+        if len(pattern) > max_length:
+            raise self.invalid('a regex cannot be longer than %d characters' % max_length)
+        engine = regex or re
+        try:
+            search = engine.compile(pattern, flags).search
+        except (engine.error, OverflowError, RecursionError) as exp:
+            raise self.invalid("invalid regex '%s': %s" % (pattern, exp))
+        if engine is re:
+            return search
+
+        def search_with_time_limit(text):
+            start = time.monotonic()
+            try:
+                return search(text, timeout=max(self.regex_time_left, 0.001), concurrent=True)
+            except TimeoutError:
+                raise self.invalid("the regex '%s' takes too much time" % pattern)
+            finally:
+                self.regex_time_left -= time.monotonic() - start
+        return search_with_time_limit
+
     def make_filter(self, operator, attribute, reference):
         if reference is not None:
             # Reference is now datatype string. The referring object attribute on the other hand
@@ -756,6 +790,9 @@ class LiveStatusQuery(object):
             # Python 3 str is already text; no bytes->unicode decode needed.
         attribute = 'lsm_' + attribute
 
+        if operator in ('~', '~~', '!~', '!~~'):
+            search = self.compile_regex(str(reference), re.I if '~~' in operator else 0)
+
         # The filters are closures.
         # Add parameter Class (Host, Service), lookup datatype (default string), convert reference
         def eq_filter(item):
@@ -769,8 +806,9 @@ class LiveStatusQuery(object):
 
         def match_filter(item):
             try:
-                p = re.compile(str(reference))
-                return p.search(getattr(item, attribute)(self))
+                return search(getattr(item, attribute)(self))
+            except LiveStatusQueryError:
+                raise
             except Exception:
                 raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
 
@@ -782,13 +820,6 @@ class LiveStatusQuery(object):
                     return getattr(item.__class__, attribute).default == reference
                 else:
                     raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
-
-        def match_nocase_filter(item):
-            try:
-                p = re.compile(str(reference), re.I)
-                return p.search(getattr(item, attribute)(self))
-            except Exception:
-                raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
 
         def lt_filter(item):
             try:
@@ -844,9 +875,6 @@ class LiveStatusQuery(object):
         def not_eq_nocase_filter(item):
             return not eq_nocase_filter(item)
 
-        def not_match_nocase_filter(item):
-            return not match_nocase_filter(item)
-
         def dummy_filter(item):
             return True
 
@@ -884,12 +912,10 @@ class LiveStatusQuery(object):
 
         if operator == '=':
             return eq_filter
-        elif operator == '~':
+        elif operator in ('~', '~~'):
             return match_filter
         elif operator == '=~':
             return eq_nocase_filter
-        elif operator == '~~':
-            return match_nocase_filter
         elif operator == '<':
             return lt_filter
         elif operator == '>':
@@ -900,12 +926,10 @@ class LiveStatusQuery(object):
             return ge_contains_filter
         elif operator == '!=':
             return ne_filter
-        elif operator == '!~':
+        elif operator in ('!~', '!~~'):
             return not_match_filter
         elif operator == '!=~':
             return not_eq_nocase_filter
-        elif operator == '!~~':
-            return not_match_nocase_filter
         elif operator == 'dummy':
             return dummy_filter
         elif operator == 'sum':

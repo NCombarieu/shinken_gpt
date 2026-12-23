@@ -201,6 +201,7 @@ class LiveStatus_broker(BaseModule, Daemon):
         self.rg = LiveStatusRegenerator(self.service_authorization_strict, self.group_authorization_strict)
         self.rg.require_authuser = str(getattr(modconf, 'require_authuser', '0')).lower() in (
             '1', 'true', 'yes', 'on')
+        self.rg.max_regex_length = int(getattr(modconf, 'max_regex_length', 2048))
 
         self.client_connections = {}  # keys will be socket of client,
         # values are LiveStatusClientThread instances

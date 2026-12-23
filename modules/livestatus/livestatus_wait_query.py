@@ -165,6 +165,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
 
         # The Response object needs to access the Query
         self.response.load(self)
+        self.regex_time_left = self.regex_timeout
 
         # A minimal integrity check
         if not self.table:
