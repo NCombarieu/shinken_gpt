@@ -43,6 +43,15 @@ from shinken.stats import statsmgr
 
 bottle.debug(False)
 
+# Largest HTTP request body accepted by a daemon. A whole configuration part or
+# a whole batch of results or broks travels in one request (about 1 MB for 200
+# hosts with 10 services each): this limit only stops runaway requests.
+MAX_REQUEST_SIZE = 1024 ** 3
+
+# Above MEMFILE_MAX (100 KB by default), Bottle silently moves a POST field from
+# request.forms to request.files, where the arguments are not looked for.
+bottle.BaseRequest.MEMFILE_MAX = MAX_REQUEST_SIZE
+
 
 class InvalidWorkDir(Exception):
     pass
@@ -50,6 +59,36 @@ class InvalidWorkDir(Exception):
 
 class PortNotFree(Exception):
     pass
+
+
+def discard_request_body(environ):
+    """Read and drop, by small blocks, the body of a refused request.
+
+    Closing a connection that still holds unread data resets it, and the client
+    would get a network error instead of the answer. Without this, Cheroot also
+    loads the unread body in memory to keep the connection alive.
+    """
+    body = environ['wsgi.input']
+    while body.read(65536):
+        pass
+
+
+def limit_request_size(app):
+    """WSGI middleware: answer 413 to a request larger than MAX_REQUEST_SIZE."""
+    def limited_app(environ, start_response):
+        size = int(environ.get('CONTENT_LENGTH') or 0)
+        if size <= MAX_REQUEST_SIZE:
+            return app(environ, start_response)
+        logger.error("HTTP request %s from %s refused: its body has %d bytes, the maximum "
+                     "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
+                     environ.get('PATH_INFO'), environ.get('REMOTE_ADDR'), size,
+                     MAX_REQUEST_SIZE)
+        discard_request_body(environ)
+        answer = b'Request too large'
+        start_response('413 Request Entity Too Large',
+                       [('Content-Type', 'text/plain'), ('Content-Length', str(len(answer)))])
+        return [answer]
+    return limited_app
 
 
 class CherootServer(bottle.ServerAdapter):
@@ -92,7 +131,7 @@ class CherootBackend:
                 hard_ssl_name_check=hard_ssl_name_check,
                 daemon_thread_pool_size=daemon_thread_pool_size,
             )
-            self.srv = adapter.run(bottle.default_app())
+            self.srv = adapter.run(limit_request_size(bottle.default_app()))
         except OSError as exp:
             msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
             raise PortNotFree(msg) from exp

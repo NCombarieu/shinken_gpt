@@ -1,0 +1,42 @@
+"""Start a real HTTPDaemon in a thread, for the transport tests."""
+
+import contextlib
+import socket
+import threading
+import time
+
+import bottle
+
+from shinken.http_daemon import HTTPDaemon
+
+
+def unused_local_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@contextlib.contextmanager
+def http_daemon_serving(api, use_ssl=False, ca_cert="", ssl_key="", ssl_cert="", **options):
+    """Serve the methods of ``api`` with an HTTPDaemon, yield the port."""
+    port = unused_local_port()
+    # Routes go to the last Bottle application: give each server its own.
+    bottle.app.push()
+    try:
+        daemon = HTTPDaemon("127.0.0.1", port, "cheroot", use_ssl, ca_cert, ssl_key,
+                            ssl_cert, False, 2, **options)
+        daemon.register(api)
+        thread = threading.Thread(target=daemon.run, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not daemon.srv.srv.ready:
+                assert thread.is_alive() and time.monotonic() < deadline, \
+                    "the HTTP daemon did not start"
+                time.sleep(0.01)
+            yield port
+        finally:
+            daemon.shutdown()
+            thread.join(5)
+    finally:
+        bottle.app.pop()
