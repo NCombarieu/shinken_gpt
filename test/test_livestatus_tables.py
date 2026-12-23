@@ -347,6 +347,26 @@ class TestLivestatusTables(SmallConfigTest):
             if table not in ('comments', 'downtimes', 'log'):  # about a host or a service
                 self.assertEqual([], [column.description for column in failed_columns], table)
 
+    def test_column_headers_without_columns(self):
+        for table in ('hosts', 'commands'):
+            names = self.ask('GET %s\nLimit: 1\nColumnHeaders: on\n' % table).split('\n')[0]
+            self.assertIn(';name', ';' + names)
+            for headers, expected in (('', True), ('ColumnHeaders: on\n', True),
+                                      ('ColumnHeaders: off\n', False)):
+                lines = self.ask('GET %s\nLimit: 2\n%s' % (table, headers)).strip('\n').split('\n')
+                self.assertEqual(expected, lines[0] == names, (table, headers))
+                self.assertEqual(2 + expected, len(lines), (table, headers))
+
+    def test_latency_under_a_second(self):
+        host = self.rg.hosts.find_by_name('test_host_0')
+        svc = self.rg.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
+        self.assertTrue(svc)
+        host.latency, svc.latency = 0.25, 0.5
+        self.assertEqual([[0.25]], self.rows(
+            'GET hosts\nColumns: latency\nFilter: name = test_host_0\n'))
+        self.assertEqual([[0.5, 0.25]], self.rows(
+            'GET services\nColumns: latency host_latency\nFilter: latency > 0.4\n'))
+
     def values(self, table, columns, name):
         return self.rows('GET %s\nColumns: %s\nFilter: name = %s\n'
                          % (table, ' '.join(columns), name))[0]

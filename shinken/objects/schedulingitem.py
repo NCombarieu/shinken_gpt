@@ -819,6 +819,13 @@ class SchedulingItem(Item):
             self.remove_in_progress_notification(n)
 
 
+    # The macros as environment variables, only if it is asked
+    def get_command_env(self, command_call, data):
+        if self.__class__.enable_environment_macros or command_call.enable_environment_macros:
+            return MacroResolver().get_env_macros(data)
+        return {}
+
+
     # Get a event handler if item got an event handler
     # command. It must be enabled locally and globally
     def get_event_handlers(self, externalcmd=False):
@@ -847,6 +854,7 @@ class SchedulingItem(Item):
         cmd = m.resolve_command(event_handler, data)
         rt = event_handler.reactionner_tag
         e = EventHandler(cmd, timeout=cls.event_handler_timeout,
+                         env=self.get_command_env(event_handler, data),
                          ref=self, reactionner_tag=rt)
         # print("DBG: Event handler call created")
         # print("DBG: ",e.__dict__)
@@ -887,6 +895,7 @@ class SchedulingItem(Item):
         cmd = m.resolve_command(self.snapshot_command, data)
         rt = self.snapshot_command.reactionner_tag
         e = EventHandler(cmd, timeout=cls.event_handler_timeout,
+                         env=self.get_command_env(self.snapshot_command, data),
                          ref=self, reactionner_tag=rt, is_snapshot=True)
         self.raise_snapshot_log_entry(self.snapshot_command)
 

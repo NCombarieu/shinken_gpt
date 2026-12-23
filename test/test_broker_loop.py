@@ -113,6 +113,28 @@ class TestBrokerLoop(unittest.TestCase):
         thread.join(5)
         self.assertEqual(1, len(broker.external_commands))
 
+    def test_scheduler_taken_away_by_the_arbiter(self):
+        broker = make_broker()
+        received = []
+        module = mock.Mock()
+        module.manage_brok = received.append
+        broker.modules_manager.get_internal_instances.return_value = [module]
+        queue = mock.Mock()
+        broker.modules_manager.get_external_to_queues.return_value = [queue]
+        for sched_id in (0, 3):
+            broker.schedulers[sched_id] = {'name': 'x', 'active': False}
+        broker.do_loop_turn()
+        broker.interface.remove_from_conf('3')
+        # Broks that we already had: they come before
+        broker.add_broks_to_queue(make_broks(0, 1))
+        broker.do_loop_turn()
+        broker.do_loop_turn()
+        removed = {'instance_id': 3, 'removed': True}
+        self.assertEqual([('test', {'nb': 0}), ('clean_all_my_instance_id', removed)],
+                         [(brok.type, brok.data) for brok in received if brok.type != 'log'])
+        sent = [brok for call in queue.put.call_args_list for brok in call[0][0]]
+        self.assertEqual(received, sent)
+
     def test_what_i_managed_while_the_schedulers_change(self):
         broker = make_broker()
         broker.schedulers.update({i: {'push_flavor': i} for i in range(100)})

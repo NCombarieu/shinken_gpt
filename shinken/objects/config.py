@@ -89,6 +89,10 @@ no_longer_used_txt = ('This parameter is not longer take from the main file, but
 not_interresting_txt = 'We do not think such an option is interesting to manage.'
 no_longer_shinken_io_txt = 'The service shinken.io no longer exists.'
 
+# For the configurations sent to the other daemons: binary, so smaller and faster than the
+# protocol 0, and a fixed one because they may not run the same version of Python
+CONF_PICKLE_PROTOCOL = 4
+
 
 class Config(Item):
     cache_path = "objects.cache"
@@ -589,12 +593,10 @@ class Config(Item):
             StringProp(default='auto'),
 
         # SSL PART
-        # global boolean for know if we use ssl or not
+        # global boolean for know if we use ssl or not, see inherit_use_ssl()
         'use_ssl':
-            BoolProp(default=False,
-                     class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
-                                    (BrokerLink, None), (PollerLink, None),
-                                    (ReceiverLink, None),  (ArbiterLink, None)]),
+            BoolProp(default=False),
+        # Empty: no authority, so the certificates are not verified
         'ca_cert':
             StringProp(default='etc/certs/ca.pem'),
 
@@ -844,7 +846,7 @@ class Config(Item):
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no = sign)%s", elts[0],
                              self.params_sources.get(elt, ''))
-            elif elts[1] == '' and elts[0] != 'illegal_macro_output_chars':
+            elif elts[1] == '' and elts[0] not in ('illegal_macro_output_chars', 'ca_cert'):
                 self.conf_is_correct = False
                 logger.error("[config] the parameter %s is malformed! (no value after =)%s",
                              elts[0], self.params_sources.get(elt, ''))
@@ -1231,6 +1233,7 @@ class Config(Item):
         self.hack_old_nagios_parameters_for_arbiter()
 
         # First fill default
+        self.inherit_use_ssl(self.arbiters)
         self.arbiters.fill_default()
         self.modules.fill_default()
 
@@ -1238,6 +1241,12 @@ class Config(Item):
         # print "****************** Linkify ******************"
         self.arbiters.linkify(self.modules)
         self.modules.linkify()
+
+    # The other daemons use SSL like the arbiter, unless their own definition tells something else
+    def inherit_use_ssl(self, links):
+        for link in links:
+            if not hasattr(link, 'use_ssl'):
+                link.use_ssl = getattr(self, 'use_ssl', False)
 
     # We will load all triggers .trig files from all triggers_dir
     def load_triggers(self):
@@ -1410,13 +1419,13 @@ class Config(Item):
                 conf.hostgroups.prepare_for_sending()
                 logger.debug('[%s] Serializing the configuration %d', r.get_name(), i)
                 t0 = time.time()
-                r.serialized_confs[i] = pickle.dumps(conf, 0)  # pickle.HIGHEST_PROTOCOL)
+                r.serialized_confs[i] = pickle.dumps(conf, CONF_PICKLE_PROTOCOL)
                 logger.debug("[config] time to serialize the conf %s:%s is %s (size:%s)",
                              r.get_name(), i, time.time() - t0, len(r.serialized_confs[i]))
                 logger.debug("PICKLE LEN : %d", len(r.serialized_confs[i]))
         # Now pickle the whole conf, for easy and quick spare send
         t0 = time.time()
-        whole_conf_pack = pickle.dumps(self, pickle.HIGHEST_PROTOCOL)
+        whole_conf_pack = pickle.dumps(self, CONF_PICKLE_PROTOCOL)
         logger.debug("[config] time to serialize the global conf : %s (size:%s)",
                      time.time() - t0, len(whole_conf_pack))
         self.whole_conf_pack = whole_conf_pack
@@ -1579,6 +1588,9 @@ class Config(Item):
         # not have an realm
         self.fill_default_realm()
         self.realms.fill_default()  # also put default inside the realms themselves
+        for links in (self.reactionners, self.pollers, self.brokers, self.receivers,
+                      self.schedulers):
+            self.inherit_use_ssl(links)
         self.reactionners.fill_default()
         self.pollers.fill_default()
         self.brokers.fill_default()
@@ -1923,6 +1935,8 @@ class Config(Item):
             for err in container.configuration_errors:
                 r = False
                 logger.error("[config] %s", err)
+        for warning in self.modules.configuration_warnings:
+            logger.warning("[config] %s", warning)
 
         for x in ('hosts', 'hostgroups', 'contacts', 'contactgroups', 'notificationways',
                   'escalations', 'services', 'servicegroups', 'timeperiods', 'commands',

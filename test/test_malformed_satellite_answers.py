@@ -128,6 +128,19 @@ class TestMalformedAnswers(unittest.TestCase):
         broker.get_new_broks()
         self.assertEqual(1, len(broker.broks))
 
+    def test_answer_too_large_once_decompressed(self):
+        """The limit is the one of the arguments that a daemon receives"""
+        size = len(zlib.decompress(base64.b64decode(VALID)))
+        for limit in (size - 1, size):
+            poller = self.get_poller()
+            poller.assign_to_a_queue = mock.Mock()
+            con = poller.schedulers[0]['con'] = mock.Mock()
+            con.get.return_value = VALID
+            with mock.patch('shinken.http_daemon.MAX_ARGUMENT_SIZE', limit):
+                poller.do_get_new_actions()
+            self.assertEqual(limit == size, poller.schedulers[0]['con'] is con)
+            self.assertEqual(int(limit == size), poller.assign_to_a_queue.call_count)
+
 
 if __name__ == '__main__':
     unittest.main()

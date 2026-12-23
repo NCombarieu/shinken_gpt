@@ -99,7 +99,9 @@ def itersorted(self, hints=None):
         except Exception as exp:
             # This service is unknown
             pass
-    if 'authuser' in hints:
+    # The contacts, their groups, the commands and the timeperiods are not limited
+    # to an AuthUser, like in MK Livestatus
+    if 'authuser' in hints and hasattr(self, '_id_contact_heap'):
         if preselection:
             try:
                 for id in [pid for pid in preselected_ids if pid in self._id_contact_heap[hints['authuser']]]:

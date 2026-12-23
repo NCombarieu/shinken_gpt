@@ -3,6 +3,8 @@
 # A wrong value must give a configuration error that names the object, not a
 # traceback nor silence.
 
+import warnings
+
 from conf_from_text import ConfFromText, contacts, unittest
 
 HOST = """
@@ -270,6 +272,31 @@ define service{
     def test_unknown_host(self):
         self.load_host(host_name='nope')
         self.assert_refused('host dependency', 'test.cfg:1', 'host_name', "'nope'")
+
+
+class TestModuleErrors(ConfFromText):
+
+    def test_unknown_module_of_a_module(self):
+        """The configuration is still accepted, but the check of the configuration tells where"""
+        self.load('define module{\n module_name m1\n module_type x\n modules m2, nope\n}\n'
+                  'define module{\n module_name m2\n module_type x\n}\n')
+        self.assert_correct()
+        lines = [line for line in self.logs().splitlines() if 'WARNING' in line and 'nope' in line]
+        self.assertEqual(1, len(lines), self.logs())
+        self.assertIn("'m1'", lines[0])
+        self.assertIn('test.cfg:1', lines[0])
+        self.assertEqual(['m2'], self.names(self.conf.modules.find_by_name('m1').modules))
+
+
+class TestDeprecatedPython(ConfFromText):
+
+    def test_no_deprecated_call(self):
+        """What a next version of Python will refuse"""
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', DeprecationWarning)
+            self.load('define host{\n use gen-host\n host_name h1\n address   192.0.2.1 x\n}\n')
+        self.assert_correct()
+        self.assertEqual('192.0.2.1 x', self.conf.hosts.find_by_name('h1').address)
 
 
 if __name__ == '__main__':

@@ -653,7 +653,10 @@ class Timeperiod(Item):
                 if tp is not None:
                     new_exclude.append(tp)
                 else:
-                    logger.error("[timeentry::%s] unknown %s timeperiod", self.get_name(), tp_name)
+                    # Only a warning: such configurations have always been accepted
+                    self.configuration_warnings.append(
+                        "unknown timeperiod '%s' in exclude, so its hours are not excluded (from "
+                        "%s)" % (tp_name.strip(), getattr(self, 'imported_from', 'unknown')))
         self.exclude = new_exclude
 
     def check_exclude_rec(self):

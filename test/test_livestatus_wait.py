@@ -68,6 +68,24 @@ class TestCommandsAndWait(LivestatusTest):
         self.assertEqual(['test_host_0'], [host.host_name for host in rows])
         self.assertEqual('DOWN', rows[0].output)
 
+    def test_negate(self):
+        def fulfilled(request):
+            output, _ = self.livestatus_broker.livestatus.handle_request(request)
+            return output[0].condition_fulfilled()
+
+        self.update_broker()
+        negate = 'WaitConditionNegate:\n'
+        # A condition that all the objects fulfil
+        for table, condition in (('hosts\nWaitObject: test_host_0', 'WaitCondition: state = 0\n'),
+                                 ('log', 'WaitCondition: time > 0\n')):
+            for headers, expected in (
+                    (condition, True), (condition + negate, False),
+                    (condition + negate + negate, True),
+                    (condition + condition + negate, False),
+                    (condition + condition + negate + 'WaitConditionOr: 2\n', True)):
+                with self.subTest(table=table, headers=headers):
+                    self.assertEqual(expected, fulfilled('GET %s\n%s\n' % (table, headers)))
+
     def test_many_commands(self):
         command = '[1303425876] SCHEDULE_FORCED_HOST_CHECK;test_host_0;1303425870'
         self.assertEqual('', self.ask(('COMMAND %s\n' % command) * 4))

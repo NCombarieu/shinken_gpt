@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from unittest import mock
 
 from shinken_test import ShinkenTest, unittest
 
@@ -242,6 +243,40 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
                          [line.plugin_output for line in lines])
         store.add_filter('>=', 'time', int(now - 3600))
         self.assertEqual(['0 days ago'], [l.plugin_output for l in store.get_live_data_log()])
+        store.close()
+
+    def test_damaged_archive(self):
+        """The other days are archived, and nothing is lost."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for days in (4, 3, 2, 1, 0):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
+                now - days * 86400, days)))
+        store.commit()
+        os.makedirs(store.archive_path)
+        archives = {days: store.archive_file(now - days * 86400) for days in (4, 3, 2, 1)}
+        shutil.copy(store.database_file, archives[2])
+        with open(archives[2], 'r+b') as damaged:  # a malformed database
+            damaged.seek(100)
+            damaged.write(b'\xff' * 4000)
+        with open(archives[4], 'wb') as damaged:  # not a database at all
+            damaged.write(b'x' * 5000)
+
+        for _ in range(2):  # it is tried again the next day
+            with mock.patch.object(sqlite_mod.logger, 'error') as error:
+                store.log_db_do_archive(now)
+            errors = [' '.join(map(str, call[0])) for call in error.call_args_list]
+            self.assertEqual(2, len(errors), errors)
+            for text, days in zip(errors, (4, 2)):
+                self.assertIn(archives[days], text)
+            self.assertEqual([1, 1], [self.count(archives[days]) for days in (3, 1)])
+            self.assertEqual([('4 days ago',), ('2 days ago',), ('0 days ago',)],
+                             store.execute('SELECT plugin_output FROM logs ORDER BY time'))
+
+        for path in (archives[2], archives[4]):
+            os.remove(path)
+        store.log_db_do_archive(now)
+        self.assertEqual([1, 1, 1, 1], [self.count(path) for path in archives.values()])
         store.close()
 
     def test_reads_python2_database_with_latin1_text(self):

@@ -22,6 +22,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import copy
+
 from .item import Item, Items
 
 from shinken.util import strip_and_uniq, uniq
@@ -52,10 +54,12 @@ class Contact(Item):
         'contact_name':     StringProp(fill_brok=['full_status']),
         'alias':            StringProp(default='none', fill_brok=['full_status']),
         'contactgroups':    ListProp(default=[], fill_brok=['full_status']),
-        'host_notifications_enabled': BoolProp(default=True, fill_brok=['full_status']),
-        'service_notifications_enabled': BoolProp(default=True, fill_brok=['full_status']),
-        'host_notification_period': StringProp(fill_brok=['full_status']),
-        'service_notification_period': StringProp(fill_brok=['full_status']),
+        'host_notifications_enabled':
+            BoolProp(default=True, fill_brok=['full_status'], retention=True),
+        'service_notifications_enabled':
+            BoolProp(default=True, fill_brok=['full_status'], retention=True),
+        'host_notification_period': StringProp(fill_brok=['full_status'], retention=True),
+        'service_notification_period': StringProp(fill_brok=['full_status'], retention=True),
         'host_notification_options': ListProp(default=[''], fill_brok=['full_status'],
                                               split_on_coma=True),
         'service_notification_options': ListProp(default=[''], fill_brok=['full_status'],
@@ -111,6 +115,10 @@ class Contact(Item):
         'CONTACTGROUPNAME': 'get_groupname',
         'CONTACTGROUPNAMES': 'get_groupnames'
     }
+
+    # The custom variables that an external command changed, for the retention. Never change this
+    # dict, give another one to the contact
+    modified_customs = {}
 
     # For debugging purpose only (nice name)
     def get_name(self):
@@ -174,6 +182,20 @@ class Contact(Item):
         for nw in self.notificationways:
             r.extend(nw.get_notification_commands(type))
         return r
+
+    def set_notification_period(self, prop, timeperiod):
+        """Change the ``prop`` notification period of the contact and of its notification ways."""
+        # The contact itself only has the name of the period, for the broks
+        setattr(self, prop, timeperiod.get_name())
+        # A notification way can be shared: give to this contact its own ones
+        self.notificationways = [copy.copy(nw) for nw in self.notificationways]
+        for nw in self.notificationways:
+            setattr(nw, prop, timeperiod)
+
+    def set_custom(self, name, value):
+        """Change a custom variable, for an external command."""
+        self.customs[name] = value
+        self.modified_customs = dict(self.modified_customs, **{name: value})
 
     # Check is required prop are set:
     # contacts OR contactgroups is need

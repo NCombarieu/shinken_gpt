@@ -1328,8 +1328,8 @@ livestatus_attribute_map = {
         },
         'latency': {
             'description': 'Time difference between scheduled check time and actual check time',
-            'function': lambda item, req: int(item.latency),
-            'datatype': int,
+            'function': lambda item, req: item.latency,
+            'datatype': float,
         },
         'last_check': {
             'description': 'The time of the last check (Unix timestamp)',

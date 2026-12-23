@@ -52,6 +52,7 @@ class Regenerator(object):
 
     # What all_done_linking() builds aside, then publishes at once
     rebuilt = ('hosts', 'services', 'hostgroups', 'servicegroups', 'contactgroups',
+               'contacts', 'notificationways', 'commands', 'timeperiods',
                'tags', 'services_tags')
 
     # Useless values of the contacts: the notification ways hold them
@@ -80,6 +81,9 @@ class Regenerator(object):
         self.realms = set()
         self.tags = {}
         self.services_tags = {}
+        # Each instance sends all the groups, contacts, commands and timeperiods:
+        # the ones that it sent last time, as (type, name)
+        self.shared_names = {}
 
         # And in progress one
         self.inp_hosts = {}
@@ -87,6 +91,7 @@ class Regenerator(object):
         self.inp_hostgroups = {}
         self.inp_servicegroups = {}
         self.inp_contactgroups = {}
+        self.inp_shared_names = {}
 
         # Do not ask for full data resent too much
         self.last_need_data_send = time.time()
@@ -179,6 +184,12 @@ class Regenerator(object):
     # in our containers. So they keep the id they got here.
     def update_shared_element(self, e, data):
         self.update_element(e, {prop: value for prop, value in data.items() if prop != 'id'})
+        self.remember_shared_element(e, data)
+
+
+    def remember_shared_element(self, e, data):
+        names = self.inp_shared_names.setdefault(data['instance_id'], set())
+        names.add((e.my_type, e.get_name()))
 
 
     # Now we get all data about an instance, link all this stuff :)
@@ -250,10 +261,11 @@ class Regenerator(object):
         return [group for group in found if group]
 
 
-    def _merge_groups(self, groups, inp_groups, inst_id, kept=None):
+    def _merge_groups(self, groups, inp_groups, known, kept=None):
         """
         New version of a container of groups: the ones that this instance has
-        just sent, plus the ones that only the others know. No group is changed
+        just sent, plus the ones that only the others know (their names are in
+        ``known``, the other groups were deleted). No group is changed
         in place. ``kept`` holds the members that stay, from the other instances.
         """
         merged = groups.__class__([])
@@ -263,9 +275,8 @@ class Regenerator(object):
                 group.members = [m for m in old.members if m.id in kept] + group.members
             merged.add_item(group)
         for old in groups:
-            # Every instance sends all the groups: when the last one which sent
-            # this group does not know it any more, the group was deleted.
-            if old.instance_id == inst_id or merged.find_by_name(old.get_name()):
+            if ((old.my_type, old.get_name()) not in known
+                    or merged.find_by_name(old.get_name())):
                 continue
             group = copy.copy(old)
             if kept is not None:
@@ -280,6 +291,14 @@ class Regenerator(object):
         Replace our containers by new ones, with the new objects of this
         instance and the current ones of the others, which are returned.
         """
+        # What no instance sends any more was deleted from the configuration
+        self.shared_names[inst_id] = self.inp_shared_names.pop(inst_id, set())
+        known = set().union(*self.shared_names.values(), *self.inp_shared_names.values())
+        for name in ('contacts', 'notificationways', 'commands', 'timeperiods'):
+            items = getattr(self, name)
+            setattr(self, name, items.__class__(
+                [item for item in items if (item.my_type, item.get_name()) in known]))
+
         # The hosts of the other instances stay, unless they moved to this one
         kept_hosts = [h for h in self.hosts if h.instance_id != inst_id
                       and not inp_hosts.find_by_name(h.get_name())]
@@ -298,7 +317,7 @@ class Regenerator(object):
             hg.members = new_members
 
         # Merge HOSTGROUPS with real ones
-        self.hostgroups = self._merge_groups(self.hostgroups, inp_hostgroups, inst_id, self.hosts)
+        self.hostgroups = self._merge_groups(self.hostgroups, inp_hostgroups, known, self.hosts)
 
         # Now link HOSTS with hostgroups, and commands
         for h in inp_hosts:
@@ -346,7 +365,7 @@ class Regenerator(object):
 
 
         # Merge SERVICEGROUPS with real ones
-        self.servicegroups = self._merge_groups(self.servicegroups, inp_servicegroups, inst_id,
+        self.servicegroups = self._merge_groups(self.servicegroups, inp_servicegroups, known,
                                                 self.services)
 
         # Now link SERVICES with hosts, servicesgroups, and commands
@@ -431,7 +450,7 @@ class Regenerator(object):
             cg.members = new_members
 
         # The contacts are the same for all the instances: the last list is the good one
-        self.contactgroups = self._merge_groups(self.contactgroups, inp_contactgroups, inst_id)
+        self.contactgroups = self._merge_groups(self.contactgroups, inp_contactgroups, known)
 
         return kept_hosts, kept_services
 
@@ -539,6 +558,29 @@ class Regenerator(object):
 # INITIAL PART
 #######
 
+    # A scheduler sends it before its initial broks: we already replace all its
+    # objects after them. But the broker sends it, with 'removed', for a scheduler
+    # that it does not follow any more
+    def manage_clean_all_my_instance_id_brok(self, b):
+        inst_id = b.data['instance_id']
+        if not b.data.get('removed') or inst_id not in self.configs:
+            return
+        logger.debug("[Regen] Forget the instance %s", inst_id)
+        # As if it had no object
+        self.reset_in_progress(inst_id)
+        self.all_done_linking(inst_id)
+        del self.configs[inst_id]
+
+
+    def reset_in_progress(self, inst_id):
+        self.inp_hosts[inst_id] = Hosts([])
+        self.inp_services[inst_id] = Services([])
+        self.inp_hostgroups[inst_id] = Hostgroups([])
+        self.inp_servicegroups[inst_id] = Servicegroups([])
+        self.inp_contactgroups[inst_id] = Contactgroups([])
+        self.inp_shared_names[inst_id] = set()
+
+
     def manage_program_status_brok(self, b):
         data = b.data
         c_id = data['instance_id']
@@ -549,12 +591,7 @@ class Regenerator(object):
         self.update_element(c, data)
 
         # Clean all in_progress things.
-        # And in progress one
-        self.inp_hosts[c_id] = Hosts([])
-        self.inp_services[c_id] = Services([])
-        self.inp_hostgroups[c_id] = Hostgroups([])
-        self.inp_servicegroups[c_id] = Servicegroups([])
-        self.inp_contactgroups[c_id] = Contactgroups([])
+        self.reset_in_progress(c_id)
 
         # And we save it
         self.configs[c_id] = c
@@ -703,6 +740,7 @@ class Regenerator(object):
             for prop in NotificationWay.properties:
                 if hasattr(cnw, prop):
                     setattr(nw, prop, getattr(cnw, prop))
+            self.remember_shared_element(nw, data)
             new_notifways.append(nw)
         data['notificationways'] = new_notifways
 

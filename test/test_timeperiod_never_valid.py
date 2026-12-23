@@ -123,6 +123,29 @@ class TestTimeperiodNeverValid(ShinkenTest):
         self.sched.sched_daemon.compensate_system_time_change(3600)
         self.assertIsNone(notif.t_to_go)
 
+    def test_scheduled_when_the_system_clock_changes(self):
+        """Nothing is lost, and nothing stays at its old time."""
+        now = int(time.time())
+        host, svc = self.get_items('host_none')
+        host.schedule(force=True, force_time=now + 100)
+        svc.launch_check(now, force=True)
+        svc.launch_check(now, force=True, check_variant='maintenance')
+        notif = Notification('PROBLEM', 'scheduled', 'VOID', None, host, None, now + 200)
+        self.sched.add(notif)
+        self.sched.get_new_actions()
+        checks = [host.get_checks_in_progress('state')[0], svc.get_checks_in_progress('state')[0],
+                  svc.get_checks_in_progress('maintenance')[0]]
+        checks[1].dependency_check = True
+        svc.next_chk = svc.next_maintenance_chk = None
+        for difference in (3600, -7200):
+            expected = [item.t_to_go + difference for item in checks + [notif]]
+            self.sched.sched_daemon.compensate_system_time_change(difference)
+            self.assertEqual(expected, [item.t_to_go for item in checks + [notif]])
+            self.assertEqual({'scheduled'}, {item.status for item in checks + [notif]})
+        self.assertEqual(checks[0].t_to_go, host.next_chk)
+        self.assertEqual(checks[2].t_to_go, svc.next_maintenance_chk)
+        self.assertIsNone(svc.next_chk)
+
     def test_contact_that_wants_nothing_needs_no_period(self):
         self.assertTrue(self.conf.conf_is_correct)
         for item in self.get_items('host_silent'):

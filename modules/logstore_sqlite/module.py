@@ -534,6 +534,23 @@ class LiveStatusLogStoreSqlite(BaseModule):
         result.sort()
         return result
 
+    def _move_to_archive(self, archive, start, stop):
+        """Move the lines of a day to its archive; return their number."""
+        self.dbconn.execute("ATTACH DATABASE ? AS archive", (archive,))
+        try:
+            self._create_table(self.dbconn, 'archive')
+            self.dbconn.execute("INSERT INTO archive.logs SELECT * FROM logs "
+                                "WHERE time >= ? AND time < ?", (start, stop))
+            moved = self.dbconn.execute("DELETE FROM logs WHERE time >= ? AND time < ?",
+                                        (start, stop)).rowcount
+            self.commit()
+            return moved
+        except Exception:
+            self.dbconn.rollback()
+            raise
+        finally:
+            self.dbconn.execute("DETACH DATABASE archive")
+
     def log_db_do_archive(self, now=None):
         """Move the lines of the previous days to daily archives and purge.
 
@@ -552,13 +569,15 @@ class LiveStatusLogStoreSqlite(BaseModule):
             cutoff = int(time.mktime(datetime.datetime(
                 cutoff_day.year, cutoff_day.month, cutoff_day.day).timetuple()))
         moved = 0
+        start = 0
         try:
             self.commit()
             if cutoff is not None:
                 moved += self.execute("DELETE FROM logs WHERE time < ?", (cutoff,))
                 self.commit()
             while True:
-                row = self.execute("SELECT MIN(time) FROM logs WHERE time < ?", (today,))
+                row = self.execute("SELECT MIN(time) FROM logs WHERE time >= ? AND time < ?",
+                                   (start, today))
                 mintime = row[0][0] if row else None
                 if mintime is None:
                     break
@@ -568,19 +587,14 @@ class LiveStatusLogStoreSqlite(BaseModule):
                 os.makedirs(self.archive_path, exist_ok=True)
                 logger.info("[Logstore SQLite] Moving logs from %s to %s",
                             time.strftime('%Y-%m-%d', time.localtime(start)), archive)
-                self.dbconn.execute("ATTACH DATABASE ? AS archive", (archive,))
                 try:
-                    self._create_table(self.dbconn, 'archive')
-                    self.dbconn.execute("INSERT INTO archive.logs SELECT * FROM logs "
-                                        "WHERE time >= ? AND time < ?", (start, stop))
-                    moved += self.dbconn.execute("DELETE FROM logs WHERE time >= ? AND time < ?",
-                                                 (start, stop)).rowcount
-                    self.commit()
-                except Exception:
-                    self.dbconn.rollback()
+                    moved += self._move_to_archive(archive, start, stop)
+                except sqlite3.OperationalError:  # locked, disk full...
                     raise
-                finally:
-                    self.dbconn.execute("DETACH DATABASE archive")
+                except sqlite3.DatabaseError as err:
+                    logger.error("[Logstore SQLite] The archive %s is damaged, the logs of its "
+                                 "day stay in the current database: %s", archive, err)
+                start = stop
             if moved:
                 self.dbconn.execute('VACUUM')
         except (sqlite3.Error, OSError, LiveStatusLogStoreError) as err:

@@ -67,6 +67,18 @@ class TestExcludeInheritance(unittest.TestCase):
         self.assertEqual({'warning': [], 'error': []}, logs)
         return [tp.get_name() for tp in tps.find_by_name(name).exclude]
 
+    def test_unknown_period(self):
+        """The configuration is still accepted, but the check of the configuration tells where"""
+        text = period('p', 'friday 08:00-18:00', 'exclude noon, holidais')
+        tps = load(text + self.PERIODS)
+        correct, logs = get_logs(tps.is_correct)
+        self.assertTrue(correct)
+        self.assertEqual([], logs['error'])
+        self.assertEqual(1, len(logs['warning']))
+        for expected in ('[timeperiod::p]', "unknown timeperiod 'holidais'", 'test.cfg:1'):
+            self.assertIn(expected, logs['warning'][0])
+        self.assertEqual(['noon'], [tp.get_name() for tp in tps.find_by_name('p').exclude])
+
     def test_inherited(self):
         text = self.PERIODS + template('tpl', 'friday 08:00-18:00', 'exclude may1') + period(
             'p', 'use tpl')

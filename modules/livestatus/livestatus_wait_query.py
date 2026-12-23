@@ -147,6 +147,10 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 self.filter_stack.or_elements(ornum)
                 if self.table == 'log':
                     self.log_filters.append(('add_filter_or', (ornum,)))
+            elif keyword == 'WaitConditionNegate':
+                self.filter_stack.not_elements()
+                if self.table == 'log':
+                    self.log_filters.append(('add_filter_not', ()))
             elif keyword == 'WaitTimeout':
                 self.wait_timeout = self.split_count(line) / 1000
             else:

@@ -2,7 +2,7 @@
 
 # The configurations that the arbiter prepares for the schedulers.
 
-from conf_from_text import ConfFromText, unittest
+from conf_from_text import ConfFromText, contacts, unittest
 from shinken.safepickle import SafeUnpickler
 
 REALM = """
@@ -48,6 +48,15 @@ class TestSerializedConfs(ConfFromText):
 
     def test_two_realms(self):
         self.check_realms(['r1', 'r2'])
+
+    def test_pickle_protocol(self):
+        """Binary, and one that each supported version of Python can load."""
+        self.load(REALM % {'name': 'r1', 'default': 1} + contacts('Zoé'))
+        self.conf.prepare_for_sending()
+        for data in (self.conf.whole_conf_pack,
+                     *self.conf.realms.find_by_name('r1').serialized_confs.values()):
+            self.assertEqual(b'\x80\x04', data[:2])
+            self.assertIsNotNone(SafeUnpickler.loads(data).contacts.find_by_name('Zoé'))
 
     def test_removed_option(self):
         """It stopped the arbiter with two realms, and always on Python 3.14."""
