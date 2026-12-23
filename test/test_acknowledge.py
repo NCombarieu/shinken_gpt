@@ -738,6 +738,24 @@ class TestAcks(ShinkenTest):
 # notification is sent
 # acknowledgement and comments have disappeared
 
+    def test_recovery_removes_all_the_ack_comments(self):
+        """One comment out of two was kept, on the service and in the scheduler"""
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.checks_in_progress = []
+        svc.act_depend_of = []
+        self.scheduler_loop(3, [[host, 0, 'UP'], [svc, 2, 'CRITICAL']])
+        for persistent in (0, 0, 1, 0):
+            self.sched.run_external_command(
+                '[%d] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;0;%d;admin;ack %d'
+                % (time.time(), persistent, persistent))
+        self.scheduler_loop(1, [])
+        self.assertEqual(4, len(svc.comments))
+        self.scheduler_loop(2, [[svc, 0, 'OK']])
+        self.assertFalse(svc.problem_has_been_acknowledged)
+        self.assertEqual(['ack 1'], [c.comment for c in svc.comments])
+        self.assertEqual(['ack 1'], [c.comment for c in self.sched.comments.values()])
+
 
 if __name__ == '__main__':
     unittest.main()

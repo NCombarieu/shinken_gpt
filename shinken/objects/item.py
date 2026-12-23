@@ -542,7 +542,8 @@ Like temporary attributes such as "imported_from", etc.. """
             self.acknowledgement = None
             # del self.acknowledgement
             # find comments of non-persistent ack-comments and delete them too
-            for c in self.comments:
+            # NB: del_comment() changes self.comments
+            for c in list(self.comments):
                 if c.entry_type == 4 and not c.persistent:
                     self.del_comment(c.id)
             self.broks.append(self.get_update_status_brok())
