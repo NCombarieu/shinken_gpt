@@ -37,9 +37,9 @@ dist
 .venv
 venv
 
-# Inutiles dans l'image
+# Inutiles dans l'image (dummy_* : modules d'exemple pour les développeurs)
+modules/dummy_*
 doc
 test
 manpages
-inventory
 deploy

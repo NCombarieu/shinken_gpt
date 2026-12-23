@@ -1,6 +1,7 @@
 """Smoke tests for the bin/ and libexec/ scripts that have no .py suffix."""
 
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -27,6 +28,23 @@ def test_script_compiles_without_warning(path):
     with warnings.catch_warnings():
         warnings.simplefilter("error", SyntaxWarning)
         compile(source, str(path), "exec")
+
+
+def _shell_scripts():
+    for folder in ("bin", "containers", "deploy", "integration", "libexec", "plugins-local", "test"):
+        for path in sorted((ROOT / folder).rglob("*")):
+            if path.is_file() and re.match(rb"#!\s*(/usr)?/bin/(env )?(ba|da)?sh\b",
+                                           path.read_bytes()[:40]):
+                yield path
+
+
+@pytest.mark.parametrize("path", list(_shell_scripts()), ids=lambda p: str(p.relative_to(ROOT)))
+def test_shell_script_calls_only_files_that_exist(path):
+    text = path.read_text(encoding="utf-8")
+    subprocess.run(["bash", "-n", str(path)], check=True)
+    # As the old launchers did, broken by the removal of one of them
+    for name in re.findall(r"(?m)^(?:\. |sh |bash )?\"?\$(?:DIR|ROOT_DIR)/([\w./-]+)", text):
+        assert (path.parent / name).exists() or (ROOT / name).exists(), name
 
 
 # Scripts run as-is (libexec is not rewritten by pip); daemon launchers are

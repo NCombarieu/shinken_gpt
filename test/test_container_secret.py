@@ -84,11 +84,14 @@ def test_the_image_receives_all_the_code():
     needed = setup["options"]["scripts"].split()
     for folder in ("shinken", "modules", "libexec", "cli", "containers"):
         needed += [str(path.relative_to(ROOT)) for path in (ROOT / folder).rglob("*")
-                   if path.is_file() and "__pycache__" not in path.parts]
+                   if path.is_file() and "__pycache__" not in path.parts
+                   # Examples for the developers of modules
+                   and not path.relative_to(ROOT / folder).parts[0].startswith("dummy_")]
     # A module added later must not disappear from the image because of its name
     needed += ["shinken/misc/secretstore.py", "modules/vault/secrets.py"]
     assert "bin/shinken-secret" in needed
     assert [path for path in needed if is_ignored(path, patterns)] == []
+    assert is_ignored("modules/dummy_poller/module.py", patterns)
 
 
 @pytest.mark.parametrize("path", [

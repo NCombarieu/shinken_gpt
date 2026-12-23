@@ -13,7 +13,6 @@ recursive-include deploy *
 recursive-include plugins-local *
 recursive-include integration *
 recursive-include doc *
-recursive-include share *
 recursive-include manpages *
 recursive-include test *.py *.cfg *.txt *.json *.ini *.sh
 prune etc/certs
