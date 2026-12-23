@@ -978,13 +978,13 @@ MODULES = [
         'type': 'status_webui',
         'daemon': 'broker',
         'file': 'status-webui.cfg',
-        'text': "Page d'état en lecture seule, `/health` et `/metrics`. Voir "
-                "[métriques](../27-metriques.md).",
+        'text': "Page d'état en lecture seule, `/api/status` (JSON) et `/healthz`. Voir "
+                "[l'interface web](../03-interface-web.md).",
         'params': [
             ('host', '`127.0.0.1`', "Adresse d'écoute. La page n'a pas d'authentification."),
             ('port', '`8080`', "Port TCP."),
             ('health_max_brok_age', '`300`', "Secondes sans nouvelle d'un scheduler avant que "
-                                             "`/health` réponde en erreur."),
+                                             "`/healthz` réponde en erreur."),
         ],
     },
 ]

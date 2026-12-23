@@ -18,12 +18,18 @@ conteneur broker) :
 |---|---|
 | `/` | tableau HTML des hôtes et services |
 | `/api/status` | le même contenu en JSON, pour des scripts |
-| `/healthz` | code 200 et `ok` si le broker a reçu une configuration et des données de moins de 5 minutes ; sinon code 503 et la raison |
+| `/healthz` | code 200 et `ok` si un scheduler a envoyé des données depuis moins de 5 minutes ; sinon code 503 et la raison |
 
 Elle ne publie que l'état et quelques champs des hôtes et services : ni macros
 personnalisées, ni commandes, ni contacts. Elle n'a **aucune
 authentification** : qui atteint le port voit tous les hôtes, leur adresse et
 les sorties des plugins.
+
+Quand un scheduler est arrêté, la page garde ses hôtes et ses services avec leur
+**dernier état connu**. Après une minute, un bandeau rouge le dit : `No news from
+the scheduler scheduler-master for 75 seconds`. Dans `/api/status`,
+`schedulers` donne la date des dernières données de chaque scheduler
+(`last_news`, en secondes depuis 1970).
 
 Pour la consulter depuis votre poste, passez par un tunnel SSH
 (`ssh -L 8081:127.0.0.1:8081 serveur-supervision`) ou par un reverse proxy

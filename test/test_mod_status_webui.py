@@ -99,6 +99,14 @@ class TestHealthz(WebUITest):
         self.assertIn('no brok received', reason)
         self.assertTrue(self.module.health()[0])
 
+    def test_unhealthy_when_only_the_arbiter_talks(self):
+        self.brok('program_status', {'instance_id': 0})
+        self.module._last_brok_at -= 61
+        self.brok('log', {'log': '[0] INFO: hello'})
+        self.assertEqual(503, self.get()[0])
+        self.brok('update_program_status', {'instance_id': 0})
+        self.assertEqual(200, self.get()[0])
+
     def test_unhealthy_when_server_thread_died(self):
         self.brok('initial_broks_done', {'instance_id': 0})
 
@@ -264,6 +272,45 @@ class TestDeletedObjects(WebUITest):
         self.initial_broks(2, ['srv-2', 'srv-3'])
         self.initial_broks(1, ['srv-1'])
         self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+
+    def test_late_result_of_the_previous_scheduler(self):
+        self.initial_broks(1, ['srv-1', 'srv-2'])
+        self.initial_broks(2, ['srv-2', 'srv-3'])
+        for kind, more in (('host', {}), ('service', {'service_description': 'Load'})):
+            for instance_id, output in ((2, 'new'), (1, 'old')):
+                self.brok(kind + '_check_result', {'instance_id': instance_id, 'output': output,
+                                                   'host_name': 'srv-2', **more})
+        status = self.status()
+        self.assertEqual('new', status['hosts']['srv-2']['output'])
+        self.assertEqual('new', status['services']['srv-2/Load']['output'])
+        self.initial_broks(1, ['srv-1'])
+        self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+
+    def test_scheduler_removed_from_the_configuration(self):
+        self.initial_broks(1, ['srv-1', 'srv-2'])
+        self.initial_broks(2, ['srv-3'])
+        self.brok('clean_all_my_instance_id', {'instance_id': 1, 'removed': True})
+        self.assertEqual(['srv-3'], self.names())
+        self.assertEqual(['2'], list(self.status()['schedulers']))
+        # We may know nothing about it
+        self.brok('clean_all_my_instance_id', {'instance_id': 7, 'removed': True})
+        self.assertEqual(['srv-3'], self.names())
+
+    def test_silent_scheduler(self):
+        for instance_id, name in ((1, 'scheduler-<a>'), (2, 'scheduler-b')):
+            self.initial_broks(instance_id, ['srv-%d' % instance_id])
+            self.brok('update_program_status', {'instance_id': instance_id,
+                                                'instance_name': name})
+        schedulers = self.status()['schedulers']
+        self.assertEqual({'scheduler-<a>', 'scheduler-b'}, set(schedulers))
+        self.assertAlmostEqual(time.time(), schedulers['scheduler-b']['last_news'], delta=60)
+        self.assertNotIn('No news from', self.get('/')[1])
+
+        self.module._schedulers[1]['last_news'] -= 100
+        page = self.get('/')[1]
+        self.assertEqual(1, page.count('No news from'))
+        self.assertIn('No news from the scheduler scheduler-&lt;a&gt; for 100 seconds', page)
+        self.assertEqual(['srv-1', 'srv-2'], self.names())
 
     def test_states_during_the_reload(self):
         """The page is never void, and the last known state is kept."""

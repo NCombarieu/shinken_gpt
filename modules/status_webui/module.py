@@ -62,6 +62,11 @@ STATUS_BROKS = {
 CONFIGURATION_BROKS = frozenset((
     "program_status", "initial_broks_done", "initial_host_status", "initial_service_status",
 ))
+# Broks that only a living scheduler sends: the arbiter and the broker send some
+# too, logs for example. Without a check, the last one comes every 10 seconds.
+SCHEDULER_BROKS = CONFIGURATION_BROKS | frozenset(STATUS_BROKS) | {"update_program_status"}
+# After this number of seconds, the page says that the scheduler is silent
+SILENT_AFTER = 60
 
 
 def _json_safe(value: Any) -> Any:
@@ -147,6 +152,8 @@ class StatusWebUI(BaseModule):
         self._lock = threading.RLock()
         self._hosts: dict[str, dict[str, Any]] = {}
         self._services: dict[str, dict[str, Any]] = {}
+        # The name of each scheduler, and when we got something from it
+        self._schedulers: dict[Any, dict[str, Any]] = {}
         # Which scheduler gave each object, and what the ones that are sending
         # their initial broks gave, to know the objects that they do not have
         # any more
@@ -235,7 +242,12 @@ class StatusWebUI(BaseModule):
         instance_id = brok.data.get("instance_id")
         now = time.time()
         with self._lock:
-            self._last_brok_at = now
+            if brok_type in SCHEDULER_BROKS:
+                self._last_brok_at = now
+                scheduler = self._schedulers.setdefault(instance_id, {"name": str(instance_id)})
+                scheduler["last_news"] = now
+                if brok.data.get("instance_name"):
+                    scheduler["name"] = str(brok.data["instance_name"])
             if brok_type in CONFIGURATION_BROKS:
                 self._configured = True
             if brok_type in STATUS_BROKS:
@@ -244,6 +256,11 @@ class StatusWebUI(BaseModule):
                 self._received[instance_id] = set()
             elif brok_type == "initial_broks_done":
                 self._forget_deleted(instance_id)
+            elif brok_type == "clean_all_my_instance_id" and brok.data.get("removed"):
+                # The arbiter does not know this scheduler any more
+                self._received[instance_id] = set()
+                self._forget_deleted(instance_id)
+                self._schedulers.pop(instance_id, None)
 
     def _update_status(self, brok_type, data, instance_id, now):
         kind, is_event = STATUS_BROKS[brok_type]
@@ -255,9 +272,12 @@ class StatusWebUI(BaseModule):
             name = f"{name}/{description}" if description else None
         if not name:
             return
+        if brok_type in CONFIGURATION_BROKS:
+            self._owners[kind, name] = instance_id
+        elif self._owners.setdefault((kind, name), instance_id) != instance_id:
+            return  # it was reloaded, and now another scheduler has this object
         entries = self._hosts if kind == "host" else self._services
         entries.setdefault(name, {}).update(public)
-        self._owners[kind, name] = instance_id
         if instance_id in self._received:
             self._received[instance_id].add((kind, name))
         if is_event:
@@ -296,7 +316,7 @@ class StatusWebUI(BaseModule):
             return False, "unhealthy: no configuration received from a scheduler yet"
         age = now - last_brok_at
         if age > self.health_max_brok_age:
-            return False, "unhealthy: no brok received for %d seconds" % age
+            return False, "unhealthy: no brok received from a scheduler for %d seconds" % age
         return True, "ok"
 
     def snapshot(self):
@@ -307,6 +327,8 @@ class StatusWebUI(BaseModule):
                 # The values are not modified in place, so copy only the entries
                 "hosts": {name: dict(entry) for name, entry in self._hosts.items()},
                 "services": {name: dict(entry) for name, entry in self._services.items()},
+                "schedulers": {scheduler["name"]: {"last_news": scheduler["last_news"]}
+                               for scheduler in self._schedulers.values()},
                 "recent_events": list(self._events),
             }
 
@@ -324,6 +346,12 @@ class StatusWebUI(BaseModule):
             host_rows = '<tr><td colspan="3">No host status received yet</td></tr>'
         if not service_rows:
             service_rows = '<tr><td colspan="3">No service status received yet</td></tr>'
+        warnings = "".join(
+            f'<p class="warning">No news from the scheduler {html.escape(name)} for '
+            f'{int(snapshot["generated_at"] - scheduler["last_news"])} seconds: '
+            'its hosts and services have their last known state</p>\n'
+            for name, scheduler in sorted(snapshot["schedulers"].items())
+            if snapshot["generated_at"] - scheduler["last_news"] > SILENT_AFTER)
 
         return f"""<!doctype html>
 <html lang="en">
@@ -337,12 +365,12 @@ main {{ max-width: 1200px; margin: auto; padding: 2rem; }}
 h1 {{ margin-bottom: .25rem; }} .muted {{ color: #9ca3af; }}
 section {{ background: #1f2937; margin-top: 1.5rem; padding: 1rem; border-radius: .75rem; }}
 table {{ width: 100%; border-collapse: collapse; }} th, td {{ padding: .6rem; text-align: left; border-bottom: 1px solid #374151; }}
-code {{ color: #93c5fd; }}
+code {{ color: #93c5fd; }} .warning {{ background: #7f1d1d; padding: .75rem 1rem; border-radius: .75rem; }}
 </style>
 </head>
 <body><main>
 <h1>Shinken Status</h1>
 <p class="muted">Modern dependency-free broker view · JSON: <code>/api/status</code></p>
-<section><h2>Hosts ({len(snapshot['hosts'])})</h2><table><thead><tr><th>Host</th><th>State</th><th>Output</th></tr></thead><tbody>{host_rows}</tbody></table></section>
+{warnings}<section><h2>Hosts ({len(snapshot['hosts'])})</h2><table><thead><tr><th>Host</th><th>State</th><th>Output</th></tr></thead><tbody>{host_rows}</tbody></table></section>
 <section><h2>Services ({len(snapshot['services'])})</h2><table><thead><tr><th>Service</th><th>State</th><th>Output</th></tr></thead><tbody>{service_rows}</tbody></table></section>
 </main></body></html>"""
