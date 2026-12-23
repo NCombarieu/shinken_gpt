@@ -20,6 +20,7 @@
 
 import json
 from shinken.cli_compat import optparse
+import os
 import shutil
 import sys
 
@@ -81,6 +82,14 @@ def con_poolmaster(xs, user, password):
     return None
 
 
+def read_password(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return handle.readline().rstrip('\r\n')
+    except (OSError, ValueError) as exc:
+        sys.exit("Error reading the password file %s: %s" % (path, exc))
+
+
 def main(output, user, password, rules, xenserver):
     res = {}
     for xs in xenserver:
@@ -123,7 +132,11 @@ if __name__ == "__main__":
     parser.add_option("-u", "--user",
                       help="User name to connect to this XenServer pool")
     parser.add_option("-p", "--password",
-                      help="The password of this user")
+                      help="The password of this user. All the users of this machine can see it "
+                      "in the list of the processes: prefer --password-file, or the "
+                      "SHINKEN_XEN_PASSWORD environment variable")
+    parser.add_option("--password-file",
+                      help="File with the password in its first line")
     parser.add_option('-r', '--rules', default='',
                       help="Rules of name transformation. Valid names are: "
                       "`lower`: to lower names, "
@@ -140,8 +153,13 @@ if __name__ == "__main__":
         parser.error("python module XenAPI is required")
     if opts.user is None:
         parser.error("missing -u or --user option for the pool master username")
+    if opts.password is None and opts.password_file is not None:
+        opts.password = read_password(opts.password_file)
+    del opts.password_file
     if opts.password is None:
-        parser.error("missing -p or --password option for the pool master password")
+        opts.password = os.environ.get('SHINKEN_XEN_PASSWORD')
+    if opts.password is None:
+        parser.error("missing --password-file or -p option for the pool master password")
     if opts.output is None:
         parser.error("missing -o or --output option for the output mapping file")
     if opts.xenserver is None:

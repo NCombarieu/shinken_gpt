@@ -8,8 +8,9 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-"""The scripts of libexec."""
+"""The scripts of libexec: help, optional modules, passwords and mapping files."""
 
+import json
 import os
 import subprocess
 import sys
@@ -20,6 +21,32 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 LIBEXEC = ROOT / "libexec"
 SCRIPTS = sorted(path.relative_to(LIBEXEC).as_posix() for path in LIBEXEC.rglob("*.py"))
+
+# What the scripts write in the list of the processes
+RECORDER = """#!%s
+import json, os, sys
+with open(os.path.join(os.path.dirname(__file__), "commands"), "a") as handle:
+    handle.write(json.dumps(sys.argv[1:]) + "\\n")
+if "listhost" in sys.argv:
+    print("CHECK_ESX3 OK - 2/2 hosts up: esx1.example.com(UP), esx2.example.com(UP) | x=1")
+elif "esx1.example.com" in sys.argv:
+    print("CHECK_ESX3 OK - 2/2 VMs up: VM1(UP), vm2(UP) | x=1")
+else:
+    print("CRITICAL - There are no VMs.")
+"""
+
+XENAPI = """
+import os
+class Failure(Exception):
+    pass
+class Session:
+    def __init__(self, url):
+        self.xenapi = self
+    def login_with_password(self, user, password):
+        with open(os.environ["RECORD"], "w") as handle:
+            handle.write("%s %s" % (user, password))
+        raise Failure("stop")
+"""
 
 
 @pytest.fixture
@@ -69,3 +96,57 @@ def test_discovery_runners_errors(run, tmp_path):
     (tmp_path / "scan.xml").write_text("<nmaprun><host>")
     assert "Error opening file" in run("discovery/nmap_discovery_runner.py",
                                        "-s", tmp_path / "scan.xml", code=2)
+
+
+# ----------------------------------------------------------------------
+# Passwords
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("script, args", [
+    ("dump_vmware_hosts.py", ["--vm", "-o", "out"]),
+    ("link_vmware_host_vm.py", ["-o", "out"]),
+    ("discovery/vmware_discovery_runner.py", []),
+])
+def test_vmware_password(run, tmp_path, script, args):
+    check = tmp_path / "check_esx3.pl"
+    check.write_text(RECORDER % sys.executable)
+    check.chmod(0o755)
+    args = args + ["-x", check, "-V", "vcenter.example.com", "-r", "lower|nofqdn"]
+    commands = tmp_path / "commands"
+
+    output = run(script, *args, "-f", "/etc/vmware.auth")
+    launched = [json.loads(line) for line in commands.read_text().splitlines()]
+    assert len(launched) == 3
+    for command in launched:
+        assert command[command.index("-f") + 1] == "/etc/vmware.auth"
+        assert "-p" not in command and "-u" not in command
+    if "runner" in script:
+        assert "vm1::esxhost=esx1" in output
+    elif "link" in script:
+        assert json.loads((tmp_path / "out").read_text()) == [
+            [["host", "esx1"], ["host", "vm1"]], [["host", "esx1"], ["host", "vm2"]]]
+    else:
+        assert (tmp_path / "out").read_text() == "vm1\nvm2\n"
+
+    # As before. The output of a runner goes in the log of the discovery
+    commands.unlink()
+    output = run(script, *args, "-u", "admin", "-p", "s3cr3t")
+    assert "s3cr3t" not in output
+    for line in commands.read_text().splitlines():
+        command = json.loads(line)
+        assert command[command.index("-u"):][:4] == ["-u", "admin", "-p", "s3cr3t"]
+    assert "missing -p" in run(script, *args, "-u", "admin", code=2)
+
+
+def test_xen_password(run, tmp_path):
+    (tmp_path / "modules" / "XenAPI.py").write_text(XENAPI)
+    (tmp_path / "password").write_text("from file\n")
+    record = tmp_path / "record"
+    args = ["link_xen_host_vm.py", "-u", "root", "-x", "192.0.2.1", "-o", tmp_path / "out"]
+    for options, env, expected in (
+            (["--password-file", tmp_path / "password"], {}, "root from file"),
+            ([], {"SHINKEN_XEN_PASSWORD": "from env"}, "root from env"),
+            (["-p", "from option"], {"SHINKEN_XEN_PASSWORD": "from env"}, "root from option")):
+        run(*args, *options, RECORD=str(record), **env)
+        assert record.read_text() == expected
+    assert "missing --password-file" in run(*args, code=2)
+    assert "Error reading the password file" in run(*args, "--password-file", "absent", code=1)
