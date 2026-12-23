@@ -910,13 +910,32 @@ class Config(Item):
         r = [elt for elt in tmp if elt != '']
         return r
 
+    def on_unread_dir(self, named):
+        """Return the ``onerror`` of ``os.walk()``, that ignores what it cannot read.
+
+        It makes the configuration incorrect for the directory that the configuration names,
+        as for a file. Another one is only a warning: it may hold hosts, but it may also be
+        the lost+found of a mount point.
+
+        :param str named: directory given to ``os.walk()``
+        """
+        def report(exp):
+            if exp.filename == named:
+                logger.error("Cannot open config dir '%s' for reading: %s", named, exp.strerror)
+                self.conf_is_correct = False
+            else:
+                logger.warning("The directory '%s' is ignored, with what it holds: %s",
+                               exp.filename, exp.strerror)
+        return report
+
     def read_config(self, files):
         """Read the main configuration files and the files they include.
 
         ``cfg_file``, ``resource_file`` and ``cfg_dir`` (``*.cfg`` files) are
         followed. Files are decoded as UTF-8, with a latin-1 fallback (see
         :func:`shinken.util.read_text_file`). A file that cannot be read is
-        logged with its name and makes the configuration incorrect.
+        logged with its name and makes the configuration incorrect. For the
+        directories, see :meth:`on_unread_dir`.
 
         :param list files: paths of the main configuration files
         :return: the concatenated content, each file preceded by an
@@ -978,17 +997,13 @@ class Config(Item):
                         cfg_dir_name = elts[1]
                     else:
                         cfg_dir_name = os.path.join(self.config_base_dir, elts[1])
-                    # Ok, look if it's really a directory
-                    if not os.path.isdir(cfg_dir_name):
-                        logger.error("Cannot open config dir '%s' for reading", cfg_dir_name)
-                        self.conf_is_correct = False
-
                     # Look for .pack file into it :)
                     self.packs_dirs.append(cfg_dir_name)
 
                     # Now walk for it. Always in the same order: when an object is
                     # defined twice, the last definition is used
-                    for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True):
+                    for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True,
+                                                         onerror=self.on_unread_dir(cfg_dir_name)):
                         dirs.sort()
                         for cfg_file in sorted(cfg_files):
                             if re.search(r"\.cfg$", cfg_file):
@@ -1259,9 +1274,10 @@ class Config(Item):
     # We will load all triggers .trig files from all triggers_dir
     def load_triggers(self):
         for p in self.triggers_dirs:
-            self.triggers.load_file(p)
+            self.triggers.load_file(p, self.on_unread_dir(p))
 
-    # We will load all packs .pack files from all packs_dirs
+    # We will load all packs .pack files from all packs_dirs. They are the cfg_dir:
+    # read_config() has already reported what cannot be read
     def load_packs(self):
         for p in self.packs_dirs:
             self.packs.load_file(p)

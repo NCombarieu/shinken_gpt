@@ -230,14 +230,21 @@ reload_with as_shinken shinken-reload
 wait_for_checks "${services[@]}"
 
 title "a reload by root"
-# Valid for root, but the arbiter would not start with this file
+refused_reload() {
+    # Valid for root, but the arbiter would not start with this file
+    local output arbiter
+    arbiter=$(main_pid)
+    if output=$(shinken-reload 2>&1) || [[ $output != *"$1"* ]]; then
+        fail "shinken-reload accepts a file that the arbiter cannot read: $output"
+    fi
+    expect "arbiter after a refused reload" "$(main_pid)" "$arbiter"
+}
 install -m 600 /dev/null /etc/shinken/hosts/private.cfg
-arbiter=$(main_pid)
-if output=$(shinken-reload 2>&1) || [[ $output != *private.cfg* ]]; then
-    fail "shinken-reload accepts a file that the arbiter cannot read: $output"
-fi
-expect "arbiter after a refused reload" "$(main_pid)" "$arbiter"
+refused_reload private.cfg
 rm /etc/shinken/hosts/private.cfg
+chmod 600 /etc/shinken/shared_secret
+refused_reload shared_secret
+chmod 640 /etc/shinken/shared_secret
 reload_with shinken-reload
 
 files_kept() {

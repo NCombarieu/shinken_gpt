@@ -1,15 +1,21 @@
-"""shinken-reload: the arbiter is stopped only when the new configuration is valid."""
+"""shinken-reload: the arbiter is stopped only when it can start with the new configuration."""
 
 import importlib.machinery
 import importlib.util
 import os
+import pwd
+import re
 import signal
+import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from shinken.misc.sharedsecret import ENV_VARIABLE
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = str(ROOT / "bin" / "shinken-reload")
@@ -115,6 +121,106 @@ def test_errors_are_shown_when_the_arbiter_is_stopped(tmp_path):
     assert "broken-host" in lines[2]
 
 
+# A file closed to the arbiter is the one of another account
+not_root = pytest.mark.skipif(
+    os.getuid() == 0, reason="needs an ordinary account: root reads all the files")
+TLS = "use_ssl=1\nca_cert=\nserver_cert=%(tmp)s/server.cert\nserver_key=%(tmp)s/server.key\n"
+
+
+@pytest.fixture
+def certificate(tmp_path):
+    """A certificate, its key, the key of another one, and closed files."""
+    trustme = pytest.importorskip("trustme")
+    pair, other = (trustme.CA().issue_cert("localhost") for _ in range(2))
+    pair.cert_chain_pems[0].write_to_path(tmp_path / "server.cert")
+    pair.private_key_pem.write_to_path(tmp_path / "server.key")
+    other.private_key_pem.write_to_path(tmp_path / "other.key")
+    pair.private_key_pem.write_to_path(tmp_path / "closed.key")
+    (tmp_path / "closed.key").chmod(0)
+    (tmp_path / "empty").touch()
+
+
+@pytest.mark.parametrize("params, reason", [
+    ("shared_secret_file=%(tmp)s/nowhere", "shared secret file %(tmp)s/nowhere: No such file"),
+    ("shared_secret_file=%(tmp)s/empty", "the shared secret file %(tmp)s/empty is empty"),
+    # A relative path starts from the workdir of the arbiter
+    ("shared_secret_file=empty", "the shared secret file %(tmp)s/empty is empty"),
+    pytest.param("shared_secret_file=%(tmp)s/closed.key",
+                 "shared secret file %(tmp)s/closed.key: Permission denied", marks=not_root),
+    ("use_ssl=1", "the SSL certificate /etc/shinken/certs/server.cert is missing"),
+    (TLS + "server_key=%(tmp)s/nowhere", "the SSL key %(tmp)s/nowhere is missing"),
+    (TLS + "server_key=%(tmp)s/other.key", "server_key %(tmp)s/other.key and ca_cert None: [X509"),
+    pytest.param(TLS + "server_key=%(tmp)s/closed.key",
+                 "server_key %(tmp)s/closed.key and ca_cert None: [Errno 13]", marks=not_root),
+    (TLS + "ca_cert=%(tmp)s/nowhere", "%(tmp)s/nowhere of the SSL authority is missing"),
+    (TLS + "ca_cert=%(tmp)s/empty", "ca_cert %(tmp)s/empty: "),
+    ("workdir=/proc/nowhere", "Cannot use the directory '/proc/nowhere' (workdir): "),
+    ("local_log=%(tmp)s/nowhere/a.log", "the log file '%(tmp)s/nowhere/a.log' failed with"),
+    ("shinken_user=nobody-has-this-name", "The user nobody-has-this-name is unknown"),
+    ("define arbiter {\n arbiter_name here\n address 192.0.2.1\n}",
+     "The arbiter here cannot listen at its address 192.0.2.1, port 7770: "),
+    ("define arbiter {\n arbiter_name here\n address no-such-host.invalid\n}",
+     "The arbiter here cannot listen at its address no-such-host.invalid, port 7770: "),
+])
+def test_arbiter_that_could_not_start_again_is_kept(tmp_path, arbiter, certificate, params, reason):
+    valid = VALID
+    if "define arbiter" in params:
+        valid = VALID[:VALID.index("define arbiter")]
+    config = write_config(tmp_path, valid, params + "\n")
+    result = reload("-c", config, "--force")
+    assert result.returncode == 1
+    first, *errors = result.stderr.splitlines()
+    assert first == "The configuration has errors, the arbiter keeps the current one:"
+    assert reason % {"tmp": tmp_path} in errors[0]
+    assert all(re.search(r"\b(ERROR|CRITICAL): ", line) for line in errors)
+    assert arbiter.poll() is None
+    # Elsewhere, "shinken-arbiter -v" still says that the configuration is valid
+    assert subprocess.run([sys.executable, str(ROOT / "bin" / "shinken-arbiter"), "-v", "-c",
+                           config], capture_output=True, timeout=50, check=False).returncode == 0
+
+
+def test_the_start_is_tried_beside_the_running_arbiter(tmp_path, arbiter, certificate):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        # It has the port, the pid file and the log
+        config = write_config(tmp_path, VALID.replace(
+            "address         localhost", "address localhost\n port %d" % server.getsockname()[1]),
+            TLS)
+        (tmp_path / "arbiterd.log").write_text("log")
+        result = reload("-c", config, "--force")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert arbiter.wait(10) == -signal.SIGTERM
+    assert (tmp_path / "arbiterd.log").read_text() == "log"
+    assert (tmp_path / "arbiterd.pid").read_text() == str(arbiter.pid)
+
+
+def test_the_arbiter_gives_its_name_and_its_shared_secret(tmp_path, start_arbiter, monkeypatch):
+    # -n when the machine has another name, and the variable of the systemd unit
+    config = write_config(tmp_path, VALID.replace(
+        "address         localhost", "address localhost\n host_name another-machine"))
+    monkeypatch.setenv(ENV_VARIABLE, str(tmp_path / "secret"))
+    arbiter = start_arbiter("-c", config, "--name", "arbiter-master")
+    monkeypatch.undo()
+    result = reload("-c", config, "--force")
+    assert result.returncode == 1
+    assert "cannot read the shared secret file %s/secret: No such" % tmp_path in result.stderr
+    assert arbiter.poll() is None
+    (tmp_path / "secret").write_text("secret")
+    result = reload("-c", config, "--force")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert arbiter.wait(10) == -signal.SIGTERM
+
+
+def test_warnings_are_shown(tmp_path, arbiter):
+    host = "define host {\n host_name h%d\n use no-such-template\n max_check_attempts 1\n}\n"
+    config = write_config(tmp_path, VALID, *(host % number for number in range(30)))
+    lines = reload("-c", config, "--force").stdout.splitlines()
+    assert lines[0] == "The configuration is valid, the arbiter (pid %d) restarts" % arbiter.pid
+    assert len(lines) == 22
+    assert all(re.search(r"\bWARNING: ", line) for line in lines[1:-1])
+    assert any("'no-such-template'" in line for line in lines)
+    assert re.match(r"\.\.\. and \d+ others", lines[-1])
+
+
 def test_in_a_container_the_entrypoint_checks_the_configuration(tmp_path, arbiter):
     write_config(tmp_path, VALID)
     entrypoint = tmp_path / "bin" / "shinken-entrypoint"
@@ -137,8 +243,8 @@ def test_in_a_container_the_entrypoint_checks_the_configuration(tmp_path, arbite
     assert result.returncode == 0, result.stderr
     assert arbiter.wait(10) == -signal.SIGTERM
     for call in (tmp_path / "calls").read_text().splitlines():
-        command, folder = call.split()
-        assert command == "check"
+        *command, folder = call.split()
+        assert command == ["check", "--try-start"]
         assert folder.startswith(str(tmp_path / "shinken-reload-"))
         assert not os.path.exists(folder)
 
@@ -198,16 +304,48 @@ def test_the_files_of_the_running_arbiter_are_checked(tmp_path, start_arbiter):
     assert arbiter.poll() is None
 
 
-@pytest.mark.parametrize("arguments, files", [
-    (["-c", "/a.cfg"], ["/a.cfg"]),
-    (["-dc", "/a.cfg", "-n", "one", "-c/b.cfg"], ["/a.cfg", "/b.cfg"]),
-    (["--debugfile", "/x", "--config=/a.cfg", "--json-logs"], ["/a.cfg"]),
-    # Relative to a folder that is no longer the one of the daemon
-    (["-c", "etc/a.cfg"], []),
-    ([], []),
+@not_root
+@pytest.mark.parametrize("name, params", [
+    ("shared_secret", ""),
+    ("certs/server.key", TLS.replace("%(tmp)s", "%(tmp)s/etc/certs")),
 ])
-def test_main_files_of_a_command_line(arguments, files):
-    assert load_script().main_files(arguments) == files
+def test_file_closed_by_a_strict_umask_in_a_container(
+        tmp_path, arbiter, container, certificate, name, params):
+    # Rewritten by root, for example by a certificate that is renewed
+    write_config(tmp_path, VALID, params, name="etc/shinken.cfg")
+    (tmp_path / "etc" / "shared_secret").write_text("secret")
+    (tmp_path / "etc" / "certs").mkdir()
+    for pem in ("server.cert", "server.key"):
+        (tmp_path / pem).rename(tmp_path / "etc" / "certs" / pem)
+    closed = tmp_path / "etc" / name
+    closed.chmod(0)
+    container.pop(ENV_VARIABLE, None)
+    env = {**container, ENV_VARIABLE: ""}
+    result = reload(**env)
+    assert result.returncode == 1
+    assert "Permission denied" in result.stderr
+    assert str(closed) in result.stderr
+    assert arbiter.poll() is None
+    closed.chmod(0o600)
+    result = reload(**env)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert arbiter.wait(10) == -signal.SIGTERM
+
+
+@pytest.mark.parametrize("arguments, files, name", [
+    (["-c", "/a.cfg"], ["/a.cfg"], None),
+    (["-dc", "/a.cfg", "-n", "one", "-c/b.cfg"], ["/a.cfg", "/b.cfg"], "one"),
+    (["--debugfile", "/x", "--config=/a.cfg", "--json-logs"], ["/a.cfg"], None),
+    # Relative to a folder that is no longer the one of the daemon
+    (["-c", "etc/a.cfg", "--name=two"], [], "two"),
+    ([], [], None),
+])
+def test_main_options_of_a_command_line(arguments, files, name):
+    assert load_script().main_options(arguments) == (files, name)
+
+
+STATUS = ("Name:\tshinken-arbiter\nUid:\t%d\t1\t1\t1\nGid:\t7\t1\t1\t1\nGroups:\t%s \n"
+          "CapEff:\t%016x\n")
 
 
 def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
@@ -217,14 +355,16 @@ def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
     for name in ("setgroups", "setgid", "setuid"):
         monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
     (tmp_path / "42").mkdir()
-    status = "Name:\tshinken-arbiter\nUid:\t%d\t1\t1\t1\nGid:\t7\t1\t1\t1\nGroups:\t7 8 \n"
-    (tmp_path / "42" / "status").write_text(status % 996)
+    (tmp_path / "42" / "status").write_text(STATUS % (996, "7 8", 0))
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="user%d" % uid))
+    # Group 9: added to the user since the start of the arbiter, that will have it
+    monkeypatch.setattr(os, "getgrouplist", lambda user, gid: {("user996", 7): [7, 9]}[user, gid])
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     script.become_user_of(42, str(tmp_path))
     assert calls == []
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     script.become_user_of(42, str(tmp_path))
-    assert calls == [("setgroups", [7, 8]), ("setgid", 7), ("setuid", 996)]
+    assert calls == [("setgroups", [7, 8, 9]), ("setgid", 7), ("setuid", 996)]
 
     # Root of a container without this capability
     def refused(_value):
@@ -233,8 +373,37 @@ def test_root_checks_with_the_account_of_the_arbiter(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "setgroups", refused)
     with pytest.raises(SystemExit, match=r"Operation not permitted.*\(uid 996\) instead of root"):
         script.become_user_of(42, str(tmp_path))
-    (tmp_path / "42" / "status").write_text(status % 0)
+    (tmp_path / "42" / "status").write_text(STATUS % (0, "7 8", 0))
     script.become_user_of(42, str(tmp_path))
+
+
+@pytest.mark.parametrize("uid, groups, capabilities, expected", [
+    (996, "7 8", 0, True),
+    # SupplementaryGroups= then AmbientCapabilities= of the systemd unit of the arbiter
+    (996, "7 8 9", 0, False),
+    (996, "7 8", 0x400, False),
+    (0, "", 0, False),
+])
+def test_rights_of_the_arbiter(tmp_path, uid, groups, capabilities, expected):
+    for pid, values in ("self", (996, "8 10", 0x2000)), ("42", (uid, groups, capabilities)):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "status").write_text(STATUS % values)
+    assert load_script().has_rights_of(42, str(tmp_path)) is expected
+
+
+def test_start_is_not_tried_with_less_rights_than_the_arbiter(
+        tmp_path, arbiter, monkeypatch, capsys):
+    # It may well read the secret that we cannot
+    script = load_script()
+    monkeypatch.setattr(script, "has_rights_of", lambda pid: False)
+    monkeypatch.setattr(sys, "argv", [SCRIPT, "--force", "-c", write_config(
+        tmp_path, VALID, "shared_secret_file=%(tmp)s/nowhere\n")])
+    script.main()
+    first, second, *warnings = capsys.readouterr().out.splitlines()
+    assert first == "The configuration is valid, the arbiter (pid %d) restarts" % arbiter.pid
+    assert second.startswith("Its start was not tried, because it has more rights")
+    assert any("%s/nowhere" % tmp_path in line for line in warnings)
+    assert arbiter.wait(10) == -signal.SIGTERM
 
 
 @pytest.mark.parametrize("pid", ["", "pid", "4194999", None])

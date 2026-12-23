@@ -242,7 +242,7 @@ copy_config() {
         "if a daemon needs it" >&2
     fi
     if [ -d "${config_root}/${name}" ]; then
-      # Shinken would ignore it without a word, with the hosts that it may hold
+      # Shinken would only warn, and start without the hosts that it may hold
       mkdir "${runtime_root}/${name}"
       name="${name}/unreadable-directory.cfg"
     fi

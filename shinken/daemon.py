@@ -43,7 +43,7 @@ from multiprocessing.managers import SyncManager
 
 import shinken.http_daemon
 from shinken.http_client import set_client_defaults
-from shinken.http_daemon import HTTPDaemon, InvalidWorkDir
+from shinken.http_daemon import HTTPDaemon, InvalidWorkDir, UnusableCertificate
 from shinken.log import LogFileHandler, logger
 from shinken.stats import statsmgr
 from shinken.modulesctx import modulesctx
@@ -942,11 +942,15 @@ class Daemon(object):
                             ca_cert=ca_cert if os.path.exists(ca_cert) else '')
 
         # Let's create the HTTPDaemon, it will be exec after
-        self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
-                                      use_ssl, ca_cert, ssl_key,
-                                      ssl_cert, ssl_conf.hard_ssl_name_check,
-                                      self.daemon_thread_pool_size,
-                                      shared_secret, ssl_conf.http_allow_unauthenticated)
+        try:
+            self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
+                                          use_ssl, ca_cert, ssl_key,
+                                          ssl_cert, ssl_conf.hard_ssl_name_check,
+                                          self.daemon_thread_pool_size,
+                                          shared_secret, ssl_conf.http_allow_unauthenticated)
+        except UnusableCertificate as exp:
+            logger.error('Error : %s. Please fix it in your configuration', exp)
+            sys.exit(2)
         # TODO: fix this "hack" :
         shinken.http_daemon.daemon_inst = self.http_daemon
 

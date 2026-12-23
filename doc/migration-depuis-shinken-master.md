@@ -53,8 +53,8 @@ toutes les erreurs. Elles sont dans ces deux tableaux :
 
 ### Des comportements ont changé
 
-Le tableau « ce qui change sans erreur » de la page
-[mise à jour](exploitation/06-mise-a-jour-retour-arriere.md#avant) vaut aussi pour vous.
+Les tableaux « ce qui change sans erreur » de la page
+[mise à jour](exploitation/06-mise-a-jour-retour-arriere.md#avant) valent aussi pour vous.
 Les quatre points qui surprennent le plus :
 
 - **Apostrophes et guillemets disparaissent des mails.** Les caractères dangereux pour un

@@ -46,7 +46,7 @@ class TestFilesOrder(ConfFromText):
 
     def read(self, root, params, reverse):
         """Read a configuration with a filesystem that lists the files in one order."""
-        def walk(top, followlinks=False):
+        def walk(top, followlinks=False, onerror=None):
             entries = sorted(os.listdir(top), reverse=reverse)
             dirs = [entry for entry in entries if os.path.isdir(os.path.join(top, entry))]
             yield top, dirs, [entry for entry in entries if entry not in dirs]
@@ -82,6 +82,52 @@ class TestFilesOrder(ConfFromText):
         conf = self.read(root, 'cfg_dir=%s\n', False)
         self.assertEqual(os.path.join(root, 'hosts.cfg') + ':1',
                          conf.hosts.find_by_name('h').imported_from)
+
+
+@unittest.skipIf(os.getuid() == 0, 'needs an ordinary account: root reads all the files')
+class TestUnreadDirectory(ConfFromText):
+    """os.walk() ignores without a word the directories that it cannot read."""
+
+    def load_with_closed(self, params, closed):
+        main = self.write_conf('', params)
+        path = os.path.join(self.conf_dir, closed)
+        os.makedirs(path)
+        for name, content in (('h.cfg', 'define host{\n use gen-host\n host_name h\n}\n'),
+                              ('t.trig', 'pass\n')):
+            with open(os.path.join(path, name), 'w', encoding='utf-8') as fd:
+                fd.write(content)
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o700)
+        self.setup_with_file(main)
+        return path
+
+    def assert_warned(self, path):
+        self.assert_correct()
+        line, = [line for line in self.logs().splitlines() if path in line]
+        self.assertIn("WARNING: ", line)
+        self.assertIn("The directory '%s' is ignored, with what it holds: Permission denied" % path,
+                      line)
+
+    def test_below_a_cfg_dir(self):
+        # Not an error: this can be the lost+found of a mount point
+        self.assert_warned(self.load_with_closed('cfg_dir=objects\n', 'objects/closed'))
+        self.assertIsNone(self.conf.hosts.find_by_name('h'))
+
+    def test_below_a_triggers_dir(self):
+        self.assert_warned(self.load_with_closed('triggers_dir=triggers\n', 'triggers/closed'))
+
+    def test_the_one_that_the_configuration_names(self):
+        for name in ('cfg_dir', 'triggers_dir'):
+            with self.subTest(name):
+                path = self.load_with_closed('%s=objects\n' % name, 'objects')
+                self.assert_refused("Cannot open config dir '%s'" % path, 'Permission denied')
+
+    def test_missing_directory(self):
+        self.load('', 'cfg_dir=nowhere\n')
+        self.assert_refused("Cannot open config dir '%s/nowhere'" % self.conf_dir, 'No such file')
+        self.load('', 'cfg_dir=base.cfg\n')
+        self.assert_refused("Cannot open config dir '%s/base.cfg'" % self.conf_dir,
+                            'Not a directory')
 
 
 class TestParameters(ConfFromText):

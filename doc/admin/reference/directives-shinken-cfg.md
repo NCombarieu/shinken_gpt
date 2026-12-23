@@ -8,11 +8,11 @@ Un paramètre inconnu donne l'avertissement « Guessing the property … type »
 
 ## Fichiers à charger
 
-Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), pas dans les fichiers qu'il charge. Un chemin relatif part du dossier de ce fichier. Un fichier ou un dossier absent fait refuser la configuration.
+Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), pas dans les fichiers qu'il charge. Un chemin relatif part du dossier de ce fichier. Un fichier ou un dossier absent ou illisible fait refuser la configuration.
 
 | Directive | Type | Effet |
 |---|---|---|
-| `cfg_dir` | chemin | Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers compris, dans l'ordre alphabétique. Répétable. |
+| `cfg_dir` | chemin | Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers compris, dans l'ordre alphabétique. Répétable. Un sous-dossier illisible est ignoré, avec un avertissement. |
 | `cfg_file` | chemin | Fichier chargé. Répétable. |
 | `resource_file` | chemin | Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un dossier chargé par `cfg_dir`, comme `resource.d`. |
 | `triggers_dir` | chemin | Dossier de fichiers `.trig`, sous-dossiers compris : voir `trigger_name` d'un [hôte](objet-host.md). Répétable. L'arbiter écrit l'avertissement « Guessing the property triggers_dir type », sans conséquence. |
