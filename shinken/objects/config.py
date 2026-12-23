@@ -1931,7 +1931,7 @@ class Config(Item):
                          self.conflict_policy)
 
         # These ones do not show the errors of their container below
-        for container in (self.modules, self.timeperiods):
+        for container in (self.modules, self.timeperiods, self.triggers):
             for err in container.configuration_errors:
                 r = False
                 logger.error("[config] %s", err)

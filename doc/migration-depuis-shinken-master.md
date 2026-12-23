@@ -40,6 +40,7 @@ Ce guide décrit le remplacement d'une installation du projet d'origine
 | encodage des `.cfg` | latin-1 toléré | UTF-8 ; un fichier latin-1 est encore lu, avec un avertissement | le convertir |
 | rechargement | `/etc/init.d/shinken reload` | `shinken-reload`, qui vérifie la configuration, puis redémarre l'arbiter | commandes `reload-shinken` et `restart-shinken` à reprendre |
 | Livestatus | adresse et commandes ouvertes | même protocole ; le fichier fourni n'écoute que sur `127.0.0.1` ; `allowed_hosts` et `allow_commands` limitent l'accès | voir [connecter Thruk](thruk/02-connexion-livestatus.md) |
+| triggers (`trigger`, fichiers `.trig`) | code Python 2 | code Python 3 | corriger ceux que la vérification refuse : `except X as e`, `print(…)` |
 | `shinken-arbiter --migrate` | outil de conversion | supprimé | |
 
 ### Des erreurs ignorées sont maintenant refusées

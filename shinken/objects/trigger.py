@@ -30,6 +30,7 @@ from shinken.objects.item import Item, Items
 from shinken.property import BoolProp, StringProp
 from shinken.log import logger
 from shinken.trigger_functions import objs, trigger_functions, set_value
+from shinken.util import read_text_file
 
 
 class Trigger(Item):
@@ -54,7 +55,8 @@ class Trigger(Item):
             return 'UnnamedTrigger'
 
     def compile(self):
-        self.code_bin = compile(self.code_src, "<irc>", "exec")
+        # The name is what a traceback shows
+        self.code_bin = compile(self.code_src, "<trigger %s>" % self.trigger_name, "exec")
 
     # ctx is the object we are evaluating the code. In the code
     # it will be "self".
@@ -97,19 +99,31 @@ class Triggers(Items):
                 if re.search(r"\.trig$", file):
                     p = os.path.join(root, file)
                     try:
-                        with open(p, 'r', encoding='utf-8') as fd:
-                            buf = fd.read()
+                        buf = read_text_file(p)
                     except OSError as exp:
                         logger.error("Cannot open trigger file '%s' for reading: %s", p, exp)
                         # ok, skip this one
                         continue
-                    self.create_trigger(buf, file[:-5])
+                    self.create_trigger(buf, file[:-5], "in %s" % p)
 
-    # Create a trigger from the string src, and with the good name
-    def create_trigger(self, src, name):
+    def create_trigger(self, src, name, source=None):
+        """Create a trigger from its code, and report the code that is not valid.
+
+        :param src:    the code
+        :param name:   the name of the trigger
+        :param source: where the code comes from, for the administrator. The name
+                       of the trigger by default
+        """
         # Ok, go compile the code
         t = Trigger({'trigger_name': name, 'code_src': src})
-        t.compile()
+        try:
+            t.compile()
+        except (SyntaxError, ValueError) as exp:  # ValueError: a null character
+            err = "the code of the trigger %s is not valid Python 3, line %s: %s" % \
+                  (source or name, getattr(exp, 'lineno', None) or '?', getattr(exp, 'msg', exp))
+            # The services of one definition have the same trigger
+            if err not in self.configuration_errors:
+                self.configuration_errors.append(err)
         # Ok, add it
         self[t.id] = t
         return t

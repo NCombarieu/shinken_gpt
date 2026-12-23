@@ -694,7 +694,10 @@ Like temporary attributes such as "imported_from", etc.. """
             # Change on the fly the characters
             src = src.replace(r'\n', '\n').replace(r'\t', '\t')
             t = triggers.create_trigger(src,
-                                        'inner-trigger-' + self.__class__.my_type + str(self.id))
+                                        'inner-trigger-' + self.__class__.my_type + str(self.id),
+                                        "of the %s '%s' in %s" % (
+                                            self.__class__.my_type, self.get_name(),
+                                            getattr(self, 'imported_from', 'unknown')))
             if t:
                 # Maybe the trigger factory give me a already existing trigger,
                 # so my name can be dropped
