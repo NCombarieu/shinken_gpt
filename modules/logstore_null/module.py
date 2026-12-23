@@ -59,7 +59,8 @@ class LiveStatusLogStoreNull(BaseModule):
         pass
 
     def open(self):
-        logger.info("[Logstore Null] Open LiveStatusLogStoreNull ok")
+        # Each query of a client opens it
+        logger.debug("[Logstore Null] Open LiveStatusLogStoreNull ok")
 
     def close(self):
         pass

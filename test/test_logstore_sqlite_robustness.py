@@ -19,7 +19,9 @@ from unittest import mock
 
 import livestatus_testlib as lib
 
+import logstore_null.module as logstore_null
 from shinken.modulesmanager import ModulesManager
+from shinken.objects.module import Module
 
 
 class LogStoreTest(lib.LivestatusTest):
@@ -145,6 +147,20 @@ class TestExternalLogStore(unittest.TestCase):
         self.assertNotEqual(LOGCLASS_INVALID, Logline(line='[1] EXTERNAL COMMAND: X').logclass)
         self.assertEqual(LOGCLASS_INVALID, Logline(line='[1] ?').logclass)
         self.assertEqual(0, LiveStatusStack().qsize())
+
+
+class TestNullLogStore(LogStoreTest):
+
+    def test_nothing_in_the_log_for_a_query(self):
+        store = logstore_null.get_instance(Module({'module_name': 'null',
+                                                   'module_type': 'logstore_null'}))
+        broker = self.make_broker(store=store)
+        with self.assertLogs('Shinken', 'DEBUG') as logs:
+            for _ in range(3):
+                store.open()
+                self.assertEqual('\n', self.ask(broker, 'GET log\nColumns: message\n\n'))
+                store.close()
+        self.assertEqual([], [line for line in logs.output if not line.startswith('DEBUG')])
 
 
 class TestDamagedDatabase(LogStoreTest):
