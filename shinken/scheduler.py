@@ -148,10 +148,10 @@ class Scheduler(object):
         self.reactionners = {}
 
 
+    # The results that wait stay: during a reload, the satellites give the ones of the
+    # notifications that are in progress, and the retention gives us these ones back
     def reset(self):
         self.must_run = True
-        with self.waiting_results_lock:
-            del self.waiting_results[:]
         for o in self.checks, self.actions, self.downtimes,\
                 self.contact_downtimes, self.comments,\
                 self.brokers:
@@ -1416,6 +1416,12 @@ class Scheduler(object):
                 }
         b = Brok('program_status', data)
         return b
+
+
+    # They are for a configuration that we do not have any more
+    def forget_results(self):
+        with self.waiting_results_lock:
+            self.waiting_results = []
 
 
     # Called every 1sec to consume every result in services or hosts

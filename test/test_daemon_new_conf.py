@@ -203,6 +203,7 @@ class TestNewConf(FakeSatellitesTest):
         def hook_point(name):
             if name == 'save_retention':
                 self.retention = pickle.dumps(app.sched.get_retention_data())
+                self.after_save()
             elif name == 'load_retention' and self.retention:
                 app.sched.restore_retention_data(pickle.loads(self.retention))
         with mock.patch.object(app, 'handleRequests', handle_requests), \
@@ -215,6 +216,10 @@ class TestNewConf(FakeSatellitesTest):
         app.interface.run_external_commands(
             ['[%d] PROCESS_HOST_CHECK_RESULT;host-%d;%d;result' % (time.time(), i, state)
              for i in range(4)])
+
+    @staticmethod
+    def after_save():
+        """What comes when the scheduler has just saved its retention"""
 
     def test_last_passive_results_of_the_scheduler(self):
         """Received just before a reload, a stop, or the order to give the configuration back"""
@@ -241,6 +246,45 @@ class TestNewConf(FakeSatellitesTest):
         """Give the notifications to the reactionner"""
         return [a for a in app.sched.get_to_run_checks(do_actions=True, worker_name='reactionner-1')
                 if a.is_a == 'notification']
+
+    def test_notification_that_ends_during_a_reload(self):
+        """The reactionner gives its result while the scheduler loads its new configuration"""
+        self.retention = None
+        app = self.create('scheduler-master')
+        self.put_conf(app, 'scheduler-master')
+        sent = []
+
+        def after_save():
+            for notification in sent:
+                notification.status, notification.exit_status = 'done', 0
+                notification.check_time = time.time()
+                del notification.ref, notification.contact
+            app.ichecks.put_results(sent)
+        self.after_save = after_save
+        self.run_scheduler(app, lambda: self.send_results(app, 2), lambda: None,
+                           lambda: self.send_results(app, 2), lambda: None,
+                           lambda: sent.extend(self.get_notifications(app)),
+                           lambda: self.put_conf(app, 'scheduler-master'))
+        self.assertEqual(4, len(sent))
+        self.after_save = lambda: None
+        again = []
+        # Without its result, a notification is sent again after time_to_orphanage
+        turns = [lambda: again.extend(self.get_notifications(app))] * 700
+        hosts = self.run_scheduler(app, *turns, app.sched.die)
+        self.assertEqual([], again)
+        self.assertEqual({(1, True)}, {
+            (h.current_notification_number, h.last_notification > 0) for h in hosts.values()})
+
+    def test_results_for_a_configuration_that_was_given_back(self):
+        """A spare scheduler that waits, maybe for days"""
+        app = self.create('scheduler-master')
+        app.sched.waiting_results = [mock.Mock()]
+        with mock.patch.object(app, 'handleRequests') as handle_requests:
+            handle_requests.side_effect = lambda timeout: (
+                self.put_conf(app, 'scheduler-master') or (0, [], 0))
+            with mock.patch.object(app.sched, 'run'):
+                app.do_loop_turn()
+        self.assertEqual([], app.sched.waiting_results)
 
     def test_signal_during_the_load_of_the_scheduler(self):
         """load_conf() prepares the scheduler to run: the signal must not be lost"""
