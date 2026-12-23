@@ -43,9 +43,9 @@ Un hôte du groupe sans macro `_DISQUES` ne reçoit aucun de ces services.
 | Élément | Signification |
 |---|---|
 | `duplicate_foreach _NOM` | nom de la macro personnalisée de l'**hôte** qui porte la liste |
-| `cle$(valeur)$` | un élément ; les éléments sont séparés par des virgules |
+| `cle$(valeur)$` | un élément ; les éléments sont séparés par des virgules, et un élément vide est ignoré |
 | `cle$(v1)$$(v2)$` | plusieurs valeurs pour un élément : `$VALUE1$`, `$VALUE2$`… |
-| `cle` seule | élément sans valeur : utilise `default_value` du service, vide si elle n'est pas définie |
+| `cle` seule | élément sans valeur : utilise `default_value` du service. Sans elle, la valeur est vide, avec un avertissement si le service l'utilise |
 | `$KEY$` | la clé ; utilisable dans `service_description`, `display_name`, `check_command`, `event_handler`, `service_dependencies` |
 | `$VALUE$` | la (première) valeur, aux mêmes endroits sauf `service_description` |
 | `_!NOM` (sur l'hôte) | clés à retirer de la liste `_NOM`, séparées par des virgules : utile quand la liste vient d'un modèle |
@@ -82,9 +82,17 @@ Avec plusieurs valeurs, chaque élément porte ses propres seuils :
 `shinken-arbiter -v` refuse une plage invalide. Le nombre de services créés
 apparaît dans la ligne `Checked N services`.
 
-Il ne voit **pas** une valeur mal fermée (`donnees$(/srv/data`) ni une valeur
-manquante : le service est créé avec un nom étrange ou un argument vide.
-Regardez donc la liste des services de l'hôte après le rechargement :
+Trois fautes ne donnent qu'un `WARNING`, sur l'hôte. Les services sont quand
+même créés, avec un nom étrange, un argument vide, ou sans une partie de la
+liste :
+
+| Avertissement | Cause |
+|---|---|
+| `'donnees$(/srv/data' in _DISQUES is not well written` | valeur mal fermée, ou virgule oubliée entre deux éléments |
+| `the service … uses $VALUE$, but these keys of _DISQUES do not give it: …` | élément sans valeur, et service sans `default_value` |
+| `the '+' of _DISQUES is a part of its first key` | `+` ne s'ajoute pas à la liste du modèle : une macro personnalisée la remplace toujours. Écrire la liste entière |
+
+Pour voir les services créés après le rechargement :
 
 ```bash
 printf 'GET services\nColumns: description check_command\nFilter: host_name = srv-bdd-01\n\n' | nc -N 127.0.0.1 50000

@@ -40,7 +40,7 @@ from shinken.autoslots import AutoSlots
 from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
-    is_complex_expr
+    is_complex_expr, split_key_values
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
     CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
@@ -560,6 +560,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # 'criticitymodulations':    'business_impact_modulations',
     }
 
+    # Where duplicate_foreach replaces $KEY$ and $VALUE$, with service_dependencies
+    expandables = ('check_command', 'display_name', 'aggregation', 'event_handler')
+
 #######
 #                   __ _                       _   _
 #                  / _(_)                     | | (_)
@@ -813,6 +816,50 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # And the parent/child dep lists too
         srv.register_son_in_parent_child_dependencies(self)
 
+    def warn_about_key_values(self, host, prop, entry, not_entry):
+        """Warn about what is probably a mistake in the lists of a duplicate_foreach.
+
+        It is never an error: such lists have always been accepted.
+
+        :param host:      the host that has the lists. It keeps the warnings
+        :param prop:      the name of its custom property
+        :param entry:     the list of the keys
+        :param not_entry: the list of the keys to exclude
+        """
+        warnings = []
+        for (name, text) in ((prop, entry), ('_!' + prop[1:], not_entry)):
+            if text.startswith('+'):
+                warnings.append("the '+' of %s is a part of its first key: a custom macro cannot "
+                                "be added to the one of a template, write the whole list" % name)
+
+        used = set(re.findall(r'\$(VALUE\d*)\$', ' '.join(
+            [getattr(self, expandable, '') for expandable in self.expandables] +
+            getattr(self, 'service_dependencies', []))))
+        missing = {}
+        for (key, values) in split_key_values(entry):
+            if key.strip() in strip_and_uniq(not_entry.split(',')):
+                continue
+            # A $( in a key or in a value is the one of another value, badly closed
+            closed = re.match(r'(?:\s*\$\((?:(?!\$\(|\)\$).)*\)\$)*\s*$', values)
+            if not closed or not key.strip() or '$(' in key or ')$' in key:
+                warnings.append("'%s' in %s is not well written: an element is key$(value)$, "
+                                "and a comma separates it from the next one"
+                                % ((key + values).strip(), prop))
+                continue
+            nb_values = values.count(')$')
+            given = {'VALUE%d' % (i + 1) for i in range(nb_values)}
+            if nb_values or hasattr(self, 'default_value'):
+                given.update(('VALUE', 'VALUE1'))
+            for name in used - given:
+                missing.setdefault(name, []).append(key.strip())
+        for (name, keys) in sorted(missing.items()):
+            warnings.append("the service '%s' uses $%s$, but these keys of %s do not give it: %s"
+                            % (self.get_name(), name, prop, ', '.join(keys)))
+        for warning in warnings:
+            # Several services can use the same list
+            if warning not in host.configuration_warnings:
+                host.configuration_warnings.append(warning)
+
     def duplicate(self, host):
         ''' For a given host, look for all copy we must create for for_each property
         :type host: shinken.objects.host.Host
@@ -830,8 +877,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         entry = host.customs[prop]
         # Look at the list of the key we do NOT want maybe,
         # for _disks it will be _!disks
-        not_entry = host.customs.get('_' + '!' + prop[1:], '').split(',')
-        not_keys = strip_and_uniq(not_entry)
+        not_entry = host.customs.get('_' + '!' + prop[1:], '')
+        not_keys = strip_and_uniq(not_entry.split(','))
+        self.warn_about_key_values(host, prop, entry, not_entry)
 
         default_value = getattr(self, 'default_value', '')
         # Transform the generator string to a list
@@ -863,12 +911,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                             new_s.service_description = self.service_description.replace(
                                 '$' + key + '$', safe_key_value
                             )
-                    # Here is a list of property where we will expand the $KEY$ by the value
-                    _the_expandables = ['check_command',
-                                        'display_name',
-                                        'aggregation',
-                                        'event_handler']
-                    for prop in _the_expandables:
+                    for prop in self.expandables:
                         if hasattr(self, prop):
                             # here we can replace VALUE, VALUE1, VALUE2,...
                             setattr(new_s, prop, getattr(new_s, prop).replace('$' + key + '$',

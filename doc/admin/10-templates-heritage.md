@@ -88,6 +88,10 @@ define host {
 `srv-bdd-01` a pour groupes de contacts `admins,dba`. Le modèle peut aussi
 utiliser `+` : la valeur s'ajoute alors à celle du modèle suivant.
 
+`+` ne vaut que pour les directives de type liste. Dans une directive simple ou
+une macro personnalisée (`_TELEPHONE  +33100000000`), c'est un caractère comme
+un autre.
+
 ## Annuler une valeur héritée (`null`)
 
 La valeur spéciale `null` efface une directive héritée qui contient un nom ou

@@ -86,5 +86,84 @@ define service{
         self.assert_refused('[host::h1]', "'_PORTS'", 'eth[5-3]')
 
 
+class TestDoubtfulLists(ConfFromText):
+    """What is probably a mistake gives a warning, and the services are still created."""
+
+    def warnings(self, disks, check='check!$VALUE$', service='', host=''):
+        self.load("""
+define host{
+    name                tpl
+    register            0
+    _DISKS              a$(1)$,b$(2)$
+}
+define host{
+    use                 tpl,gen-host
+    host_name           h1
+    _DISKS              %s
+    %s
+}
+define service{
+    use                 gen-service
+    host_name           h1
+    service_description disk $KEY$
+    duplicate_foreach   _disks
+    check_command       %s
+    %s
+}
+""" % (disks, host, check, service))
+        self.assert_correct()
+        return [line.split('[host::h1] ')[1] for line in self.logs().splitlines()
+                if 'WARNING' in line and 'DISKS' in line]
+
+    def test_good_lists(self):
+        for disks in ('a$(1)$', 'a$(1)$$(2)$', 'a$(1)$ $(2)$ , b $(3)$', 'a$(x,(y) $USER1$)$',
+                      'a$($HOSTADDRESS$)$$($USER1$)$', 'a$()$', '[C]$(1)$', 'a[1-2]$(1)$'):
+            with self.subTest(disks=disks):
+                self.assertEqual([], self.warnings(disks))
+        self.assertEqual([], self.warnings('a$(1)$$(2)$', 'check!$VALUE1$!$VALUE2$'))
+        self.assertEqual([], self.warnings('a,b', 'check!$KEY$'))
+        self.assertEqual([], self.warnings('a,b', service='default_value 5'))
+
+    def test_plus(self):
+        warning, = self.warnings('+c$(3)$')
+        self.assertIn("the '+' of _DISKS", warning)
+        self.assertIn('write the whole list', warning)
+        self.assertEqual(['disk +c'], self.names(self.conf.services))
+        warning, = self.warnings('c$(3)$', host='_!DISKS +d')
+        self.assertIn("the '+' of _!DISKS", warning)
+
+    def test_value_not_closed(self):
+        for disks, element in (('a$(1)$,b$(2', 'b$(2'), ('b(2)$', 'b(2)$'), ('b$(2)', 'b$(2)'),
+                               # The next element is lost
+                               ('a$(1, b$(2)$', 'a$(1, b$(2)$'),
+                               ('a$(1)$$(2$, b$(3)$', 'a$(1)$$(2$, b$(3)$'),
+                               ('a$(1)$ b$(2)$, c$(3)$', 'a$(1)$ b$(2)$'),
+                               ('$(1)$', '$(1)$')):
+            with self.subTest(disks=disks):
+                warning, = self.warnings(disks)
+                self.assertIn("'%s' in _DISKS is not well written" % element, warning)
+
+    def test_missing_value(self):
+        warning, = self.warnings('a$(1)$,b,c[1-2]')
+        self.assertIn("the service 'disk $KEY$' uses $VALUE$, but these keys of _DISKS do not "
+                      "give it: b, c[1-2]", warning)
+        warning, = self.warnings('a$(1)$$(2)$,b', 'check!$VALUE1$!$VALUE2$', 'default_value 5')
+        self.assertIn("uses $VALUE2$, but these keys of _DISKS do not give it: b", warning)
+        # Not for a key that is excluded
+        self.assertEqual([], self.warnings('a$(1)$,b', host='_!DISKS b'))
+
+    def test_one_warning_for_several_services(self):
+        warning, = self.warnings('a$(1', service="""
+}
+define service{
+    use                 gen-service
+    host_name           h1
+    service_description inodes $KEY$
+    duplicate_foreach   _disks
+    check_command       check!$VALUE$
+""")
+        self.assertIn('is not well written', warning)
+
+
 if __name__ == '__main__':
     unittest.main()
