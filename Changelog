@@ -321,6 +321,8 @@ Shinken ChangeLog
              un scheduler est ajouté ou retiré dans un autre realm.
         Fix: un poller ou un reactionner passif ne travaille plus pour un scheduler que
              l'arbiter a remplacé.
+        Fix: un poller ou un reactionner ne s'arrête plus quand l'arbiter lui redonne un
+             scheduler, puis le remplace aussitôt.
         Fix: fuite de mémoire de l'arbiter due au lien vers l'arbiter de secours.
         Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
              daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
