@@ -19,7 +19,7 @@
 
 import unittest
 
-from fake_satellites import TIMEOUT, FakeSatellitesTest
+from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest, daemon
 
 
 class TestSchedulerFailover(FakeSatellitesTest):
@@ -85,13 +85,11 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual([], self.spare.confs)
 
     def test_master_that_is_back_is_put_to_sleep(self):
-        managed = dict(self.master.managed)
-        self.kill('scheduler-master')
+        # It is only the network, it still manages its configuration
+        self.master.error = REFUSED
         self.tick(63)
         self.assertEqual('scheduler-spare', self.manager())
-        self.start('scheduler-master')
-        # It was only the network
-        self.master.managed = managed
+        self.master.error = None
         self.tick(60)
         self.assertEqual({}, self.master.managed)
         self.assertEqual('scheduler-spare', self.manager())
@@ -100,6 +98,67 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.tick(63)
         self.assertEqual('scheduler-master', self.manager())
         self.assertEqual(2, len(self.master.confs))
+
+
+class TestDegradedCluster(FakeSatellitesTest):
+    """A daemon that is stopped for days is not a reason to work at each turn"""
+
+    objects = (FakeSatellitesTest.objects + daemon('poller', 'poller-2', 7771)
+               + daemon('receiver', 'receiver-1', 7773))
+
+    def setUp(self):
+        super().setUp()
+        self.log.load_obj(self.sched)
+        self.tick()
+        self.kill('poller-2')
+        self.tick(70)
+
+    def test_logs_and_requests_are_bounded(self):
+        self.assertEqual(1, len(self.get_log_match('Missing satellite poller')))
+        daemons = [d for name, d in self.daemons.items() if name != 'arbiter-spare']
+        nb_confs = [len(d.confs) for d in daemons]
+        self.clear_logs()
+        self.tick(300)
+        self.assertEqual([], self.get_log_match('(?i)dispatch|satellite|configuration|trying'))
+        self.assertEqual(nb_confs, [len(d.confs) for d in daemons])
+        self.assertEqual(0, self.daemons['poller-1'].count('wait_new_conf'))
+
+    def test_attempts_are_spaced(self):
+        """The poller refuses its configuration: we do not insist at each turn"""
+        self.daemons['poller-2'].answers['put_conf'] = TIMEOUT
+        self.start('poller-2')
+        self.tick(60)
+        before = self.daemons['poller-2'].count('put_conf')
+        self.tick(60)
+        self.assertTrue(5 <= self.daemons['poller-2'].count('put_conf') - before <= 13)
+        self.daemons['poller-2'].answers = {}
+        self.tick(60)
+        self.assertEqual(1, len(self.daemons['poller-2'].confs[1:]))
+
+    def test_return_to_normal(self):
+        poller = self.daemons['poller-2']
+        self.start('poller-2')
+        self.tick_until(lambda: self.link('poller-2').alive, 61)
+        # At the same turn
+        self.assertEqual(2, len(poller.confs))
+        self.tick()
+        self.assertTrue(self.dispatcher.dispatch_ok)
+        self.assertEqual(1, len(self.get_log_match('Enough satellites poller')))
+        self.kill('poller-2')
+        self.tick(70)
+        self.assertEqual(2, len(self.get_log_match('Missing satellite poller')))
+
+    def test_failover_is_not_delayed(self):
+        """Something else is missing, and we have just tried to give it"""
+        self.link('poller-1').last_check = 0
+        self.daemons['poller-1'].managed = {}
+        self.tick()
+        self.assertEqual(2, len(self.daemons['poller-1'].confs))
+        self.kill('scheduler-master')
+        self.tick_until(lambda: not self.link('scheduler-master').alive, 70)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual(3, len(self.daemons['poller-1'].confs))
+        self.assertEqual(1, len(self.get_log_match('had the configuration 0 but is dead')))
 
 
 if __name__ == '__main__':

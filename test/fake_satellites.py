@@ -48,6 +48,7 @@ class FakeDaemon:
         self.answers = {}
         # Configuration id -> push flavor
         self.managed = {}
+        self.got_conf = False
         self.confs = []
 
     def answer(self, path, args):
@@ -63,19 +64,20 @@ class FakeDaemon:
             # JSON only has texts for the keys
             return {str(cfg_id): flavor for cfg_id, flavor in self.managed.items()}
         if path in ('have_conf', 'got_conf'):
-            return bool(self.managed)
+            return self.got_conf
         if path == 'put_conf':
             conf = args['conf']
             self.confs.append(conf)
+            self.got_conf = True
             if isinstance(conf, bytes):  # the whole configuration, for a spare arbiter
-                self.managed = {0: None}
+                pass
             elif 'instance_name' in conf:  # a scheduler has only one
                 self.managed = {0: conf['push_flavor']}
             else:
                 self.managed.update({cfg_id: sched['push_flavor']
                                      for cfg_id, sched in conf['schedulers'].items()})
         elif path == 'wait_new_conf':
-            self.managed = {}
+            self.managed, self.got_conf = {}, False
         elif path == 'get_external_commands':
             return pickle.dumps([])
         return None
@@ -129,6 +131,7 @@ class FakeSatellitesTest(ConfFromText):
         """The process of the daemon dies: its port is closed"""
         self.daemons[name].error = REFUSED
         self.daemons[name].managed = {}
+        self.daemons[name].got_conf = False
 
     def start(self, name):
         self.daemons[name].error = None

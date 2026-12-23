@@ -43,6 +43,10 @@ random.seed()
 # Dispatcher Class
 class Dispatcher:
 
+    # Seconds before the same attempt is done again: maybe a daemon refused its
+    # configuration for a reason that we do not see
+    RETRY_INTERVAL = 5
+
     # Load all elements, set them as not assigned
     # and add them to elements, so loop will be easier :)
     def __init__(self, conf, arbiter):
@@ -96,6 +100,11 @@ class Dispatcher:
         # Some flag about dispatch need or not
         self.dispatch_ok = False
         self.first_dispatch_done = False
+        # The last attempt that did not solve everything: its time and what it
+        # depended on
+        self.last_attempt = None
+        # Subject -> what we said about it, see log_change
+        self.last_logs = {}
 
         # Prepare the satellites confs
         for satellite in self.satellites:
@@ -113,6 +122,20 @@ class Dispatcher:
         # Same for receivers
         for rec in self.receivers:
             rec.need_conf = True
+
+
+    # A problem is found again at each turn: log it when it appears or changes
+    def log_change(self, log, subject, message, *args):
+        text = message % args
+        if self.last_logs.get(subject) != text:
+            self.last_logs[subject] = text
+            log(text)
+
+
+    # Log the end of a problem, if there was one
+    def log_end(self, subject, message, *args):
+        if self.last_logs.pop(subject, None) is not None:
+            logger.info(message, *args)
 
 
     # checks alive elements
@@ -163,7 +186,8 @@ class Dispatcher:
                 sched = r.confs[cfg_id].assigned_to
                 if sched is None:
                     if self.first_dispatch_done:
-                        logger.info("Scheduler configuration %d is unmanaged!!", cfg_id)
+                        self.log_change(logger.warning, ('unmanaged', cfg_id),
+                                        "Scheduler configuration %d is unmanaged!!", cfg_id)
                     self.dispatch_ok = False
                 else:
                     if not sched.alive:
@@ -194,18 +218,23 @@ class Dispatcher:
                     for kind in ('reactionner', 'poller', 'broker', 'receiver'):
                         # We must have the good number of satellite or we are not happy
                         # So we are sure to raise a dispatch every loop a satellite is missing
-                        if (len(r.to_satellites_managed_by[kind][cfg_id])
-                                < r.get_nb_of_must_have_satellites(kind)):
-                            logger.warning("Missing satellite %s for configuration %d:",
-                                           kind, cfg_id)
+                        missing = (r.get_nb_of_must_have_satellites(kind)
+                                   - len(r.to_satellites_managed_by[kind][cfg_id]))
+                        subject = ('missing', r.get_name(), kind, cfg_id)
+                        if missing <= 0:
+                            self.log_end(subject, "[%s] Enough satellites %s for configuration %d",
+                                         r.get_name(), kind, cfg_id)
+                        else:
+                            self.log_change(logger.warning, subject,
+                                            "[%s] Missing satellite %s for configuration %d: %d",
+                                            r.get_name(), kind, cfg_id, missing)
 
                             # TODO: less violent! Must only resent to who need?
                             # must be caught by satellite who sees that
                             # it already has the conf (hash) and do nothing
                             self.dispatch_ok = False  # so we will redispatch all
                             r.to_satellites_need_dispatch[kind][cfg_id] = True
-                            r.to_satellites_managed_by[kind][cfg_id] = []
-                        for satellite in r.to_satellites_managed_by[kind][cfg_id]:
+                        for satellite in list(r.to_satellites_managed_by[kind][cfg_id]):
                             # Maybe the sat was marked as not alive, but still in
                             # to_satellites_managed_by. That means that a new dispatch
                             # is needed
@@ -225,7 +254,8 @@ class Dispatcher:
                                                r.get_name(), kind, satellite.get_name())
                                 self.dispatch_ok = False  # so we will redispatch all
                                 r.to_satellites_need_dispatch[kind][cfg_id] = True
-                                r.to_satellites_managed_by[kind][cfg_id] = []
+                                # The others keep their job until the dispatch
+                                r.to_satellites_managed_by[kind][cfg_id].remove(satellite)
                 # At the first pass, there is no cfg_id in to_satellites_managed_by
                 except KeyError:
                     pass
@@ -347,6 +377,21 @@ class Dispatcher:
         return scheds
 
 
+    # What an attempt to dispatch depends on: who can take a configuration, what has
+    # to be given and who has it
+    def get_dispatch_state(self):
+        reachable = [(elt.get_my_type(), elt.get_name()) for elt in self.elements
+                     if elt.alive and elt.reachable]
+        unassigned = [cfg_id for cfg_id, cfg in self.conf.confs.items() if not cfg.is_assigned]
+        needs = [(r.get_name(), kind, cfg_id,
+                  [sat.get_name() for sat in r.to_satellites_managed_by[kind][cfg_id]])
+                 for r in self.realms
+                 for kind, need_dispatch in r.to_satellites_need_dispatch.items()
+                 for cfg_id, needed in need_dispatch.items() if needed]
+        receivers = [rec.get_name() for rec in self.receivers if rec.need_conf]
+        return reachable, unassigned, needs, receivers
+
+
     # Manage the dispatch
     # REF: doc/shinken-conf-dispatching.png (3)
     def dispatch(self):
@@ -354,13 +399,27 @@ class Dispatcher:
         self.first_dispatch_done = True
 
         # If no needed to dispatch, do not dispatch :)
-        if not self.dispatch_ok:
+        if self.dispatch_ok:
+            self.last_attempt = None
+        else:
+            # A satellite can be missing for days: the attempt that did not work
+            # is done again when something changed, or a little later
+            now = time.monotonic()
+            state = self.get_dispatch_state()
+            same_attempt = self.last_attempt is not None and self.last_attempt[1] == state
+            if same_attempt and now - self.last_attempt[0] < self.RETRY_INTERVAL:
+                return
+            self.last_attempt = (now, state)
+            # What we already said about this attempt
+            log_attempt = logger.debug if same_attempt else logger.info
+            nb_dispatched = 0
+
             for r in self.realms:
                 conf_to_dispatch = [cfg for cfg in r.confs.values() if not cfg.is_assigned]
                 nb_conf = len(conf_to_dispatch)
                 if nb_conf > 0:
-                    logger.info("Dispatching Realm %s", r.get_name())
-                    logger.info('[%s] Dispatching %d/%d configurations',
+                    log_attempt("Dispatching Realm %s", r.get_name())
+                    log_attempt('[%s] Dispatching %d/%d configurations',
                                 r.get_name(), nb_conf, len(r.confs))
 
                 # Now we get in scheds all scheduler of this realm and upper so
@@ -370,7 +429,7 @@ class Dispatcher:
                 if nb_conf > 0:
                     print_string = '[%s] Schedulers order: %s' % (
                         r.get_name(), ','.join([s.get_name() for s in scheds]))
-                    logger.info(print_string)
+                    log_attempt(print_string)
 
                 # Try to send only for alive members
                 scheds = [s for s in scheds if s.alive]
@@ -378,11 +437,11 @@ class Dispatcher:
                 # Now we do the real job
                 # every_one_need_conf = False
                 for conf in conf_to_dispatch:
-                    logger.info('[%s] Dispatching configuration %s', r.get_name(), conf.id)
+                    log_attempt('[%s] Dispatching configuration %s', r.get_name(), conf.id)
 
                     # If there is no alive schedulers, not good...
                     if len(scheds) == 0:
-                        logger.info('[%s] but there a no alive schedulers in this realm!',
+                        log_attempt('[%s] but there a no alive schedulers in this realm!',
                                     r.get_name())
 
                     # we need to loop until the conf is assigned
@@ -400,10 +459,10 @@ class Dispatcher:
                                 r.to_satellites_managed_by[kind][cfg_id] = []
                             break
 
-                        logger.info('[%s] Trying to send conf %d to scheduler %s',
+                        log_attempt('[%s] Trying to send conf %d to scheduler %s',
                                     r.get_name(), conf.id, sched.get_name())
                         if not sched.need_conf:
-                            logger.info('[%s] The scheduler %s do not need conf, sorry',
+                            log_attempt('[%s] The scheduler %s do not need conf, sorry',
                                         r.get_name(), sched.get_name())
                             continue
 
@@ -451,6 +510,8 @@ class Dispatcher:
 
                         logger.info('[%s] Dispatch OK of conf in scheduler %s',
                                     r.get_name(), sched.get_name())
+                        nb_dispatched += 1
+                        self.last_logs.pop(('unmanaged', conf.id), None)
 
                         sched.conf = conf
                         sched.push_flavor = conf.push_flavor
@@ -477,10 +538,13 @@ class Dispatcher:
             conf_to_dispatch = [cfg for cfg in self.conf.confs.values() if not cfg.is_assigned]
             nb_missed = len(conf_to_dispatch)
             if nb_missed > 0:
-                logger.warning("All schedulers configurations are not dispatched, %d are missing",
-                               nb_missed)
+                self.log_change(logger.warning, 'schedulers',
+                                "All schedulers configurations are not dispatched, %d are missing",
+                                nb_missed)
             else:
-                logger.info("OK, all schedulers configurations are dispatched :)")
+                if nb_dispatched > 0:
+                    logger.info("OK, all schedulers configurations are dispatched :)")
+                self.last_logs.pop('schedulers', None)
                 self.dispatch_ok = True
 
             # Sched without conf in a dispatch ok are set to no need_conf
@@ -538,10 +602,11 @@ class Dispatcher:
                             for satellite in satellites:
                                 satellite_string += '%s (spare:%s), ' % (
                                     satellite.get_name(), str(satellite.spare))
-                            logger.info(satellite_string)
+                            log_attempt(satellite_string)
 
                             # Now we dispatch cfg to every one ask for it
                             nb_cfg_sent = 0
+                            r.to_satellites_managed_by[kind][cfg_id] = []
                             for satellite in satellites:
                                 # Send only if we need, and if we can
                                 if (nb_cfg_sent < r.get_nb_of_must_have_satellites(kind) and
@@ -558,21 +623,22 @@ class Dispatcher:
                                     # Maybe this satellite already got this configuration,
                                     # so skip it
                                     if satellite.do_i_manage(cfg_id, flavor):
-                                        logger.info('[%s] Skipping configuration %d send '
+                                        log_attempt('[%s] Skipping configuration %d send '
                                                     'to the %s %s: it already got it',
                                                     r.get_name(), cfg_id, kind,
                                                     satellite.get_name())
                                         is_sent = True
                                     else:  # ok, it really need it :)
-                                        logger.info('[%s] Trying to send configuration to %s %s',
+                                        log_attempt('[%s] Trying to send configuration to %s %s',
                                                     r.get_name(), kind, satellite.get_name())
                                         is_sent = satellite.put_conf(satellite.cfg)
+                                        if is_sent:
+                                            logger.info('[%s] Dispatch OK of configuration %s '
+                                                        'to %s %s', r.get_name(), cfg_id, kind,
+                                                        satellite.get_name())
 
                                     if is_sent:
                                         satellite.active = True
-                                        logger.info('[%s] Dispatch OK of configuration %s to %s %s',
-                                                    r.get_name(), cfg_id, kind,
-                                                    satellite.get_name())
                                         # We change the satellite configuration, update our data
                                         satellite.known_conf_managed_push(cfg_id, flavor)
 
@@ -604,19 +670,21 @@ class Dispatcher:
             for r in self.realms:
                 for rec in r.receivers:
                     if rec.need_conf:
-                        logger.info('[%s] Trying to send configuration to receiver %s',
+                        log_attempt('[%s] Trying to send configuration to receiver %s',
                                     r.get_name(), rec.get_name())
                         is_sent = False
                         if rec.reachable:
                             is_sent = rec.put_conf(rec.cfg)
                         else:
-                            logger.info('[%s] Skyping configuration sent to offline receiver %s',
+                            log_attempt('[%s] Skyping configuration sent to offline receiver %s',
                                         r.get_name(), rec.get_name())
                         if is_sent:
                             rec.active = True
                             rec.need_conf = False
+                            self.last_logs.pop(('receiver', rec.get_name()), None)
                             logger.info('[%s] Dispatch OK of configuration to receiver %s',
                                         r.get_name(), rec.get_name())
                         else:
-                            logger.error('[%s] Dispatching failed for receiver %s',
-                                         r.get_name(), rec.get_name())
+                            self.log_change(logger.error, ('receiver', rec.get_name()),
+                                            '[%s] Dispatching failed for receiver %s',
+                                            r.get_name(), rec.get_name())

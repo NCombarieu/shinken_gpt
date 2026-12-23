@@ -521,6 +521,7 @@ class ShinkenTest(unittest.TestCase):
         res = []
         for brok in self.sched.broks:
             if brok.type == 'log':
+                brok.prepare()
                 if re.search(regex, brok.data['log']):
                     res.append(brok.data['log'])
         return res
