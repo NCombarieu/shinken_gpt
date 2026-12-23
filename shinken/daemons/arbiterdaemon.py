@@ -87,7 +87,7 @@ class IForArbiter(Interface):
         # Else, I'm just a spare, so I listen to my master
         else:
             logger.debug("Received message to not run. I am the spare, stopping.")
-            self.app.last_master_speack = time.time()
+            self.app.last_master_speack = time.monotonic()
             self.app.must_run = False
     do_not_run.need_lock = False
     do_not_run.doc = doc
@@ -682,40 +682,32 @@ class Arbiter(Daemon):
             self.run()
 
 
-    # We wait (block) for arbiter to send us something
-    def wait_for_master_death(self):
-        logger.info("Waiting for master death")
-        timeout = 1.0
-        self.last_master_speack = time.time()
-
-        # Look for the master timeout
+    def get_master_timeout(self):
         master_timeout = 300
         for arb in self.conf.arbiters:
             if not arb.spare:
                 master_timeout = arb.check_interval * arb.max_check_attempts
+        return master_timeout
+
+
+    # We wait (block) for arbiter to send us something
+    def wait_for_master_death(self):
+        logger.info("Waiting for master death")
+        self.last_master_speack = time.monotonic()
+        master_timeout = self.get_master_timeout()
         logger.info("I'll wait master for %d seconds", master_timeout)
 
-
         while not self.interrupted:
-            elapsed, _, tcdiff = self.handleRequests(timeout)
-            # if there was a system Time Change (tcdiff) then we have to adapt last_master_speak:
+            self.handleRequests(1.0)
             if self.new_conf:
                 self.setup_new_conf()
-            if tcdiff:
-                self.last_master_speack += tcdiff
-            if elapsed:
-                self.last_master_speack = time.time()
-                timeout -= elapsed
-                if timeout > 0:
-                    continue
+                master_timeout = self.get_master_timeout()
 
-            timeout = 1.0
             sys.stdout.write(".")
             sys.stdout.flush()
 
-            # Now check if master is dead or not
-            now = time.time()
-            if now - self.last_master_speack > master_timeout:
+            # Now check if master is dead or not. It calls do_not_run while it leads
+            if time.monotonic() - self.last_master_speack > master_timeout:
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:
