@@ -2,46 +2,115 @@
 
 **Public :** développeur.
 
+Les six daemons se parlent en HTTP. Qui se connecte à qui, et comment créer et copier
+le secret : [sécurité](../exploitation/09-securite.md). Cette page décrit les requêtes.
+
 ## Transport
 
 - **HTTP/1.1** sur les ports des daemons (7768 à 7773 par défaut, directive
   `port` des `.ini` et des définitions de daemons).
 - Serveur : Bottle sur Cheroot (`shinken/http_daemon.py`). La directive
   `http_backend` est conservée pour compatibilité mais ignorée.
-- Client : pycurl (`shinken/http_client.py`), connexions persistantes,
-  délais `timeout` (test de vie) et `data_timeout` (envoi de données).
-- TLS optionnel (`use_ssl`, `ca_cert`, `server_cert`, `server_key`) ; pas
-  d'authentification des clients.
+- Client : pycurl (`shinken/http_client.py`), connexions persistantes, délais
+  `timeout` (test de vie, 3 s par défaut) et `data_timeout` (données, 120 s). Il ne suit
+  aucune redirection et ignore les variables `http_proxy`, `https_proxy` et `all_proxy`.
+- TLS en option (`use_ssl`), 1.2 au minimum. Le client vérifie que le certificat vient de
+  `ca_cert`, et, avec `hard_ssl_name_check`, qu'il porte l'adresse appelée. Il ne présente
+  pas de certificat : c'est le secret qui l'authentifie.
+
+## Authentification
+
+Chaque requête porte l'en-tête `X-Shinken-Token`, avec le secret partagé par tous les
+daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenticate`).
+
+- Trois adresses se passent du secret : `/`, `/ping` et `/main_loop_age`. Elles ne
+  changent rien, et ne donnent que `OK`, `pong` et un nombre de secondes.
+- Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
+- Un daemon sans secret refuse tout le reste, sauf avec `http_allow_unauthenticated=1`.
+
+Une nouvelle route est protégée d'office. N'ajoutez un nom à
+`HTTPDaemon.PUBLIC_ENDPOINTS` que si sa réponse peut être lue par n'importe qui.
+
+Essai à la main :
+
+```bash
+podman-compose exec scheduler python3 -c '
+import urllib.request
+secret = open("/var/lib/shinken/shared_secret").read().strip()
+request = urllib.request.Request("http://localhost:7768/get_stats_struct",
+                                 headers={"X-Shinken-Token": secret})
+print(urllib.request.urlopen(request).read().decode())'
+```
 
 ## Routes
 
-`HTTPDaemon.register(obj)` publie chaque méthode publique de l'objet
-interface sous `/<nom>` et `/<nom-avec-tirets>` (ex. `/get_checks` et
-`/get-checks`). Le verbe est donné par l'attribut `method` de la méthode
-(`get` par défaut, `post` pour les envois de données).
+`HTTPDaemon.register(obj)` publie chaque méthode publique de l'objet interface sous
+`/<nom>` et `/<nom-avec-tirets>` (`/get_checks` et `/get-checks`). L'attribut `method` de
+la méthode donne le verbe : `get` par défaut, `post` pour les envois de données. Une
+méthode dont le nom commence par `_` n'est pas publiée.
+
+« Satellites » veut dire ici poller, reactionner, broker et receiver.
+
+### Sur les six daemons
+
+| Route | Verbe | Rôle |
+|---|---|---|
+| `/ping` | GET | test de vie |
+| `/main_loop_age` | GET | secondes depuis le dernier tour de la boucle principale |
+| `/get_running_id`, `/get_start_time` | GET | détecter un redémarrage |
+| `/get_stats_struct` | GET | état du daemon : modules, files d'attente, nombre d'objets |
+| `/get_log_level`, `/set_log_level?loglevel=` | GET | niveau du journal du processus principal, jusqu'au redémarrage |
+| `/profiling_data` | GET | mesures de performance |
+| `/put_conf` | POST | recevoir une configuration ; le maître l'envoie aussi à l'arbiter de secours |
+| `/have_conf`, `/wait_new_conf`, `/what_i_managed` | GET | suivi de la répartition par l'arbiter |
+| `/api`, `/api_full` | GET | liste des routes de ce daemon, et de leurs arguments |
+
+### Appelées par l'arbiter
+
+| Route | Verbe | Servie par | Rôle |
+|---|---|---|---|
+| `/got_conf` | GET | scheduler, satellites | une configuration est-elle arrivée ? |
+| `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir ce scheduler |
+| `/push_broks` | POST | broker | broks de l'arbiter |
+| `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
+| `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
+| `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` |
+| `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
+
+`batch_id` évite d'appliquer deux fois un lot dont la réponse s'est perdue : le scheduler
+retient les 100 derniers. Un receiver n'en envoie pas. Les conséquences sont dans
+[haute disponibilité](../exploitation/15-haute-disponibilite.md#commandes-externes--ce-qui-est-garanti).
+
+### Travail et données
 
 | Route | Verbe | Servie par | Appelée par | Rôle |
 |---|---|---|---|---|
-| `/ping` | GET | tous | arbiter, sondes | test de vie (renvoie `"pong"`) |
-| `/put_conf` | POST | tous sauf arbiter maître | arbiter | envoi de la configuration |
-| `/have_conf`, `/wait_new_conf`, `/what_i_managed`, `/remove_from_conf` | GET | satellites | arbiter | suivi de la répartition |
 | `/get_checks` | GET | scheduler | poller, reactionner | travail à faire |
 | `/put_results` | POST | scheduler | poller, reactionner | résultats |
-| `/push_actions`, `/get_returns` | POST / GET | poller, reactionner passifs | scheduler | mode passif |
-| `/get_broks` | GET | scheduler, satellites | broker | broks en attente |
-| `/push_broks` | POST | broker | arbiter | broks de l'arbiter |
-| `/get_external_commands` | GET | broker, satellites | arbiter | commandes externes reçues |
-| `/run_external_commands` | POST | scheduler | arbiter | commandes à appliquer |
-| `/get_running_id` | GET | tous | arbiter, satellites | détecte un redémarrage |
-| `/api`, `/api_full` | GET | tous | humains | liste des routes |
+| `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif |
+| `/fill_initial_broks` | GET | scheduler | broker | demander l'état complet |
+| `/get_broks` | GET | scheduler, poller, reactionner, receiver | broker | broks en attente |
+
+### Pour les outils
+
+| Route | Servie par | Rôle |
+|---|---|---|
+| `/get_raw_stats` | scheduler, satellites | compteurs internes |
+| `/get_satellite_list`, `/get_all_states` | arbiter | daemons déclarés, et leur état |
+| `/get_objects_properties?table=` | arbiter | objets de la configuration : `hosts`, `services`, `contacts`, `commands`, `hostgroups`, `servicegroups`. Sans les mots de passe des contacts ; les variables personnalisées dont le nom contient PASS, SECRET, TOKEN, KEY ou COMMUNITY sont remplacées par `********` |
 
 ## Sérialisation
 
 | Sens | Format |
 |---|---|
 | arguments d'un `POST` | formulaire multipart, un champ par argument : `base64(zlib(pickle(valeur)))` |
-| réponses volumineuses (`get_checks`, `get_broks`, `get_returns`) | `base64(zlib(pickle(objet)))`, `application/octet-stream` |
+| arguments d'un `GET` | dans l'adresse : ce sont donc des textes |
+| réponses de `get_checks` et `get_broks` | `base64(zlib(pickle(objet)))`, en `application/octet-stream` |
+| réponses de `get_returns` et `get_external_commands` | `pickle(objet)`, en `application/octet-stream` |
 | autres réponses | JSON |
+
+La configuration d'un `put_conf` contient elle-même des parties déjà en pickle
+(protocole 4) : elles ne sont pas refaites pour chaque daemon.
 
 Côté réception, la désérialisation passe toujours par
 `SafeUnpickler.loads()` (`shinken/safepickle.py`), qui n'accepte qu'une liste
@@ -55,15 +124,31 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 > nouvelle classe transmise doit être ajoutée explicitement à la liste
 > blanche.
 
-## Incompatibilité avec Shinken master
+## Limites et erreurs
+
+| Limite | Valeur | Constante |
+|---|---|---|
+| corps d'une requête | 1 Gio | `MAX_REQUEST_SIZE` (`shinken/http_daemon.py`) |
+| un argument décompressé | 4 Gio | `MAX_ARGUMENT_SIZE` |
+
+| Code | Réponse | Cause |
+|---|---|---|
+| 400 | `Missing argument X`, `Invalid argument X` | argument absent, illisible, trop gros, ou qui contient une classe non autorisée |
+| 401 | `Shared secret required` | secret absent ou faux |
+| 403 | `This table is not available` | `get_objects_properties` sur une autre table |
+| 404, 405 | | route inconnue, mauvais verbe |
+| 413 | `Request too large` | corps au-delà de la limite |
+| 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
+| 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
+| 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête ou vient de démarrer |
+
+Côté client, tout échec lève `HTTPException`. `HTTPNobodyThere` (nom inconnu ou
+connexion refusée) permet à l'arbiter de réessayer aussitôt, et `HTTPAbandoned` dit que
+le daemon appelant s'arrête.
+
+## Incompatibilité avec Shinken 2.4
 
 Shinken 2.4 (Python 2) envoie ses données en `PUT` avec un corps
-`zlib(pickle)` au format Python 2. Les deux versions ne peuvent pas
+`zlib(pickle)` au format Python 2, et sans secret. Les deux versions ne peuvent pas
 dialoguer : une installation se migre en remplaçant **tous** les daemons en
 même temps (voir le [guide de migration](../migration-depuis-shinken-master.md)).
-
-## Sécurité
-
-Pas d'authentification : un client qui joint un port peut lire la
-configuration ou en pousser une. Le déploiement suppose un **réseau privé**
-(voir [sécurité](../exploitation/09-securite.md)).
