@@ -52,6 +52,8 @@ class Dispatcher:
     # Seconds given to a scheduler to save its retention, when another one gets its
     # configuration
     MAX_RELEASE_TIME = 5
+    # Seconds given to the daemons that start at the same time as us to open their port
+    MAX_START_TIME = 10
     # The id of a configuration is only its position among the ones of all the realms: it
     # changes when a scheduler is added or removed, even in another realm. So its flavor also
     # tells for which scheduler it was made, above the bits of the random number: the daemons
@@ -123,6 +125,7 @@ class Dispatcher:
         # Some flag about dispatch need or not
         self.dispatch_ok = False
         self.first_dispatch_done = False
+        self.end_of_starts = time.monotonic() + self.MAX_START_TIME
         # The last attempt that did not solve everything: its time and what it
         # depended on
         self.last_attempt = None
@@ -203,12 +206,14 @@ class Dispatcher:
 
     # A configuration stays where it already runs, so nothing can move before each
     # scheduler was asked, once at least: the silent ones make us wait some turns.
-    # When a machine boots, a scheduler can open its port after our start. A spare one
-    # would keep its configuration, so wait for it, some turns only: it is soon dead
-    def are_schedulers_known(self):
-        return all(sched.last_check != 0
-                   and (self.first_dispatch_done or not (sched.alive and sched.nobody_there))
-                   for sched in self.schedulers)
+    # When a machine boots, a daemon can open its port after our start. Another one, a spare
+    # one for example, would keep its work, so wait for it, some turns only: it is soon dead,
+    # except if another machine is silent, which makes the turns long
+    def are_daemons_known(self):
+        if not all(sched.last_check != 0 for sched in self.schedulers):
+            return False
+        return (self.first_dispatch_done or time.monotonic() > self.end_of_starts
+                or not any(elt.alive and elt.nobody_there for elt in self.elements))
 
 
     # Check if all active items are still alive
@@ -379,7 +384,7 @@ class Dispatcher:
     # Bad dispatch: a link that has a conf but I do not allow this
     # so I ask it to wait a new conf and stop kidding.
     def check_bad_dispatch(self):
-        if not self.are_schedulers_known():
+        if not self.are_daemons_known():
             return
 
         for elt in self.elements:
@@ -565,7 +570,7 @@ class Dispatcher:
     # Manage the dispatch
     # REF: doc/shinken-conf-dispatching.png (3)
     def dispatch(self):
-        if not self.are_schedulers_known():
+        if not self.are_daemons_known():
             return
 
         # Ok, we pass at least one time in dispatch, so now errors are True errors

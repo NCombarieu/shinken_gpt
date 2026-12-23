@@ -557,9 +557,43 @@ class TestSpareSatellites(FakeSatellitesTest):
                 self.start(master.name)
                 self.tick(65)
                 self.assertEqual(({}, managed), (master.managed, spare.managed))
+                self.start_arbiter('arbiter-master')
+                # It waits for the spare ones that this test has stopped before
+                self.tick(4)
+                managed = {0: self.link('scheduler-master').push_flavor}
+                self.assertEqual((managed, {}), (master.managed, spare.managed))
+                self.kill(master.name)
+                self.tick(65)
+                self.start(master.name)
                 self.kill(spare.name)
                 self.tick(65)
                 self.assertEqual((managed, {}), (master.managed, spare.managed))
+
+
+    def test_all_the_daemons_start_together(self):
+        """A machine boots: a daemon opens its port two seconds after the arbiter. A spare one
+        would keep its work until the next start of the arbiter"""
+        for kind in self.kinds:
+            with self.subTest(kind):
+                self.setUp()
+                self.kill(kind + '-1')
+                self.tick(2)
+                self.start(kind + '-1')
+                self.tick()
+                managed = {0: self.link('scheduler-master').push_flavor}
+                self.assertEqual(managed, self.daemons[kind + '-1'].managed)
+                # Each receiver has a configuration, even without scheduler
+                self.assertEqual([], [conf for conf in self.daemons[kind + '-spare'].confs
+                                      if conf['schedulers']])
+                self.assertTrue(self.dispatcher.dispatch_ok)
+
+    def test_one_that_does_not_start(self):
+        for kind in self.kinds:
+            with self.subTest(kind):
+                self.setUp()
+                self.kill(kind + '-1')
+                self.assertLessEqual(self.tick_until(
+                    lambda k=kind: self.daemons[k + '-spare'].managed, 10), 4)
 
 
 class TestHostNamesOfReceivers(FakeSatellitesTest):

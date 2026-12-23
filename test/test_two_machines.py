@@ -82,6 +82,19 @@ class TestLostMachine(TwoMachines):
                 self.start_arbiter('arbiter-spare')
                 self.assertLess(self.tick_until(self.machine_b_works, 3600), 25)
 
+    def test_a_daemon_that_never_runs(self):
+        """The arbiter waits for it, as it may start at the same time, but not for long"""
+        for interval in (2, 10, 60):
+            with self.subTest(check_interval=interval):
+                self.objects = (HOSTS + CONTACT + ARBITERS + daemon('reactionner', 'off', 7769)
+                                + machine('a', check_interval=interval)
+                                + machine('b', spare=1, check_interval=interval))
+                FakeSatellitesTest.setUp(self)
+                self.lose_machine_a()
+                self.kill('off')
+                self.start_arbiter('arbiter-spare')
+                self.assertLess(self.tick_until(lambda: self.manager() == 'scheduler-b0', 60), 20)
+
     def test_the_arbiter_survives(self):
         """Three attempts for each daemon, that takes 4 seconds if it does not answer"""
         for copies, interval in ((1, 2), (1, 10), (1, 60), (4, 5), (4, 60)):
