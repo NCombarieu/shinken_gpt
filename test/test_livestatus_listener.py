@@ -170,7 +170,7 @@ class TestListeningThread(ListenerTest):
         self.assertIn('no space', logs.output[0])
 
     def test_invalid_limits(self):
-        for name in ('max_connections', 'max_request_size', 'idle_timeout'):
+        for name in ('max_connections', 'max_request_size', 'idle_timeout', 'max_wait_time'):
             for value in ('many', '-1', '0', ''):
                 with self.assertRaisesRegex(ValueError, name):
                     self.make_broker(**{name: value})

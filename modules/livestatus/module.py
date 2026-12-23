@@ -78,6 +78,7 @@ from .livestatus_client_thread import (
     LiveStatusClientThread,
     IDLE_TIMEOUT,
     MAX_REQUEST_SIZE,
+    MAX_WAIT_TIME,
 )
 
 # actually "sub-"imported by logstore_sqlite or some others
@@ -227,6 +228,7 @@ class LiveStatus_broker(BaseModule, Daemon):
         self.max_connections = get_int_option(modconf, 'max_connections', 200)
         self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
         self.idle_timeout = get_int_option(modconf, 'idle_timeout', IDLE_TIMEOUT)
+        self.max_wait_time = get_int_option(modconf, 'max_wait_time', MAX_WAIT_TIME)
         self.pnp_path = getattr(modconf, 'pnp_path', '')
         self.debug = getattr(modconf, 'debug', None)
         self.debug_queries = (getattr(modconf, 'debug_queries', '0') == '1')

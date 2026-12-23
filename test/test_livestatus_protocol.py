@@ -308,5 +308,90 @@ class TestTimeouts(lib.LivestatusTest):
         self.assertEqual(b'test_contact\n', lib.read_all(client_side))
 
 
+class TestWait(lib.LivestatusTest):
+    """WaitCondition headers: the answer comes when something happens."""
+
+    HOST = ('GET hosts\nColumns: name state\nFilter: name = test_host_0\n'
+            'WaitObject: test_host_0\nWaitCondition: state = 1\nWaitTrigger: check\n')
+
+    def go_down(self, broker):
+        broker.rg.hosts.find_by_name('test_host_0').state = 'DOWN'
+        broker.rg.hosts.find_by_name('test_host_0').state_id = 1
+
+    def test_fulfilled(self):
+        broker = self.make_broker()
+        _, sock = self.connect(broker)
+        sock.sendall((self.HOST + 'WaitTimeout: 20000\nKeepAlive: on\n\n').encode())
+        with self.assertRaises(TimeoutError):
+            lib.read_exactly(sock, 1, timeout=0.5)
+        self.go_down(broker)
+        answer = b'test_host_0;1\n'
+        self.assertEqual(answer, lib.read_exactly(sock, len(answer), timeout=5))
+        sock.sendall((self.HOST + 'WaitTimeout: 20000\n\n').encode())
+        self.assertEqual(answer, lib.read_all(sock, timeout=5))
+
+    def test_timeout(self):
+        start = time.monotonic()
+        # Half-closed: the client still waits for the answer
+        self.assertEqual('test_host_0;0\n',
+                         self.ask(self.make_broker(), self.HOST + 'WaitTimeout: 1500\n\n'))
+        self.assertTrue(1.4 < time.monotonic() - start < 4)
+
+    def test_default_timeout(self):
+        self.assertEqual(3600, self.make_broker().max_wait_time)
+        _, sock = self.connect(self.make_broker(max_wait_time='1'))
+        sock.sendall((self.HOST + '\n').encode())
+        self.assertEqual(b'test_host_0;0\n', lib.read_all(sock, timeout=5))
+
+    def test_abandoned(self):
+        broker = self.make_broker()
+        for headers, half_close in (('', False), ('', True), ('WaitTimeout: 60000\n', False)):
+            thread, sock = self.connect(broker)
+            sock.sendall((self.HOST + headers + '\n').encode())
+            self.assertTrue(lib.wait_until(lambda: thread.requests_received == 1))
+            if half_close:
+                sock.shutdown(socket.SHUT_WR)
+            else:
+                sock.close()
+            thread.join(3)
+            self.assertFalse(thread.is_alive(), (headers, half_close))
+
+    def test_error_in_the_condition(self):
+        request = self.HOST.replace('WaitCondition: state', 'WaitCondition: unknown')
+        self.assertRegex(self.ask(self.make_broker(), request
+                                  + 'WaitTimeout: 60000\nResponseHeader: fixed16\n\n', 5), '^4')
+
+    def make_log_broker(self):
+        store = lib.sqlite_store(self.tmpdir, use_aggressive_sql='1')
+        broker = self.make_broker(store=store)
+        store.load(broker)
+        store.open()
+        store.prepare_log_db_table()
+        return broker, store
+
+    def test_log_line(self):
+        broker, store = self.make_log_broker()
+        now = int(time.time())
+
+        def log(line):
+            store.manage_log_brok(lib.log_brok('[%d] %s' % (now, line)))
+            store.commit()
+
+        log('HOST ALERT: test_host_0;UP;HARD;1;before')
+        thread, sock = self.connect(broker)
+        # The filter of the query does not select the line of the condition
+        sock.sendall(('GET log\nColumns: plugin_output\nFilter: time >= %d\nFilter: state = 0\n'
+                      'WaitCondition: type = HOST ALERT\nWaitCondition: state = 1\n'
+                      'WaitConditionAnd: 2\nWaitTimeout: 20000\nWaitTrigger: log\n\n'
+                      % (now - 60)).encode())
+        with self.assertRaises(TimeoutError):
+            lib.read_exactly(sock, 1, timeout=1.5)
+        log('SERVICE ALERT: test_host_0;test_ok_0;WARNING;HARD;1;other type')
+        with self.assertRaises(TimeoutError):
+            lib.read_exactly(sock, 1, timeout=1.5)
+        log('HOST ALERT: test_host_0;DOWN;HARD;1;after')
+        self.assertEqual(b'before\n', lib.read_all(sock, timeout=5))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -37,6 +37,9 @@ MAX_REQUEST_SIZE = 1024 * 1024
 IO_TIMEOUT = 90
 IDLE_TIMEOUT = 300
 
+# Default longest time, in seconds, of a wait without WaitTimeout
+MAX_WAIT_TIME = 3600
+
 #############################################################################
 
 class LiveStatusClientError(Exception):
@@ -98,6 +101,7 @@ class LiveStatusClientThread(threading.Thread):
         self.last_read = self.last_write = time.monotonic()
         self.write_timeout = self.read_timeout = IO_TIMEOUT
         self.idle_timeout = broker.idle_timeout
+        self.max_wait_time = broker.max_wait_time
         self.logger = logger
         self.last_query_time = None
         self.requests_received = 0  # number of requests received
@@ -242,19 +246,45 @@ class LiveStatusClientThread(threading.Thread):
         self.stop_requested = True
 
     def handle_wait_query(self, wait, query):
+        # Without WaitTimeout, do not keep the thread for ever
+        timeout = wait.wait_timeout or self.max_wait_time
         while not self.stop_requested:
+            start = time.time()
             if wait.condition_fulfilled():
                 break
-            elif wait.wait_timeout:
-                now = time.time()
-                if now - wait.wait_start > wait.wait_timeout:
-                    break
-            time.sleep(1)
+            now = time.time()
+            remaining = wait.wait_start + timeout - now
+            if remaining <= 0:
+                break
+            if self._has_client_left(bounded=bool(wait.wait_timeout)):
+                raise Error.client_left
+            # Reading a long history can take more than one second
+            time.sleep(min(remaining, max(1, now - start)))
         else:
             raise Error.Interrupted
         output, _ = query.process_query()
         return output
 
+    def _has_client_left(self, bounded):
+        ''' Tell whether nobody is there any more to read the answer of a wait.
+
+        A client which has closed its sending side may still read (netcat), or
+        may be gone: on a TCP connection nothing tells the difference before the
+        answer is sent.
+        :param bounded: the client has given a WaitTimeout: believe that it is still there.
+        '''
+        poller = select.poll()
+        poller.register(self.client_sock, select.POLLIN)
+        for _, event in poller.poll(0):
+            if event & (select.POLLHUP | select.POLLERR):
+                return True
+            try:
+                return not bounded and not self.client_sock.recv(1, socket.MSG_PEEK)
+            except BlockingIOError:
+                return False
+            except OSError:
+                return True
+        return False
 
     def handle_request(self, request_data):
         '''

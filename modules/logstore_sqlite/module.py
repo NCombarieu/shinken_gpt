@@ -595,6 +595,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
         """Forget the filters of a previous query."""
         self.sql_filter_stack.clear()
 
+    def swap_filters(self, stack=None):
+        """Use another set of pending filters, empty by default; return the
+        previous one."""
+        previous = self.sql_filter_stack
+        self.sql_filter_stack = SqlFilterStack() if stack is None else stack
+        return previous
+
     def add_filter(self, operator, attribute, reference):
         self.sql_filter_stack.put(make_sql_filter(operator, attribute, reference))
 
