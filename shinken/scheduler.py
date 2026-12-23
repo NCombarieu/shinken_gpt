@@ -1014,8 +1014,6 @@ class Scheduler(object):
                 self.get_object_retention_data(s)
         for c in self.contacts:
             all_data['contacts'][c.contact_name] = self.get_object_retention_data(c)
-            if c.modified_attributes & DICT_MODATTR['custom_variable'].value:
-                all_data['contacts'][c.contact_name]['modified_customs'] = c.modified_customs
         return all_data
 
 
@@ -1047,6 +1045,8 @@ class Scheduler(object):
                 if f:
                     v = f(o, v)
                 d[prop] = v
+        if o.modified_attributes & DICT_MODATTR['custom_variable'].value:
+            d['modified_customs'] = o.modified_customs
         return d
 
 
@@ -1109,7 +1109,7 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        self.restore_retention_properties(o, data)
+        self.restore_retention_properties(o, self.relink_modified_properties(o, data))
 
         # Re-link the objects loaded from the previous run
         for a in o.notifications_in_progress.values():
@@ -1159,6 +1159,58 @@ class Scheduler(object):
         for prop, entry in o.__class__.properties.items():
             if entry.retention and prop in data and self.is_modified_property(o, prop):
                 setattr(o, prop, data[prop])
+        for (name, value) in data.get('modified_customs', {}).items():
+            o.set_custom(name, value)
+
+
+    def relink_modified_properties(self, o, data):
+        """Prepare what the external commands changed in a host or a service.
+
+        Only the names of the periods and of the commands are saved. If a name does not exist
+        any more, or if an older version did not save the value, the configuration is used:
+        the bit of this property is removed from ``modified_attributes``.
+
+        :param o: the host or service to restore
+        :param dict data: the retention data of this object
+        :return: a copy of the data, with periods and commands instead of names
+        """
+        data = dict(data)
+        missing = []
+        for prop in ('check_period', 'notification_period', 'check_command', 'event_handler',
+                     'check_interval', 'retry_interval', 'max_check_attempts',
+                     'check_freshness', 'modified_customs'):
+            bit = DICT_MODATTR['custom_variable' if prop == 'modified_customs' else prop].value
+            if not data.get('modified_attributes', 0) & bit:
+                continue
+            if prop not in data:
+                missing.append(prop)
+                data['modified_attributes'] &= ~bit
+            elif prop in ('check_period', 'notification_period', 'check_command',
+                          'event_handler'):
+                name = data[prop]
+                data[prop] = self.find_period_or_command(o, prop, name)
+                if name and data[prop] is None:
+                    logger.warning("The %s '%s' that an external command gave to the %s '%s' "
+                                   "does not exist any more: using the one of the configuration",
+                                   prop, name, o.my_type, o.get_full_name())
+                    del data[prop]
+                    data['modified_attributes'] &= ~bit
+        if missing:
+            logger.warning("What the external commands changed in the %s '%s' is not in the "
+                           "retention, written by an older version: using the configuration "
+                           "for %s", o.my_type, o.get_full_name(), ', '.join(missing))
+        return data
+
+
+    def find_period_or_command(self, o, prop, name):
+        """Return the period or the command of a host or a service, None if it is unknown."""
+        if not name:
+            return None
+        if prop.endswith('_period'):
+            return self.timeperiods.find_by_name(name)
+        items = self.hosts if o.my_type == 'host' else self.services
+        command = items.create_commandcall(o, self.commands, name)
+        return command if command.is_valid() else None
 
 
     def restore_contact_retention_data(self, c, data):
@@ -1182,8 +1234,6 @@ class Scheduler(object):
         for prop in period_props:
             if prop in data:
                 c.set_notification_period(prop, self.timeperiods.find_by_name(data[prop]))
-        for (name, value) in data.get('modified_customs', {}).items():
-            c.set_custom(name, value)
         for dt in c.downtimes:
             dt.ref = c
             self.add(dt)

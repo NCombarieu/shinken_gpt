@@ -40,7 +40,7 @@ from shinken.autoslots import AutoSlots
 from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
-    is_complex_expr
+    to_command_call, is_complex_expr
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
     CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
@@ -82,31 +82,34 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'is_volatile':
             BoolProp(default=False, fill_brok=['full_status']),
         'check_command':
-            StringProp(fill_brok=['full_status']),
+            StringProp(fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_service':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
@@ -128,7 +131,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['w', 'u', 'c', 'r', 'f', 's'],
                      fill_brok=['full_status'], split_on_coma=True),

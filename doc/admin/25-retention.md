@@ -14,22 +14,32 @@ renotifiés.
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
 | acquittements, commentaires, downtimes des hôtes et services | réglages globaux changés par une commande externe (`DISABLE_NOTIFICATIONS`…) |
-| downtimes des contacts | commande de check, event handler, intervalles, périodes et macros personnalisées d'un **hôte ou service** changés par une commande externe |
+| downtimes des contacts | |
 | historique de flapping, notifications en cours | |
-| activations changées par une commande externe (voir ci-dessous) | |
-| périodes de notification et macros personnalisées d'un **contact** changées par une commande externe | |
+| réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
 
-### Une activation changée depuis Thruk l'emporte sur la configuration
+### Un réglage changé depuis Thruk l'emporte sur la configuration
 
-Une commande externe (Thruk, `nagios.cmd`) peut activer ou désactiver, pour un
-hôte ou un service : checks actifs, checks passifs, notifications, event
-handler, détection du flapping, données de performance, commande d'obsession.
-Pour un contact : ses notifications d'hôtes et de services.
+Une commande externe (Thruk, `nagios.cmd`) peut changer :
+
+- pour un hôte ou un service, l'**activation** des checks actifs, des checks
+  passifs, des notifications, de l'event handler, de la détection du flapping,
+  des données de performance, de la commande d'obsession ;
+- pour un hôte ou un service, les **valeurs** suivantes : commande de check,
+  event handler, `check_interval`, `retry_interval`, `max_check_attempts`,
+  `check_period`, `notification_period`, macros personnalisées ;
+- pour un contact : ses notifications d'hôtes et de services, leurs périodes,
+  ses macros personnalisées.
 
 La rétention garde ce choix. Tant qu'il existe, changer la même directive dans
 `etc/` n'a **aucun effet**. Pour revenir à la configuration, refaites l'action
-inverse dans Thruk. Une activation qu'aucune commande n'a changée suit
-toujours la configuration.
+inverse dans Thruk. Un réglage qu'aucune commande n'a changé suit toujours la
+configuration.
+
+Une commande ou une période est gardée par son nom. Si ce nom n'existe plus
+dans la configuration, Shinken reprend la valeur de `etc/` et écrit
+`… that an external command gave to … does not exist any more` dans le journal
+du scheduler.
 
 ## Le module `retention-pickle`
 

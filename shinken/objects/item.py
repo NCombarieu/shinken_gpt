@@ -70,6 +70,9 @@ class Item(object):
     macros = {
     }
 
+    # The custom variables that an external command changed, for the retention. Never change this
+    # dict, give another one to the item: see set_custom()
+    modified_customs = {}
 
     def __init__(self, params={}):
         # We have our own id of My Class type :)
@@ -606,6 +609,12 @@ Like temporary attributes such as "imported_from", etc.. """
             value = pre_op(self, value)
 
         return value
+
+
+    def set_custom(self, name, value):
+        """Change a custom variable, for an external command."""
+        self.customs[name] = value
+        self.modified_customs = dict(self.modified_customs, **{name: value})
 
 
     # Fill data with info of item by looking at brok_type

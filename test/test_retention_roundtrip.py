@@ -26,6 +26,7 @@ the restoration (no notification during a restored downtime).
 import pickle
 
 from shinken_test import *
+from shinken.property import BoolProp
 
 
 class TestRetentionRoundTrip(ShinkenTest):
@@ -110,27 +111,27 @@ class TestRetentionRoundTrip(ShinkenTest):
         """Restart the scheduler with its retention, but without unmodified checks"""
         data = self.sched.get_retention_data()
         if old_version:
-            # All the properties of the hosts were saved
+            # All the switches of the hosts were saved
             for h in self.sched.hosts:
                 for prop, entry in h.__class__.properties.items():
-                    if entry.retention:
+                    if entry.retention and isinstance(entry, BoolProp):
                         data['hosts'][h.get_name()].setdefault(prop, getattr(h, prop))
         blob = pickle.dumps(data)
         self.setUp()
         host, svc = self._objects()
-        for item, obsess in ((host, 'obsess_over_host'), (svc, 'obsess_over_service')):
-            for prop in ('active_checks_enabled', 'passive_checks_enabled',
-                         'flap_detection_enabled', 'process_perf_data', 'notifications_enabled',
-                         'event_handler_enabled', obsess):
-                setattr(item, prop, 'conf')
+        for item in (host, svc):
+            for prop, entry in item.__class__.properties.items():
+                if entry.retention and isinstance(entry, BoolProp):
+                    setattr(item, prop, 'conf')
         self.sched.restore_retention_data(pickle.loads(blob))
         return host, svc
 
+    # For the other properties, see test_retention_changes.py
     def test_configuration_wins_if_not_modified(self):
         for old_version in (False, True):
             for item in self._restart(old_version):
                 for prop, entry in item.__class__.properties.items():
-                    if entry.retention:
+                    if entry.retention and isinstance(entry, BoolProp):
                         self.assertEqual('conf', getattr(item, prop), prop)
 
     def test_modified_properties_are_kept(self):

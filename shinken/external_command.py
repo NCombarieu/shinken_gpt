@@ -1048,12 +1048,14 @@ class ExternalCommandManager:
     # CHANGE_CUSTOM_HOST_VAR;<host_name>;<varname>;<varvalue>
     def CHANGE_CUSTOM_HOST_VAR(self, host, varname, varvalue):
         host.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        host.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
+        host.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
+        self.sched.get_and_register_status_brok(host)
 
     # CHANGE_CUSTOM_SVC_VAR;<host_name>;<service_description>;<varname>;<varvalue>
     def CHANGE_CUSTOM_SVC_VAR(self, service, varname, varvalue):
         service.modified_attributes |= DICT_MODATTR["MODATTR_CUSTOM_VARIABLE"].value
-        service.customs[varname.upper()] = MacroResolver().clean_output(varvalue)
+        service.set_custom(varname.upper(), MacroResolver().clean_output(varvalue))
+        self.sched.get_and_register_status_brok(service)
 
     # CHANGE_GLOBAL_HOST_EVENT_HANDLER;<event_handler_command>
     def CHANGE_GLOBAL_HOST_EVENT_HANDLER(self, event_handler_command):
@@ -1072,7 +1074,7 @@ class ExternalCommandManager:
     # CHANGE_HOST_CHECK_COMMAND;<host_name>;<check_command>
     def CHANGE_HOST_CHECK_COMMAND(self, host, check_command):
         host.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_COMMAND"].value
-        host.check_command = CommandCall(self.commands, check_command, poller_tag=host.poller_tag)
+        host.check_command = self.hosts.create_commandcall(host, self.commands, check_command)
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_HOST_CHECK_TIMEPERIOD;<host_name>;<timeperiod>
@@ -1085,7 +1087,8 @@ class ExternalCommandManager:
     # CHANGE_HOST_EVENT_HANDLER;<host_name>;<event_handler_command>
     def CHANGE_HOST_EVENT_HANDLER(self, host, event_handler_command):
         host.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        host.event_handler = CommandCall(self.commands, event_handler_command)
+        host.event_handler = self.hosts.create_commandcall(host, self.commands,
+                                                          event_handler_command)
         self.sched.get_and_register_status_brok(host)
 
     # CHANGE_HOST_MODATTR;<host_name>;<value>
@@ -1157,8 +1160,8 @@ class ExternalCommandManager:
     # CHANGE_SVC_CHECK_COMMAND;<host_name>;<service_description>;<check_command>
     def CHANGE_SVC_CHECK_COMMAND(self, service, check_command):
         service.modified_attributes |= DICT_MODATTR["MODATTR_CHECK_COMMAND"].value
-        service.check_command = CommandCall(self.commands, check_command,
-                                            poller_tag=service.poller_tag)
+        service.check_command = self.services.create_commandcall(service, self.commands,
+                                                                 check_command)
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_CHECK_TIMEPERIOD;<host_name>;<service_description>;<check_timeperiod>
@@ -1170,7 +1173,8 @@ class ExternalCommandManager:
     # CHANGE_SVC_EVENT_HANDLER;<host_name>;<service_description>;<event_handler_command>
     def CHANGE_SVC_EVENT_HANDLER(self, service, event_handler_command):
         service.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_COMMAND"].value
-        service.event_handler = CommandCall(self.commands, event_handler_command)
+        service.event_handler = self.services.create_commandcall(service, self.commands,
+                                                                 event_handler_command)
         self.sched.get_and_register_status_brok(service)
 
     # CHANGE_SVC_MODATTR;<host_name>;<service_description>;<value>

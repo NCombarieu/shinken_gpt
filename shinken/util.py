@@ -343,6 +343,13 @@ def to_name_if_possible(ref, value):
     return ''
 
 
+# Give what the configuration has for a command: its name and its arguments
+def to_command_call(ref, value):
+    if value:
+        return value.call
+    return ''
+
+
 # take a list of hosts and return a list
 # of all host_names
 def to_hostnames_list(ref, tab):

@@ -100,8 +100,8 @@ Deux autres particularités :
 - `CHANGE_HOST_CHECK_COMMAND`, `CHANGE_SVC_CHECK_COMMAND` et les
   `CHANGE_*_EVENT_HANDLER` prennent le **nom** d'une commande déclarée, sans
   arguments : `check_tcp` est accepté, `check_tcp!22` est refusé. Ces
-  changements, comme ceux des intervalles et des périodes d'un hôte ou d'un
-  service, sont perdus au redémarrage (voir [rétention](25-retention.md)).
+  changements sont conservés au redémarrage (voir
+  [rétention](25-retention.md)).
 - `ADD_SIMPLE_POLLER` est refusée, sauf avec `allow_add_simple_poller=1` dans
   `shinken.cfg` : elle désigne une machine à laquelle Shinken enverra des
   commandes à exécuter, mots de passe compris.

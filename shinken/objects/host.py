@@ -39,7 +39,8 @@ from shinken.objects.schedulingitem import SchedulingItem
 from shinken.autoslots import AutoSlots
 from shinken.util import (format_t_into_dhms_format, to_hostnames_list, get_obj_name,
                           to_svc_hst_distinct_lists, to_list_string_of_names, to_list_of_names,
-                          to_name_if_possible, strip_and_uniq, get_exclude_match_expr)
+                          to_name_if_possible, to_command_call, strip_and_uniq,
+                          get_exclude_match_expr)
 from shinken.property import BoolProp, IntegerProp, FloatProp, CharProp, StringProp, ListProp
 from shinken.graph import Graph
 from shinken.macroresolver import MacroResolver
@@ -84,31 +85,34 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             ListProp(brok_transformation=to_list_string_of_names, default=[],
                      fill_brok=['full_status'], merging='join', split_on_coma=True),
         'check_command':
-            StringProp(default='_internal_host_up', fill_brok=['full_status']),
+            StringProp(default='_internal_host_up', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_host':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
@@ -137,7 +141,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['d', 'u', 'r', 'f'], fill_brok=['full_status'],
                      merging='join', split_on_coma=True),
