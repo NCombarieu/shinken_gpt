@@ -204,6 +204,9 @@ Autres méthodes cherchées par un daemon :
 
 ## Broks
 
+Le broker donne chaque brok à tous ses modules. Le scheduler ne les donne qu'à ses modules
+externes.
+
 `manage_brok(brok)` appelle `manage_<type>_brok(brok)` si le module la définit. Types
 courants : `initial_host_status`, `initial_service_status`, `host_check_result`,
 `service_check_result`, `update_host_status`, `update_service_status`, `log`,
