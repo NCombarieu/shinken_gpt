@@ -1088,8 +1088,8 @@ ARGUMENT_LEGEND = [
     ('<fixed>', "`1` = le downtime dure de `<début>` à `<fin>`. `0` = flexible : il commence au "
                 "premier problème entre `<début>` et `<fin>`, et dure `<durée>`."),
     ('<durée>', "En secondes. Sert seulement avec `<fixed>` à `0` ; mettre `0` sinon."),
-    ('<trigger_id>', "Numéro d'un autre downtime : celui-ci commence en même temps que lui. "
-                     "`0` = aucun."),
+    ('<trigger_id>', "Numéro d'un autre downtime : celui-ci commence en même temps que lui, "
+                     "ou tout de suite si l'autre est déjà en cours. `0` = aucun."),
     ('<options>', "Somme de `1` (prévenir aussi les contacts des escalades), `2` (envoyer même "
                   "si les notifications sont désactivées ou hors période) et `4` (compter la "
                   "notification)."),

@@ -147,6 +147,7 @@ class Downtime:
                                           comment=self.comment)
         self.ref.scheduled_downtime_depth += 1
         self.ref.in_scheduled_downtime = True
+        self.ref.broks.append(self.ref.get_update_status_brok())
         for dt in self.activate_me:
             res.extend(dt.enter())
         return res

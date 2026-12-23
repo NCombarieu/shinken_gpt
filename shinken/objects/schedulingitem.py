@@ -1016,18 +1016,12 @@ class SchedulingItem(Item):
     # Whenever a non-ok hard state is reached, we must check whether this
     # host/service has a flexible downtime waiting to be activated
     def check_for_flexible_downtime(self):
-        status_updated = False
         for dt in self.downtimes:
             # activate flexible downtimes (do not activate triggered downtimes)
             if dt.fixed is False and dt.is_in_effect is False and \
                     dt.start_time <= self.last_chk and \
                     self.state_id != 0 and dt.trigger_id == 0:
-                n = dt.enter()  # returns downtimestart notifications
-                if n is not None:
-                    self.actions.append(n)
-                status_updated = True
-        if status_updated is True:
-            self.broks.append(self.get_update_status_brok())
+                dt.enter()
 
     # UNKNOWN during a HARD state are not so important, and they should
     # not raise notif about it

@@ -117,15 +117,17 @@ Format : `SCHEDULE_SVC_DOWNTIME;<hôte>;<service>;<début>;<fin>;<fixe 1|0>;<id 
 
 La liste complète est dans la [référence des commandes externes](reference/commandes-externes.md).
 
-### Downtime flexible ou déclenché : les pièges
+### Downtime flexible ou déclenché
 
-- Un downtime **flexible** ne démarre que si l'objet **passe** en problème
-  HARD pendant la fenêtre. Un problème déjà HARD au moment où vous le posez ne
-  le démarre pas : utilisez un downtime fixe.
+- Un downtime **flexible** démarre quand l'objet est en problème **HARD**
+  pendant la fenêtre, et dure `<durée>`. Si le problème est déjà là, il démarre
+  dès le début de la fenêtre. Sans problème, il disparaît à la fin de la
+  fenêtre.
 - Un downtime **déclenché** (`<id déclencheur>` différent de 0) démarre en
-  même temps que le downtime indiqué et dure `<durée>`. Posez-le **avant** le
-  début du downtime déclencheur : ensuite, il ne démarre plus. Les deux objets
-  doivent être gérés par le même scheduler.
+  même temps que le downtime indiqué et dure `<durée>`. Si l'autre est déjà en
+  cours, il démarre tout de suite. Les deux objets doivent être gérés par le
+  même scheduler. Sinon, il ne démarre jamais, et le journal du scheduler
+  contient `The downtime of … will never start`.
 - Supprimer le downtime déclencheur supprime aussi ceux qu'il déclenche.
 
 ### Plusieurs downtimes en même temps

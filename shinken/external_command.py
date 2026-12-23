@@ -1986,25 +1986,40 @@ class ExternalCommandManager:
     # <trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_HOST_DOWNTIME(self, host, start_time, end_time, fixed,
                                trigger_id, duration, author, comment):
-        dt = Downtime(host, start_time, end_time, fixed, trigger_id, duration, author, comment)
-        host.add_downtime(dt)
+        return self.schedule_downtime(host, start_time, end_time, fixed, trigger_id, duration,
+                                      author, comment)
+
+    def schedule_downtime(self, item, start_time, end_time, fixed, trigger_id, duration, author,
+                          comment):
+        dt = Downtime(item, start_time, end_time, fixed, trigger_id, duration, author, comment)
+        item.add_downtime(dt)
         self.sched.add(dt)
-        self.sched.get_and_register_status_brok(host)
-        if trigger_id != 0 and trigger_id in self.sched.downtimes:
-            self.sched.downtimes[trigger_id].trigger_me(dt)
-            
+        if trigger_id != 0:
+            trigger = self.sched.downtimes.get(trigger_id)
+            if trigger is None or trigger.can_be_deleted:
+                logger.warning("The downtime of %s '%s' by %s will never start: the downtime %d "
+                               "that should trigger it does not exist here",
+                               item.my_type, item.get_full_name(), author, trigger_id)
+            else:
+                trigger.trigger_me(dt)
+                # We missed the start of the other one: it is now
+                if trigger.is_in_effect and end_time >= time.time():
+                    dt.enter()
+        self.sched.get_and_register_status_brok(item)
+
         data = {
-            'host_name': host.get_name(),
+            'host_name': item.host_name,
             'start_time': start_time,
-            'end_time': end_time, 
+            'end_time': end_time,
             'fixed': fixed,
             'trigger_id': trigger_id,
             'duration': duration,
             'author': author,
             'comment': comment
         }
-
-        self.sched.add_Brok(Brok('schedule_host_downtime', data))
+        if item.my_type == 'service':
+            data['service_description'] = item.service_description
+        self.sched.add_Brok(Brok('schedule_%s_downtime' % item.my_type, data))
         return dt
 
     # SCHEDULE_HOST_SVC_CHECKS;<host_name>;<check_time>
@@ -2047,26 +2062,8 @@ class ExternalCommandManager:
     # <fixed>;<trigger_id>;<duration>;<author>;<comment>
     def SCHEDULE_SVC_DOWNTIME(self, service, start_time, end_time, fixed,
                               trigger_id, duration, author, comment):
-        dt = Downtime(service, start_time, end_time, fixed, trigger_id, duration, author, comment)
-        service.add_downtime(dt)
-        self.sched.add(dt)
-        self.sched.get_and_register_status_brok(service)
-        if trigger_id != 0 and trigger_id in self.sched.downtimes:
-            self.sched.downtimes[trigger_id].trigger_me(dt)
-            
-        data = {
-            'host_name': service.host_name,
-            'service_description': service.service_description,
-            'start_time': start_time,
-            'end_time': end_time, 
-            'fixed': fixed,
-            'trigger_id': trigger_id,
-            'duration': duration,
-            'author': author,
-            'comment': comment
-        }
-
-        self.sched.add_Brok(Brok('schedule_service_downtime', data))
+        self.schedule_downtime(service, start_time, end_time, fixed, trigger_id, duration,
+                               author, comment)
 
     # SEND_CUSTOM_HOST_NOTIFICATION;<host_name>;<options>;<author>;<comment>
     def SEND_CUSTOM_HOST_NOTIFICATION(self, host, options, author, comment):

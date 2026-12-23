@@ -1546,12 +1546,13 @@ class Scheduler(object):
         for dt in self.downtimes.values():
             if dt.real_end_time < now:
                 # this one has expired
-                broks.extend(dt.exit())  # returns downtimestop notifications
-            elif now >= dt.start_time and dt.fixed is True and \
-                    dt.is_in_effect is False and dt.can_be_deleted is False:
-                # this one has to start now
-                broks.extend(dt.enter())  # returns downtimestart notifications
-                broks.append(dt.ref.get_update_status_brok())
+                dt.exit()
+            elif now >= dt.start_time and not dt.is_in_effect and not dt.can_be_deleted:
+                # A flexible one starts with the problem. For a problem that is already here
+                # when its period begins, or when the user adds it, it is now
+                if dt.fixed or (dt.trigger_id == 0 and dt.ref.state_type == 'HARD' and
+                                dt.ref.state_id != 0):
+                    dt.enter()
 
         # A loop where those downtimes are removed
         # which were marked for deletion (mostly by dt.exit())

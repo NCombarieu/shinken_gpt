@@ -18,7 +18,7 @@ Une commande refusée est écrite dans le journal du daemon qui la lit : « Unkn
 | `<début>`, `<fin>`, `<heure>` | Horodatage Unix, en secondes : `date +%s`, `date -d '18:00' +%s`. Pour une commande `*_EXPIRE`, `<fin>` à `0` = sans fin. |
 | `<fixed>` | `1` = le downtime dure de `<début>` à `<fin>`. `0` = flexible : il commence au premier problème entre `<début>` et `<fin>`, et dure `<durée>`. |
 | `<durée>` | En secondes. Sert seulement avec `<fixed>` à `0` ; mettre `0` sinon. |
-| `<trigger_id>` | Numéro d'un autre downtime : celui-ci commence en même temps que lui. `0` = aucun. |
+| `<trigger_id>` | Numéro d'un autre downtime : celui-ci commence en même temps que lui, ou tout de suite si l'autre est déjà en cours. `0` = aucun. |
 | `<options>` | Somme de `1` (prévenir aussi les contacts des escalades), `2` (envoyer même si les notifications sont désactivées ou hors période) et `4` (compter la notification). |
 | `<code>` | Code retour de plugin. Service : `0` OK, `1` WARNING, `2` CRITICAL, `3` UNKNOWN. Hôte : `0` ou `1` UP, `2` ou `3` DOWN (`1` = DOWN avec `use_aggressive_host_checking=1`). |
 | `<sortie>` | Texte du résultat, puis `\|` et les données de performance. |
