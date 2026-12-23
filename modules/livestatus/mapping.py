@@ -115,6 +115,32 @@ def worst_service_state(state_1, state_2):
     return state_2
 
 
+# With the letters of the option initial_state
+HOST_STATE_IDS = {'UP': 0, 'DOWN': 1, 'UNREACHABLE': 2, 'PENDING': 0,
+                  '': 0, 'o': 0, 'd': 1, 'u': 2}
+SERVICE_STATE_IDS = {'OK': 0, 'WARNING': 1, 'CRITICAL': 2, 'UNKNOWN': 3, 'PENDING': 0,
+                     '': 0, 'o': 0, 'w': 1, 'c': 2, 'u': 3}
+
+
+def last_hard_state(item):
+    """The last hard state of a host or service. A soft one always comes after OK or UP."""
+    return item.state_id if item.state_type_id == 1 else 0
+
+
+def coordinate(item, index):
+    """x, y or z in the option 3d_coords (x,y,z) of a host"""
+    try:
+        return float(getattr(item, '3d_coords', '').split(',')[index])
+    except (IndexError, ValueError):
+        return 0.0
+
+
+def contact_periods(contact, kind):
+    """The timeperiods of a contact for its hosts or services, from its notification ways"""
+    periods = [getattr(way, kind + '_notification_period') for way in contact.notificationways]
+    return [period for period in periods if period]
+
+
 def find_pnp_perfdata_xml(name, request):
     """Check if a pnp xml file exists for a given host or service name."""
     if request.pnp_path_readable:
@@ -247,7 +273,7 @@ livestatus_attribute_map = {
         },
         'check_options': {
             'description': 'The current check option, forced, normal, freshness... (0-2)',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: 0,
             'datatype': int,
         },
         'check_period': {
@@ -341,7 +367,8 @@ livestatus_attribute_map = {
         },
         'event_handler': {
             'description': 'Nagios command used as event handler',
-            'function': lambda item, req: item.event_handler.get_name(),
+            'function': lambda item, req: (
+                item.event_handler.get_name() if item.event_handler else ''),
         },
         'event_handler_enabled': {
             'description': 'Whether event handling is enabled (0/1)',
@@ -380,7 +407,7 @@ livestatus_attribute_map = {
         },
         'hard_state': {
             'description': 'The effective hard state of the host (eliminates a problem in hard_state)',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: last_hard_state(item),
             'datatype': int,
         },
         'has_been_checked': {
@@ -422,7 +449,7 @@ livestatus_attribute_map = {
         },
         'initial_state': {
             'description': 'Initial host state',
-            'function': lambda item, req: item.initial_state,
+            'function': lambda item, req: HOST_STATE_IDS[item.initial_state],
             'datatype': int,
         },
         'is_executing': {
@@ -457,12 +484,12 @@ livestatus_attribute_map = {
         },
         'last_hard_state': {
             'description': 'Last hard state',
-            'function': lambda item, req: item.last_hard_state_id,
+            'function': lambda item, req: last_hard_state(item),
             'datatype': int,
         },
         'last_hard_state_change': {
             'description': 'Time of the last hard state change (Unix timestamp)',
-            'function': lambda item, req: item.last_hard_state_change,
+            'function': lambda item, req: int(item.last_hard_state_change),
             'datatype': int,
         },
         'last_notification': {
@@ -472,7 +499,7 @@ livestatus_attribute_map = {
         },
         'last_state': {
             'description': 'State before last state change',
-            'function': lambda item, req: item.last_state,
+            'function': lambda item, req: HOST_STATE_IDS[item.last_state],
             'datatype': int,
         },
         'last_state_change': {
@@ -570,7 +597,7 @@ livestatus_attribute_map = {
         },
         'no_more_notifications': {
             'description': 'Whether to stop sending notifications (0/1)',
-            'function': lambda item, req: item.no_more_notifications,  # REPAIRME, maybe ask both instance and class
+            'function': lambda item, req: False,
             'datatype': bool,
         },
         'num_services': {
@@ -653,7 +680,7 @@ livestatus_attribute_map = {
         },
         'poller_tag': {
             'description': 'Poller Tag',
-            'function': lambda item, req: item.poller_tag,
+            'function': lambda item, req: '',
         },  
         'process_performance_data': {
             'description': 'Whether processing of performance data is enabled (0/1)',
@@ -681,7 +708,9 @@ livestatus_attribute_map = {
         },
         'services_with_info': {
             'description': 'A list of all services including detailed information about each service',
-            'function': lambda item, req: item.services_with_info,  # REPAIRME
+            'function': lambda item, req: [
+                join_with_separators(req, x.get_name(), x.state_id, x.has_been_checked, x.output)
+                for x in item.services],
             'datatype': list,
             # Dummy Service|0|1|Please remove this service later,Deppen Service|2|1|depp
         },
@@ -717,7 +746,7 @@ livestatus_attribute_map = {
         },
         'total_services': {
             'description': 'The total number of services of the host',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: len(item.services),
             'datatype': int,
         },
         'worst_service_hard_state': {
@@ -732,17 +761,17 @@ livestatus_attribute_map = {
         },
         'x_3d': {
             'description': '3D-Coordinates: X',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: coordinate(item, 0),
             'datatype': float,
         },
         'y_3d': {
             'description': '3D-Coordinates: Y',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: coordinate(item, 1),
             'datatype': float,
         },
         'z_3d': {
             'description': '3D-Coordinates: Z',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: coordinate(item, 2),
             'datatype': float,
         },
     },
@@ -791,7 +820,7 @@ livestatus_attribute_map = {
         },
         'check_options': {
             'description': 'The current check option, forced, normal, freshness... (0/1)',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: 0,
             'datatype': int,
         },
         'check_period': {
@@ -883,7 +912,8 @@ livestatus_attribute_map = {
         },
         'event_handler': {
             'description': 'Nagios command used as event handler',
-            'function': lambda item, req: item.event_handler.get_name(),
+            'function': lambda item, req: (
+                item.event_handler.get_name() if item.event_handler else ''),
         },
         'event_handler_enabled': {
             'description': 'Whether and event handler is activated for the service (0/1)',
@@ -1270,7 +1300,7 @@ livestatus_attribute_map = {
         },
         'initial_state': {
             'description': 'The initial state of the service',
-            'function': lambda item, req: item.initial_state,
+            'function': lambda item, req: SERVICE_STATE_IDS[item.initial_state],
             'datatype': int,
         },
         'is_executing': {
@@ -1310,12 +1340,12 @@ livestatus_attribute_map = {
         },
         'last_hard_state': {
             'description': 'The last hard state of the service',
-            'function': lambda item, req: item.last_hard_state,
+            'function': lambda item, req: last_hard_state(item),
             'datatype': int,
         },
         'last_hard_state_change': {
             'description': 'The time of the last hard state change (Unix timestamp)',
-            'function': lambda item, req: item.last_hard_state_change,
+            'function': lambda item, req: int(item.last_hard_state_change),
             'datatype': int,
         },
         'last_notification': {
@@ -1325,7 +1355,7 @@ livestatus_attribute_map = {
         },
         'last_state': {
             'description': 'The last state of the service',
-            'function': lambda item, req: item.last_state,
+            'function': lambda item, req: SERVICE_STATE_IDS[item.last_state],
             'datatype': int,
         },
         'last_state_change': {
@@ -1424,7 +1454,7 @@ livestatus_attribute_map = {
         },
         'no_more_notifications': {
             'description': 'Whether to stop sending notifications (0/1)',
-            'function': lambda item, req: item.no_more_notifications,  # CONTROLME INSORTME
+            'function': lambda item, req: False,
             'datatype': bool,
         },
         'obsess_over_service': {
@@ -1457,7 +1487,7 @@ livestatus_attribute_map = {
         },
         'poller_tag': {
             'description': 'Poller Tag',
-            'function': lambda item, req: item.poller_tag,
+            'function': lambda item, req: '',
         },
         'process_performance_data': {
             'description': 'Whether processing of performance data is enabled for the service (0/1)',
@@ -1476,7 +1506,8 @@ livestatus_attribute_map = {
         },
         'source_problems': {
             'description': 'The name of the source problems (host or service)',
-            'function': lambda item, req: "",  # REPAIRME
+            'function': lambda item, req: [
+                get_livestatus_full_name(i, req) for i in item.source_problems],
             'datatype': list,
         },
         'state': {
@@ -1739,7 +1770,8 @@ livestatus_attribute_map = {
         },
         'host_notification_period': {
             'description': 'The time period in which the contact will be notified about host problems',
-            'function': lambda item, req: item.host_notification_period.get_name(),
+            'function': lambda item, req: ','.join(sorted({
+                period.get_name() for period in contact_periods(item, 'host')})),
         },
         'host_notifications_enabled': {
             'description': 'Whether the contact will be notified about host problems in general (0/1)',
@@ -1748,12 +1780,14 @@ livestatus_attribute_map = {
         },
         'in_host_notification_period': {
             'description': 'Whether the contact is currently in his/her host notification period (0/1)',
-            'function': lambda item, req: (item.host_notification_period is None and [False] or [item.host_notification_period.is_time_valid(req.tic)])[0],
+            'function': lambda item, req: any(
+                period.is_time_valid(req.tic) for period in contact_periods(item, 'host')),
             'datatype': bool,
         },
         'in_service_notification_period': {
             'description': 'Whether the contact is currently in his/her service notification period (0/1)',
-            'function': lambda item, req: (item.service_notification_period is None and [False] or [item.service_notification_period.is_time_valid(req.tic)])[0],
+            'function': lambda item, req: any(
+                period.is_time_valid(req.tic) for period in contact_periods(item, 'service')),
             'datatype': bool,
         },
         'modified_attributes': {
@@ -1776,7 +1810,8 @@ livestatus_attribute_map = {
         },
         'service_notification_period': {
             'description': 'The time period in which the contact will be notified about service problems',
-            'function': lambda item, req: item.service_notification_period.get_name(),
+            'function': lambda item, req: ','.join(sorted({
+                period.get_name() for period in contact_periods(item, 'service')})),
         },
         'service_notifications_enabled': {
             'description': 'Whether the contact will be notified about service problems in general (0/1)',
@@ -1807,7 +1842,7 @@ livestatus_attribute_map = {
         },
         'in': {
             'description': 'Whether we are currently in this period (0/1)',
-            'function': lambda item, req: item.is_in,  # CONTROLME REPAIRME
+            'function': lambda item, req: int(item.is_time_valid(req.tic)),
             'datatype': int,
         },
         'name': {
@@ -1934,6 +1969,7 @@ livestatus_attribute_map = {
         'impacts': {
             'description': 'List of what the source impact (list of hosts and services)',
             'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
+            'datatype': list,
         },
         'source': {
             'description': 'The source name of the problem (host or service)',
@@ -3558,17 +3594,17 @@ livestatus_attribute_map = {
         },
         'external_command_buffer_max': {
             'description': 'The maximum number of slots used in the external command buffer',
-            'function': lambda item, req: item.external_command_buffer_max,  # REPAIRME
+            'function': lambda item, req: 0,
             'datatype': int,
         },
         'external_command_buffer_slots': {
             'description': 'The size of the buffer for the external commands',
-            'function': lambda item, req: item.external_command_buffer_slots,  # REPAIRME
+            'function': lambda item, req: 0,
             'datatype': int,
         },
         'external_command_buffer_usage': {
             'description': 'The number of slots in use of the external command buffer',
-            'function': lambda item, req: item.external_command_buffer_usage,  # REPAIRME
+            'function': lambda item, req: 0,
             'datatype': int,
         },
         'external_commands_rate': {
@@ -4437,7 +4473,8 @@ def log_host_redirect_factory(attribute):
 
 
 def log_contact_redirect_factory(attribute):
-    return lambda item, req: getattr(item.log_contact, attribute)(req)
+    return lambda item, req: getattr(
+        req.datamgr.rg.contacts.find_by_name(item.contact_name), attribute)(req)
 
 
 def hostgroup_redirect_factory(attribute):
@@ -4514,6 +4551,7 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
         # this is for "GET downtimes\nFilter: service_description !=\n" which is used to fetch host-downtimes
         setattr(cls, 'lsm_description', lambda item, ref: '')
         cls.lsm_description.datatype = str
+        cls.lsm_description.description = 'Always empty for a host'
 
 for objtype in ['Host', 'Service']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]

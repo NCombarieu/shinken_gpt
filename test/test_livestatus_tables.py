@@ -16,6 +16,8 @@ import time
 from shinken_modules import LivestatusTest, independent_checks, livestatus_mod
 from shinken_test import unittest
 
+from livestatus.livestatus_query import LiveStatusQuery
+from livestatus.mapping import table_class_map
 from shinken.brok import Brok
 from shinken.objects.brokerlink import BrokerLink
 from shinken.objects.contact import Contact
@@ -306,6 +308,98 @@ class TestLivestatusTables(SmallConfigTest):
                 # What the Stats count has no limit
                 self.assertEqual([[len(expected)]], self.rows(
                     'GET %s\nStats: %s = %s\nLimit: 1\n' % (table, column, value)))
+
+    def test_every_column_has_its_type(self):
+        now = int(time.time())
+        for kind, name in (('HOST', 'test_host_0'), ('SVC', 'test_host_0;test_ok_0')):
+            self.command('[%d] SCHEDULE_%s_DOWNTIME;%s;%d;%d;1;0;60;admin;text'
+                         % (now, kind, name, now, now + 120))
+        self.checks(2, (self.svc, 2, 'BAD | a=1'), (self.host, 0, 'UP | a=1'))
+        for table, link in (
+                ('schedulers', SchedulerLink({'scheduler_name': 'a', 'address': 'localhost'})),
+                ('pollers', PollerLink({'poller_name': 'a', 'address': 'localhost'})),
+                ('brokers', BrokerLink({'broker_name': 'a', 'address': 'localhost'})),
+                ('reactionners', ReactionnerLink({'reactionner_name': 'a',
+                                                  'address': 'localhost'}))):
+            self.check_satellites(table, 'name', [link])
+        python_types = {int: int, bool: int, float: (int, float), str: str, list: list}
+        failed_columns = LiveStatusQuery.failed_columns
+        for table, (_, cls) in table_class_map.items():
+            if table is None:
+                continue
+            failed_columns.clear()
+            header, *rows = self.rows('GET %s\nColumnHeaders: on\n' % table)
+            self.assertTrue(rows, table)
+            for name, values in zip(header, zip(*rows)):
+                datatype = getattr(cls, 'lsm_' + name).datatype
+                for value in values:
+                    if (table, name) != ('problems', 'source'):  # a list for a service
+                        self.assertIsInstance(value, python_types[datatype], (table, name))
+            if table not in ('comments', 'downtimes', 'log'):  # about a host or a service
+                self.assertEqual([], [column.description for column in failed_columns], table)
+
+    def values(self, table, columns, name):
+        return self.rows('GET %s\nColumns: %s\nFilter: name = %s\n'
+                         % (table, ' '.join(columns), name))[0]
+
+    def test_periods_of_a_contact(self):
+        columns = ['host_notification_period', 'in_host_notification_period',
+                   'service_notification_period', 'in_service_notification_period']
+        self.assertEqual(['24x7', 1, '24x7', 1], self.values('contacts', columns, 'test_contact'))
+        self.assertEqual([1], self.values('timeperiods', ['in'], '24x7'))
+        never = Timeperiod({'timeperiod_name': 'never'})
+        self.rg.timeperiods['never'] = never
+        self.rg.before_publish()
+        self.assertEqual([0], self.values('timeperiods', ['in'], 'never'))
+        contact = self.rg.contacts.find_by_name('test_contact')
+        way = copy.copy(contact.notificationways[0])
+        way.host_notification_period = never
+        contact.notificationways = [way]
+        self.assertEqual(['never', 0, '24x7', 1], self.values('contacts', columns, 'test_contact'))
+        # One of its ways is enough to notify him
+        other = copy.copy(way)
+        other.host_notification_period = way.service_notification_period
+        contact.notificationways = [way, other]
+        self.assertEqual(['24x7,never', 1, '24x7', 1],
+                         self.values('contacts', columns, 'test_contact'))
+        # The log has the columns of the contact too
+        self.livestatus_broker.manage_brok(Brok('log', {
+            'log': '[%d] HOST NOTIFICATION: test_contact;test_host_0;DOWN;notify-host;text'
+                   % time.time()}))
+        self.assertEqual([['test_contact', '24x7,never']], self.rows(
+            'GET log\nColumns: current_contact_name current_contact_host_notification_period\n'
+            'Filter: contact_name = test_contact\n'))
+
+    def test_numbers_of_the_states(self):
+        columns = ['state', 'last_state', 'state_type', 'last_hard_state']
+
+        def states():
+            return (self.values('hosts', columns + ['hard_state'], 'test_host_0'),
+                    self.rows('GET services\nColumns: %s\n' % ' '.join(columns))[0])
+        self.assertEqual(([0] * 5, [0] * 4), states())
+        independent_checks(self.host, self.svc)
+        self.svc.max_check_attempts = self.host.max_check_attempts = 3
+        self.checks(1, (self.host, 2, 'DOWN'), (self.svc, 1, 'BAD'))
+        self.assertEqual(([1, 0, 0, 0, 0], [1, 0, 0, 0]), states())
+        self.checks(1, (self.host, 2, 'DOWN'), (self.svc, 3, 'BAD'))
+        self.assertEqual(([1, 1, 0, 0, 0], [3, 1, 0, 0]), states())
+        self.checks(2, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        self.assertEqual(([1, 1, 1, 1, 1], [2, 2, 1, 2]), states())
+
+    def test_columns_without_a_value_before(self):
+        self.checks(1, (self.svc, 1, 'BAD'))
+        host = self.rg.hosts.find_by_name('test_host_0')
+        host.initial_state = 'd'
+        setattr(host, '3d_coords', '1.5,2,-3')
+        service = self.rg.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
+        service.initial_state = 'u'
+        service.source_problems = [host]
+        self.assertEqual(
+            [1, 1.5, 2, -3, 1, [['test_ok_0', 1, 1, 'BAD']]], self.values('hosts', [
+                'initial_state', 'x_3d', 'y_3d', 'z_3d', 'total_services', 'services_with_info'],
+                'test_host_0'))
+        self.assertEqual([[3, ['test_host_0']]], self.rows(
+            'GET services\nColumns: initial_state source_problems\n'))
 
     def test_table_of_columns(self):
         rows = self.rows('GET columns\n')

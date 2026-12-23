@@ -62,6 +62,9 @@ class LiveStatusQuery(object):
     # The headers which were ignored, to tell it only once
     unknown_headers = set()
 
+    # The columns which had no value for an object, to tell it only once
+    failed_columns = set()
+
     # Seconds that a request can spend in regular expressions
     regex_timeout = 10
 
@@ -699,10 +702,16 @@ class LiveStatusQuery(object):
         return column
 
     def get_value(self, column, item):
+        """The value of a column of an object, or the default one of its type"""
         try:
             value = column(item, self)
-        except Exception:
-            value = None  # nothing for this object
+        except Exception as exp:
+            # This object cannot have it, like the check of a service for the comment of a host
+            value = None
+            if column not in self.failed_columns:
+                self.failed_columns.add(column)
+                logger.debug("[Livestatus Query] No value of '%s' for a %s: %r",
+                             column.description, type(item).__name__, exp)
         return column.default if value is None else value
 
     def make_filter(self, operator, attribute, reference):

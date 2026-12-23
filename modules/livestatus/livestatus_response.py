@@ -216,6 +216,9 @@ class LiveStatusResponse:
             # There is no pre-selected list of columns. In this case
             # we output all columns.
 
+        table_class = self.query.table_class_map[self.query.table][1]
+        functions = [getattr(table_class, 'lsm_' + col, None) for col in columns]
+
         headers = list((aliases[col] for col in columns)
                         if len(aliases)
                         else columns)
@@ -247,20 +250,9 @@ class LiveStatusResponse:
         #for item in result: # little trick, can you see it ? (hint: item)
         while True:
             # Construct one line of output for each object found
-            l = []
-            for c in columns:
-                attribute = 'lsm_' + c
-                try:
-                    value = getattr(item, attribute)(self.query)
-                except Exception as err:
-                    #logger.warning('Error on getattr(item, attribute)(query) with item=%r attribute=%r : %s ; falling back on default..' % (
-                    #    item, attribute, err))
-                    if hasattr(item, attribute):
-                        value = getattr(item.__class__, attribute).default
-                    else:
-                        # If nothing else helps, leave the column blank
-                        value = ''
-                l.append(row_item_handler(self, value))
+            # An unknown column is blank
+            l = [row_item_handler(self, self.query.get_value(function, item) if function else '')
+                 for function in functions]
 
             yield row_handler(self, l, line_nr)
 
