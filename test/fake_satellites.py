@@ -100,6 +100,8 @@ class FakeDaemon:
             self.releasing = self.release_time
             if not self.releasing:
                 self.managed = {}
+        elif path == 'remove_from_conf':
+            self.managed.pop(args['sched_id'], None)
         elif path == 'get_external_commands':
             return pickle.dumps([])
         return None

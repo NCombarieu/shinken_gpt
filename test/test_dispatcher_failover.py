@@ -485,5 +485,31 @@ class TestSeveralBrokers(FakeSatellitesTest):
             self.assertEqual(1, len(self.daemons[name].confs))
 
 
+class TestSeveralConfigurations(FakeSatellitesTest):
+
+    objects = (FakeSatellitesTest.objects + daemon('scheduler', 'scheduler-2', 7768)
+               + daemon('broker', 'broker-2', 7772))
+
+    def test_satellite_that_loses_one_configuration(self):
+        """A broker did the job of the other one, then a new arbiter shares it again"""
+        self.assertEqual([0, 1], sorted(self.arbiter_conf.confs))
+        self.tick(3)
+        brokers = [self.daemons[name] for name in ('broker-1', 'broker-2')]
+        self.assertEqual([1, 1], [len(broker.managed) for broker in brokers])
+        self.kill('broker-2')
+        self.tick(70)
+        self.assertEqual([2, 0], [len(broker.managed) for broker in brokers])
+        self.start('broker-2')
+        self.start_arbiter('arbiter-master')
+        self.tick(3)
+        self.assertEqual([1, 1], [len(broker.managed) for broker in brokers])
+        self.assertNotEqual(*[list(broker.managed) for broker in brokers])
+        # The arbiter does not wait for the next check of the broker to know it, and does
+        # not ask it again
+        self.assertEqual(brokers[0].managed, self.link('broker-1').managed_confs)
+        self.assertEqual(1, brokers[0].count('remove_from_conf'))
+        self.assertEqual(0, brokers[0].count('wait_new_conf'))
+
+
 if __name__ == '__main__':
     unittest.main()
