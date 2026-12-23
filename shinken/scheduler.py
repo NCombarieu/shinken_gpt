@@ -1111,6 +1111,12 @@ class Scheduler(object):
                     s, ret_services[(ret_s_h_name, ret_s_desc)])
                 objects.append(s)
 
+        # Link again the downtimes with the ones they trigger. The host or service of a
+        # triggered downtime may be gone from the configuration.
+        for dt in self.downtimes.values():
+            dt.activate_me = [self.downtimes[other.id] for other in dt.activate_me
+                              if other.id in self.downtimes]
+
         # Recompute status attributes once all states have been restored
         for o in objects:
             o.reprocess_state()

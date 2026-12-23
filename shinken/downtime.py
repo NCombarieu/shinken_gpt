@@ -128,8 +128,13 @@ class Downtime:
 
     # The referenced host/service object enters now a (or another) scheduled
     # downtime. Write a log message only if it was not already in a downtime
+    # ref.scheduled_downtime_depth is the number of downtimes of the object that
+    # are in effect: a downtime counts once, and only while it exists. A deleted
+    # downtime may still be known by the downtime that triggers it.
     def enter(self):
         res = []
+        if self.is_in_effect or self.can_be_deleted:
+            return res
         self.is_in_effect = True
         if self.fixed is False:
             now = time.time()
@@ -144,44 +149,48 @@ class Downtime:
         return res
 
 
+    # This downtime was in effect and is not any more
+    def leave(self):
+        self.is_in_effect = False
+        self.ref.scheduled_downtime_depth = max(0, self.ref.scheduled_downtime_depth - 1)
+        self.ref.in_scheduled_downtime = self.ref.scheduled_downtime_depth > 0
+        # when a downtime ends and the service was critical
+        # a notification is sent with the next critical check
+        # So we should set a flag here which signals consume_result
+        # to send a notification
+        self.ref.in_scheduled_downtime_during_last_check = True
+
+
     # The end of the downtime was reached.
     def exit(self):
         res = []
         if self.is_in_effect is True:
             # This was a fixed or a flexible+triggered downtime
-            self.is_in_effect = False
-            self.ref.scheduled_downtime_depth -= 1
-            if self.ref.scheduled_downtime_depth <= 0:
+            self.leave()
+            if self.ref.scheduled_downtime_depth == 0:
                 self.ref.raise_exit_downtime_log_entry()
                 self.ref.create_notifications('DOWNTIMEEND')
-                self.ref.in_scheduled_downtime = False
         else:
             # This was probably a flexible downtime which was not triggered
             # In this case it silently disappears
             pass
         self.del_automatic_comment()
         self.can_be_deleted = True
-        # when a downtime ends and the service was critical
-        # a notification is sent with the next critical check
-        # So we should set a flag here which signals consume_result
-        # to send a notification
-        self.ref.in_scheduled_downtime_during_last_check = True
         return res
 
 
     # A scheduled downtime was prematurely canceled
     def cancel(self):
         res = []
-        self.is_in_effect = False
-        self.ref.scheduled_downtime_depth -= 1
-        if self.ref.scheduled_downtime_depth == 0:
-            self.ref.raise_cancel_downtime_log_entry()
-            self.ref.in_scheduled_downtime = False
+        # Like in Nagios, cancelling a downtime that is not in effect (future, or
+        # flexible and not triggered) changes nothing for the host/service
+        if self.is_in_effect:
+            self.leave()
+            if self.ref.scheduled_downtime_depth == 0:
+                self.ref.raise_cancel_downtime_log_entry()
+                self.ref.create_notifications('DOWNTIMECANCELLED')
         self.del_automatic_comment()
         self.can_be_deleted = True
-        self.ref.in_scheduled_downtime_during_last_check = True
-        # Nagios does not notify on canceled downtimes, but we does
-        self.ref.create_notifications('DOWNTIMECANCELLED')
         # Also cancel other downtimes triggered by me
         for dt in self.activate_me:
             res.extend(dt.cancel())

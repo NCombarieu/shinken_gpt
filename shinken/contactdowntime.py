@@ -66,6 +66,9 @@ class ContactDowntime:
 
     # Check if we came into the activation of this downtime
     def check_activation(self):
+        # Cancelled or over: it only waits for its removal, do not start it again
+        if self.can_be_deleted:
+            return
         now = time.time()
         was_is_in_effect = self.is_in_effect
         self.is_in_effect = (self.start_time <= now <= self.end_time)
@@ -78,6 +81,9 @@ class ContactDowntime:
         # Same for exit purpose
         if was_is_in_effect and not self.is_in_effect:
             self.exit()
+        elif now > self.end_time:
+            # Over before we could see it active
+            self.can_be_deleted = True
 
     def in_scheduled_downtime(self):
         return self.is_in_effect
