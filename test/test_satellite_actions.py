@@ -1,0 +1,280 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""What a poller or a reactionner does with the actions it has taken."""
+
+import multiprocessing
+import os
+import shutil
+import signal
+import tempfile
+import threading
+import time
+import unittest
+from queue import Queue
+from unittest import mock
+
+from shinken.check import Check
+from shinken.daemons.reactionnerdaemon import Reactionner
+from shinken.eventhandler import EventHandler
+from shinken.notification import Notification
+
+# time may be replaced by the fake clock of shinken_test in the same process
+real_clock = time.monotonic
+
+
+def real_sleep(delay):
+    threading.Event().wait(delay)
+
+
+class FakeWorker(object):
+    next_id = 0
+
+    def __init__(self, *args, **kwargs):
+        self.id = FakeWorker.next_id
+        FakeWorker.next_id += 1
+        self.alive = True
+
+    def is_alive(self):
+        return self.alive
+
+    def start(self):
+        pass
+
+    def terminate(self):
+        pass
+
+    def join(self, timeout=None):
+        pass
+
+
+def make_satellite(max_workers=2):
+    satellite = Reactionner('', False, False, False, '')
+    satellite.min_workers = satellite.max_workers = max_workers
+    satellite.processes_by_worker = 10
+    satellite.max_plugins_output_length = 8192
+    satellite.results_batch = 0
+    satellite.q_by_mod = {'fork': {}}
+    satellite.schedulers[3] = {'name': 'scheduler-1', 'active': True, 'con': None,
+                               'actions': {}, 'wait_homerun': []}
+    return satellite
+
+
+def with_id(action, id):
+    """Return what the scheduler sends for this action."""
+    action.id = id
+    return action.copy_shell()
+
+
+def make_check(id, command='x'):
+    return with_id(Check('scheduled', command, None, 0), id)
+
+
+class TestSatelliteActions(unittest.TestCase):
+    """With fake workers: nobody reads the queues."""
+
+    def setUp(self):
+        patcher = mock.patch('shinken.satellite.Worker', FakeWorker)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.satellite = make_satellite()
+        self.satellite.manager = mock.Mock(Queue=Queue)
+        self.satellite.returns_queue = Queue()
+        self.satellite.adjust_worker_number_by_load()
+        self.scheduler = self.satellite.schedulers[3]
+
+    def make_actions(self):
+        """Two checks, then two notifications and two event handlers."""
+        return ([make_check(id) for id in (0, 1)] +
+                [with_id(Notification(command='x'), id) for id in (2, 3)] +
+                [with_id(EventHandler('x'), id) for id in (4, 5)])
+
+    def queued(self, worker_id):
+        return [msg.get_data().id for msg in self.satellite.q_by_mod['fork'][worker_id].queue]
+
+    def take(self, worker_id):
+        """The worker takes all the actions of its queue."""
+        q = self.satellite.q_by_mod['fork'][worker_id]
+        return [q.get().get_data() for _ in range(q.qsize())]
+
+    def test_actions_are_known_until_their_return(self):
+        actions = self.make_actions()
+        self.satellite.add_actions(actions, 3)
+        self.assertEqual(set(range(6)), set(self.scheduler['actions']))
+        # The scheduler gives them again: they must not run twice
+        self.satellite.add_actions(self.make_actions(), 3)
+        first, second = self.satellite.workers
+        self.assertEqual(list(range(6)), sorted(self.queued(first) + self.queued(second)))
+
+        for action in self.take(first) + self.take(second):
+            action.status = 'done'
+            self.satellite.returns_queue.put(action)
+        self.satellite.get_workers_results()
+        self.assertEqual({}, self.scheduler['actions'])
+        self.assertEqual(list(range(6)), sorted(a.id for a in self.scheduler['wait_homerun']))
+
+        # They are done but not sent yet to the scheduler: same thing
+        self.satellite.add_actions(self.make_actions(), 3)
+        self.assertEqual({}, self.scheduler['actions'])
+
+        # Same id, once it is sent: this is a new action
+        del self.scheduler['wait_homerun'][:]
+        self.satellite.add_actions(self.make_actions(), 3)
+        self.assertEqual(6, len(self.scheduler['actions']))
+
+    def test_dead_worker_with_actions_still_in_its_queue(self):
+        self.satellite.add_actions(self.make_actions(), 3)
+        dead, alive = self.satellite.workers
+        self.assertEqual([0, 2, 4], self.queued(dead))
+        self.satellite.workers[dead].alive = False
+        self.satellite.check_and_del_zombie_workers()
+        # None of them was launched: they all go to the living workers
+        self.assertNotIn(dead, self.satellite.workers)
+        self.assertEqual(2, len(self.satellite.workers))
+        queued = [id for worker_id in self.satellite.workers for id in self.queued(worker_id)]
+        self.assertEqual(list(range(6)), sorted(queued))
+        self.assertEqual(set(range(6)), set(self.scheduler['actions']))
+        self.assertEqual([], self.scheduler['wait_homerun'])
+
+    def test_dead_worker_with_launched_actions(self):
+        self.satellite.add_actions(self.make_actions(), 3)
+        dead, alive = self.satellite.workers
+        self.take(dead)
+        self.satellite.workers[dead].alive = False
+        self.satellite.check_and_del_zombie_workers()
+        # The check runs again, but neither the notification nor the event handler
+        queued = [id for worker_id in self.satellite.workers for id in self.queued(worker_id)]
+        self.assertEqual([0, 1, 3, 5], sorted(queued))
+        lost = {a.id: a for a in self.scheduler['wait_homerun']}
+        self.assertEqual({2, 4}, set(lost))
+        for action in lost.values():
+            self.assertEqual(('done', 3), (action.status, action.exit_status))
+            self.assertIn('died', action.output)
+            self.assertGreater(action.check_time, 0)
+        self.assertEqual({0, 1, 3, 5}, set(self.scheduler['actions']))
+
+    def test_results_given_before_the_death_are_kept(self):
+        self.satellite.add_actions(self.make_actions(), 3)
+        dead, alive = self.satellite.workers
+        for action in self.take(dead):
+            action.status, action.output = 'done', 'real output'
+            self.satellite.returns_queue.put(action)
+        self.satellite.workers[dead].alive = False
+        self.satellite.check_and_del_zombie_workers()
+        self.assertEqual({0: 'real output', 2: 'real output', 4: 'real output'},
+                         {a.id: a.output for a in self.scheduler['wait_homerun']})
+        self.assertEqual({1, 3, 5}, set(self.scheduler['actions']))
+
+    def test_check_that_kills_its_worker_runs_only_twice(self):
+        self.satellite.max_workers = 1
+        self.satellite.workers.clear()
+        self.satellite.q_by_mod['fork'].clear()
+        self.satellite.adjust_worker_number_by_load()
+        self.satellite.add_actions([make_check(7)], 3)
+        for launched_again in (True, False):
+            worker_id, = self.satellite.workers
+            self.assertEqual([7], [a.id for a in self.take(worker_id)])
+            self.satellite.workers[worker_id].alive = False
+            self.satellite.check_and_del_zombie_workers()
+            self.assertEqual(launched_again, 7 in self.scheduler['actions'])
+        lost, = self.scheduler['wait_homerun']
+        self.assertEqual((7, 'done', 3), (lost.id, lost.status, lost.exit_status))
+
+    def test_action_that_never_comes_back_is_taken_again(self):
+        self.satellite.add_actions([make_check(0)], 3)
+        worker_id = self.scheduler['actions'][0].worker_id
+        self.scheduler['actions'][0].queued_at -= 10000
+        # A long queue is not a loss
+        self.satellite.add_actions([make_check(0)], 3)
+        self.assertEqual([0], self.queued(worker_id))
+        # But here the worker has lost it
+        self.take(worker_id)
+        self.satellite.add_actions([make_check(0)], 3)
+        self.assertEqual([0], self.queued(worker_id))
+
+    def test_action_without_any_worker_can_be_given_again(self):
+        self.satellite.q_by_mod['fork'].clear()
+        self.satellite.add_actions([make_check(0)], 3)
+        self.assertEqual({}, self.scheduler['actions'])
+        self.satellite.adjust_worker_number_by_load()
+        self.satellite.add_actions([make_check(0)], 3)
+        self.assertEqual([0], self.queued(self.scheduler['actions'][0].worker_id))
+
+    def test_late_result_is_dropped(self):
+        self.satellite.add_actions([make_check(0)], 3)
+        action, = self.take(self.scheduler['actions'][0].worker_id)
+        # The scheduler was restarted
+        self.scheduler['actions'].clear()
+        self.satellite.returns_queue.put(action)
+        # And this one belongs to a scheduler that the arbiter took away from us
+        other = make_check(1)
+        other.sched_id = 99
+        self.satellite.returns_queue.put(other)
+        self.satellite.get_workers_results()
+        self.assertEqual([], self.scheduler['wait_homerun'])
+
+
+@unittest.skipUnless(hasattr(os, 'fork'), 'POSIX only')
+class TestKilledWorker(unittest.TestCase):
+    """With real worker processes and real commands."""
+
+    def test_killed_worker(self):
+        satellite = make_satellite()
+        satellite.manager = multiprocessing.Manager()
+        self.addCleanup(satellite.manager.shutdown)
+        satellite.returns_queue = satellite.manager.Queue()
+        workdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, workdir)
+        satellite.adjust_worker_number_by_load()
+
+        def kill_workers():
+            # A SIGTERM received just after the fork would be ignored
+            for process in multiprocessing.active_children():
+                if process in [w._process for w in satellite.workers.values()]:
+                    process.kill()
+                    process.join(5)
+        self.addCleanup(kill_workers)
+
+        # Each command writes one line when it starts. The ids are even: same worker
+        command = 'echo x >> %s/%%s; sleep 2' % workdir
+        actions = [make_check(0, command % 'check'),
+                   with_id(Notification(command=command % 'notification'), 2),
+                   with_id(EventHandler(command % 'handler'), 4)]
+        satellite.add_actions(actions, 3)
+        victim, = {a.worker_id for a in satellite.schedulers[3]['actions'].values()}
+
+        def runs():
+            return {name: len(open(os.path.join(workdir, name)).read().split())
+                    for name in os.listdir(workdir)}
+        deadline = real_clock() + 20
+        while len(runs()) < 3 and real_clock() < deadline:
+            real_sleep(0.05)
+        os.kill(satellite.workers[victim]._process.pid, signal.SIGKILL)
+        satellite.workers[victim]._process.join(5)
+        satellite.check_and_del_zombie_workers()
+
+        returned = satellite.schedulers[3]['wait_homerun']
+        while len(returned) < 3 and real_clock() < deadline:
+            satellite.get_workers_results()
+            real_sleep(0.05)
+        self.assertEqual({'check': 2, 'notification': 1, 'handler': 1}, runs())
+        self.assertEqual({0: 0, 2: 3, 4: 3}, {a.id: a.exit_status for a in returned})
+        self.assertEqual({}, satellite.schedulers[3]['actions'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -59,6 +59,7 @@ import threading
 
 from shinken.http_client import HTTPClient, HTTPExceptions
 
+from shinken.imports import Empty
 from shinken.message import Message
 from shinken.worker import Worker
 from shinken.load import Load
@@ -66,6 +67,11 @@ from shinken.daemon import Daemon, Interface
 from shinken.log import logger
 from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.stats import statsmgr
+
+
+# An action that has not come back this many seconds after its timeout, while
+# the queue of its worker is empty, is taken again if the scheduler asks for it
+LOST_ACTION_DELAY = 300
 
 
 # Class to tell that we are facing a non worker module
@@ -377,6 +383,7 @@ class Satellite(BaseSatellite):
                         "we must clear its actions",
                         self.name, sname)
             del sched['wait_homerun'][:]
+            sched['actions'].clear()
         sched['running_id'] = new_run_id
         logger.info("[%s] Connection OK with scheduler %s", self.name, sname)
 
@@ -404,19 +411,20 @@ class Satellite(BaseSatellite):
         except AttributeError:
             pass
 
-        # And we remove it from the actions queue of the scheduler too
+        # And we remove it from the actions of the scheduler too. If it is not
+        # there nobody waits for it any more: the scheduler was restarted, or the
+        # action was already given back (see check_and_del_zombie_workers)
         try:
             del self.schedulers[sched_id]['actions'][action.get_id()]
         except KeyError:
-            pass
+            logger.debug("[%s] Nobody waits for the result of the action %s of the scheduler %s",
+                         self.name, action.get_id(), sched_id)
+            return
         # We tag it as "return wanted", and move it in the wait return queue
         # Stop, if it is "timeout" we need this information later
         # in the scheduler
         # action.status = 'waitforhomerun'
-        try:
-            self.schedulers[sched_id]['wait_homerun'].append(action)
-        except KeyError:
-            pass
+        self.schedulers[sched_id]['wait_homerun'].append(action)
 
 
     # Wrapper function for stats
@@ -626,24 +634,61 @@ class Satellite(BaseSatellite):
                 w.join(timeout=1)
                 w_to_del.append(w.id)
 
+        if not w_to_del:
+            return
+
+        # What they gave back before their death is done
+        self.get_workers_results()
+
         # OK, now really del workers from queues
-        # And requeue the actions it was managed
+        never_taken = set()
         for id in w_to_del:
-            w = self.workers[id]
+            w = self.workers.pop(id)
+            q = self.q_by_mod[w.module_name].pop(id)
+            # The actions still in its queue were not even read by the worker
+            try:
+                while True:
+                    a = q.get(block=False).get_data()
+                    never_taken.add((a.sched_id, a.id))
+            except Empty:
+                pass
 
-            # Del the queue of the module queue
-            del self.q_by_mod[w.module_name][w.id]
+        # The actions it was managing will NEVER return if we do nothing
+        to_requeue = []
+        for sched_id, sched in self.schedulers.items():
+            for a in list(sched['actions'].values()):
+                if a.worker_id not in w_to_del:
+                    continue
+                if (sched_id, a.id) in never_taken:
+                    to_requeue.append(a)
+                elif a.is_a == 'check' and not getattr(a, 'already_requeued', False):
+                    # Maybe already launched, but a check can be run twice. Only
+                    # twice: maybe it is what kills the workers
+                    a.already_requeued = True
+                    to_requeue.append(a)
+                else:
+                    self.report_lost_action(a)
 
-            for sched_id in self.schedulers:
-                sched = self.schedulers[sched_id]
-                for a in sched['actions'].values():
-                    if a.status == 'queue' and a.worker_id == id:
-                        # Got a check that will NEVER return if we do not
-                        # restart it
-                        self.assign_to_a_queue(a)
+        if to_requeue:
+            logger.warning("[%s] I give %d actions of the dead workers to other workers",
+                           self.name, len(to_requeue))
+            # Maybe there is no worker left for them
+            self.adjust_worker_number_by_load()
+            for a in to_requeue:
+                self.assign_to_a_queue(a)
 
-            # So now we can really forgot it
-            del self.workers[id]
+
+    # The worker died with this action: nobody knows if the command was run.
+    # A notification must not be sent twice, nor an event handler run twice, so
+    # they are not launched again: they are given back as failed. The scheduler
+    # logs the failed notifications.
+    def report_lost_action(self, a):
+        logger.error("[%s] The worker %s died while it was running the %s %s, "
+                     "I do not run it again", self.name, a.worker_id, a.is_a, a.id)
+        a.check_time = time.time()
+        a.abort('The worker process died while it was running this command, '
+                'it may not have been executed')
+        self.manage_action_return(a)
 
 
 
@@ -712,24 +757,48 @@ class Satellite(BaseSatellite):
 
     # Add a list of actions to our queues
     def add_actions(self, lst, sched_id):
+        actions = self.schedulers[sched_id]['actions']
+        # After a network problem, the results can still be waiting here
+        done = set(a.id for a in self.schedulers[sched_id]['wait_homerun'])
         for a in lst:
             # First we look if we do not already have it, if so
-            # do nothing, we are already working!
-            if a.id in self.schedulers[sched_id]['actions']:
+            # do nothing, we are already working! (the scheduler gives again
+            # the actions that do not come back)
+            if a.id in done or a.id in actions and not self.is_action_lost(actions[a.id]):
+                logger.debug("[%s] I already have the action %s of the scheduler %s",
+                             self.name, a.id, sched_id)
                 continue
             a.sched_id = sched_id
             a.status = 'queue'
             self.assign_to_a_queue(a)
 
 
-    # Take an action and put it into one queue
+    # Look if an action will never come back from its worker. A long queue is not
+    # a loss: running the action twice would only make it longer
+    def is_action_lost(self, a):
+        q = self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
+        if q is None:
+            return True
+        waiting = time.monotonic() - a.queued_at
+        return waiting > a.timeout + LOST_ACTION_DELAY and q.qsize() == 0
+
+
+    # Take an action and put it into one queue. If there is no worker for it we
+    # forget it: the scheduler will give it again later
     def assign_to_a_queue(self, a):
         msg = Message(id=0, type='Do', data=a)
+        actions = self.schedulers[a.sched_id]['actions']
         (i, q) = self._got_queue_from_action(a)
         # Tag the action as "in the worker i"
         a.worker_id = i
-        if q is not None:
-            q.put(msg)
+        if q is None:
+            logger.warning("[%s] No worker for the action %s", self.name, a.id)
+            actions.pop(a.id, None)
+            return
+        a.queued_at = time.monotonic()
+        # Known until its result comes back, see manage_action_return
+        actions[a.id] = a
+        q.put(msg)
 
 
     # Wrapper function for the real function
