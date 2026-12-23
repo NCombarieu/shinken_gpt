@@ -104,8 +104,10 @@ def itersorted(self, hints=None):
     if 'authuser' in hints and hasattr(self, '_id_contact_heap'):
         if preselection:
             try:
-                for id in [pid for pid in preselected_ids if pid in self._id_contact_heap[hints['authuser']]]:
-                    yield self.items[id]
+                visible_ids = set(self._id_contact_heap[hints['authuser']])
+                for id in preselected_ids:
+                    if id in visible_ids:
+                        yield self.items[id]
             except Exception:
                 # this hints['authuser'] was not in self._id_contact_heap
                 # we do nothing, so the caller gets an empty list

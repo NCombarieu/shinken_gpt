@@ -24,11 +24,15 @@ mydba: mydba1 mydba2, web: web1 web2, cc: cc1 cc2 cc3
 """
 
 import time
+import types
 
 from shinken.brok import Brok
 
 from shinken_modules import LivestatusTest
 from shinken_test import unittest
+
+from livestatus.livestatus_query_metainfo import HINT_SERVICES_BY_GROUP
+from livestatus.livestatus_regenerator import itersorted
 
 ORACLE = ('app_db_oracle_check_alertlog', 'app_db_oracle_check_connect')
 
@@ -65,6 +69,26 @@ class TestLooseServices(AuthUserTest):
         self.assertEqual([], names(self.rg.services, 'adm0'))
         self.assertEqual(15, len(names(self.rg.services, 'adm1')))
         self.assertEqual(['windows'], names(self.rg.hostgroups, 'bill'))
+
+    def test_big_group(self):
+        """The ids of the group are not each compared with all the ones of the contact."""
+        class Id(int):
+            comparisons = 0
+            __hash__ = int.__hash__
+
+            def __eq__(self, other):
+                Id.comparisons += 1
+                return int(self) == int(other)
+
+        services = types.SimpleNamespace(
+            items={i: 'service %d' % i for i in range(1000)},
+            _id_contact_heap={'bill': [Id(i) for i in range(0, 1000, 2)]},
+            _id_by_servicegroup_name_heap={'big': [Id(i) for i in range(300, 1000)]})
+        hints = {'target': HINT_SERVICES_BY_GROUP, 'servicegroup_name': 'big', 'authuser': 'bill'}
+        self.assertEqual(['service %d' % i for i in range(300, 1000, 2)],
+                         list(itersorted(services, hints)))
+        self.assertLess(Id.comparisons, 5000)
+        self.assertEqual([], list(itersorted(services, dict(hints, authuser='nobody'))))
 
     def test_hosts(self):
         self.assertEqual(['dbsrv3'], self.visible('oradba1', 'hosts', 'name'))
