@@ -197,9 +197,10 @@ class ISchedulers(Interface):
     doc = 'Push new actions to the scheduler (internal)'
     # A Scheduler send me actions to do
     def push_actions(self, actions, sched_id):
-        # The scheduler will give them to someone else
-        if self.app.interrupted:
-            raise bottle.HTTPError(503, 'I am stopping')
+        # The scheduler keeps them, to give them later or to someone else. We do not know it
+        # when we have just started: the arbiter did not send us the configuration yet
+        if self.app.interrupted or int(sched_id) not in self.app.schedulers:
+            raise bottle.HTTPError(503, 'I am stopping, or I do not know this scheduler')
         self.app.add_actions(actions, int(sched_id))
     push_actions.method = 'post'
     push_actions.doc = doc

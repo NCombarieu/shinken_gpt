@@ -20,6 +20,7 @@
 import logging
 import multiprocessing
 import os
+import pickle
 import shutil
 import signal
 import tempfile
@@ -28,6 +29,8 @@ import time
 import unittest
 from queue import Queue
 from unittest import mock
+
+import bottle
 
 from shinken.action import Action
 from shinken.check import Check
@@ -255,6 +258,32 @@ class TestSatelliteActions(unittest.TestCase):
         self.assertEqual([1, 0, 0], [len(s['wait_homerun']) for s in satellite.schedulers.values()])
         self.assertEqual([1, 1, 0], [s['con'].post.call_count
                                      for s in satellite.schedulers.values()])
+
+    def test_passive_satellite(self):
+        """The scheduler gives the actions and takes the results"""
+        satellite, interface = self.satellite, self.satellite.scheduler_interface
+        satellite.results_batch = 4
+        interface.push_actions(self.make_actions(), '3')
+        # No answer to the scheduler, that sends the same actions again
+        interface.push_actions(self.make_actions(), '3')
+        self.assertEqual([], pickle.loads(interface.get_returns('3')))
+        for worker_id in list(satellite.workers):
+            for action in self.take(worker_id):
+                action.status = 'done'
+                satellite.manage_action_return(action)
+        batches = [[a.id for a in pickle.loads(interface.get_returns('3'))] for _ in range(3)]
+        self.assertEqual([4, 2, 0], [len(batch) for batch in batches])
+        self.assertEqual(list(range(6)), sorted(batches[0] + batches[1]))
+        self.assertEqual({}, self.scheduler['actions'])
+
+    def test_passive_satellite_without_configuration(self):
+        """It has just started, and the scheduler already sends actions"""
+        self.satellite.schedulers.clear()
+        interface = self.satellite.scheduler_interface
+        with self.assertRaises(bottle.HTTPError) as error:
+            interface.push_actions(self.make_actions(), '3')
+        self.assertEqual(503, error.exception.status_code)
+        self.assertEqual([], pickle.loads(interface.get_returns('3')))
 
     def test_statistics_for_debug_are_not_computed_for_nothing(self):
         satellite = self.satellite
