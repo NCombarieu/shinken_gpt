@@ -80,14 +80,14 @@ class DiscoveryTest(unittest.TestCase):
         except FileNotFoundError:
             return []
 
-    def discover(self, config, *options, code=0):
+    def discover(self, config, *options, code=0, python_path=''):
         """Run shinken-discovery, and return what it wrote: {file: content}."""
         self.write('discovery.cfg', config)
         result = subprocess.run(
             [sys.executable, os.path.join(REPO, 'bin', 'shinken-discovery'),
              '-c', self.path('discovery.cfg'), '-o', self.output] + list(options),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=50,
-            cwd=self.dir, env=dict(os.environ, PYTHONPATH=REPO))
+            cwd=self.dir, env=dict(os.environ, PYTHONPATH=os.pathsep.join([REPO, python_path])))
         self.assertEqual(code, result.returncode, result.stdout)
         self.assertNotIn('Traceback', result.stdout)
         self.log = result.stdout
@@ -228,6 +228,116 @@ class TestOutput(DiscoveryTest):
         self.assertEqual({'host_name': 'switch', 'service_description': 'Snmp',
                           'check_command': 'check_snmp'},
                          self.properties(files['switch/Snmp.cfg']))
+
+
+BACKEND = '''
+from shinken.basemodule import BaseModule
+properties = {"daemons": ["discovery"], "type": "fake_backend", "external": False}
+
+def get_instance(conf):
+    return Backend(conf)
+
+class Backend(BaseModule):
+    def write_host_config_to_db(self, host, props):
+        with open(self.myconf.path, "a") as handle:
+            handle.write("%s %s;" % (host, sorted(props.items())))
+'''
+
+# The calls that we do, as in the documentation of pymongo 3.7 to 4
+PYMONGO = '''
+import json
+
+class MongoClient(dict):
+    def __init__(self, uri):
+        self.uri = uri
+    def server_info(self):
+        if "bad" in self.uri:
+            raise ValueError("no server")
+    def __getitem__(self, name):
+        return Database(self.uri)
+
+class Database:
+    def __init__(self, path):
+        self.hosts = Collection(path + "/hosts")
+        self.discovered_hosts = Collection(path + "/discovered_hosts")
+    def __bool__(self):
+        raise NotImplementedError("Database objects do not implement truth value testing")
+
+class Collection:
+    def __init__(self, path):
+        self.path = path
+        try:
+            with open(path) as handle:
+                self.docs = json.load(handle)
+        except FileNotFoundError:
+            self.docs = {}
+    def count_documents(self, query):
+        (key, value), = query.items()
+        return len([doc for doc in self.docs.values() if doc[key] == value])
+    def replace_one(self, query, doc, upsert=False):
+        assert upsert and query == {"_id": doc["_id"]}
+        self.docs[doc["_id"]] = dict(doc)
+        with open(self.path, "w") as handle:
+            json.dump(self.docs, handle)
+'''
+
+
+class TestModules(DiscoveryTest):
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.runner('scan', SCAN) + rule('up', isup='1', use='generic-host')
+        # The module of the option is not the last one
+        for name, module_type, params in (
+                ('store', 'fake_backend', 'path ' + self.path('store')),
+                ('mongo', 'mongodb', 'uri %s\n    database db' % self.dir),
+                ('down', 'mongodb', 'uri bad\n    database db'),
+                ('other', 'other', '')):
+            self.config += ('define module {\n    module_name %s\n    module_type %s\n    %s\n}\n'
+                            % (name, module_type, params))
+
+    def test_backend(self):
+        os.makedirs(self.path('modules', 'fake_backend'))
+        self.write('modules/fake_backend/module.py', BACKEND)
+        expected = ("srv-1 [('address', '192.0.2.1'), ('host_name', 'srv-1'), "
+                    "('use', 'generic-host')];192.0.2.9 [('address', '192.0.2.9'), "
+                    "('host_name', '192.0.2.9'), ('use', 'generic-host')];")
+        self.discover(self.config, '--backend', 'store', '--modules_path', self.path('modules'))
+        with open(self.path('store')) as handle:
+            self.assertEqual(expected, handle.read())
+        # By default, the modules of the daemons
+        self.discover('modules_dir=%s\n' % self.path('modules') + self.config,
+                      '--backend', 'store')
+        with open(self.path('store')) as handle:
+            self.assertEqual(expected * 2, handle.read())
+
+    def test_bad_options(self):
+        """The command stops before the scan."""
+        os.mkdir(self.path('modules'))
+        self.write('modules/pymongo.py', 'raise ImportError("not installed")')
+        for option, message in (('--backend=unknown', 'cannot find the module unknown'),
+                                ('--backend=store', 'cannot load the module store'),
+                                ('--db=unknown', 'cannot find the module unknown'),
+                                ('--db=mongo', 'please install the pymongo library')):
+            self.discover('modules_dir=%s\n' % self.path('modules') + self.config, option, code=2,
+                          python_path=self.path('modules'))
+            self.assertIn(message, self.log)
+        self.write('modules/pymongo.py', PYMONGO)
+        self.discover(self.config, '--db=down', code=2, python_path=self.path('modules'))
+        self.assertIn('no server', self.log)
+        self.assertEqual([], self.launches('scan'))
+
+    def test_database(self):
+        os.mkdir(self.path('lib'))
+        self.write('lib/pymongo.py', PYMONGO)
+        self.discover(self.config, '--db', 'mongo', python_path=self.path('lib'))
+        with open(self.path('discovered_hosts')) as handle:
+            hosts = json.load(handle)
+        self.assertEqual({'srv-1', '192.0.2.9'}, set(hosts))
+        self.assertEqual({'_id': 'srv-1', 'host_name': 'srv-1', 'address': '192.0.2.1',
+                          'use': 'generic-host', '_discovery_state': 'discovered'}, hosts['srv-1'])
+        self.discover(self.config, '--db', 'mongo', python_path=self.path('lib'))
+        self.assertIn("The host 'srv-1' already exists in the database", self.log)
 
 
 class TestSecondLevel(DiscoveryTest):

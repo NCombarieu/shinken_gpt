@@ -38,9 +38,9 @@ except ImportError:
     uuid = None
 
 try:
-    from pymongo.connection import Connection
+    from pymongo import MongoClient
 except ImportError:
-    Connection = None
+    MongoClient = None
 
 from shinken.log import logger
 from shinken.objects import *
@@ -388,46 +388,53 @@ class DiscoveryManager:
         pass
 
 
+    # The module of the configuration that an option names. Without it the results
+    # would be lost, so do not begin.
+    def find_module(self, name):
+        for mod in self.conf.modules:
+            if mod.get_name() == name:
+                return mod
+        print("ERROR : cannot find the module %s" % name)
+        sys.exit(2)
+
+
     # We try to init the database connection
     def init_database(self):
         self.dbconnection = None
         self.db = None
 
-        if self.dbmod == '':
+        if not self.dbmod:
             return
 
-        for mod in self.conf.modules:
-            if getattr(mod, 'module_name', '') == self.dbmod:
-                if Connection is None:
-                    print("ERROR : cannot use Mongodb database : please install the pymongo library")
-                    break
-                # Now try to connect
-                try:
-                    uri = mod.uri
-                    database = mod.database
-                    self.dbconnection = Connection(uri)
-                    self.db = getattr(self.dbconnection, database)
-                    print("Connection to Mongodb:%s:%s is OK" % (uri, database))
-                except Exception as exp:
-                    logger.error('Database init : %s', exp)
+        mod = self.find_module(self.dbmod)
+        if MongoClient is None:
+            print("ERROR : cannot use Mongodb database : please install the pymongo library")
+            sys.exit(2)
+        # Now try to connect
+        try:
+            self.dbconnection = MongoClient(mod.uri)
+            self.dbconnection.server_info()
+            self.db = self.dbconnection[mod.database]
+        except Exception as exp:
+            logger.error('Database init : %s', exp)
+            sys.exit(2)
+        print("Connection to Mongodb:%s is OK" % mod.database)
 
 
     # We try to init the backend if we got one
     def init_backend(self):
-        if not self.backend or not isinstance(self.backend, basestring):
+        if not self.backend or not isinstance(self.backend, str):
             return
 
         print("Doing backend init")
-        for mod in self.conf.modules:
-            if getattr(mod, 'module_name', '') == self.backend:
-                print("We found our backend", mod.get_name())
-                self.backend = mod
-        if not self.backend:
-            print("ERROR : cannot find the module %s" % self.backend)
-            sys.exit(2)
-        self.modules_manager = ModulesManager('discovery', self.modules_path, [])
+        mod = self.find_module(self.backend)
+        self.modules_manager = ModulesManager('discovery',
+                                              self.modules_path or self.conf.modules_dir, [])
         self.modules_manager.set_modules([mod])
         self.modules_manager.load_and_init()
+        if not self.modules_manager.instances:
+            print("ERROR : cannot load the module %s" % self.backend)
+            sys.exit(2)
         self.backend = self.modules_manager.instances[0]
         print("We got our backend!", self.backend)
 
@@ -614,7 +621,7 @@ class DiscoveryManager:
             self.write_host_config_to_file(final_host, d)
 
         # Maybe we want a database insert
-        if self.db:
+        if self.db is not None:
             self.write_host_config_to_db(final_host, d)
 
         if self.backend:
@@ -720,8 +727,7 @@ class DiscoveryManager:
             table = self.db.hosts
         else:
             table = self.db.discovered_hosts
-        cur = table.find({'host_name': host})
-        exists = cur.count() > 0
+        exists = table.count_documents({'host_name': host}) > 0
         if exists and not self.overwrite:
             print("The host '%s' already exists in the database table %s" % (host, table))
             return
@@ -729,14 +735,13 @@ class DiscoveryManager:
         # It can be the same check if db_direct_insert but whatever
         if self.only_new_hosts:
             for t in [self.db.hosts, self.db.discovered_hosts]:
-                r = table.find({'_id': host})
-                if r.count() > 0:
+                if t.count_documents({'_id': host}) > 0:
                     print("This is not a new host on", self.db.hosts)
                     return
 
         print("Saving in database", d)
         d['_id'] = host
         d['_discovery_state'] = 'discovered'
-        table.save(d)
+        table.replace_one({'_id': host}, d, upsert=True)
         print("saved")
         del d['_id']
