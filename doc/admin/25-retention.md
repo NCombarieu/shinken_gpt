@@ -139,8 +139,7 @@ renvoie la configuration en une à deux minutes ; pour ne pas attendre, ajoutez
 
 Un objet **renommé** est un nouvel objet pour Shinken : son état,
 ses acquittements et ses downtimes ne sont pas repris. Un objet supprimé
-perd son état. Les autres sont restaurés. Avec plusieurs schedulers, un hôte
-supprimé puis remis avant 7 jours retrouve son ancien état.
+perd son état. Les autres sont restaurés.
 
 ## Plusieurs schedulers
 
@@ -151,14 +150,17 @@ conteneurs d'une même pile, qui ont le même volume. Sur plusieurs machines, il
 système de fichiers partagé.
 
 Avec des fichiers séparés, chaque scheduler retrouve ses hôtes après un redémarrage,
-mais un hôte qui change de scheduler repart sans état.
+mais un hôte qui change de scheduler repart sans état, même s'il revient plus tard sur le
+premier : ce que celui-ci sait de lui est dépassé.
 
 | Question | Réponse |
 |---|---|
 | Que remplace un scheduler quand il enregistre ? | l'état de **ses** hôtes et de leurs services. Il garde ceux des autres. |
 | Deux schedulers enregistrent en même temps ? | l'un attend l'autre, avec le verrou `retention.dat.lock` |
 | Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre |
-| Un hôte n'est plus dans aucun scheduler ? | son état reste 7 jours dans le fichier, puis disparaît |
+| Un hôte est supprimé de la configuration ? | son état disparaît à l'enregistrement suivant |
+| Un scheduler est arrêté longtemps ? | l'état de ses hôtes reste 30 jours dans le fichier. Ce délai ne court pas quand tout est arrêté. |
+| Un scheduler ajouté est mort avant son premier enregistrement ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |
 
 Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
 le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en

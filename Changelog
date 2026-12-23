@@ -395,7 +395,7 @@ Shinken ChangeLog
              pile de conteneurs. À l'arrêt, chacun effaçait l'état des hôtes des autres :
              acquittements et downtimes perdus, notifications renvoyées. Chacun garde
              maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
-             reste 7 jours dans ce fichier.
+             de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours.
         Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
              notifications en cours avec ceux d'un autre hôte.
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
