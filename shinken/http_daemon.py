@@ -61,6 +61,10 @@ class InvalidWorkDir(Exception):
     pass
 
 
+class UnusableCertificate(InvalidWorkDir):
+    pass
+
+
 class PortNotFree(Exception):
     pass
 
@@ -137,8 +141,9 @@ class CherootServer(bottle.ServerAdapter):
             try:
                 server.ssl_adapter = LazySSLAdapter(*files)
             except OSError as exp:
-                raise ValueError("cannot use server_cert %s, server_key %s and ca_cert %s: %s"
-                                 % (*files, exp)) from exp
+                raise UnusableCertificate(
+                    "cannot use server_cert %s, server_key %s and ca_cert %s: %s"
+                    % (*files, exp)) from exp
         return server
 
 
@@ -164,6 +169,8 @@ class CherootBackend:
         except OSError as exp:
             msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
             raise PortNotFree(msg) from exp
+        except UnusableCertificate:
+            raise
         except Exception as exc:
             logger.error("Error: the http port cannot be open: %s", traceback.format_exc())
             raise InvalidWorkDir(exc) from exc

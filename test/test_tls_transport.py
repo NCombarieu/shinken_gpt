@@ -1,10 +1,12 @@
 """TLS between daemons, with a private certificate authority."""
 
+import logging
 import os
 import socket
 import ssl
 import threading
 
+import bottle
 import pytest
 from http_test_server import http_daemon_serving
 
@@ -142,10 +144,10 @@ def poller(tmp_path, certificates):
     old_umask = os.umask(0o022)
     defaults = dict(http_client._client_defaults)
 
-    def setup(use_ssl, ca_cert):
+    def setup(use_ssl, ca_cert, port=0):
         config = tmp_path / "pollerd.ini"
-        config.write_text("[daemon]\nport=0\nuse_ssl=%d\nca_cert=%s\nserver_cert=%s\n"
-                          "server_key=%s.key\n" % (use_ssl, ca_cert, certificates["good"],
+        config.write_text("[daemon]\nport=%d\nuse_ssl=%d\nca_cert=%s\nserver_cert=%s\n"
+                          "server_key=%s.key\n" % (port, use_ssl, ca_cert, certificates["good"],
                                                    certificates["good"]))
         daemon = Poller(str(config), False, False, False, None, None)
         daemon.load_config_file()
@@ -184,3 +186,20 @@ def test_invalid_certificate_is_not_reported_as_a_busy_port(certificates, tmp_pa
         HTTPDaemon("127.0.0.1", 1, "auto", True, str(invalid), certificates["good"] + ".key",
                    certificates["good"], False, 2)
     assert "not free" not in str(error.value)
+
+
+def test_unusable_certificate_is_explained_in_one_line(poller, tmp_path, caplog):
+    # Not by the message of a defect of the program and its three tracebacks
+    invalid = tmp_path / "invalid.pem"
+    invalid.write_text("not a certificate")
+    bottle.app.push()  # as in http_test_server.py
+    try:
+        with pytest.raises(SystemExit) as error:
+            poller(True, str(invalid), port=1)
+    finally:
+        bottle.app.pop()
+    assert error.value.code == 2
+    record, = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert "cannot use server_cert" in record.getMessage()
+    assert "ca_cert %s: " % invalid in record.getMessage()
+    assert "\n" not in record.getMessage()
