@@ -195,7 +195,8 @@ class Worker(object):
                 # action launching
                 if r == 'toomanyopenfiles':
                     # We should die as soon as we return all checks
-                    logger.error("[%d] I am dying Too many open files %s ... ", self.id, chk)
+                    logger.error("[%d] I am dying Too many open files, action %s ... ",
+                                 self.id, chk.id)
                     self.i_am_dying = True
 
 

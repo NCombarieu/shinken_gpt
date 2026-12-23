@@ -31,7 +31,7 @@ import copy
 from multiprocessing import active_children
 from collections import deque
 
-from shinken.satellite import BaseSatellite, load_objects
+from shinken.satellite import BaseSatellite, describe_conf, describe_links, load_objects
 from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
@@ -449,7 +449,7 @@ class Broker(BaseSatellite):
                           statsd_types=self.statsd_types,
                           statsd_pattern=self.statsd_pattern)
 
-        logger.debug("[%s] Sending us configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
         # If we've got something in the schedulers, we do not
         # want it anymore
         # self.schedulers.clear()
@@ -494,20 +494,20 @@ class Broker(BaseSatellite):
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']
 
-        logger.info("We have our schedulers: %s ", self.schedulers)
+        logger.info("We have our schedulers: %s", describe_links(self.schedulers))
 
         # Now the arbiters. We do not connect to them: connection hangs
         self.setup_links(self.arbiters, conf['arbiters'], g_conf['satellitemap'])
-        logger.info("We have our arbiters: %s ", self.arbiters)
+        logger.info("We have our arbiters: %s", describe_links(self.arbiters))
 
         self.setup_links(self.pollers, conf['pollers'], g_conf['satellitemap'])
-        logger.info("We have our pollers: %s", self.pollers)
+        logger.info("We have our pollers: %s", describe_links(self.pollers))
 
         self.setup_links(self.reactionners, conf['reactionners'], g_conf['satellitemap'])
-        logger.info("We have our reactionners: %s", self.reactionners)
+        logger.info("We have our reactionners: %s", describe_links(self.reactionners))
 
         self.setup_links(self.receivers, conf['receivers'], g_conf['satellitemap'])
-        logger.info("We have our receivers: %s", self.receivers)
+        logger.info("We have our receivers: %s", describe_links(self.receivers))
 
         if not self.have_modules:
             self.modules = mods = conf['global']['modules']

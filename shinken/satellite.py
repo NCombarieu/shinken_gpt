@@ -75,6 +75,16 @@ from shinken.stats import statsmgr
 LOST_ACTION_DELAY = 300
 
 
+# For the logs: the names and addresses of the daemons only. The links hold
+# everything we got from these daemons, and the configuration holds passwords
+def describe_links(links):
+    return ', '.join('%s (%s)' % (link['name'], link['uri']) for link in links.values())
+
+
+def describe_conf(conf):
+    return ', '.join('%d %s' % (len(conf[kind]), kind) for kind in conf if kind != 'global')
+
+
 # Class to tell that we are facing a non worker module
 # but a standard one
 class NotWorkerMod(Exception):
@@ -1091,7 +1101,7 @@ class Satellite(BaseSatellite):
     # Setup the new received conf from arbiter
     def setup_new_conf(self):
         conf = self.new_conf
-        logger.debug("[%s] Sending us a configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
         self.cur_conf = conf
         g_conf = conf['global']
 
@@ -1234,7 +1244,7 @@ class Satellite(BaseSatellite):
             os.environ['TZ'] = use_timezone
             time.tzset()
 
-        logger.info("We have our schedulers: %s", str(self.schedulers))
+        logger.info("We have our schedulers: %s", describe_links(self.schedulers))
 
         # Now manage modules
         # TODO: check how to better handle this with modules_manager..

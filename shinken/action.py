@@ -290,7 +290,10 @@ if os.name != 'nt':
                                                 start_new_session=True)
                 self._start_output_collector()
             except OSError as exp:
-                logger.error("Fail launching command: %s %s %s", self.command, exp, force_shell)
+                # The error gives the name of the program. The arguments can be
+                # passwords: not for everybody who reads the logs
+                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+                logger.debug("The command of the action %s is: %s", self.id, self.command)
                 if not force_shell and exp.errno == 8:
                     return self.execute__(True)
                 self.abort(str(exp), exit_status=2)
@@ -330,7 +333,7 @@ else:
                                                 env=self.get_local_environnement(), shell=True)
                 self._start_output_collector()
             except OSError as exp:
-                logger.info("We kill the process: %s %s", exp, self.command)
+                logger.info("Fail launching the command of the action %s: %s", self.id, exp)
                 self.status = 'timeout'
                 self.execution_time = self._elapsed_execution_time()
 
