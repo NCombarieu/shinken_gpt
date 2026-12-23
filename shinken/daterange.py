@@ -207,17 +207,10 @@ class Daterange(object):
         # The end is the last second of a day, valid until its last fraction
         t = int(t)
         (start_time, end_time) = self.get_start_and_end_time(t)
-        if start_time <= t <= end_time:
-            return True
-        else:
-            return False
+        return start_time is not None and start_time <= t <= end_time
 
     def is_time_day_invalid(self, t):
-        (start_time, end_time) = self.get_start_and_end_time(t)
-        if start_time <= t <= end_time:
-            return False
-        else:
-            return True
+        return not self.is_time_day_valid(t)
 
     def get_next_future_timerange_valid(self, t):
         # print "Look for get_next_future_timerange_valid for t", t, time.asctime(time.localtime(t))
@@ -259,6 +252,10 @@ class Daterange(object):
             (start_time, end_time) = self.get_start_and_end_time(get_day(t) + 86400)
         else:
             (start_time, end_time) = self.get_start_and_end_time(t)
+
+        # No such day in the next months
+        if start_time is None:
+            return None
 
         if t <= start_time:
             return get_day(start_time)
@@ -449,8 +446,76 @@ class StandardDaterange(Daterange):
         return (today_morning + day_diff * 86400, tonight + day_diff * 86400)
 
 
-""" TODO: Add some comment about this class for the doc"""
-class MonthWeekDayDaterange(Daterange):
+class RecurringDaterange(Daterange):
+    """A range of days without year: it comes back every year or every month.
+
+    The object lives for months in the daemons, and is asked about any time: what is computed
+    for a time must never be kept in the object.
+    """
+
+    def get_months(self, year, month):
+        """The (start month, end month, next end month) of the occurrences to look at, in order,
+        from the one before this month. The months are (year, month) couples, and the next end
+        month is for the ranges like "december 24 - january 2" or "day 25 - 5"."""
+        raise NotImplementedError()
+
+    def get_start_day(self, year, month):
+        """Day of this month as (year, month, day), None if there is none (a fifth Monday)"""
+        month_name = Daterange.get_month_by_id(month)
+        if self.swday:
+            day = find_day_by_weekday_offset(year, month_name, self.swday, self.swday_offset)
+        else:
+            day = find_day_by_offset(year, month_name, self.smday)
+        return (year, month, day) if day else None
+
+    def get_end_day(self, year, month):
+        month_name = Daterange.get_month_by_id(month)
+        if self.ewday:
+            day = find_day_by_weekday_offset(year, month_name, self.ewday, self.ewday_offset)
+            # "monday 3 - monday 5" goes up to the end of the month if there is no fifth Monday
+            if not day and self.ewday_offset > 0:
+                day = find_day_by_offset(year, month_name, -1)
+        else:
+            day = find_day_by_offset(year, month_name, self.emday)
+        return (year, month, day) if day else None
+
+    def get_days(self, now):
+        """First and last day of the occurrence which contains the day of ``now`` (a struct_time)
+        or, without it, of the next one. None if there is no such day in the next months."""
+        for start_month, end_month, next_end_month in self.get_months(now.tm_year, now.tm_mon):
+            start = self.get_start_day(*start_month)
+            end = self.get_end_day(*end_month)
+            if start and end and end < start:
+                end = self.get_end_day(*next_end_month)
+            if start and end and end >= now[:3]:
+                return (start, end)
+        return None
+
+    def get_start_and_end_time(self, ref=None):
+        days = self.get_days(time.localtime(ref))
+        if days is None:
+            return (None, None)
+        return (get_start_of_day(*days[0]), get_end_of_day(*days[1]))
+
+
+class YearlyDaterange(RecurringDaterange):
+    def get_months(self, year, month):
+        smon = Daterange.get_month_id(self.smon)
+        emon = Daterange.get_month_id(self.emon)
+        for y in (year - 1, year, year + 1):
+            yield ((y, smon), (y, emon), (y + 1, emon))
+
+
+class MonthlyDaterange(RecurringDaterange):
+    def get_months(self, year, month):
+        # One year after this month, it is far enough for a fifth weekday
+        months = [(year + (month + n) // 12, (month + n) % 12 + 1) for n in range(-2, 12)]
+        for this_month, next_month in zip(months, months[1:]):
+            yield (this_month, this_month, next_month)
+
+
+class MonthWeekDayDaterange(YearlyDaterange):
+    """monday 1 september, tuesday 1 april - friday 2 may"""
 
     # It's correct only if the weekday (Sunday, etc) is a valid one
     def is_correct(self):
@@ -465,187 +530,14 @@ class MonthWeekDayDaterange(Daterange):
 
         return b
 
-    def get_start_and_end_time(self, ref=None):
-        now = time.localtime(ref)
 
-        if self.syear == 0:
-            self.syear = now.tm_year
-        month_id = Daterange.get_month_id(self.smon)
-        day_start = find_day_by_weekday_offset(self.syear, self.smon, self.swday, self.swday_offset)
-        start_time = get_start_of_day(self.syear, month_id, day_start)
-
-        if self.eyear == 0:
-            self.eyear = now.tm_year
-        month_end_id = Daterange.get_month_id(self.emon)
-        day_end = find_day_by_weekday_offset(self.eyear, self.emon, self.ewday, self.ewday_offset)
-        end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        now_epoch = time.mktime(now)
-        if start_time > end_time:  # the period is between years
-            if now_epoch > end_time:  # check for next year
-                day_end = find_day_by_weekday_offset(self.eyear + 1,
-                                                     self.emon, self.ewday, self.ewday_offset)
-                end_time = get_end_of_day(self.eyear + 1, month_end_id, day_end)
-            else:
-                # it s just that the start was the last year
-                day_start = find_day_by_weekday_offset(self.syear - 1,
-                                                       self.smon, self.swday, self.swday_offset)
-                start_time = get_start_of_day(self.syear - 1, month_id, day_start)
-        else:
-            if now_epoch > end_time:
-                # just have to check for next year if necessary
-                day_start = find_day_by_weekday_offset(self.syear + 1,
-                                                       self.smon, self.swday, self.swday_offset)
-                start_time = get_start_of_day(self.syear + 1, month_id, day_start)
-                day_end = find_day_by_weekday_offset(self.eyear + 1,
-                                                     self.emon, self.ewday, self.ewday_offset)
-                end_time = get_end_of_day(self.eyear + 1, month_end_id, day_end)
-
-        return (start_time, end_time)
+class MonthDateDaterange(YearlyDaterange):
+    """july 14, december 24 - january 2"""
 
 
-""" TODO: Add some comment about this class for the doc"""
-class MonthDateDaterange(Daterange):
-    def get_start_and_end_time(self, ref=None):
-        now = time.localtime(ref)
-        if self.syear == 0:
-            self.syear = now.tm_year
-        month_start_id = Daterange.get_month_id(self.smon)
-        day_start = find_day_by_offset(self.syear, self.smon, self.smday)
-        start_time = get_start_of_day(self.syear, month_start_id, day_start)
-
-        if self.eyear == 0:
-            self.eyear = now.tm_year
-        month_end_id = Daterange.get_month_id(self.emon)
-        day_end = find_day_by_offset(self.eyear, self.emon, self.emday)
-        end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        now_epoch = time.mktime(now)
-        if start_time > end_time:  # the period is between years
-            if now_epoch > end_time:
-                # check for next year
-                day_end = find_day_by_offset(self.eyear + 1, self.emon, self.emday)
-                end_time = get_end_of_day(self.eyear + 1, month_end_id, day_end)
-            else:
-                # it s just that start was the last year
-                day_start = find_day_by_offset(self.syear - 1, self.smon, self.emday)
-                start_time = get_start_of_day(self.syear - 1, month_start_id, day_start)
-        else:
-            if now_epoch > end_time:
-                # just have to check for next year if necessary
-                day_start = find_day_by_offset(self.syear + 1, self.smon, self.emday)
-                start_time = get_start_of_day(self.syear + 1, month_start_id, day_start)
-                day_end = find_day_by_offset(self.eyear + 1, self.emon, self.emday)
-                end_time = get_end_of_day(self.eyear + 1, month_end_id, day_end)
-
-        return (start_time, end_time)
+class WeekDayDaterange(MonthlyDaterange):
+    """monday 3, thursday -1, monday 4 - thursday 1"""
 
 
-""" TODO: Add some comment about this class for the doc"""
-class WeekDayDaterange(Daterange):
-    def get_start_and_end_time(self, ref=None):
-        now = time.localtime(ref)
-
-        # If no year, it's our year
-        if self.syear == 0:
-            self.syear = now.tm_year
-        month_start_id = now.tm_mon
-        month_start = Daterange.get_month_by_id(month_start_id)
-        day_start = find_day_by_weekday_offset(self.syear,
-                                               month_start, self.swday, self.swday_offset)
-        start_time = get_start_of_day(self.syear, month_start_id, day_start)
-
-        # Same for end year
-        if self.eyear == 0:
-            self.eyear = now.tm_year
-        month_end_id = now.tm_mon
-        month_end = Daterange.get_month_by_id(month_end_id)
-        day_end = find_day_by_weekday_offset(self.eyear, month_end, self.ewday, self.ewday_offset)
-        end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        # Maybe end_time is before start. So look for the
-        # next month
-        if start_time > end_time:
-            month_end_id = month_end_id + 1
-            if month_end_id > 12:
-                month_end_id = 1
-                self.eyear += 1
-            month_end = Daterange.get_month_by_id(month_end_id)
-            day_end = find_day_by_weekday_offset(self.eyear,
-                                                 month_end, self.ewday, self.ewday_offset)
-            end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        now_epoch = time.mktime(now)
-        # But maybe we look not enought far. We should add a month
-        if end_time < now_epoch:
-            month_end_id = month_end_id + 1
-            month_start_id = month_start_id + 1
-            if month_end_id > 12:
-                month_end_id = 1
-                self.eyear += 1
-            if month_start_id > 12:
-                month_start_id = 1
-                self.syear += 1
-            # First start
-            month_start = Daterange.get_month_by_id(month_start_id)
-            day_start = find_day_by_weekday_offset(self.syear,
-                                                   month_start, self.swday, self.swday_offset)
-            start_time = get_start_of_day(self.syear, month_start_id, day_start)
-            # Then end
-            month_end = Daterange.get_month_by_id(month_end_id)
-            day_end = find_day_by_weekday_offset(self.eyear,
-                                                 month_end, self.ewday, self.ewday_offset)
-            end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        return (start_time, end_time)
-
-
-""" TODO: Add some comment about this class for the doc"""
-class MonthDayDaterange(Daterange):
-    def get_start_and_end_time(self, ref=None):
-        now = time.localtime(ref)
-        if self.syear == 0:
-            self.syear = now.tm_year
-        month_start_id = now.tm_mon
-        month_start = Daterange.get_month_by_id(month_start_id)
-        day_start = find_day_by_offset(self.syear, month_start, self.smday)
-        start_time = get_start_of_day(self.syear, month_start_id, day_start)
-
-        if self.eyear == 0:
-            self.eyear = now.tm_year
-        month_end_id = now.tm_mon
-        month_end = Daterange.get_month_by_id(month_end_id)
-        day_end = find_day_by_offset(self.eyear, month_end, self.emday)
-        end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        now_epoch = time.mktime(now)
-
-        if start_time > end_time:
-            month_end_id = month_end_id + 1
-            if month_end_id > 12:
-                month_end_id = 1
-                self.eyear += 1
-            day_end = find_day_by_offset(self.eyear, month_end, self.emday)
-            end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        if end_time < now_epoch:
-            month_end_id = month_end_id + 1
-            month_start_id = month_start_id + 1
-            if month_end_id > 12:
-                month_end_id = 1
-                self.eyear += 1
-            if month_start_id > 12:
-                month_start_id = 1
-                self.syear += 1
-
-            # For the start
-            month_start = Daterange.get_month_by_id(month_start_id)
-            day_start = find_day_by_offset(self.syear, month_start, self.smday)
-            start_time = get_start_of_day(self.syear, month_start_id, day_start)
-
-            # For the end
-            month_end = Daterange.get_month_by_id(month_end_id)
-            day_end = find_day_by_offset(self.eyear, month_end, self.emday)
-            end_time = get_end_of_day(self.eyear, month_end_id, day_end)
-
-        return (start_time, end_time)
+class MonthDayDaterange(MonthlyDaterange):
+    """day 1, day -1, day 25 - 5"""
