@@ -187,9 +187,9 @@ class ModulesManager(object):
             # Maybe it's a retry
             if not late_start and inst.init_try > 1:
                 # Do not try until 5 sec, or it's too loopy
-                if inst.last_init_try > time.time() - 5:
+                if inst.last_init_try > time.monotonic() - 5:
                     return False
-            inst.last_init_try = time.time()
+            inst.last_init_try = time.monotonic()
 
             # If it's an external, create/update Queues()
             if inst.is_external:

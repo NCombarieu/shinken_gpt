@@ -804,7 +804,7 @@ class Arbiter(Daemon):
 
             # If FIFO, read external command
             if ins:
-                now = time.time()
+                now = time.monotonic()
                 ext_cmds = self.external_command.get()
                 if ext_cmds:
                     for ext_cmd in ext_cmds:
@@ -815,7 +815,7 @@ class Arbiter(Daemon):
                         suppl_socks = [self.fifo]
                     else:
                         suppl_socks = None
-                elapsed += time.time() - now
+                elapsed += time.monotonic() - now
 
             if elapsed or ins:
                 timeout -= elapsed

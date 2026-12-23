@@ -275,7 +275,8 @@ class Daemon(object):
         # Track time
         now = time.time()
         self.program_start = now
-        self.t_each_loop = now  # used to track system time change
+        # Used to track system time change
+        self.clock_offset = now - time.monotonic()
         self.sleep_time = 0.0  # used to track the time we wait
 
         self.http_daemon = None
@@ -403,7 +404,7 @@ class Daemon(object):
 
     def wait_parent_exit(self):
         logger.info("Waiting for parent to stop")
-        now = time.time()
+        start = time.monotonic()
         if self.host == "0.0.0.0":
             host = "127.0.0.1"
         else:
@@ -420,7 +421,7 @@ class Daemon(object):
                 time.sleep(0.5)
             else:
                 break
-            if timeout and time.time() - now > timeout:
+            if timeout and time.monotonic() - start > timeout:
                 break
 
 
@@ -1166,7 +1167,7 @@ class Daemon(object):
     def handleRequests(self, timeout, suppl_socks=None):
         if suppl_socks is None:
             suppl_socks = []
-        before = time.time()
+        before = time.monotonic()
         socks = []
         if suppl_socks:
             socks.extend(suppl_socks)
@@ -1182,10 +1183,9 @@ class Daemon(object):
         # The caller loads the configuration received while we were waiting, then the modules
         # and the retention: it will be back in some minutes if there are many hosts
         self.loading = bool(self.new_conf)
-        tcdiff = self.check_for_system_time_change()
-        before += tcdiff
         # Increase our sleep time for the time go in select
-        self.sleep_time += time.time() - before
+        self.sleep_time += self.last_turn - before
+        tcdiff = self.check_for_system_time_change()
         if len(ins) == 0:  # trivial case: no fd activity:
             return 0, [], tcdiff
         # HERE WAS THE HTTP, but now it's managed in an other thread
@@ -1193,7 +1193,7 @@ class Daemon(object):
         #    if sock in ins and sock not in suppl_socks:
         #        ins.remove(sock)
         # Track in elapsed the WHOLE time, even with handling requests
-        elapsed = time.time() - before
+        elapsed = time.monotonic() - before
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?
             elapsed = 0.01  # but we absolutely need to return!= 0 to indicate that we got activity
         return elapsed, ins, tcdiff
@@ -1213,9 +1213,10 @@ class Daemon(object):
     # 0 if no time change was detected.
     # Time change can be positive or negative:
     # positive when we have been sent in the future and negative if we have been sent in the past.
+    # The time that really went by is not a change, even if a loading took half an hour.
     def check_for_system_time_change(self):
-        now = time.time()
-        difference = now - self.t_each_loop
+        clock_offset = time.time() - time.monotonic()
+        difference = clock_offset - self.clock_offset
 
         # If we have more than 15 min time change, we need to compensate it
         if abs(difference) > 900:
@@ -1223,14 +1224,14 @@ class Daemon(object):
         else:
             difference = 0
 
-        self.t_each_loop = now
+        self.clock_offset = clock_offset
 
         return difference
 
 
     # Default action for system time change. Actually a log is done
     def compensate_system_time_change(self, difference):
-        logger.warning('A system time change of %s has been detected.  Compensating...', difference)
+        logger.warning('A system time change of %d has been detected. Compensating...', difference)
 
 
     # Use to wait conf from arbiter.

@@ -80,7 +80,7 @@ class __Action(object):
         self.check_time = time.time()
         self._execution_start_monotonic = time.monotonic()
         self.wait_time = 0.0001
-        self.last_poll = self.check_time
+        self.last_poll = self._execution_start_monotonic
         self.output = ''
         self.long_output = ''
         self.perf_data = ''
@@ -183,7 +183,7 @@ class __Action(object):
     def check_finished(self, max_plugins_output_length):
         if self.status != 'launched':
             return
-        self.last_poll = time.time()
+        self.last_poll = time.monotonic()
         _, _, child_utime, child_stime, _ = os.times()
         finished = self.process.poll() is not None
         if not finished:

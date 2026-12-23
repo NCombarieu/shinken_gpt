@@ -964,16 +964,17 @@ class Satellite(BaseSatellite):
         # When it push a conf, we reinit connections
         # Sleep in waiting a new conf :)
         # TODO: manage the diff again.
-        while self.timeout > 0:
-            begin = time.time()
-            self.watch_for_new_conf(self.timeout)
-            end = time.time()
+        while self.timeout > 0 and not self.interrupted:
+            # Durations are not measured with the time of the day, which can go back
+            begin = time.monotonic()
+            # A little at a time: a signal to stop does not put an end to the wait
+            self.watch_for_new_conf(min(self.timeout, 1.0))
             if self.new_conf:
                 if self.graceful_enabled and self.switch_process() is True:
                     # Child successfully spawned, we're exiting
                     return
                 self.setup_new_conf()
-            self.timeout = self.timeout - (end - begin)
+            self.timeout -= time.monotonic() - begin
 
         logger.debug(" ======================== ")
 

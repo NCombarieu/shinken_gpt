@@ -85,7 +85,8 @@ class TestBrokerLoop(unittest.TestCase):
         module = mock.Mock()
         broker.modules_manager.get_internal_instances.return_value = [module]
         clock = [1000.0]
-        fake_time = types.SimpleNamespace(time=lambda: clock[0], sleep=lambda delay: None)
+        fake_time = types.SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0],
+                                          sleep=lambda delay: None)
 
         def manage_brok(brok):
             received.append(brok.data['nb'])

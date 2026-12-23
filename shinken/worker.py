@@ -191,7 +191,7 @@ class Worker(object):
     def manage_finished_checks(self):
         to_del = []
         wait_time = 1
-        now = time.time()
+        now = time.monotonic()
         for action in self.checks:
             if action.status == 'launched' and action.last_poll < now - action.wait_time:
                 try:
@@ -218,21 +218,6 @@ class Worker(object):
 
         # Little sleep
         time.sleep(wait_time)
-
-    # Check if our system time change. If so, change our
-    def check_for_system_time_change(self):
-        now = time.time()
-        difference = now - self.t_each_loop
-
-        # Now set the new value for the tick loop
-        self.t_each_loop = now
-
-        # return the diff if it need, of just 0
-        if abs(difference) > 900:
-            return difference
-        else:
-            return 0
-
 
     # Wrapper function for work in order to catch the exception
     # to see the real work, look at do_work
@@ -267,16 +252,10 @@ class Worker(object):
             # running server.
             self.http_daemon = None
 
-        timeout = 1.0
         self.checks = []
         self.returns_queue = returns_queue
         self.s = s
-        self.t_each_loop = time.time()
         while True:
-            begin = time.time()
-            msg = None
-            cmsg = None
-
             # If we are dying (big problem!) we do not
             # take new jobs, we just finished the current one
             if not self.i_am_dying:
@@ -309,14 +288,6 @@ class Worker(object):
             if parent_is_gone(self._parent_pid):
                 logger.warning("[%d] My parent daemon is gone, I exit", self.id)
                 break
-
-            # Manage a possible time change (our avant will be change with the diff)
-            diff = self.check_for_system_time_change()
-            begin += diff
-
-            timeout -= time.time() - begin
-            if timeout < 0:
-                timeout = 1.0
 
     def set_proctitle(self):
         setproctitle("shinken-%s worker" % self.loaded_into)
