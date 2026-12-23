@@ -344,7 +344,8 @@ class TestSpareSchedulerOfSeveralRealms(FakeSatellitesTest):
     """It runs the configuration of one of them: another one must not take it"""
 
     realms = ('North', 'South')
-    objects = (CONTACT + ARBITERS + SATELLITES + daemon('scheduler', 'scheduler-spare', 7768, spare=1)
+    objects = (CONTACT + ARBITERS + SATELLITES
+               + daemon('scheduler', 'scheduler-spare', 7768, spare=1)
                + 'define realm{\n realm_name All\n realm_members North,South\n default 1\n}\n'
                + ''.join('define realm{\n realm_name %s\n}\n' % name
                          + daemon('scheduler', 'scheduler-' + name, 7768, realm=name)

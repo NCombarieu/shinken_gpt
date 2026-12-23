@@ -197,11 +197,12 @@ class TestSchedulerInit(conf_from_text.ConfFromText):
         reactionner, = daemon.reactionners.values()
         self.assertEqual('http://localhost:%(reactionner)d/' % self.ports, reactionner['uri'])
 
-        # Only what comes before the main loop
+        # Only what comes before and after the main loop
         daemon.sched.must_run = False
         daemon.sched.run()
         service, = daemon.sched.services
-        self.assertEqual(['check'], [action.is_a for action in service.actions])
+        self.assertEqual(['check'], [check.is_a for check in daemon.sched.checks.values()
+                                     if check.ref is service])
 
         # The scheduler only calls the passive satellites. This one does not answer.
         for poller in pollers.values():
