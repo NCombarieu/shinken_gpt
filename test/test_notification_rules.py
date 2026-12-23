@@ -1025,6 +1025,32 @@ define service{
         self.wait(10)
         self.assertEqual(['web OK'], self.messages())
 
+    def test_restart_during_the_sending(self):
+        """Nobody will ever say if this message left: twice is better than never"""
+        self.start(self.WEB % '')
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+        get_to_run_checks = self.sched.get_to_run_checks
+        taken = []
+
+        def lose_the_results(do_checks, do_actions, **kwargs):
+            res = get_to_run_checks(do_checks, do_actions, **kwargs)
+            if do_actions:
+                taken.extend(res)
+                return []
+            return res
+
+        self.sched.get_to_run_checks = lose_the_results
+        while not taken:
+            self.wait(1)
+        self.restart()
+        self.wait(4)
+        self.assertEqual([], self.messages())
+        self.wait(3)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.wait(120)
+        self.assertEqual([], self.messages())
+
     def test_restart_before_the_notification(self):
         self.start(self.WEB % 'notification_period day', at='20:00')
         self.wait(6)

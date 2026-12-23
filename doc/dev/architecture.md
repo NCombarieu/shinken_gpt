@@ -97,8 +97,9 @@ Le poller garde `max_workers` processus ouverts. Chacun mène jusqu'à
 `processes_by_worker` commandes à la fois. Un worker qui meurt est remplacé. Un
 autre relance son check, une seule fois. Une notification ou un event handler n'est
 pas relancé : il a peut-être déjà eu lieu, et revient en erreur au scheduler. Un
-check envoyé dont le résultat ne revient pas est relancé après `time_to_orphanage`
-secondes.
+check ou une action dont le résultat ne revient pas, parce que le daemon a disparu,
+est relancé après `time_to_orphanage` secondes : voir
+[ce choix](decisions.md#quand-le-résultat-dune-action-est-perdu).
 
 Le reactionner fonctionne de même pour les `Notification`
 (`shinken/notification.py`) et `EventHandler` (`shinken/eventhandler.py`) :
