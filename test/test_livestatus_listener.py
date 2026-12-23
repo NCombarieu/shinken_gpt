@@ -12,8 +12,12 @@
 
 import errno
 import os
+import re
+import shutil
 import socket
 import stat
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -327,6 +331,69 @@ class TestStartWarning(ListenerTest):
         for options in ({'host': '127.0.0.1'}, {'host': 'localhost'}, {'host': '127.0.0.2'},
                         {'allow_commands': '0'}, {'allowed_hosts': '192.0.2.1'}):
             self.assertEqual([], self.warnings(**options), options)
+
+
+class TestShippedAddress(unittest.TestCase):
+    """127.0.0.1 in etc/, every interface inside the container only."""
+
+    LINES = '''define module {
+    module_name     other
+    module_type     status_webui
+    host            127.0.0.1
+}
+# host 127.0.0.1
+define module{
+\thost\tlocalhost ; local
+\tmodule_type\tlivestatus
+\tmodule_name\tsecond
+}
+define module {
+    module_type     livestatus
+    host            192.0.2.1
+}
+'''
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir)
+        self.config = os.path.join(self.tmpdir, 'etc')
+        shutil.copytree(os.path.join(lib.REPO, 'etc', 'modules'),
+                        os.path.join(self.config, 'modules'))
+        with open(os.path.join(self.config, 'modules', 'others.cfg'), 'w') as handle:
+            handle.write(self.LINES)
+
+    def in_the_container(self, name, **env):
+        """A file of the configuration as the daemons of the container read it."""
+        runtime = os.path.join(self.tmpdir, 'runtime')
+        env.update({'PATH': os.environ['PATH'], 'SHINKEN_CONTAINER_DNS': '1',
+                    'SHINKEN_CONFIG': self.config, 'SHINKEN_RUNTIME_CONFIG': runtime})
+        return subprocess.run(
+            ['sh', os.path.join(lib.REPO, 'containers', 'entrypoint.sh'), 'cat',
+             os.path.join(runtime, 'modules', name)],
+            env=env, stdout=subprocess.PIPE, check=True, text=True).stdout
+
+    def options(self, text):
+        return dict(line.split()[:2] for line in text.splitlines()
+                    if line.startswith(' ') and not line.strip().startswith('#'))
+
+    def test_shipped_file(self):
+        with open(os.path.join(self.config, 'modules', 'livestatus.cfg')) as handle:
+            shipped = handle.read()
+        self.assertEqual('127.0.0.1', self.options(shipped)['host'])
+        self.assertEqual('1', self.options(shipped)['allow_commands'])
+        adapted = self.in_the_container('livestatus.cfg')
+        self.assertEqual('0.0.0.0', self.options(adapted)['host'])
+        # Nothing else changes
+        self.assertEqual(shipped, re.sub(r'(\n    host +)0\.0\.0\.0\n', r'\g<1>127.0.0.1\n', adapted))
+
+    def test_other_modules(self):
+        self.assertEqual(self.LINES.replace('localhost', '0.0.0.0'),
+                         self.in_the_container('others.cfg'))
+
+    def test_chosen_address(self):
+        env = {'SHINKEN_LIVESTATUS_HOST': '127.0.0.1'}
+        self.assertEqual('127.0.0.1',
+                         self.options(self.in_the_container('livestatus.cfg', **env))['host'])
 
 
 class TestStop(ListenerTest):
