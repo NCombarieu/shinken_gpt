@@ -2142,8 +2142,11 @@ class Config(Item):
         # Now we create links in the graph. With links (set)
         # We are sure to call the less add_edge
         for (dep, h) in links:
-            g.add_edge(dep, h)
-            g.add_edge(h, dep)
+            # No host: the dependency is on a service with an unknown host. It is an error
+            # already reported, the ones of the realms are looked for too
+            if dep is not None and h is not None:
+                g.add_edge(dep, h)
+                g.add_edge(h, dep)
 
         # Access_list from a node il all nodes that are connected
         # with it: it's a list of ours mini_packs
