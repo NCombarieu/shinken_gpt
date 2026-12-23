@@ -151,7 +151,8 @@ def full_safe_close(socket):
     try:
         socket.shutdown(2)
     except Exception as err:
-        logger.warning('Error on socket shutdown: %s' % err)
+        if getattr(err, 'errno', None) != errno.ENOTCONN:  # else the client has already left
+            logger.warning('Error on socket shutdown: %s' % err)
     try:
         socket.close()
     except Exception as err:
@@ -220,6 +221,7 @@ class LiveStatus_broker(BaseModule, Daemon):
 
         self.db = None
         self.listeners = []
+        self._stopped = False  # see do_stop()
         self._next_refusal_log = 0  # monotonic time, see _log_refusal()
         self._listening_thread = threading.Thread(target=self._listening_thread_run)
 
@@ -447,20 +449,23 @@ class LiveStatus_broker(BaseModule, Daemon):
                 self.modules_manager.set_to_restart(mod)
 
     def do_stop(self):
+        # Called at the end of main_thread_run(), then by BaseModule._main()
+        if self._stopped:
+            return
+        self._stopped = True
+        self.interrupted = True
         logger.info("[Livestatus Broker] So I quit")
-        # client threads could be stopped and joined by the listening_thread..
-        for client in list(self.client_connections.values()):
-            assert isinstance(client, LiveStatusClientThread)
+        # The listening thread first: no new client after this
+        if self._listening_thread.is_alive():
+            self._listening_thread.join()
+        for listener in self.listeners:
+            full_safe_close(listener)
+        self.listeners = []
+        for client in self.client_connections.values():
             client.request_stop()
-        for client in list(self.client_connections.values()):
-            assert isinstance(client, LiveStatusClientThread)
+        for client in self.client_connections.values():
             client.join()
         self.client_connections.clear()
-        if self._listening_thread:
-            self._listening_thread.join()
-        # inputs must be closed after listening_thread
-        for s in self.listeners:
-            full_safe_close(s)
         try:
             self.db.close()
         except Exception as err:

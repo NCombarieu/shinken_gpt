@@ -170,5 +170,46 @@ class TestListeningThread(ListenerTest):
                     self.make_broker(**{name: value})
 
 
+class TestStop(ListenerTest):
+
+    def test_stop_twice(self):
+        """main_thread_run() calls do_stop(), and then BaseModule._main()."""
+        store = mock.Mock(**{'open.return_value': None})
+        broker = self.make_broker(store=store, host='127.0.0.1', port=str(lib.free_port()))
+        thread = self.run_broker(broker)
+        client = self.client(broker)
+        self.assert_answers(client)
+        store.close.reset_mock()
+        server_thread, = broker.client_connections.values()
+        with self.assertNoLogs('Shinken', 'WARNING'):
+            broker.interrupted = True
+            thread.join(15)
+            broker.do_stop()
+        self.assertEqual([], broker.errors)
+        self.assertFalse(server_thread.is_alive())
+        self.assertEqual(b'', lib.read_all(client))
+        # The module closes its log store once, the client thread its own copy
+        self.assertEqual(2, store.close.call_count)
+        self.assertEqual([], broker.listeners)
+
+    def test_stop_before_the_start(self):
+        broker = self.make_broker()
+        broker.do_stop()
+        self.assertTrue(broker.interrupted)
+
+    def test_no_client_accepted_during_the_stop(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        thread = self.run_broker(broker)
+        clients = [self.client(broker) for _ in range(20)]
+        broker.interrupted = True
+        thread.join(15)
+        self.assertEqual({}, broker.client_connections)
+        for client in clients:
+            try:
+                self.assertEqual(b'', lib.read_all(client))
+            except ConnectionResetError:
+                pass  # never accepted: closed with the listening socket
+
+
 if __name__ == '__main__':
     unittest.main()
