@@ -324,6 +324,9 @@ Shinken ChangeLog
         Fix: l'arbiter de secours charge la configuration du maître, prend et rend la
              main, y compris une deuxième fois. Il la rend aussi quand seul le lien entre les
              deux arbiters est coupé, et ne la prend pas s'il se réveille après un gel.
+        Fix: l'arbiter de secours ne prend plus la main pendant un long tour de boucle du
+             maître : il lui demande d'abord s'il travaille encore (appel HTTP /is_leading).
+             Il doit donc joindre le port de l'arbiter maître.
         Fix: quand une machine entière ne répond plus, la seconde reprend tout le travail.
         Enh: un daemon qui refuse le secret partagé de l'arbiter est déclaré mort, et son
              secours prend sa place.

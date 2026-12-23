@@ -24,11 +24,12 @@ import time
 import unittest
 from unittest import mock
 
-from fake_satellites import FakeSatellitesTest
+from fake_satellites import TIMEOUT, FakeSatellitesTest
 from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.external_command import ExternalCommand
+from shinken.http_client import HTTPAbandoned, HTTPException, HTTPSecretRefused
 
 
 class TestArbiterSpare(FakeSatellitesTest):
@@ -135,6 +136,94 @@ class TestArbiterSpare(FakeSatellitesTest):
         spare = self.get_waiting_spare()
         speaks = [(date, spare.interface.do_not_run) for date in range(10, 101, 10)]
         self.assertEqual(130, self.wait_master(spare, *speaks))
+
+    def test_master_with_a_long_turn(self):
+        """A daemon is slow to take its configuration, for example. The master does not call the
+        spare in the meantime, but its HTTP server still answers"""
+        spare = self.get_waiting_spare()
+        # It comes from the master: its links were never used
+        spare.interface.put_conf(self.arbiter_conf.whole_conf_pack)
+        spare.setup_new_conf()
+        for arb in spare.conf.arbiters:
+            arb.check_interval, arb.max_check_attempts = 10, 3
+        # The link was cut, and both arbiters led
+        spare.patience = 4
+        master = self.daemons['arbiter-master']
+        master.answers['is_leading'] = True
+        self.assertIn(self.wait_master(
+            spare, (15, lambda: self.write('ENABLE_EVENT_HANDLERS')),
+            (400, lambda: self.kill('arbiter-master')),
+            (401, lambda: self.write('DISABLE_NOTIFICATIONS'))), range(401, 432))
+        # Not at each turn: after 120 seconds, then each 30 seconds
+        self.assertIn(master.count('is_leading'), range(9, 12))
+        self.assertEqual(1, len(self.get_log_match(
+            'WARNING.* has not called me for 120 seconds, but it answers that it leads')))
+        # The command received while the master works is not for the spare
+        self.assertEqual(['DISABLE_NOTIFICATIONS'], [
+            c.cmd_line.partition(' ')[2] for c in spare.external_commands])
+
+    def test_address_of_the_master(self):
+        """The one that the spare uses for the daemons is maybe not the one of the others"""
+        spare = self.get_waiting_spare()
+        spare.me.satellitemap = {'arbiter-master': {'address': 'nat.example.com', 'port': 17770}}
+        self.assertEqual(30, self.wait_master(spare))
+        self.assertEqual(['is_leading'], self.daemons['nat.example.com'].calls)
+        self.assertEqual([], self.daemons['arbiter-master'].calls)
+
+    def test_master_that_does_not_lead_any_more(self):
+        """Its main loop is stuck, it is an older version, its machine is lost or it refuses our
+        secret"""
+        for answer, expected in ((False, 30), (HTTPException('404'), 30), (TIMEOUT, 33),
+                                 (HTTPSecretRefused('401'), 30)):
+            with self.subTest(answer=answer):
+                spare = self.get_waiting_spare()
+                self.daemons['arbiter-master'].answers['is_leading'] = answer
+                self.assertEqual(expected, self.wait_master(spare))
+                self.assertTrue(spare.must_run)
+
+    def test_master_that_calls_while_the_spare_asks(self):
+        """It was only slow to answer"""
+        spare = self.get_waiting_spare()
+        master = self.daemons['arbiter-master']
+        answer = master.answer
+
+        def call(path, args):
+            if path == 'is_leading' and master.count(path) == 0:
+                spare.interface.do_not_run()
+            return answer(path, args)
+        master.answer = call
+        self.assertAlmostEqual(30 + 30, self.wait_master(spare), delta=2)
+
+    def test_signal_while_the_spare_asks(self):
+        spare = self.get_waiting_spare()
+        master = self.daemons['arbiter-master']
+
+        def interrupt(path, args):
+            spare.manage_signal(signal.SIGTERM, None)
+            raise HTTPAbandoned('Callback aborted')
+        master.answer = interrupt
+        self.assertEqual(30, self.wait_master(spare))
+        self.assertFalse(spare.must_run)
+
+    def test_answer_of_the_master(self):
+        master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        spare = self.get_spare()
+        master.is_master = True
+        for arbiter in (master, spare):
+            arbiter.handleRequests(0)
+        self.assertTrue(master.interface.is_leading())
+        # The main loop holds the lock during its turn
+        self.assertFalse(master.interface.is_leading.need_lock)
+        # A spare one that would ask itself: the address of the master is localhost
+        self.assertFalse(spare.interface.is_leading())
+        time_hacker.time_warp(170)
+        self.assertTrue(master.interface.is_leading())
+        time_hacker.time_warp(20)
+        self.assertFalse(master.interface.is_leading())
+        master.handleRequests(0)
+        self.assertTrue(master.interface.is_leading())
+        master.manage_signal(signal.SIGTERM, None)
+        self.assertFalse(master.interface.is_leading())
 
     def test_spare_that_was_frozen(self):
         """With its machine for example. It could not hear the master, that works"""

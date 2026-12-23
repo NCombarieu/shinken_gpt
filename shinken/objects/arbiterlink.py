@@ -67,6 +67,10 @@ class ArbiterLink(SatelliteLink):
         except HTTPExceptions:
             return False
 
+    # None if we do not know: no answer, or an older version
+    def is_leading(self):
+        return self.ask_boolean('is_leading', {})
+
     def get_all_states(self):
         if self.con is None:
             self.create_connection()
