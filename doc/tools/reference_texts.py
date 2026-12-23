@@ -304,7 +304,8 @@ DESCRIPTIONS = {
     'notification_interval:hostescalation': "Minutes entre deux rappels pendant l'escalade.",
     'notification_interval:serviceescalation': "Minutes entre deux rappels pendant "
                                                "l'escalade.",
-    'first_notification_delay': "Minutes d'attente avant la première notification.",
+    'first_notification_delay': "Minutes d'attente avant la première notification, comptées "
+                                "depuis l'état HARD.",
     'notification_period': "Période pendant laquelle les notifications partent.",
     'notification_options': "Événements notifiés. Hôte : `d` (DOWN), `u` (UNREACHABLE), `r` "
                             "(retour), `f` (flapping), `s` (downtime), `n` (aucun). Service : "

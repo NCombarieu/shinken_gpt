@@ -1234,6 +1234,7 @@ class ExternalCommandManager:
             # Only the "master" one, not the ones that already go to the contacts
             if n.type == 'PROBLEM' and not n.contact and n.status == 'scheduled':
                 n.t_to_go = max(n.t_to_go, notification_time)
+                n.due_at = max(n.due_at, notification_time)
                 # The next check result must not send it before
                 n.blocked_at = 0
 

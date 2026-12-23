@@ -486,6 +486,31 @@ define service{
         self.wait(24 * 60)
         self.assertEqual([], self.messages())
 
+    def check_delay_of_a_problem_told_again(self, line, delay, codes):
+        """The first message leaves after the delay, then each result is told"""
+        web = self.start_web('%s\n max_check_attempts 1\n first_notification_delay %d'
+                             % (line, delay))
+        self.codes[web] = CRITICAL
+        while web.state != 'CRITICAL':
+            self.wait(1)
+        start = self.minute
+        for code in codes:
+            self.codes[web] = code
+            self.wait(5)
+        self.assertEqual([delay] + [minute for minute in range(5, 31, 5) if minute > delay],
+                         [minute - start for minute in self.minutes()])
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual('web OK', self.messages()[-1])
+
+    def test_delay_of_a_volatile_service(self):
+        for delay in (1, 5, 10, 12):
+            self.check_delay_of_a_problem_told_again('is_volatile 1', delay, [CRITICAL] * 6)
+
+    def test_delay_of_a_problem_that_changes(self):
+        for delay in (1, 5, 10, 12):
+            self.check_delay_of_a_problem_told_again('', delay, [WARNING, CRITICAL] * 3)
+
     def test_custom_notification_before_the_problem(self):
         """Its number (option 4) is not the one of a problem that comes later"""
         for attempts in (1, 2):

@@ -172,7 +172,7 @@ Il ne concerne que les objets dont `business_impact` vaut au moins 1
 | Directive (hôte ou service) | Effet |
 |---|---|
 | `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = ni rappel, ni escalade) |
-| `first_notification_delay` | minutes d'attente avant le premier message (laisse le temps à une auto-réparation) |
+| `first_notification_delay` | minutes d'attente avant le premier message, comptées depuis l'état HARD (laisse le temps à une auto-réparation) |
 | `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
 
 Un problème qui change de gravité (WARNING vers CRITICAL, ou l'inverse) est
