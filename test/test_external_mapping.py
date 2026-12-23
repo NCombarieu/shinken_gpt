@@ -21,40 +21,19 @@
 Test libexec/external_mapping.py
 """
 
-from __future__ import print_function
-from __future__ import absolute_import
+import json
 import os
-import time
 import subprocess
+import sys
 import unittest
 from tempfile import NamedTemporaryFile
 
-import pytest
-
-from shinken_test import *
-
-
-pytest.skip("external_mapping legacy tests are disabled", allow_module_level=True)
-
-try:
-    import json
-except ImportError:
-    # For old Python version, load
-    # simple json (it can be hard json?! It's 2 functions guy!)
-    try:
-        import simplejson as json
-    except ImportError:
-        print("Error: you need the json or simplejson module")
-        raise
 
 external_mapping = os.path.join(os.path.dirname(__file__),
                                 '..', 'libexec', 'external_mapping.py')
 
 
-class TestExternalMapping(ShinkenTest):
-
-    def setUp(self):
-        time_hacker.set_real_time()
+class TestExternalMapping(unittest.TestCase):
 
     def __setup(self, inputlines):
         """
@@ -66,7 +45,7 @@ class TestExternalMapping(ShinkenTest):
         outputfile.close()
         self.output_filename = outputfile.name
 
-        time.sleep(1) # ensure a time-difference between files
+        os.utime(self.output_filename, (1, 1))  # older than the input file
 
         inputfile = NamedTemporaryFile("w", suffix='.txt', delete=False)
         for line in inputlines:
@@ -84,10 +63,11 @@ class TestExternalMapping(ShinkenTest):
 
     def __run(self, lines):
         self.__setup(lines)
-        subprocess.call([external_mapping,
+        subprocess.call([sys.executable, external_mapping,
                          '--input', self.input_filename,
                          '--output', self.output_filename])
-        result = json.load(open(self.output_filename))
+        with open(self.output_filename) as handle:
+            result = json.load(handle)
         self.__cleanup()
         return result
 

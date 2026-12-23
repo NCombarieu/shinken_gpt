@@ -16,6 +16,7 @@ import shutil
 import struct
 import sys
 import tempfile
+from unittest import mock
 
 from shinken_test import ShinkenTest, unittest
 
@@ -213,9 +214,84 @@ class TestRetentionPickleFile(unittest.TestCase):
         with open(self.path, 'wb') as handle:
             handle.write(b'not a pickle')
         self.assertEqual((False, None), self.load())
+        for data in (['a', 'list'], {'hosts': {}}, {'hosts': [], 'services': {}}):
+            with open(self.path, 'wb') as handle:
+                pickle.dump(data, handle, protocol=2)
+            self.assertEqual((False, None), self.load())
+
+    def files(self):
+        directory = os.path.dirname(self.path)
+        contents = {}
+        for name in os.listdir(directory):
+            with open(os.path.join(directory, name), 'rb') as handle:
+                contents[name] = handle.read()
+        return contents
+
+    def test_corrupted_file_is_kept(self):
+        """The next save must not overwrite the only copy of the states."""
+        os.makedirs(os.path.dirname(self.path))
+        for number in range(5):
+            with open(self.path + '.corrupt-2020010%d-000000' % number, 'wb') as handle:
+                handle.write(b'old')
         with open(self.path, 'wb') as handle:
-            pickle.dump(['a', 'list'], handle, protocol=2)
+            handle.write(b'\x80\x02}broken')
+        with mock.patch.object(retention_mod, 'logger') as logger:
+            self.assertEqual((False, None), self.load())
+        self.assertTrue(self.module.update_retention_objects(
+            FakeScheduler({'hosts': {}, 'services': {}})))
+        kept = [name for name, content in self.files().items() if content == b'\x80\x02}broken']
+        self.assertEqual(1, len(kept))
+        self.assertRegex(kept[0], r'^retention\.dat\.corrupt-[0-9]{8}-[0-9]{6}$')
+        self.assertIn(kept[0], str(logger.error.call_args_list))
+        # and the oldest ones are removed
+        self.assertEqual({'retention.dat', kept[0], 'retention.dat.corrupt-20200103-000000',
+                          'retention.dat.corrupt-20200104-000000'}, set(self.files()))
+        self.assertEqual((True, {'hosts': {}, 'services': {}}), self.load())
+
+    def test_previous_file(self):
+        """It is loaded when the last one is not usable."""
+        saves = [{'hosts': {'h%d' % number: {}}, 'services': {}} for number in range(3)]
+        for data in saves:
+            self.assertTrue(self.module.update_retention_objects(FakeScheduler(data)))
+        self.assertEqual({'retention.dat', 'retention.dat.bak'}, set(self.files()))
+        self.assertEqual((True, saves[2]), self.load())
+        with open(self.path, 'r+b') as handle:
+            handle.truncate(10)
+        self.assertEqual((True, saves[1]), self.load())
+        # Also if the scheduler stops before the next save
+        self.assertEqual((True, saves[1]), self.load())
+        # Both files are bad
+        self.module.update_retention_objects(FakeScheduler(saves[2]))
+        for path in (self.path, self.path + '.bak'):
+            with open(path, 'wb') as handle:
+                handle.write(path.encode())
         self.assertEqual((False, None), self.load())
+        self.assertLessEqual({self.path.encode(), self.path.encode() + b'.bak'},
+                             set(self.files().values()))
+
+    def test_removed_file(self):
+        """The administrator removes the file to forget the states."""
+        for _ in range(2):
+            self.module.update_retention_objects(FakeScheduler({'hosts': {}, 'services': {}}))
+        os.unlink(self.path)
+        self.assertEqual((False, None), self.load())
+
+    def test_directory(self):
+        """A mistake in the configuration must not rename a directory."""
+        os.makedirs(self.path)
+        self.assertEqual((False, None), self.load())
+        self.assertEqual(['retention.dat'], os.listdir(os.path.dirname(self.path)))
+
+    def test_unreadable_file(self):
+        """A problem of permissions: the content is good."""
+        self.module.update_retention_objects(FakeScheduler({'hosts': {'h1': {}}, 'services': {}}))
+        content = self.files()['retention.dat']
+        with mock.patch.object(retention_mod, 'load_retention_bytes',
+                               side_effect=PermissionError(13, 'Permission denied')):
+            self.assertEqual((False, None), self.load())
+        (name, kept), = self.files().items()
+        self.assertRegex(name, r'^retention\.dat\.unreadable-')
+        self.assertEqual(content, kept)
 
     def check_py2_data(self, data, expected_output):
         self.assertEqual({'test_host_0'}, set(data['hosts']))

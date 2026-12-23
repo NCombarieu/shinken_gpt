@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import html
 import json
+import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -26,6 +28,41 @@ properties = {
     "external": False,
 }
 
+# The page has no authentication: only these fields of the broks are kept. Never
+# add the custom macros, the commands, the contacts, the comments or the
+# downtimes: they can hold passwords, or data about people.
+COMMON_FIELDS = frozenset((
+    "host_name", "display_name", "notes_url", "business_impact",
+    "state", "state_id", "state_type", "output", "long_output", "perf_data",
+    "last_state", "last_state_change", "last_hard_state", "last_hard_state_change",
+    "last_chk", "next_chk", "has_been_checked", "attempt", "max_check_attempts",
+    "latency", "execution_time", "is_flapping", "is_problem", "is_impact",
+    "problem_has_been_acknowledged", "in_scheduled_downtime", "scheduled_downtime_depth",
+    "active_checks_enabled", "passive_checks_enabled", "notifications_enabled",
+))
+PUBLIC_FIELDS = {
+    "host": COMMON_FIELDS | {"alias", "address", "realm", "hostgroups"},
+    "service": COMMON_FIELDS | {"service_description", "servicegroups"},
+}
+EVENT_FIELDS = ("host_name", "service_description", "state", "state_type", "output")
+
+# Broks that update the state of an object: its kind, and is it an event to show.
+STATUS_BROKS = {
+    "initial_host_status": ("host", False),
+    "update_host_status": ("host", True),
+    "host_check_result": ("host", True),
+    "host_next_schedule": ("host", False),
+    "initial_service_status": ("service", False),
+    "update_service_status": ("service", True),
+    "service_check_result": ("service", True),
+    "service_next_schedule": ("service", False),
+}
+
+# Broks showing that a scheduler configuration reached the broker.
+CONFIGURATION_BROKS = frozenset((
+    "program_status", "initial_broks_done", "initial_host_status", "initial_service_status",
+))
+
 
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -39,14 +76,65 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
-# Broks showing that a scheduler configuration reached the broker.
-CONFIGURATION_BROKS = frozenset((
-    "program_status", "initial_broks_done", "initial_host_status", "initial_service_status",
-))
+def _shutdown_socket(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # already closed by the other side
 
 
 def get_instance(mod_conf):
     return StatusWebUI(mod_conf)
+
+
+class StatusServer(ThreadingHTTPServer):
+    """HTTP server with a limited number of clients, each for a limited time.
+
+    It runs in the broker: clients that stay connected must not use its memory,
+    nor prevent it from answering the others for ever.
+    """
+
+    daemon_threads = True
+    max_clients = 32
+    # Seconds without data from a client, and total time for its request
+    idle_timeout = 10
+    max_duration = 60
+
+    def __init__(self, *args):
+        self._clients: dict[Any, float] = {}
+        self._clients_lock = threading.Lock()
+        self._saturated = False
+        super().__init__(*args)
+
+    def verify_request(self, request, client_address):
+        with self._clients_lock:
+            accepted = len(self._clients) < self.max_clients
+            if accepted:
+                self._clients[request] = time.monotonic() + self.max_duration
+            elif not self._saturated:  # one line, not one for each connection
+                logger.warning("[status-webui] already %d clients: the connections, like the one "
+                               "of %s, are refused", self.max_clients, client_address[0])
+            self._saturated = not accepted
+        return accepted
+
+    def shutdown_request(self, request):
+        with self._clients_lock:
+            self._clients.pop(request, None)
+        super().shutdown_request(request)
+
+    def service_actions(self):
+        """Called by serve_forever() twice a second."""
+        now = time.monotonic()
+        with self._clients_lock:
+            for request, deadline in self._clients.items():
+                if deadline < now:
+                    # Its thread gets an error, and then closes the socket
+                    _shutdown_socket(request)
+
+    def handle_error(self, request, client_address):
+        # Not on stderr, and a client that leaves is not an error of the broker
+        logger.debug("[status-webui] request of %s failed: %s", client_address[0],
+                     sys.exc_info()[1])
 
 
 class StatusWebUI(BaseModule):
@@ -59,8 +147,13 @@ class StatusWebUI(BaseModule):
         self._lock = threading.RLock()
         self._hosts: dict[str, dict[str, Any]] = {}
         self._services: dict[str, dict[str, Any]] = {}
+        # Which scheduler gave each object, and what the ones that are sending
+        # their initial broks gave, to know the objects that they do not have
+        # any more
+        self._owners: dict[tuple[str, str], Any] = {}
+        self._received: dict[Any, set[tuple[str, str]]] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=200)
-        self._server: ThreadingHTTPServer | None = None
+        self._server: StatusServer | None = None
         self._server_thread: threading.Thread | None = None
         self.started_at = time.time()
         # Health tracking: /healthz answers 200 only when the broker gave us
@@ -71,41 +164,53 @@ class StatusWebUI(BaseModule):
 
     def init(self):
         module = self
+        # The broker calls us again after an error in manage_brok()
+        self.quit()
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "ShinkenStatus/1"
+            timeout = StatusServer.idle_timeout
+
+            def version_string(self):
+                return "ShinkenStatus"
 
             def log_message(self, fmt, *args):
                 logger.debug("[status-webui] " + fmt, *args)
 
             def do_GET(self):
-                if self.path == "/healthz":
+                path = self.path.partition("?")[0].rstrip("/") or "/"
+                if path == "/healthz":
                     healthy, reason = module.health()
                     self._send(200 if healthy else 503, (reason + "\n").encode("utf-8"),
                                "text/plain; charset=utf-8")
-                    return
-                if self.path == "/api/status":
+                elif path == "/api/status":
                     payload = json.dumps(module.snapshot(), sort_keys=True).encode("utf-8")
                     self._send(200, payload, "application/json; charset=utf-8")
-                    return
-                if self.path == "/" or self.path.startswith("/?"):
+                elif path == "/":
                     payload = module.render_html().encode("utf-8")
                     self._send(200, payload, "text/html; charset=utf-8")
-                    return
-                self._send(404, b"not found\n", "text/plain; charset=utf-8")
+                else:
+                    self._send(404, b"not found\n", "text/plain; charset=utf-8")
+
+            do_HEAD = do_GET
 
             def _send(self, status, payload, content_type):
+                # A big page can take more time than a request
+                self.connection.settimeout(self.server.max_duration)
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'self'; style-src 'unsafe-inline'; "
+                                 "frame-ancestors 'none'")
                 self.end_headers()
-                self.wfile.write(payload)
+                if self.command != "HEAD":
+                    self.wfile.write(payload)
 
-        self._server = ThreadingHTTPServer((self.bind_host, self.port), Handler)
-        self._server.daemon_threads = True
+        self._server = StatusServer((self.bind_host, self.port), Handler)
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
             name="shinken-status-webui",
@@ -114,29 +219,64 @@ class StatusWebUI(BaseModule):
         self._server_thread.start()
         logger.info("[status-webui] listening on http://%s:%s", self.bind_host, self.port)
 
+    def quit(self):
+        """Stop listening: the port must be free for the next instance."""
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.shutdown()
+        # The external modules were forked with this socket: closing our copy is
+        # not enough to stop listening
+        _shutdown_socket(server.socket)
+        server.server_close()
+
     def manage_brok(self, brok):
-        data = _json_safe(dict(brok.data))
         brok_type = str(brok.type)
-        event = {
-            "type": brok_type,
-            "timestamp": time.time(),
-            "data": data,
-        }
+        instance_id = brok.data.get("instance_id")
+        now = time.time()
         with self._lock:
-            self._last_brok_at = event["timestamp"]
+            self._last_brok_at = now
             if brok_type in CONFIGURATION_BROKS:
                 self._configured = True
-            self._events.append(event)
-            if brok_type in ("initial_host_status", "update_host_status", "host_check_result"):
-                name = data.get("host_name") or data.get("name")
-                if name:
-                    self._hosts.setdefault(str(name), {}).update(data)
-            if brok_type in ("initial_service_status", "update_service_status", "service_check_result"):
-                host_name = data.get("host_name", "")
-                description = data.get("service_description") or data.get("description") or data.get("name")
-                if description:
-                    key = f"{host_name}/{description}"
-                    self._services.setdefault(key, {}).update(data)
+            if brok_type in STATUS_BROKS:
+                self._update_status(brok_type, brok.data, instance_id, now)
+            elif brok_type == "program_status":
+                self._received[instance_id] = set()
+            elif brok_type == "initial_broks_done":
+                self._forget_deleted(instance_id)
+
+    def _update_status(self, brok_type, data, instance_id, now):
+        kind, is_event = STATUS_BROKS[brok_type]
+        public = {field: _json_safe(value) for field, value in data.items()
+                  if field in PUBLIC_FIELDS[kind]}
+        name = public.get("host_name")
+        if kind == "service" and name:
+            description = public.get("service_description")
+            name = f"{name}/{description}" if description else None
+        if not name:
+            return
+        entries = self._hosts if kind == "host" else self._services
+        entries.setdefault(name, {}).update(public)
+        self._owners[kind, name] = instance_id
+        if instance_id in self._received:
+            self._received[instance_id].add((kind, name))
+        if is_event:
+            self._events.append({
+                "type": brok_type,
+                "timestamp": now,
+                "data": {field: public[field] for field in EVENT_FIELDS if field in public},
+            })
+
+    def _forget_deleted(self, instance_id):
+        """Remove the objects that a scheduler had, and did not send again."""
+        received = self._received.pop(instance_id, None)
+        if received is None:  # we did not see the beginning
+            return
+        for key in [key for key, owner in self._owners.items()
+                    if owner == instance_id and key not in received]:
+            del self._owners[key]
+            kind, name = key
+            del (self._hosts if kind == "host" else self._services)[name]
 
     def health(self, now=None):
         """Return ``(healthy, reason)`` for the /healthz endpoint.
@@ -164,25 +304,18 @@ class StatusWebUI(BaseModule):
             return {
                 "generated_at": time.time(),
                 "uptime": time.time() - self.started_at,
-                "hosts": dict(self._hosts),
-                "services": dict(self._services),
+                # The values are not modified in place, so copy only the entries
+                "hosts": {name: dict(entry) for name, entry in self._hosts.items()},
+                "services": {name: dict(entry) for name, entry in self._services.items()},
                 "recent_events": list(self._events),
             }
-
-    @staticmethod
-    def _state(data):
-        return data.get("state", data.get("state_id", data.get("current_state", "?")))
-
-    @staticmethod
-    def _output(data):
-        return data.get("output", data.get("plugin_output", data.get("long_output", "")))
 
     def render_html(self):
         snapshot = self.snapshot()
 
         def row(name, data):
-            state = html.escape(str(self._state(data)))
-            output = html.escape(str(self._output(data)))
+            state = html.escape(str(data.get("state", "?")))
+            output = html.escape(str(data.get("output", "")))
             return f"<tr><td>{html.escape(name)}</td><td>{state}</td><td>{output}</td></tr>"
 
         host_rows = "".join(row(name, data) for name, data in sorted(snapshot["hosts"].items()))

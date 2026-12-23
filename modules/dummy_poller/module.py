@@ -29,10 +29,7 @@
 import sys
 import signal
 import time
-try:
-    from Queue import Empty
-except ImportError:
-    from queue import Empty
+from queue import Empty
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
@@ -71,11 +68,11 @@ class Dummy_poller(BaseModule):
     def get_new_checks(self):
         try:
             while(True):
-                logger.debug("[Dummy Poller] I %d wait for a message", self.id)
+                logger.debug("[Dummy Poller] I wait for a message")
                 msg = self.s.get(block=False)
                 if msg is not None:
                     self.checks.append(msg.get_data())
-                logger.debug("[Dummy Poller] I, %d, got a message!", self.id)
+                logger.debug("[Dummy Poller] I got a message!")
         except Empty as exp:
             if len(self.checks) == 0:
                 time.sleep(1)
@@ -102,12 +99,11 @@ class Dummy_poller(BaseModule):
             try:
                 self.returns_queue.put(action)
             except IOError as exp:
-                logger.info("[Dummy Poller] %d exiting: %s", self.id, exp)
+                logger.info("[Dummy Poller] exiting: %s", exp)
                 sys.exit(2)
         for chk in to_del:
             self.checks.remove(chk)
 
-    # id = id of the worker
     # s = Global Queue Master->Slave
     # m = Queue Slave->Master
     # return_queue = queue managed by manager
@@ -140,9 +136,9 @@ class Dummy_poller(BaseModule):
             try:
                 cmsg = c.get(block=False)
                 if cmsg.get_type() == 'Die':
-                    logger.info("[Dummy Poller] %d : Dad say we are dying...", self.id)
+                    logger.info("[Dummy Poller] Dad say we are dying...")
                     break
-            except Exception:
+            except Empty:
                 pass
 
             timeout -= time.time() - begin

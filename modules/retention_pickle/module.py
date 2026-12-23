@@ -36,6 +36,9 @@ The scheduler calls:
 * ``hook_load_retention`` when it starts: the file is read back and handed
   to ``Scheduler.restore_retention_data()``.
 
+The previous file is kept as ``<path>.bak``. A file that cannot be read is never
+overwritten: it is renamed ``<path>.corrupt-<date>`` and the previous one is loaded.
+
 Reading goes through the restricted unpickler of Shinken (only the classes
 allowed by :mod:`shinken.safepickle` can be built). Files written by
 Shinken 2.4 on Python 2 are supported: their byte strings are decoded as
@@ -43,10 +46,12 @@ UTF-8, falling back to latin-1 for each string that is not valid UTF-8, so
 accented outputs and comments are preserved.
 """
 
+import glob
 import io
 import os
 import pickle
 import tempfile
+import time
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
@@ -63,6 +68,8 @@ DEFAULT_PATH = '/var/lib/shinken/retention.dat'
 # Protocol 2 is the highest one Python 2 can read: keep it by default so
 # that a retention file can still be read after a rollback to Shinken 2.4.
 DEFAULT_PROTOCOL = 2
+# Number of bad files kept, for each reason
+MAX_BAD_FILES = 3
 
 # Python 2 module names that may appear in pickles written by Python 2.
 _PY2_MODULE_ALIASES = {
@@ -172,6 +179,7 @@ class PickleRetentionFile(BaseModule):
                 pickle.dump(all_data, tmp_file, protocol=self.protocol)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
+            self.keep_previous_file()
             os.replace(tmp_path, self.path)
         except BaseException:
             try:
@@ -189,6 +197,18 @@ class PickleRetentionFile(BaseModule):
             pass
         finally:
             os.close(dir_fd)
+
+    def keep_previous_file(self):
+        """Keep the current file as ``<path>.bak``, without a moment when it is missing."""
+        backup = self.path + '.bak'
+        try:
+            if os.path.exists(self.path):
+                if os.path.exists(backup):
+                    os.unlink(backup)
+                os.link(self.path, backup)
+        except OSError as exp:
+            # Some file systems do not have hard links
+            logger.debug("[PickleRetention] Cannot keep the previous file as %s: %s", backup, exp)
 
     def update_retention_objects(self, sched):
         """Save ``sched.get_retention_data()``; return True on success."""
@@ -211,33 +231,57 @@ class PickleRetentionFile(BaseModule):
         return self.load_retention_objects(daemon)
 
     def read_retention_file(self):
-        """Return the unpickled content of ``self.path`` (or None if absent)."""
+        """Return the content of ``self.path``; raise an exception if it is not usable."""
+        with open(self.path, 'rb') as retention_file:
+            data = load_retention_bytes(retention_file.read())
+        if not isinstance(data, dict) or not isinstance(data.get('hosts'), dict) \
+                or not isinstance(data.get('services'), dict):
+            raise ValueError("unexpected format")
+        return data
+
+    def set_aside(self, exp):
+        """Rename a file that cannot be used, because the next save would overwrite it.
+
+        The previous file takes its place. Return False if there is none.
+        """
+        logger.error("[PickleRetention] Cannot read retention file %s: %s (%s)",
+                     self.path, exp, type(exp).__name__)
+        if not os.path.isfile(self.path):
+            return False
+        # The content is maybe good if it can not be read: a problem of permissions...
+        reason = 'unreadable' if isinstance(exp, OSError) else 'corrupt'
+        prefix = '%s.%s-' % (self.path, reason)
+        new_path = prefix + time.strftime('%Y%m%d-%H%M%S')
+        while os.path.exists(new_path):
+            new_path += '.bak'
         try:
-            with open(self.path, 'rb') as retention_file:
-                data = retention_file.read()
+            os.rename(self.path, new_path)
+            logger.error("[PickleRetention] This file is kept as %s", new_path)
+            for old_path in sorted(glob.glob(glob.escape(prefix) + '*'))[:-MAX_BAD_FILES]:
+                os.unlink(old_path)
+            os.rename(self.path + '.bak', self.path)
         except FileNotFoundError:
-            return None
-        return load_retention_bytes(data)
+            return False
+        except OSError as rename_exp:
+            logger.error("[PickleRetention] Cannot rename the retention files: %s", rename_exp)
+            return False
+        logger.warning("[PickleRetention] Loading the previous retention file")
+        return True
 
     def load_retention_objects(self, sched):
         """Load the retention file into ``sched``; return True on success."""
         logger.debug("[PickleRetention] Reading retention file %s", self.path)
-        try:
-            all_data = self.read_retention_file()
-        except Exception as exp:
-            logger.error("[PickleRetention] Cannot read retention file %s: %s (%s). "
-                         "Starting without retention data.",
-                         self.path, exp, type(exp).__name__)
-            return False
-        if all_data is None:
-            logger.info("[PickleRetention] No retention file %s yet, nothing to load",
-                        self.path)
-            return False
-        if not isinstance(all_data, dict) or 'hosts' not in all_data \
-                or 'services' not in all_data:
-            logger.error("[PickleRetention] Retention file %s has an unexpected format, "
-                         "ignoring it", self.path)
-            return False
+        while True:
+            try:
+                all_data = self.read_retention_file()
+                break
+            except FileNotFoundError:
+                logger.info("[PickleRetention] No retention file %s yet, nothing to load",
+                            self.path)
+                return False
+            except Exception as exp:
+                if not self.set_aside(exp):
+                    return False
 
         sched.restore_retention_data(all_data)
         logger.info("[PickleRetention] Retention data loaded from %s (%d hosts, %d services)",

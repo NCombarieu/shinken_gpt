@@ -13,7 +13,10 @@
 from shinken.cli_compat import optparse
 import re
 
-import netsnmp
+try:
+    import netsnmp
+except ImportError:
+    netsnmp = None
 
 parser = optparse.OptionParser('%prog [options] -H HOSTADRESS -C SNMPCOMMUNITYREAD -O ARG1 -V SNMPVERSION -l SNMPSECNAME -L SNMPSECLEVEL -p SNMPAUTHPROTO -x SNMPAUTHPASS')
 parser.add_option("-H", "--hostname", dest="hostname", help="Hostname to scan")
@@ -27,6 +30,8 @@ parser.add_option("-p", "--authproto", dest="snmpv3_auth", help="Authentication 
 parser.add_option("-x", "--authpass", dest="snmpv3_auth_pass", help="Authentication password for snmpv3(default:monpassword)")
 
 opts, _args = parser.parse_args()
+if netsnmp is None:
+    parser.error("python module netsnmp is required")
 
 hostname = opts.hostname
 operating_system = opts.os

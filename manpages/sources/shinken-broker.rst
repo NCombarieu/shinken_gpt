@@ -10,7 +10,7 @@ Shinken broker daemon
                     Arthur Gautier,
                     David Hannequin,
                     Thibault Cohen
-:Date:              2026-10-31
+:Date:              2026-12-23
 :Version:           2.4.3
 :Manual section:    8
 :Manual group:      Shinken commands
@@ -28,13 +28,13 @@ Shinken broker daemon.
 
 The **shinken-broker**'s role is to export and manage data from schedulers (such as status). The management itself is done by modules.
 
-The following management modules are included:
-export into an NDO (Nagios Data Out) database (MySQL or Oracle backend)
-export to MERLIN (Module for Effortless Redundancy and Loadbalancing In Nagios) database (MySQL backend)
-service-perfdata export
-export to CouchDB
+The following modules are included:
 
-Multiple modules can be enabled simultaneously
+* **livestatus**: the Livestatus protocol, for Thruk and the other interfaces
+* **logstore-sqlite** and **logstore-null**: where the livestatus module keeps the logs, or not
+* **status-webui**: a small page with the state of the hosts and of the services
+
+Several modules can be enabled at the same time.
 
 OPTIONS
 =======

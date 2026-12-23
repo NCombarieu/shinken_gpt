@@ -389,6 +389,20 @@ define module {
         self.assertEqual(self.LINES.replace('localhost', '0.0.0.0'),
                          self.in_the_container('others.cfg'))
 
+    def test_status_webui(self):
+        """The page has no authentication: same rule as Livestatus."""
+        with open(os.path.join(self.config, 'modules', 'status-webui.cfg')) as handle:
+            self.assertEqual('127.0.0.1', self.options(handle.read())['host'])
+        for env, address in (({}, '0.0.0.0'), ({'SHINKEN_STATUS_WEBUI_HOST': '127.0.0.1'}, '127.0.0.1'),
+                             ({'SHINKEN_LIVESTATUS_HOST': '127.0.0.1'}, '0.0.0.0')):
+            adapted = self.in_the_container('status-webui.cfg', **env)
+            self.assertEqual(address, self.options(adapted)['host'], env)
+        # And when the entrypoint creates the file
+        os.unlink(os.path.join(self.config, 'modules', 'status-webui.cfg'))
+        created = self.in_the_container('status-webui.cfg', SHINKEN_STATUS_WEBUI='1')
+        self.assertEqual({'module_type': 'status_webui', 'host': '0.0.0.0', 'port': '8080',
+                          'module_name': 'status-webui'}, self.options(created))
+
     def test_chosen_address(self):
         env = {'SHINKEN_LIVESTATUS_HOST': '127.0.0.1'}
         self.assertEqual('127.0.0.1',

@@ -40,37 +40,27 @@ properties = {
 # called by the plugin manager to get a broker
 def get_instance(mod_conf):
     logger.info("[Dummy Scheduler] Get a Dummy scheduler module for plugin %s", mod_conf.get_name())
-    instance = Dummy_scheduler(mod_conf, foo="bar")
+    instance = Dummy_scheduler(mod_conf)
     return instance
 
 
 # Just print some stuff
 class Dummy_scheduler(BaseModule):
 
-    def __init__(self, mod_conf, foo):
+    def __init__(self, mod_conf):
         BaseModule.__init__(self, mod_conf)
-        self.myfoo = foo
 
     # Called by Scheduler to say 'let's prepare yourself guy'
     def init(self):
         logger.info("[Dummy Scheduler] Initialization of the dummy scheduler module")
-        # self.return_queue = self.properties['from_queue']
 
+    # Called every retention_update_interval, and when the scheduler stops
+    def hook_save_retention(self, sched):
+        data = sched.get_retention_data()
+        logger.info("[Dummy Scheduler] Asking me to save the retention of %d hosts",
+                    len(data['hosts']))
 
-    # Ok, main function that is called in the retention creation pass
-    def update_retention_objects(self, sched, log_mgr):
-        logger.info("[Dummy Scheduler] Asking me to update the retention objects")
-
-    # Should return if it succeed in the retention load or not
-    def load_retention_objects(self, sched, log_mrg):
+    # Called when the scheduler receives a configuration. A real module gives the data that
+    # it saved to sched.restore_retention_data()
+    def hook_load_retention(self, sched):
         logger.info("[Dummy Scheduler] Asking me to load the retention objects")
-        return False
-
-# From now external is not used in the scheduler job
-#    #When you are in "external" mode, that is the main loop of your process
-#    def main(self):
-#        while True:
-#            print "Raise a external command as example"
-#            e = ExternalCommand('Viva la revolution')
-#            self.return_queue.put(e)
-#            time.sleep(1)
