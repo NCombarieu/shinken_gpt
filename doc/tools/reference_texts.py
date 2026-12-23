@@ -500,8 +500,6 @@ DESCRIPTIONS = {
 
     # module
     'module_name': "Nom unique du module, à écrire dans la directive `modules` d'un daemon.",
-    'module_type': "Type du module qui exécute la commande. `fork` = un processus. Une "
-                   "`command_line` qui commence par `_xxx` prend le module `xxx`.",
     'module_type:module': "Type du module. Il doit être celui que le module annonce, pas le nom "
                           "de son dossier. `_` et `-` se valent.",
     'modules:module': "Modules chargés par ce module (`logstore-sqlite` pour Livestatus).",

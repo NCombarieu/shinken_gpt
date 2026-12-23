@@ -261,6 +261,71 @@ def test_directives_of_an_object_are_read(obj_type):
     assert [name for name in sorted(names) if not readers(name, cls.properties[name])] == []
 
 
+# -------------------------------------------------------- the examples for the developers
+
+def python_examples(page):
+    """Return the Python code blocks of a page."""
+    text = (ROOT / page).read_text(encoding="utf-8")
+    return re.findall(r"^```python\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)
+
+
+def run_tests(directory, count):
+    """Run the tests written in a directory, with the conftest.py of this one."""
+    done = run("-m", "pytest", "-q", "-c", ROOT / "pyproject.toml", "-p", "conftest",
+               "-p", "no:cacheprovider", directory)
+    assert done[0] == 0 and "%d passed" % count in done[1], done[1]
+
+
+def test_examples_of_tests(tmp_path):
+    for number, example in enumerate(python_examples("DEVELOPMENT.md")):
+        (tmp_path / ("test_example_%d.py" % number)).write_text(example, encoding="utf-8")
+    run_tests(tmp_path, 3)
+
+
+@pytest.fixture
+def example_modules(tmp_path):
+    """The two modules of the page, and the text of its test."""
+    init, internal, external, test = python_examples("doc/dev/ecrire-un-module.md")
+    for name, content in (("mon_module", internal), ("mon_module_externe", external)):
+        (tmp_path / "modules" / name).mkdir(parents=True)
+        (tmp_path / "modules" / name / "__init__.py").write_text(init, encoding="utf-8")
+        (tmp_path / "modules" / name / "module.py").write_text(content, encoding="utf-8")
+    return tmp_path / "modules", test
+
+
+def test_example_of_an_internal_module(tmp_path, example_modules):
+    modules, test = example_modules
+    assert "'../modules'" in test
+    (tmp_path / "test_mod_example.py").write_text(
+        test.replace("'../modules'", repr(str(modules))), encoding="utf-8")
+    run_tests(tmp_path / "test_mod_example.py", 1)
+
+
+def test_example_of_an_external_module(example_modules):
+    done = run("-c", """
+import sys, time
+from shinken.brok import Brok
+from shinken.log import logger
+from shinken.modulesmanager import ModulesManager
+from shinken.objects.module import Module
+logger.setLevel('INFO')
+manager = ModulesManager('broker', sys.argv[1], [])
+manager.set_modules([Module({'module_name': 'one', 'module_type': 'mon-module-externe'})])
+manager.load_and_init()
+manager.start_external_instances()
+module, = manager.instances
+module.to_q.put([Brok('host_check_result', {'host_name': 'srv-1', 'state': 'UP'})])
+end = time.monotonic() + 20
+while module.to_q.qsize() and time.monotonic() < end:
+    time.sleep(0.05)
+manager.stop_all()
+""", example_modules[0])
+    assert done[0] == 0, done
+    assert "Correctly loaded mon_module_externe as a very-new-style shinken module" in done[1]
+    assert "[MonModuleExterne] srv-1 : UP" in done[1]
+    assert "[MonModuleExterne] arrêté" in done[1]
+
+
 # ------------------------------------------------------- what the generator does not read
 
 @pytest.mark.parametrize("module", texts.MODULES, ids=lambda module: module["dir"])
