@@ -74,6 +74,21 @@ class NotWorkerMod(Exception):
     pass
 
 
+def load_objects(answer):
+    """Decode the objects (actions, broks) sent by another daemon.
+
+    :param bytes answer: raw HTTP answer, base64(zlib(pickle of a list))
+    :raise ValueError: whatever is wrong in the answer
+    """
+    try:
+        objects = SafeUnpickler.loads(zlib.decompress(base64.b64decode(answer)))
+    except Exception as exp:  # a malformed pickle can raise nearly anything
+        raise ValueError('malformed answer: %s: %s' % (type(exp).__name__, exp)) from exp
+    if not isinstance(objects, list) or not all(hasattr(obj, 'my_type') for obj in objects):
+        raise ValueError('malformed answer: not a list of Shinken objects')
+    return objects
+
+
 # Interface for Arbiter, our big MASTER
 # It gives us our conf
 class IForArbiter(Interface):
@@ -346,6 +361,11 @@ class Satellite(BaseSatellite):
         except (HTTPExceptions, pickle.PicklingError, KeyError) as exp:
             logger.warning("[%s] Scheduler %s is not initialized or has network problem: %s",
                            self.name, sname, str(exp))
+            sched['con'] = None
+            return
+        except (TypeError, ValueError) as exp:
+            logger.warning("[%s] Scheduler %s gave a malformed running id, I drop the "
+                           "connection: %s", self.name, sname, exp)
             sched['con'] = None
             return
 
@@ -759,10 +779,13 @@ class Satellite(BaseSatellite):
                     if slots is not None:
                         args['max_actions'] = slots
                     tmp = con.get('get_checks', args, wait='long')
-                    # Explicit pickle load
-                    tmp = base64.b64decode(tmp)
-                    tmp = zlib.decompress(tmp)
-                    tmp = SafeUnpickler.loads(tmp)
+                    try:
+                        tmp = load_objects(tmp)
+                    except ValueError as exp:
+                        logger.error("[%s] Cannot load the actions of the scheduler %s, I drop "
+                                     "the connection: %s", self.name, sched['name'], exp)
+                        sched['con'] = None
+                        continue
                     logger.debug("Ask actions to %d, got %d", sched_id, len(tmp))
                     # We 'tag' them with sched_id and put into queue for workers
                     # REF: doc/shinken-action-queues.png (2)

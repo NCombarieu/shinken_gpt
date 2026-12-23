@@ -26,16 +26,12 @@ import os
 import sys
 import time
 import traceback
-import base64
-import zlib
 import threading
 import copy
 from multiprocessing import active_children
 from collections import deque
 
-import pickle
-from shinken.safepickle import SafeUnpickler
-from shinken.satellite import BaseSatellite
+from shinken.satellite import BaseSatellite, load_objects
 from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
@@ -282,6 +278,11 @@ class Broker(BaseSatellite):
             links[id]['con'] = None
             traceback.print_stack()
             return
+        except (TypeError, ValueError) as exp:
+            logger.warning("The %s %s gave a malformed running id, I drop the connection: %s",
+                           type, links[id]['name'], exp)
+            links[id]['con'] = None
+            return
 
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
@@ -354,10 +355,8 @@ class Broker(BaseSatellite):
                         {'bname': self.name, 'broks_batch': self.broks_batch},
                         wait='long')
                     try:
-                        _t = base64.b64decode(tmp_broks)
-                        _t = zlib.decompress(_t)
-                        tmp_broks = SafeUnpickler.loads(_t)
-                    except (TypeError, ValueError, zlib.error, pickle.PickleError) as exp:
+                        tmp_broks = load_objects(tmp_broks)
+                    except ValueError as exp:
                         logger.error('Cannot load broks data from %s : %s',
                                      links[sched_id]['name'], exp)
                         links[sched_id]['con'] = None
