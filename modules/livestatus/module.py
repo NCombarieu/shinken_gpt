@@ -515,7 +515,9 @@ class LiveStatus_broker(BaseModule, Daemon):
             logger.warning('Error on db close: %s' % err)
 
     def create_listeners(self):
-        backlog = 5
+        # A dashboard opens a lot of connections together. The ones that are not in this
+        # queue wait one second for another try, or are reset.
+        backlog = 128
         if self.port:
             family = socket.AF_INET6 if ':' in self.host else socket.AF_INET
             server = socket.socket(family, socket.SOCK_STREAM)

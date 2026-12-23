@@ -117,6 +117,22 @@ class TestListeningThread(ListenerTest):
         self.assertEqual({}, broker.client_connections)
         self.assert_answers(self.client(broker))
 
+    def test_many_clients_together(self):
+        """They all have a place, even when the listening thread is busy."""
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()),
+                                  socket=os.path.join(directory, 'live'))
+        broker.create_listeners()
+        self.addCleanup(broker.do_stop)
+        for listener in broker.listeners:
+            for _ in range(60):
+                client = socket.socket(listener.family, socket.SOCK_STREAM)
+                self.sockets.append(client)
+                # The system answers alone, or tries again after one second
+                client.settimeout(0.9)
+                client.connect(listener.getsockname())
+
     def test_max_connections(self):
         self.assertEqual(200, self.make_broker().max_connections)
         broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()),
