@@ -119,16 +119,18 @@ class NotificationTest(ConfFromText):
         self.sched.run_external_command('[%d] %s' % (time.time(), line))
 
     def passive(self, item, code):
-        self.command('PROCESS_SERVICE_CHECK_RESULT;%s;%s;%d;passive'
-                     % (item.host.get_name(), item.get_name(), code))
+        kind = 'HOST' if item.my_type == 'host' else 'SERVICE'
+        self.command('PROCESS_%s_CHECK_RESULT;%s;%d;passive' % (kind, self.full_name(item), code))
+
+    def full_name(self, item):
+        """Its name in an external command"""
+        return item.get_full_name().replace('/', ';')
 
     def downtime(self, item, minutes):
-        kind, name = 'HOST', item.get_name()
-        if item.my_type == 'service':
-            kind, name = 'SVC', '%s;%s' % (item.host.get_name(), name)
+        kind = 'HOST' if item.my_type == 'host' else 'SVC'
         now = time.time()
         self.command('SCHEDULE_%s_DOWNTIME;%s;%d;%d;1;0;0;admin;work'
-                     % (kind, name, now, now + minutes * 60))
+                     % (kind, self.full_name(item), now, now + minutes * 60))
 
     def wait(self, minutes, step=1):
         for _ in range(minutes // step):
@@ -781,6 +783,74 @@ define host{
             self.assertNotIn('web CRITICAL', self.messages(clear=False), line)
             self.wait(15)
             self.assertIn('web CRITICAL', self.messages(), line)
+
+
+class TestEndOfTheDowntime(NotificationTest):
+    """The downtime of the item: its problem is told at the next result, whatever the interval
+    of the reminders is. But only once: a passive result can come after the message."""
+
+    def check_messages(self, name):
+        for (interval, reminders) in ((1440, [0]), (60, [0, 60, 120, 180])):
+            self.start("""
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     web
+    max_check_attempts      1
+    notification_interval   %d
+}
+define host{
+    use                     a-host
+    host_name               passive
+    active_checks_enabled   0
+    max_check_attempts      1
+    notification_interval   %d
+}
+""" % (interval, interval))
+            self.wait(9)
+            item = self.service('web') if name == 'web CRITICAL' else self.host('passive')
+            self.downtime(item, 30)
+            self.wait(10)
+            self.passive(item, CRITICAL)
+            self.wait(60)  # The downtime ended 40 minutes ago
+            first, = [minute for (minute, _, message) in self.sent if message == name]
+            self.assertIn(first, range(68, 73))
+            self.passive(item, CRITICAL)
+            self.wait(200)
+            minutes = [minute for (minute, _, message) in self.sent if message == name]
+            self.assertEqual([first + reminder for reminder in reminders], minutes)
+
+    def test_passive_service(self):
+        self.check_messages('web CRITICAL')
+
+    def test_passive_host(self):
+        self.check_messages('passive DOWN')
+
+    def test_result_before_the_message(self):
+        """Like before: this result tells the problem at once"""
+        self.start("""
+define service{
+    use                     passive-service
+    host_name               srv
+    service_description     web
+    max_check_attempts      1
+    notification_interval   1440
+}
+""")
+        web = self.service('web')
+        self.wait(9)
+        self.passive(web, CRITICAL)
+        self.wait(1)
+        self.downtime(web, 30)
+        self.wait(40)
+        self.assertEqual(['web CRITICAL', 'web DOWNTIMESTART', 'web DOWNTIMEEND'],
+                         self.messages())
+        self.passive(web, CRITICAL)
+        self.wait(1)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.passive(web, CRITICAL)
+        self.wait(60)
+        self.assertEqual([], self.messages())
 
 
 class TestOneNotification(NotificationTest):

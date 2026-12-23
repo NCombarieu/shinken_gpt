@@ -1726,6 +1726,8 @@ class SchedulingItem(Item):
             self.current_notification_number = n.notif_nb
             n.contacts_notified = len(sent)
             n.blocked_at = 0
+            # The next result has not to tell again a problem that is known since the downtime
+            self.in_scheduled_downtime_during_last_check = False
         if self.is_last_notification(n):
             return False
         if sent:
