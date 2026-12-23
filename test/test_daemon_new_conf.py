@@ -18,6 +18,7 @@
 """The real daemons load the configurations that the real dispatcher makes for them."""
 
 import pickle
+import signal
 import tempfile
 import unittest
 from unittest import mock
@@ -30,6 +31,7 @@ from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
+from shinken.macroresolver import MacroResolver
 
 DAEMONS = {'scheduler-master': Shinken, 'poller-1': Poller, 'reactionner-1': Reactionner,
            'broker-1': Broker, 'receiver-1': Receiver}
@@ -121,6 +123,17 @@ class TestNewConf(FakeSatellitesTest):
         self.assertEqual(['http://poller-1:7771/'], [p['uri'] for p in app.pollers.values()])
         self.assertEqual(['http://reactionner-1:7769/'],
                          [r['uri'] for r in app.reactionners.values()])
+
+    def test_signal_during_the_load_of_the_scheduler(self):
+        """load_conf() prepares the scheduler to run: the signal must not be lost"""
+        app = self.create('scheduler-master')
+        self.put_conf(app, 'scheduler-master')
+        with mock.patch.object(app.sched, 'run') as run, \
+                mock.patch.object(MacroResolver, 'init', side_effect=lambda conf:
+                                  app.manage_signal(signal.SIGTERM, None)):
+            app.do_loop_turn()
+        self.assertTrue(app.interrupted)
+        run.assert_not_called()
 
     def test_spare_arbiter(self):
         app = Arbiter([''], False, False, False, False, None)

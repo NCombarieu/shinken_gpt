@@ -371,6 +371,9 @@ class Shinken(BaseSatellite):
         logger.info("New configuration received")
         self.setup_new_conf()
         logger.info("New configuration loaded")
+        # A signal during the load stopped the scheduler, but the load prepares it to run
+        if self.interrupted:
+            return
         self.sched.run()
         if self.new_conf and self.graceful_enabled:
             self.switch_process()
