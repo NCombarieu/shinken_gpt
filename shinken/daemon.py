@@ -23,7 +23,6 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
-import errno
 import gc
 import glob
 import stat
