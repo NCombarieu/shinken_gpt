@@ -100,7 +100,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`, `push_flavor`) |
 | `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
-| `/is_leading` | GET | arbiter maître | demandée par l'arbiter de secours avant de prendre la main : le maître travaille-t-il encore ? Elle n'attend pas la fin du tour de boucle |
+| `/is_leading` | GET | arbiter maître | demandée par l'arbiter de secours avant de prendre la main : le maître travaille-t-il encore, et chaque configuration a-t-elle un scheduler qui lui répond ? Elle n'attend pas la fin du tour de boucle |
 
 `sched_id` est le numéro de la configuration, pas le rang du scheduler.
 

@@ -161,6 +161,20 @@ class TestSilentSchedulers(FakeSatellitesTest):
     def test_two_silent_schedulers(self):
         self.check_nothing_moves('scheduler-1', 'scheduler-2')
 
+    def test_the_other_arbiter_is_needed(self):
+        """No scheduler can take a configuration any more, although the others answer. An arbiter
+        that reaches more machines must lead, see Arbiter.is_leading"""
+        self.assertTrue(self.dispatcher.can_give_all_confs())
+        for name, expected in (('scheduler-1', True), ('scheduler-2', False)):
+            self.daemons[name].error = TIMEOUT
+            self.tick(65)
+            self.assertIs(expected, self.dispatcher.can_give_all_confs())
+            self.tick(180)
+            self.assertIs(expected, self.dispatcher.can_give_all_confs())
+        self.daemons['scheduler-2'].error = None
+        self.tick(65)
+        self.assertTrue(self.dispatcher.can_give_all_confs())
+
     def test_first_dispatch_does_not_wait_for_ever(self):
         """Each silent scheduler is only asked once before it"""
         for name in ('scheduler-1', 'scheduler-2', 'scheduler-3'):

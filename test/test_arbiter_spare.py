@@ -225,6 +225,62 @@ class TestArbiterSpare(FakeSatellitesTest):
         master.manage_signal(signal.SIGTERM, None)
         self.assertFalse(master.interface.is_leading())
 
+    def get_master(self):
+        master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        self.log.load_obj(self.sched)
+        master.is_master = True
+        master.dispatcher = self.dispatcher
+
+        def leads():
+            # Its main loop is not stuck
+            master.handleRequests(0)
+            return master.interface.is_leading()
+        return leads
+
+    def test_master_that_does_not_reach_the_schedulers(self):
+        """A firewall, no DNS, or another secret. The spare arbiter maybe reaches them"""
+        leads = self.get_master()
+        # Not checked yet
+        self.assertTrue(leads())
+        self.tick(3)
+        self.assertTrue(leads())
+        self.daemons['scheduler-master'].error = TIMEOUT
+        self.tick(65)
+        self.assertTrue(self.link('scheduler-master').alive)
+        # Another one can take its place
+        self.assertTrue(leads())
+        self.daemons['scheduler-spare'].refuses_secret = True
+        self.tick(65)
+        self.assertFalse(leads())
+        self.daemons['scheduler-master'].error = None
+        self.tick(65)
+        self.assertTrue(leads())
+        # The one that takes the configuration of a dead one is needed too
+        self.daemons['scheduler-spare'].refuses_secret = False
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertTrue(leads())
+        self.kill('scheduler-spare')
+        self.tick(65)
+        self.assertFalse(leads())
+
+    def test_master_that_gives_a_configuration(self):
+        """The scheduler takes it for two minutes, and nobody has it in the meantime"""
+        leads = self.get_master()
+        answers = []
+        for name in ('scheduler-master', 'scheduler-spare'):
+            def answer(path, args, real=self.daemons[name].answer):
+                if path == 'put_conf':
+                    answers.append(leads())
+                return real(path, args)
+            self.daemons[name].answer = answer
+        self.tick(3)
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual([True, True], answers)
+
     def test_spare_that_was_frozen(self):
         """With its machine for example. It could not hear the master, that works"""
         for freeze in (10, 29, 45, 600):

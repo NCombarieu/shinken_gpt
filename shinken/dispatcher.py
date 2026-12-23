@@ -216,6 +216,15 @@ class Dispatcher:
                 or not any(elt.alive and elt.nobody_there for elt in self.elements))
 
 
+    # Each configuration has a scheduler, or one that can take it, that answered its last test.
+    # Without one, only the other arbiter can give it, if it reaches more machines than us. This
+    # is asked by the thread of a request, maybe during a long /put_conf to this scheduler
+    def can_give_all_confs(self):
+        return all(any(sched.attempt == 0 and (sched.conf is None or sched.conf is cfg)
+                       for sched in self.possible_schedulers[cfg.id])
+                   for r in self.realms for cfg in r.confs.values())
+
+
     # Check if all active items are still alive
     # the result goes into self.dispatch_ok
     # TODO: finish need conf

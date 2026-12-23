@@ -825,10 +825,12 @@ class Arbiter(Daemon):
         return master_timeout * self.patience
 
 
-    # The answer of the master to a spare arbiter
+    # The answer of the master to a spare arbiter. If it can not reach the schedulers, the spare
+    # one, on another machine, maybe can
     def is_leading(self):
         return (self.is_master and not self.interrupted
-                and self.main_loop_age() < self.MAX_TURN_TIME)
+                and self.main_loop_age() < self.MAX_TURN_TIME
+                and (self.dispatcher is None or self.dispatcher.can_give_all_confs()))
 
 
     # The master calls do_not_run once per turn of its loop. A turn is long if a daemon is slow
