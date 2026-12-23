@@ -83,6 +83,10 @@ class Contact(Item):
     running_properties = Item.running_properties.copy()
     running_properties.update({
         'modified_attributes': IntegerProp(default=0, fill_brok=['full_status'], retention=True),
+        'modified_host_attributes':
+            IntegerProp(default=0, fill_brok=['full_status'], retention=True),
+        'modified_service_attributes':
+            IntegerProp(default=0, fill_brok=['full_status'], retention=True),
         'downtimes': StringProp(default=[], fill_brok=['full_status'], retention=True),
     })
 

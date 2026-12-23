@@ -45,6 +45,7 @@ manager works in one of three modes:
   method per command (``ACKNOWLEDGE_SVC_PROBLEM``, ``DISABLE_HOST_CHECK``...).
 """
 
+import copy
 import errno
 import os
 import stat
@@ -105,7 +106,8 @@ class ExternalCommandManager:
         ``args`` (the type of each argument: ``'host'``, ``'service'``,
         ``'to_bool'``, ``'to_int'``, ``'id'`` for the id of a comment or
         downtime, ``None`` for a raw string...) and optionally
-        ``internal`` (Shinken specific command).
+        ``internal`` (Shinken specific command) or ``unsupported`` (Nagios
+        command that Shinken refuses, with a warning).
     """
 
     commands = {
@@ -208,7 +210,7 @@ class ExternalCommandManager:
         'DISABLE_EVENT_HANDLERS':
             {'global': True, 'args': []},
         'DISABLE_FAILURE_PREDICTION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'DISABLE_FLAP_DETECTION':
             {'global': True, 'args': []},
         'DISABLE_HOSTGROUP_HOST_CHECKS':
@@ -284,7 +286,7 @@ class ExternalCommandManager:
         'ENABLE_EVENT_HANDLERS':
             {'global': True, 'args': []},
         'ENABLE_FAILURE_PREDICTION':
-            {'global': True, 'args': []},
+            {'global': True, 'args': [], 'unsupported': True},
         'ENABLE_FLAP_DETECTION':
             {'global': True, 'args': []},
         'ENABLE_HOSTGROUP_HOST_CHECKS':
@@ -794,6 +796,10 @@ class ExternalCommandManager:
         # on every ; because this character may appear in the perfdata of
         # passive check results.
         entry = ExternalCommandManager.commands[c_name]
+        if entry.get('unsupported'):
+            logger.warning("The external command '%s' is not supported by Shinken, it does "
+                           "nothing", command)
+            return None
 
         # Look if the command is purely internal or not
         internal = False
@@ -885,7 +891,7 @@ class ExternalCommandManager:
                             args.append(sg)
 
                     elif type_searched == 'contact_group':
-                        cg = self.contact_groups.find_by_name(val)
+                        cg = self.contactgroups.find_by_name(val)
                         if cg is not None:
                             args.append(cg)
 
@@ -955,10 +961,21 @@ class ExternalCommandManager:
     def CHANGE_CONTACT_MODATTR(self, contact, value):
         contact.modified_attributes = value
 
+    @staticmethod
+    def set_contact_period(contact, prop, timeperiod):
+        """Change the ``prop`` notification period of a contact and of its notification ways."""
+        # The contact itself only has the name of the period, for the broks
+        setattr(contact, prop, timeperiod.get_name())
+        # A notification way can be shared: give to this contact its own ones
+        contact.notificationways = [copy.copy(nw) for nw in contact.notificationways]
+        for nw in contact.notificationways:
+            setattr(nw, prop, timeperiod)
+
+
     # CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD;<contact_name>;<notification_timeperiod>
     def CHANGE_CONTACT_HOST_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_host_attributes |= DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        contact.host_notification_period = notification_timeperiod
+        self.set_contact_period(contact, 'host_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # ADD_SVC_COMMENT;<host_name>;<service_description>;<persistent>;<author>;<comment>
@@ -1000,7 +1017,7 @@ class ExternalCommandManager:
     def CHANGE_CONTACT_SVC_NOTIFICATION_TIMEPERIOD(self, contact, notification_timeperiod):
         contact.modified_service_attributes |= \
             DICT_MODATTR["MODATTR_NOTIFICATION_TIMEPERIOD"].value
-        contact.service_notification_period = notification_timeperiod
+        self.set_contact_period(contact, 'service_notification_period', notification_timeperiod)
         self.sched.get_and_register_status_brok(contact)
 
     # CHANGE_CUSTOM_CONTACT_VAR;<contact_name>;<varname>;<varvalue>
@@ -1080,7 +1097,7 @@ class ExternalCommandManager:
         host.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
         # a check immediately.
-        if old_interval == 0 and host.checks_enabled:
+        if old_interval == 0 and host.active_checks_enabled:
             host.schedule(force=False, force_time=int(time.time()))
         self.sched.get_and_register_status_brok(host)
 
@@ -1093,7 +1110,7 @@ class ExternalCommandManager:
         service.check_interval = check_interval
         # If there were no regular checks (interval=0), then schedule
         # a check immediately.
-        if old_interval == 0 and service.checks_enabled:
+        if old_interval == 0 and service.active_checks_enabled:
             service.schedule(force=False, force_time=int(time.time()))
         self.sched.get_and_register_status_brok(service)
 
@@ -1257,15 +1274,6 @@ class ExternalCommandManager:
         if self.conf.enable_event_handlers:
             self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
             self.conf.enable_event_handlers = False
-            self.conf.explode_global_conf()
-            self.sched.get_and_register_update_program_status_brok()
-
-    # DISABLE_FAILURE_PREDICTION
-    def DISABLE_FAILURE_PREDICTION(self):
-        if self.conf.enable_failure_prediction:
-            self.conf.modified_attributes |= \
-                DICT_MODATTR["MODATTR_FAILURE_PREDICTION_ENABLED"].value
-            self.conf.enable_failure_prediction = False
             self.conf.explode_global_conf()
             self.sched.get_and_register_update_program_status_brok()
 
@@ -1513,15 +1521,6 @@ class ExternalCommandManager:
         if not self.conf.enable_event_handlers:
             self.conf.modified_attributes |= DICT_MODATTR["MODATTR_EVENT_HANDLER_ENABLED"].value
             self.conf.enable_event_handlers = True
-            self.conf.explode_global_conf()
-            self.sched.get_and_register_update_program_status_brok()
-
-    # ENABLE_FAILURE_PREDICTION
-    def ENABLE_FAILURE_PREDICTION(self):
-        if not self.conf.enable_failure_prediction:
-            self.conf.modified_attributes |= \
-                DICT_MODATTR["MODATTR_FAILURE_PREDICTION_ENABLED"].value
-            self.conf.enable_failure_prediction = True
             self.conf.explode_global_conf()
             self.sched.get_and_register_update_program_status_brok()
 

@@ -143,6 +143,21 @@ class TestExternalCommandsRobustness(ShinkenTest):
             self.assertEqual(
                 before, (item.max_check_attempts, item.check_interval, item.retry_interval))
 
+    def test_fuzz_scheduler(self):
+        for name in sorted(COMMANDS):
+            if name in WAITING_COMMANDS:
+                continue
+            self.sched.conf.accept_passive_unknown_check_results = not \
+                self.sched.conf.accept_passive_unknown_check_results
+            for line in fuzz(name):
+                self.sched.run_external_command(line)
+            self.assert_no_log_match('failed, it is ignored')
+            self.assert_no_log_match('Traceback')
+            self._main_loop()
+            self.assert_no_log_match('Traceback')
+            self.clear_logs()
+            self._assert_next_command_applied(self.sched.run_external_command)
+
     def test_fuzz_arbiter(self):
         sched = list(self.conf.schedulers)[0]
         sched.alive = True
