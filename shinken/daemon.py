@@ -59,7 +59,7 @@ from shinken.profilermgr import profiler
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
 import pickle
-from shinken.imports import ConfigParser, StringIO as cStringIO
+from shinken.imports import ConfigParser
 from shinken.imports import Empty
 
 try:

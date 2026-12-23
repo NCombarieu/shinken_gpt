@@ -42,7 +42,6 @@ import time
 import sys
 import signal
 import traceback
-from shinken.imports import StringIO as cStringIO
 
 
 from shinken.log import logger, BrokHandler
@@ -266,11 +265,8 @@ class Worker(object):
             self.do_work(s, returns_queue, c)
         # Catch any exception, try to print it and exit anyway
         except Exception as exp:
-            output = cStringIO.StringIO()
-            traceback.print_exc(file=output)
             logger.error("Worker '%d' exit with an unmanaged exception : %s",
-                         self.id, output.getvalue())
-            output.close()
+                         self.id, traceback.format_exc())
             # Ok I die now
             raise
 

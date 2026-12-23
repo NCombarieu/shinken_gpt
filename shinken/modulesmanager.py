@@ -26,7 +26,6 @@ import os
 import time
 import sys
 import traceback
-from shinken.imports import StringIO as cStringIO
 
 
 from os.path import join, isdir, abspath, dirname
@@ -202,10 +201,7 @@ class ModulesManager(object):
         except Exception as e:
             logger.error("The instance %s raised an exception %s, I remove it!",
                          inst.get_name(), str(e))
-            output = cStringIO.StringIO()
-            traceback.print_exc(file=output)
-            logger.error("Back trace of this remove: %s", output.getvalue())
-            output.close()
+            logger.error("Back trace of this remove: %s", traceback.format_exc())
             return False
         return True
 
