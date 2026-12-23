@@ -69,6 +69,8 @@ class Notification(Action, metaclass=AutoSlots):
         'check_time':          IntegerProp(default=0),
         'module_type':         StringProp(default='fork', fill_brok=['full_status']),
         'worker':              StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':           IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'creation_time':       IntegerProp(default=0),
         'enable_environment_macros': BoolProp(default=False),

@@ -65,6 +65,8 @@ class Check(Action):
         'internal':         BoolProp(default=False),
         'module_type':      StringProp(default='fork'),
         'worker':           StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':        IntegerProp(default=0),
         'from_trigger':     BoolProp(default=False),
         'check_variant':    StringProp(default='state'),
         'priority':         IntegerProp(default=100),

@@ -25,6 +25,9 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
+from shinken.check import Check
+from shinken.eventhandler import EventHandler
+from shinken.notification import Notification
 
 
 class TestOrphaned(ShinkenTest):
@@ -71,6 +74,37 @@ class TestOrphaned(ShinkenTest):
 
         # And we correctly raise the log
         self.assert_any_log_match('checks never came back for the satellite')
+
+    def test_late_actions_are_not_orphans(self):
+        """After an outage of the satellites, actions are taken long after their time"""
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        contact = self.sched.contacts.find_by_name('test_contact')
+        late = time.time() - 1000
+        chk = Check('scheduled', 'x', svc, late)
+        ev = EventHandler('x', ref=svc)
+        ev.t_to_go = late
+        notif = Notification('PROBLEM', 'scheduled', 'x', None, svc, contact, late)
+        self.sched.checks = {chk.id: chk}
+        self.sched.actions = {ev.id: ev, notif.id: notif}
+
+        def take():
+            taken = self.sched.get_to_run_checks(True, True, worker_name='w1')
+            # The time is only for the scheduler
+            self.assertFalse([a for a in taken if hasattr(a, 'polled_at')])
+            return sorted(a.id for a in taken)
+
+        everything = sorted([chk.id, ev.id, notif.id])
+        for i in range(2):
+            self.assertEqual(everything, take())
+            for j in range(2):
+                self.sched.check_orphaned()
+                self.assertEqual(['inpoller'] * 3, [a.status for a in (chk, ev, notif)])
+                self.assertEqual([], take())
+                time.sleep(150)
+            # Really lost
+            time.sleep(svc.time_to_orphanage - 299)
+            self.sched.check_orphaned()
+            self.assertEqual(['scheduled'] * 3, [a.status for a in (chk, ev, notif)])
 
 
 if __name__ == '__main__':

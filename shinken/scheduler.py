@@ -668,6 +668,7 @@ class Scheduler(object):
                     if c.status == 'scheduled' and c.is_launchable(now) and not c.internal:
                         c.status = 'inpoller'
                         c.worker = worker_name
+                        c.polled_at = now
                         # We do not send c, because it is a link (c.ref) to
                         # host/service and poller do not need it. It only
                         # need a shell with id, command and defaults
@@ -699,6 +700,7 @@ class Scheduler(object):
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
                         a.worker = worker_name
+                        a.polled_at = now
                         new_a = a.copy_shell()
                         res.append(new_a)
         return res
@@ -1493,12 +1495,15 @@ class Scheduler(object):
     #     each action type, each for notification, event_handler & check
     #     I think it will be a little more useful that way, not sure tho
     def check_orphaned(self):
+        # NB: look at the time they were taken, not at the time they were planned: after an
+        # outage of the satellites they can be taken very late
         worker_names = {}
         now = int(time.time())
         for c in self.checks.values():
             time_to_orphanage = c.ref.get_time_to_orphanage()
             if time_to_orphanage:
-                if c.status == 'inpoller' and c.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(c, 'polled_at', c.t_to_go)
+                if c.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     c.status = 'scheduled'
                     if c.worker not in worker_names:
                         worker_names[c.worker] = {"checks": 1}
@@ -1510,7 +1515,8 @@ class Scheduler(object):
         for a in self.actions.values():
             time_to_orphanage = a.ref.get_time_to_orphanage()
             if time_to_orphanage:
-                if a.status == 'inpoller' and a.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(a, 'polled_at', a.t_to_go)
+                if a.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     a.status = 'scheduled'
                     if a.worker not in worker_names:
                         worker_names[a.worker] = {"actions": 1}
