@@ -37,7 +37,7 @@ Là où Nagios est un seul processus, Shinken répartit le travail entre six
 | **Scheduler** | Planifie les checks, calcule les états (SOFT/HARD), décide des notifications. | 7768 |
 | **Poller** | Exécute les plugins de check demandés par le scheduler. | 7771 |
 | **Reactionner** | Exécute les notifications et les event handlers. | 7769 |
-| **Broker** | Récupère les changements d'état et les diffuse aux modules : Livestatus (pour Thruk), WebUI, journaux. | 7772 |
+| **Broker** | Récupère les changements d'état et les diffuse aux modules : Livestatus (pour Thruk), page d'état, historique. | 7772 |
 | **Receiver** | Reçoit les résultats passifs et les commandes externes venant de l'extérieur. | 7773 |
 
 Dans le déploiement fourni, les six daemons tournent sur la même machine,
@@ -61,9 +61,14 @@ plusieurs machines ou dupliqués (voir
 
 Cette version reprend Shinken 2.4 (Python 2, projet amont plus maintenu) et
 le porte sur **Python 3.11+**, avec un déploiement par **conteneurs Podman**.
-Le format de configuration et le comportement de supervision sont inchangés ;
-les différences avec Shinken « master » sont détaillées dans le
+Le format de configuration est le même. Certaines erreurs que Shinken 2.4
+ignorait font maintenant refuser la configuration, et des défauts de calcul ont
+été corrigés : les différences sont détaillées dans le
 [guide de migration](../migration-depuis-shinken-master.md).
+
+> **Note** — Le numéro 2.4.3 est aussi celui d'une ancienne version du projet
+> d'origine. Les étiquettes Git `2.4*` désignent ce projet Python 2, pas cette
+> version.
 
 ## Suite
 

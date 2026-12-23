@@ -111,7 +111,9 @@ problématique, puis à chaque rappel (`notification_interval`, en minutes ;
    service, `d,u,r,f,s` pour un hôte : warning, unknown, critical, recovery,
    flapping, downtime / down, unreachable…) ;
 3. que l'objet ait des **contacts** (`contacts`, `contact_groups`) ;
-4. que le problème ne soit ni **acquitté** ni en **downtime**.
+4. que le problème ne soit ni **acquitté** ni en **downtime** ;
+5. pour un service, que son **hôte** soit UP et hors downtime : quand la
+   machine est arrêtée, seule la panne de l'hôte est notifiée.
 
 Le contact reçoit alors le message selon ses **modes de notification**
 (`notificationways`, par défaut l'e-mail). Détails :
@@ -120,7 +122,8 @@ Le contact reçoit alors le message selon ses **modes de notification**
 ## Acquittement et downtime
 
 - **Acquitter** (*acknowledge*) un problème, c'est dire « je m'en occupe » :
-  les rappels de notification s'arrêtent jusqu'au retour à la normale.
+  les rappels de notification s'arrêtent jusqu'au retour à la normale (ou au
+  prochain changement d'état, selon l'option choisie).
 - Un **downtime** est une maintenance planifiée : pendant la période
   déclarée, l'objet est vérifié mais ne notifie pas.
 

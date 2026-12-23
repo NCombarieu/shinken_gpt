@@ -2,8 +2,13 @@
 
 Pour qui configure la supervision : hôtes, services, contacts, plugins de
 check. Aucune connaissance du code de Shinken n'est nécessaire. Pour
-installer et faire tourner les conteneurs, voir le
+installer Shinken et le faire tourner, voir le
 [guide de l'exploitant](../exploitation/README.md).
+
+Les commandes sont écrites pour les conteneurs (`podman-compose`), et la
+configuration est dans `etc/`. Avec les paquets, la configuration est dans
+`/etc/shinken`, et les mêmes programmes (`shinken-reload`, `shinken-arbiter -v`,
+les plugins) se lancent directement sur la machine.
 
 ## Niveau simple : être opérationnel
 
@@ -22,7 +27,7 @@ installer et faire tourner les conteneurs, voir le
 | Page | Vous saurez… |
 |---|---|
 | [Modèles et héritage](10-templates-heritage.md) | `use`, `register 0`, héritage multiple, `+` additif |
-| [Macros](11-macros.md) | `$HOSTADDRESS$`, `$ARGn$`, `$USER1$`, macros de ressource et personnalisées `_VAR` |
+| [Macros](11-macros.md) | `$HOSTADDRESS$`, `$ARGn$`, `$USER1$`, macros de ressource et personnalisées `_VAR`, filtrage des sorties de plugins |
 | [Groupes](12-groupes.md) | groupes d'hôtes, de services, de contacts ; organisation des fichiers |
 | [Dépendances et escalades](13-dependances-escalades.md) | parents, dépendances de services, escalades |
 | [Flapping et event handlers](14-flapping-et-event-handlers.md) | instabilité, auto-remédiation |
@@ -36,14 +41,14 @@ installer et faire tourner les conteneurs, voir le
 
 | Page | Vous saurez… |
 |---|---|
-| [Architecture distribuée](20-architecture-distribuee.md) | realms, pollers et reactionners dédiés (tags), daemons de secours |
+| [Architecture distribuée](20-architecture-distribuee.md) | répartition entre schedulers, realms, pollers et reactionners dédiés (tags), daemons de secours |
 | [Business rules](21-business-rules.md) | services métier calculés (`bp_rule`) |
-| [`duplicate_foreach`](22-duplicate-foreach.md) | générer un service par disque, interface… |
-| [Découverte](23-decouverte.md) | état de l'outil de découverte et alternative |
+| [`duplicate_foreach`](22-duplicate-foreach.md) | générer un service par disque, par interface… |
+| [Découverte](23-decouverte.md) | générer des hôtes et des services à partir d'un scan `nmap` |
 | [Performances](24-performances.md) | dimensionnement, workers, latence |
 | [Rétention](25-retention.md) | conservation de l'état entre redémarrages |
 | [Livestatus](26-livestatus.md) | requêtes LQL, historique, commandes |
-| [Métriques](27-metriques.md) | perfdata et métriques internes |
+| [Métriques](27-metriques.md) | perfdata, et métriques internes vers StatsD |
 
 ## Référence
 

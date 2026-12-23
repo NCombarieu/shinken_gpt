@@ -27,7 +27,7 @@ define host {
 
 | Commande | Vérifie |
 |---|---|
-| `check_http!<URL>` | la page répond en HTTP (code 2xx ou 3xx) |
+| `check_http!<URL>` | la page répond en HTTP : OK pour un code 2xx ou 3xx, WARNING pour 4xx, CRITICAL pour 5xx |
 | `check_https!<URL>` | idem en HTTPS, avec SNI |
 | `check_https_certificate!<jours warn>,<jours crit>` | délai avant expiration du certificat |
 
@@ -53,14 +53,34 @@ Avec `30,14`, le service passe WARNING 30 jours avant l'expiration et
 CRITICAL à 14 jours : de quoi renouveler sans urgence. Un check par jour
 suffit.
 
-## 3. Aller plus loin
+## 3. Vérifier le certificat
+
+> **Attention** — `check_https` et `check_https_certificate` acceptent
+> n'importe quel certificat. Le premier reste OK et le second ne regarde que la
+> date, même si le certificat est autosigné, ou au nom d'un autre site. Un
+> navigateur, lui, affiche une erreur à vos visiteurs.
+
+`check_curl`, présent dans l'image, vérifie le nom et l'autorité avec `-D` :
+
+```
+define command {
+    command_name    check_https_verifie
+    command_line    $NAGIOSPLUGINSDIR$/check_curl -H $HOSTADDRESS$ -S --sni -D -u $ARG1$ -t 10
+}
+```
+
+Un certificat refusé rend CRITICAL :
+`cURL returned 60 - SSL certificate problem: self-signed certificate`. Pour une
+autorité interne, ajoutez `--ca-cert /etc/shinken/certs/ca-interne.pem`.
+
+## 4. Aller plus loin
 
 `check_http` offre de nombreuses options ; créez vos propres commandes :
 
 | Besoin | Options |
 |---|---|
 | vérifier un contenu | `-s "texte attendu"` (CRITICAL si absent), `-r <regex>` |
-| code HTTP précis | `-e "HTTP/1.1 200"` |
+| code HTTP précis | `-e 200` : tout autre code est CRITICAL |
 | temps de réponse | `-w 2 -c 5` (secondes) |
 | suivre les redirections | `-f follow` |
 | authentification HTTP | `-a utilisateur:motdepasse` (mettre le secret dans une macro de ressource) |
@@ -79,7 +99,7 @@ define command {
 Pour une logique plus riche (analyse JSON, plusieurs étapes), écrivez un
 plugin : voir l'exemple Python de [écrire un plugin](../16-ecrire-un-plugin.md).
 
-## 4. Tester
+## 5. Tester
 
 ```bash
 podman-compose exec poller /usr/lib/nagios/plugins/check_http \

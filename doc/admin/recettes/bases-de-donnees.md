@@ -14,7 +14,7 @@ MySQL / MariaDB :
 ```sql
 CREATE USER 'supervision'@'192.0.2.5' IDENTIFIED BY 'un-mot-de-passe-long';
 -- Aucun droit sur les données : la connexion et SHOW STATUS suffisent.
--- Pour surveiller la réplication :
+-- Pour surveiller la réplication (MariaDB 10.5.9 et plus : SLAVE MONITOR) :
 GRANT REPLICATION CLIENT ON *.* TO 'supervision'@'192.0.2.5';
 ```
 
@@ -37,6 +37,10 @@ $MYSQLPASSWORD$=un-mot-de-passe-long
 $PGUSER$=supervision
 $PGPASSWORD$=un-mot-de-passe-long
 ```
+
+Choisissez un mot de passe long, avec seulement des lettres, des chiffres, `-` et
+`_` : les commandes fournies ne le mettent pas entre guillemets, et le shell
+interpréterait les autres signes.
 
 Ces macros n'apparaissent pas dans les interfaces. Elles figurent toutefois
 dans la ligne de commande du plugin pendant son exécution, visible des

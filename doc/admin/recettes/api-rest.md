@@ -32,9 +32,10 @@ define command {
 | `-a utilisateur:motdepasse` | authentification Basic (secret dans une macro de ressource) |
 | `-w 2 -c 5` | WARNING au-delà de 2 s, CRITICAL au-delà de 5 s |
 
-> **Note** — Dans l'image, `check_http` est la nouvelle implémentation
-> fondée sur libcurl (`check_curl`). Les options sont les mêmes ; la
-> liste complète : `podman exec shinken-poller /usr/lib/nagios/plugins/check_http --help`.
+> **Attention** — `check_http` ne vérifie pas le certificat TLS.
+> `check_curl`, avec presque les mêmes options, le fait si vous ajoutez `-D` (voir
+> [vérifier le certificat](http-tls.md#3-vérifier-le-certificat)). Liste des
+> options : `podman-compose exec poller /usr/lib/nagios/plugins/check_curl --help`.
 
 La limite de cette approche : une regex sur du JSON est fragile (ordre des
 clés, imbrication, valeurs numériques). Dès qu'il faut lire un champ ou
@@ -90,9 +91,9 @@ Le champ se désigne par un **chemin à points** ; un nombre désigne un
 | champ absent | UNKNOWN | `API UNKNOWN - champ 'queue.size' absent de la réponse` |
 | valeur non numérique avec des seuils | UNKNOWN | `API UNKNOWN - status='ok' n'est pas un nombre` |
 
-Le temps de réponse est toujours fourni en perfdata (`time`), ainsi que la
-valeur comparée quand des seuils sont donnés : de quoi tracer des courbes
-(voir [métriques](../27-metriques.md)).
+Dès que l'API répond avec un code 2xx, le temps de réponse est fourni en
+perfdata (`time`), ainsi que la valeur comparée quand des seuils sont donnés :
+de quoi tracer des courbes (voir [métriques](../27-metriques.md)).
 
 ### Commandes fournies
 
@@ -128,7 +129,7 @@ define service {
 define service {
     use                     generic-service
     host_name               api-commandes
-    service_description     API file d'attente
+    service_description     API file en attente
     check_command           check_api_json_threshold!https://api.example.com/metrics!queue.depth!500!2000
 }
 
@@ -170,7 +171,7 @@ n'est pas versionné. `podman unshare` est nécessaire en mode rootless : voir
 define service {
     use                     generic-service
     host_name               api-commandes
-    service_description     API santé (authentifiée)
+    service_description     API santé authentifiée
     check_command           check_api_json_token!https://api.example.com/v1/health!status!ok!/etc/shinken/certs/api-commandes.token
 }
 ```
@@ -201,7 +202,7 @@ Pour surveiller l'expiration du certificat, ajoutez un service
 ## 5. Tester depuis le poller
 
 ```bash
-podman exec shinken-poller /usr/local/lib/shinken/libexec/check_api_json.py \
+podman-compose exec poller /usr/local/lib/shinken/libexec/check_api_json.py \
     -u https://api.example.com/health -k status -e ok
 echo "code retour : $?"
 ```
@@ -209,11 +210,9 @@ echo "code retour : $?"
 Pour voir le JSON brut et trouver le bon chemin :
 
 ```bash
-podman exec shinken-poller python3 -c \
+podman-compose exec poller python3 -c \
   'import json,urllib.request; print(json.dumps(json.load(urllib.request.urlopen("https://api.example.com/health")), indent=2))'
 ```
-
-(avec podman-compose : `podman-compose exec poller …`.)
 
 ## Dépannage
 

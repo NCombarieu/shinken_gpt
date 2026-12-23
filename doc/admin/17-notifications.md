@@ -43,21 +43,30 @@ Le script `notify_by_email.py` accepte :
 
 | Option | Effet |
 |---|---|
-| `-S`, `--smtp-server` | relais SMTP |
-| `--smtp-port` | port |
-| `--smtp-starttls` | chiffrement STARTTLS après connexion |
-| `--smtp-ssl` | connexion chiffrée dès le départ (port 465) |
+| `-S`, `--smtp-server` | relais SMTP : `nom`, `nom:port` ou `[adresse IPv6]:port` |
+| `--smtp-port` | port ; l'emporte sur celui de `-S`. 25 par défaut, 465 avec `--smtp-ssl` |
+| `--smtp-starttls` | chiffrement STARTTLS après connexion, certificat vérifié |
+| `--smtp-ssl` | connexion chiffrée dès le départ (port 465), certificat vérifié |
+| `--smtp-timeout` | délai réseau, 30 secondes par défaut |
 | `--smtp-user` | compte d'authentification |
 | `--smtp-password-file` | fichier contenant le mot de passe |
 | `-s`, `--sender` | expéditeur |
 | `-f txt\|html` | format du message |
+| `-p`, `--prefix` | texte ajouté au début du sujet |
+| `-t`, `--test` | envoie un message d'essai |
+
+Le certificat du relais est vérifié avec les autorités de l'image. Une autorité
+interne s'ajoute dans une
+[image dérivée](16-ecrire-un-plugin.md#besoin-dun-paquet-supplémentaire).
 
 Ajoutez les options nécessaires à la `command_line` des quatre commandes,
 par exemple :
 
 ```
-... -S $SMTP_HOST$ --smtp-port 587 --smtp-starttls --smtp-user supervision@example.com --smtp-password-file /run/secrets/smtp_password ...
+... -S $SMTP_HOST$ --smtp-port $SMTP_PORT$ --smtp-starttls --smtp-user supervision@example.com --smtp-password-file /run/secrets/smtp_password ...
 ```
+
+(avec `$SMTP_PORT$=587`).
 
 Le mot de passe se place dans un **fichier** (secret Podman monté dans le
 conteneur reactionner), jamais dans une macro : une macro apparaît dans la
@@ -90,6 +99,23 @@ Options d'états :
 | `s` | début et fin de downtime | idem |
 | `n` | aucune notification | idem |
 
+Pour un contact, la lettre `s` n'est lue que dans
+`host_notification_options` : elle y décide aussi des downtimes de services.
+
+Un service n'est pas notifié tant que son **hôte** est DOWN ou en downtime.
+Cela peut retarder l'alerte d'un service resté en panne après le retour de
+l'hôte : voir [dépendances](13-dependances-escalades.md#dépendance-de-service-simple).
+
+Hors de la `notification_period` de l'objet, la notification attend le début de
+la plage suivante. Le retour à la normale n'est annoncé qu'aux contacts qui ont
+reçu le problème.
+
+> **Attention** — Hors de la période du **contact**, la notification est perdue
+> pour lui : il ne recevra que le rappel suivant, s'il tombe dans sa période.
+> Avec un rappel toutes les 24 heures, une panne de 20 h n'est **jamais**
+> signalée à un contact limité à `workhours`. Limitez plutôt la
+> `notification_period` de l'objet, ou réduisez son `notification_interval`.
+
 ## Modes de notification (`notificationway`)
 
 Un contact peut avoir plusieurs modes : e-mail en journée, SMS la nuit pour
@@ -114,36 +140,70 @@ define contact {
 }
 ```
 
-Le mode `detailled-email` produit un message HTML enrichi des macros
-personnalisées `_DETAILLEDDESC`, `_IMPACT` et `_FIXACTIONS` définies sur les
-hôtes et services (procédure de résolution, impact métier).
+Le mode `detailled-email` ajoute au message des macros personnalisées de
+l'objet (procédure de résolution, impact métier). Attention à l'orthographe,
+différente pour les hôtes et les services :
+
+| Texte | Hôte | Service |
+|---|---|---|
+| Description | `_DETAILLEDDESC` | `_DETAILLEDESC` |
+| Impact | `_IMPACT` | `_IMPACT` |
+| Actions à mener | — | `_FIXACTIONS` |
+
+Il ne concerne que les objets dont `business_impact` vaut au moins 1
+(`min_business_impact` du mode ; un hôte ou un service vaut 2 par défaut).
 
 ## Rythme et regroupement
 
 | Directive (hôte ou service) | Effet |
 |---|---|
-| `notification_interval` | minutes entre deux rappels tant que le problème dure (`0` = un seul message) |
+| `notification_interval` | minutes entre deux rappels tant que le problème dure (1440 = 24 heures dans les modèles fournis ; `0` = un seul message, sans escalade) |
 | `first_notification_delay` | minutes d'attente avant le premier message (laisse le temps à une auto-réparation) |
-| `escalations` | destinataires supplémentaires si le problème dure (voir [escalades](13-dependances-escalades.md)) |
+| `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
 
 ## Tester l'envoi
 
-1. Vérifier que le relais est joignable depuis le reactionner :
+1. Envoyer un message d'essai depuis le reactionner, sans passer par Shinken
+   (mêmes options que dans vos commandes) :
 
    ```bash
-   podman-compose exec reactionner python3 -c \
-     "import smtplib; print(smtplib.SMTP('smtp.example.com', 25, timeout=10).noop())"
+   podman-compose exec reactionner /usr/local/lib/shinken/libexec/notify_by_email.py \
+     -t -S smtp.example.com --smtp-port 25 -s shinken@example.com -r admin@example.com
    ```
 
-2. Envoyer une notification de test sans attendre de panne, par Livestatus :
+   La réponse est `Mail sent to …`, ou la cause de l'échec.
+
+2. Envoyer une vraie notification sans attendre de panne, par Livestatus (voir
+   [`nc -N`](26-livestatus.md#interroger-à-la-main)) :
 
    ```bash
    printf 'COMMAND [%s] SEND_CUSTOM_SVC_NOTIFICATION;localhost;Charge;0;admin;Test de notification\n\n' \
-       "$(date +%s)" | nc 127.0.0.1 50000
+       "$(date +%s)" | nc -N 127.0.0.1 50000
    ```
 
-3. Consulter le journal du reactionner en cas d'échec :
-   `podman-compose logs reactionner`.
+   Elle part aux contacts du service, si les notifications sont permises à ce
+   moment. Options (à la place du `0`, à additionner) : `1` = aussi les contacts
+   des escalades, `2` = forcer, même hors période ou notifications désactivées.
+
+3. Chercher le résultat dans le journal du **scheduler** : c'est lui qui écrit
+   l'envoi et l'échec d'une notification.
+
+   ```bash
+   podman-compose exec scheduler grep -i notification /var/log/shinken/schedulerd.log | tail
+   ```
+
+| Ligne du journal | Signification |
+|---|---|
+| `SERVICE NOTIFICATION: admin;localhost;Charge;CRITICAL;notify-service-by-email;…` | la notification est confiée au reactionner |
+| `The notification command '…' raised an error (exit code=2): '… Failed to send notification to admin@example.com via smtp.example.com: …'` | le script a échoué ; la cause est à la fin |
+| `Contact admin service notification command '…' timed out after 30 seconds` | délai `notification_timeout` dépassé |
+| `The custom notification of 'admin' for '…' is not sent: …` | notification de test bloquée ; la raison est donnée |
+| aucune ligne | une condition de [qui reçoit quoi](#qui-reçoit-quoi) n'est pas remplie |
+
+> **Attention** — Une notification en échec n'est **pas** renvoyée : le contact
+> n'a que le rappel suivant (`notification_interval`). Surveillez le relais
+> SMTP comme un service, avec `check_tcp!25`, et prévoyez un second canal pour
+> l'astreinte.
 
 ## Autres canaux
 
@@ -160,5 +220,14 @@ define command {
 }
 ```
 
-Le script s'exécute dans le conteneur reactionner : l'URL du webhook doit y
-être joignable.
+Mettez chaque macro entre guillemets doubles : une sortie contient des espaces.
+Les caractères dangereux en sont déjà retirés (voir
+[macros](11-macros.md#sorties-de-plugins-et-sécurité)). Le script doit rendre
+0 en cas de succès, un autre code sinon : l'échec est alors visible dans le
+journal du scheduler. Il s'exécute dans le conteneur reactionner : l'URL du
+webhook doit y être joignable.
+
+Les commandes `notify-*-by-android-sms` d'`etc/commands/` demandent un module
+de reactionner `android_sms` qui n'est pas fourni : elles ne fonctionnent pas
+telles quelles. Les commandes `notify-*-by-xmpp` demandent le paquet Python
+`xmpppy`, absent de l'image.

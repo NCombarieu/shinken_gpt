@@ -54,9 +54,16 @@ define service {
 Ici `max_check_attempts` vient de `5min_long` (6) et non de
 `generic-service` (3).
 
-Bonne pratique : des petits modèles spécialisés (fréquence, période,
-groupe de contacts) combinés à un modèle de base, plutôt qu'une hiérarchie
-profonde difficile à lire.
+> **Attention** — Un modèle compte avec tout ce dont il hérite lui-même.
+> `5min_long` hérite de `generic-service`, qui règle déjà les contacts et la
+> période de notification. Avec `use 5min_long,service-bdd`, les
+> `contact_groups` de `service-bdd` sont donc ignorés. Écrivez
+> `use service-bdd,5min_long`, ou ne mettez pas de `use` dans les petits
+> modèles.
+
+Bonne pratique : des petits modèles spécialisés sans `use` (fréquence,
+période, groupe de contacts), cités **avant** un modèle de base, plutôt qu'une
+hiérarchie profonde difficile à lire.
 
 ## Héritage additif (`+`)
 
@@ -78,16 +85,26 @@ define host {
 }
 ```
 
-`srv-bdd-01` a pour groupes de contacts `admins,dba`.
+`srv-bdd-01` a pour groupes de contacts `admins,dba`. Le modèle peut aussi
+utiliser `+` : la valeur s'ajoute alors à celle du modèle suivant.
 
 ## Annuler une valeur héritée (`null`)
 
-La valeur spéciale `null` efface une directive héritée et rétablit la valeur
-par défaut :
+La valeur spéciale `null` efface une directive héritée qui contient un nom ou
+une liste :
 
 ```
     event_handler           null
+    contact_groups          null
 ```
+
+- Un nom reprend sa valeur par défaut, une liste devient vide.
+- `null` ne s'applique pas à un nombre : `notification_interval null` est une
+  erreur de configuration (`could not convert string to float: 'null'`).
+  Écrivez la valeur voulue.
+- `contact_groups null` seul ne suffit pas à rendre un service muet : il prend
+  alors les contacts de son hôte (voir ci-dessous). Ajoutez `contacts null`,
+  ou plus simplement `notifications_enabled 0`.
 
 ## Héritage implicite hôte → service
 
@@ -95,10 +112,14 @@ Quelques directives d'un service non renseignées sont reprises de son hôte :
 `contacts`, `contact_groups`, `notification_interval`,
 `notification_period`, `resultmodulations`, `business_impact_modulations`,
 `escalations`, `poller_tag`, `reactionner_tag`, `check_period`,
-`business_impact`, `maintenance_period`. Ainsi, pour notifier une autre
-équipe pour tous les services d'un hôte, il suffit de régler
-`contact_groups` sur l'hôte… à condition que les services ne le redéfinissent
-pas eux-mêmes (ce que fait `generic-service`).
+`business_impact`, `maintenance_period`, `priority`.
+
+Cet héritage ne joue que si le service n'a **aucune** valeur, ni la sienne ni
+celle d'un modèle. `generic-service` règle `contact_groups`,
+`notification_interval`, `notification_period` et `check_period` : un service
+qui l'utilise ne prend donc jamais ceux de l'hôte. Pour confier tous les
+services d'un hôte à une autre équipe, écrivez votre propre modèle de service,
+sans `contact_groups`.
 
 ## Appliquer un service à plusieurs hôtes
 
@@ -139,12 +160,44 @@ define service {
 ```
 
 Le `register 0` est obligatoire ici ; sans lui, Shinken chercherait un hôte
-réel nommé `serveur-linux`. Pour retirer un tel service d'un hôte précis :
-`service_excludes  Disque racine` dans l'hôte.
+réel nommé `serveur-linux`.
+
+Dans l'hôte, deux directives adaptent les services reçus d'un groupe ou d'un
+modèle :
+
+| Directive de l'hôte | Effet |
+|---|---|
+| `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services (noms exacts, séparés par des virgules) |
+| `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>` |
+
+`service_overrides` peut être répété, une ligne par changement.
+
+## Deux fois le même objet
+
+Quand deux fichiers définissent le même hôte ou le même service, la dernière
+définition lue est gardée, avec un avertissement (`duplicate host name …`). Les
+dossiers sont lus dans l'ordre alphabétique. Pour choisir vous-même, ajoutez
+`definition_order` aux deux objets : la plus **petite** valeur gagne (100 par
+défaut).
+
+Pour refuser plutôt ces doublons, mettez `conflict_policy=strict` dans
+`shinken.cfg` (`loose` par défaut).
 
 ## Vérifier le résultat
 
-`shinken-arbiter -v` signale les modèles introuvables et les boucles
-d'héritage. Pour voir les valeurs finales d'un objet, consultez sa page de
+`shinken-arbiter -v` (ou `podman-compose run --rm --no-deps arbiter check`)
+refuse une boucle entre modèles. Un modèle introuvable ne donne qu'un
+`WARNING` :
+
+```
+WARNING: [Shinken] [items] Host 'srv-app-01' use/inherit from an unknown template ('serveur-linus') ! …
+```
+
+L'hôte est chargé **sans** les directives de ce modèle : lisez les
+avertissements après chaque changement. Une directive inconnue est aussi
+signalée ainsi (`Guessing the property … type because it is not in Host object
+properties`) : c'est presque toujours une faute de frappe.
+
+Pour voir les valeurs finales d'un objet, consultez sa page de
 détail dans Thruk ou interrogez Livestatus
 (`GET services` avec `Columns:`, voir [Livestatus](26-livestatus.md)).

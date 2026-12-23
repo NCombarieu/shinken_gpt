@@ -8,9 +8,23 @@ Forcez un check depuis Thruk, ou attendez. Si cela dure, voir le
 
 ### J'ai modifié un fichier `.cfg` et rien ne change.
 
-La configuration n'est relue qu'au redémarrage de l'arbiter :
-`podman-compose restart arbiter` (ou bouton *Restart* de Thruk). Vérifiez
-d'abord avec `podman-compose run --rm --no-deps arbiter check`.
+La configuration n'est relue qu'au redémarrage de l'arbiter. Lancez
+`podman-compose exec arbiter shinken-reload` (ou `sudo shinken-reload` avec les
+paquets) : il vérifie d'abord la configuration, et ne redémarre rien si elle a
+une erreur. Le bouton *Restart* de Thruk fait de même, mais n'affiche pas
+l'erreur : elle est dans `arbiterd.log`.
+
+### Où est le message d'erreur ?
+
+Dans le journal du daemon qui fait le travail, dans `/var/log/shinken/` :
+
+| Problème | Journal |
+|---|---|
+| la configuration est refusée | `arbiterd.log` |
+| un check ou une notification échoue | `schedulerd.log`, pas celui du poller ni du reactionner |
+| Thruk ou la page d'état ne répond pas | `brokerd.log` |
+
+Voir [lire les journaux](exploitation/08-logs.md).
 
 ### Où mettre mon script de check ?
 
@@ -27,8 +41,20 @@ réseau et le DNS du conteneur. Testez-le avec
 ### Pourquoi ne reçois-je aucun e-mail ?
 
 Il faut un relais SMTP (`etc/resource.d/notifications.cfg`), un problème en
-état HARD, un contact destinataire, et ni acquittement ni downtime. Voir
+état HARD, un contact destinataire, et ni acquittement ni downtime. Si l'envoi a
+échoué, la raison est dans `schedulerd.log`, et l'e-mail n'est pas renvoyé. Voir
 [notifications](admin/17-notifications.md).
+
+### Le contact d'une escalade reçoit l'alerte, mais plus le contact habituel.
+
+C'est normal : une escalade **remplace** les destinataires. Ajoutez le contact
+habituel à l'escalade pour prévenir les deux. Voir
+[escalades](admin/13-dependances-escalades.md).
+
+### Mon site a un certificat invalide et le check HTTPS reste OK.
+
+`check_https` ne vérifie pas le certificat. Utilisez `check_curl -D`, voir
+[vérifier le certificat](admin/recettes/http-tls.md#3-vérifier-le-certificat).
 
 ### Thruk n'affiche aucun hôte.
 
@@ -78,14 +104,17 @@ Jamais directement : un reverse proxy HTTPS avec authentification devant la
 page d'état ou Thruk, Livestatus restant sur `127.0.0.1`. Voir
 [reverse proxy TLS](exploitation/10-reverse-proxy-tls.md).
 
-### `shinken install` ne fonctionne pas.
+### `shinken install` répond « shinken.io does not exist any more ».
 
-Le dépôt shinken.io n'existe plus et cette commande n'est pas disponible :
-les modules sont livrés avec le projet, les packs se copient à la main dans
-`etc/packs/`.
+Le dépôt en ligne de modules et de packs n'existe plus. La commande installe
+seulement un paquet déjà présent sur la machine :
+`shinken install --local <dossier ou archive>`. Dans les conteneurs, dont les
+fichiers sont en lecture seule, copiez les packs à la main dans `etc/packs/`. Un
+module écrit pour Python 2 doit d'abord être porté.
 
-### Les triggers (`etc/triggers.d`) sont-ils pris en charge ?
+### Les triggers (`.trig`) sont-ils pris en charge ?
 
-Le code existe (fonction héritée de Shinken) mais n'a pas été validé en
-Python 3 : à éviter. Préférez une [business rule](admin/21-business-rules.md)
-ou un plugin.
+Oui, avec `triggers_dir=<dossier>` dans `shinken.cfg` et `trigger_name` sur l'hôte
+ou le service. Ils sont déconseillés : un trigger est du code Python exécuté **dans**
+le scheduler, et un trigger lent bloque toute la supervision. Préférez une
+[business rule](admin/21-business-rules.md) ou un plugin.
