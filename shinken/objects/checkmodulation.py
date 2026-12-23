@@ -89,7 +89,7 @@ class CheckModulation(Item):
             if self.check_command is None:
                 logger.warning("[checkmodulation::%s] a check_command is missing", self.get_name())
                 state = False
-            if not self.check_command.is_valid():
+            elif not self.check_command.is_valid():
                 logger.warning("[checkmodulation::%s] a check_command is invalid", self.get_name())
                 state = False
 

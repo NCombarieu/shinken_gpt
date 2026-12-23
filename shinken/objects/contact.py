@@ -172,6 +172,13 @@ class Contact(Item):
         state = True
         cls = self.__class__
 
+        # Raised all previously saw errors, like an unknown notificationway
+        for err in self.configuration_warnings:
+            logger.warning("[contact::%s] %s", self.get_name(), err)
+        for err in self.configuration_errors:
+            logger.error("[contact::%s] %s", self.get_name(), err)
+            state = False
+
         # All of the above are checks in the notificationways part
         for prop, entry in cls.properties.items():
             if prop not in _special_properties:
