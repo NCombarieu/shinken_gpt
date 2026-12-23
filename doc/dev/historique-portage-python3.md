@@ -1,8 +1,9 @@
 # Pièges du portage Python 3 (historique)
 
 **Public :** développeur. Problèmes réels rencontrés et corrigés pendant le
-portage ; utile avant de toucher au cœur des daemons ou à Livestatus. Les
-corrections ultérieures sont listées dans le [Changelog](../../Changelog).
+portage, puis pendant les corrections de décembre 2026. À lire avant de toucher au
+cœur des daemons ou à Livestatus. L'état actuel est dans
+l'[état des lieux](../revue/06-etat-des-lieux.md).
 
 ## Deadlock au fork des modules externes
 
@@ -22,7 +23,8 @@ copie inerte du serveur sans l'arrêter. Même classe de bug corrigée dans
 - Thruk envoie `RESTART_PROCESS`, inconnu : ajouté comme alias de
   `RESTART_PROGRAM`.
 
-Leçon : pas de `except:` nu autour d'une désérialisation ; journaliser.
+Leçon : pas de `except:` nu autour d'une désérialisation ; écrivez l'erreur dans le
+journal.
 
 ## Désérialisation non protégée
 
@@ -47,19 +49,65 @@ grep -rnE "\.iteritems\(|\.itervalues\(|basestring|sys\.maxint|os\.errno|raw_inp
     shinken/ modules/ --include='*.py'
 ```
 
-Vérifier chaque résultat : des alias de compatibilité existent encore
-(`cPickle` comme nom de `pickle`, par exemple).
+Vérifiez chaque résultat : `basestring` est encore un alias de `str`, défini dans
+`shinken/util.py`.
+
+Cette recherche ne trouve pas tout. Ces restes n'ont été vus qu'en exécutant le code :
+
+| Écriture de Python 2 | Effet en Python 3 | Aujourd'hui |
+|---|---|---|
+| `liste.sort(fonction)`, `d.keys().sort()` | `TypeError` | `key=`, `sorted()` |
+| `cStringIO.StringIO()` alors que le nom désigne déjà la classe | le code qui écrit l'erreur plante, et arrête le daemon | `traceback.format_exc()` |
+| `if a < b` avec `a` à `None` | `TypeError` ; vrai en Python 2 | tester `None` d'abord |
+| `errnum, _ = e` sur une exception de `select` | `TypeError` | `e.errno` |
+
+Le troisième cas est le plus sournois : Python 2 acceptait la comparaison. Une période
+sans horaire valide rend `None`, et arrêtait donc le scheduler.
 
 ## `bytes` et `str`
 
 Les frontières réseau (sockets, HTTP, sous-processus des plugins) manipulent
 des `bytes` ; le reste du code des `str`. Décoder une seule fois, à la
-frontière, en UTF-8 avec une politique d'erreur explicite. La sortie des
-plugins est décodée en UTF-8 en ignorant les octets invalides
-(`shinken/util.py`).
+frontière, en UTF-8 avec une politique d'erreur explicite. Dans la sortie des
+plugins, les octets qui ne sont pas de l'UTF-8 sont lus en Windows-1252
+(`shinken/util.py`) : les ignorer supprimait les accents des anciens plugins.
+
+Une longueur annoncée dans un protocole se compte en octets, pas en caractères : les
+réponses `fixed16` de Livestatus étaient coupées dès qu'elles contenaient un accent.
+
+Pour couper un texte reçu en lignes, `splitlines()` coupe aussi sur des séparateurs
+Unicode (`U+2028`…). Livestatus acceptait ainsi une commande cachée dans un
+commentaire. Utilisez `split_lines()` de `modules/livestatus/livestatus_lines.py`.
 
 ## Expressions régulières
 
 Les motifs sans préfixe `r''` contenant `\d`, `\s`… produisent un
 `SyntaxWarning` depuis Python 3.12 et deviendront des erreurs : toujours
 écrire `re.compile(r"…")`.
+
+## Python 3.14 : `forkserver`
+
+Sous Linux, `multiprocessing` crée désormais les processus par `forkserver` : il
+sérialise ce qu'il leur donne. Shinken donne des objets vivants (serveur HTTP, verrous) :
+aucun daemon ne démarrait. `shinken/__init__.py` demande donc `fork`, sauf si le
+programme a déjà choisi une méthode.
+
+## Limite de 100 Ko de Bottle
+
+Au-dessus de `BaseRequest.MEMFILE_MAX`, 100 Ko par défaut, Bottle range un champ de
+formulaire parmi les fichiers. L'argument semblait donc absent, et les configurations
+réelles n'arrivaient jamais. `shinken/http_daemon.py` porte la limite à 1 Gio.
+
+Les tests ne l'ont pas vu, car leur configuration tenait dans 100 Ko. Essayez toujours
+une configuration de taille réelle.
+
+## `umask` en octal
+
+`UMASK = 27` est du décimal, soit `033` en octal : tous les comptes pouvaient lire les
+fichiers. Écrivez `0o27`.
+
+## Niveau de journal en cache
+
+`logging` garde la réponse de `isEnabledFor()`. Modifier `logger.level` à la main ne
+vide pas ce cache : le nouveau niveau n'avait pas d'effet. Passez toujours par
+`setLevel()`.
