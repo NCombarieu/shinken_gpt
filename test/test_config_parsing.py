@@ -81,5 +81,26 @@ class TestFilesOrder(ConfFromText):
                          conf.hosts.find_by_name('h').imported_from)
 
 
+class TestParameters(ConfFromText):
+
+    def test_bad_values(self):
+        """Lines 1 to 3 of shinken.cfg are written by write_conf()."""
+        self.load("define host{\n use gen-host\n host_name h\n}\n",
+                  "interval_length=abc\nenable_notifications=maybe\n"
+                  "check_host_freshness\nlog_rotation_method=\nservice_check_timeout=30\n")
+        self.assert_refused('interval_length', "'abc'", 'shinken.cfg:4')
+        self.assert_refused('enable_notifications', "'maybe'", 'shinken.cfg:5')
+        self.assert_refused('check_host_freshness', 'no = sign', 'shinken.cfg:6')
+        self.assert_refused('log_rotation_method', 'no value', 'shinken.cfg:7')
+        self.assertEqual(60, self.conf.interval_length)
+        self.assertEqual(30, self.conf.service_check_timeout)
+
+    def test_includes_without_value(self):
+        self.load('', 'cfg_file\ncfg_dir\ntriggers_dir\ncfg_file=nope.cfg')
+        for (line, name) in enumerate(('cfg_file', 'cfg_dir', 'triggers_dir'), 4):
+            self.assert_refused(name, 'no = sign', 'shinken.cfg:%d' % line)
+        self.assert_refused('nope.cfg', 'Cannot open')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -79,7 +79,8 @@ from shinken.objects.pollerlink import PollerLink, PollerLinks
 from shinken.graph import Graph
 from shinken.log import logger
 from shinken.property import (UnusedProp, BoolProp, IntegerProp, CharProp,
-                              StringProp, LogLevelProp, ListProp, ToGuessProp)
+                              StringProp, LogLevelProp, ListProp, ToGuessProp,
+                              PythonizeError)
 from shinken.daemon import get_cur_user, get_cur_group
 from shinken.util import jsonify_r, string_decode, string_encode, read_text_file
 
@@ -798,6 +799,8 @@ class Config(Item):
         self.triggers = Triggers({})
         self.packs_dirs = []
         self.packs = Packs({})
+        # Where each line that sets a parameter comes from, for the error messages
+        self.params_sources = {}
 
     def get_name(self):
         return 'global configuration file'
@@ -819,10 +822,12 @@ class Config(Item):
             elts = elt.split('=', 1)
             if len(elts) == 1:  # error, there is no = !
                 self.conf_is_correct = False
-                logger.error("[config] the parameter %s is malformed! (no = sign)", elts[0])
+                logger.error("[config] the parameter %s is malformed! (no = sign)%s", elts[0],
+                             self.params_sources.get(elt, ''))
             elif elts[1] == '':
                 self.conf_is_correct = False
-                logger.error("[config] the parameter %s is malformed! (no value after =)", elts[0])
+                logger.error("[config] the parameter %s is malformed! (no value after =)%s",
+                             elts[0], self.params_sources.get(elt, ''))
             else:
                 clean_p[elts[0]] = elts[1]
 
@@ -839,19 +844,25 @@ class Config(Item):
         explicit.update(clean_params)
 
         for key, value in clean_params.items():
-
-            if key in self.properties:
-                val = self.properties[key].pythonize(clean_params[key])
-            elif key in self.running_properties:
-                logger.warning("using a the running property %s in a config file", key)
-                val = self.running_properties[key].pythonize(clean_params[key])
-            elif key.startswith('$') or key in ['cfg_file', 'cfg_dir']:
-                # it's a macro or a useless now param, we don't touch this
-                val = value
-            else:
-                logger.warning("Guessing the property %s type because it is not in "
-                               "%s object properties", key, self.__class__.__name__)
-                val = ToGuessProp.pythonize(clean_params[key])
+            try:
+                if key in self.properties:
+                    val = self.properties[key].pythonize(clean_params[key])
+                elif key in self.running_properties:
+                    logger.warning("using a the running property %s in a config file", key)
+                    val = self.running_properties[key].pythonize(clean_params[key])
+                elif key.startswith('$') or key in ['cfg_file', 'cfg_dir']:
+                    # it's a macro or a useless now param, we don't touch this
+                    val = value
+                else:
+                    logger.warning("Guessing the property %s type because it is not in "
+                                   "%s object properties", key, self.__class__.__name__)
+                    val = ToGuessProp.pythonize(clean_params[key])
+            except (PythonizeError, ValueError, TypeError) as exp:
+                # Keep the default value, so all the errors are shown in one time
+                self.conf_is_correct = False
+                logger.error("[config] invalid value '%s' for the parameter %s%s: %s", value, key,
+                             self.params_sources.get('%s=%s' % (key, value), ''), exp)
+                continue
 
             setattr(self, key, val)
             # Maybe it's a variable as $USER$ or $ANOTHERVATRIABLE$
@@ -880,10 +891,13 @@ class Config(Item):
 
         :param list files: paths of the main configuration files
         :return: the concatenated content, each file preceded by an
-            ``# IMPORTEDFROM=<path>`` marker
+            ``# IMPORTEDFROM=<path>`` marker. When a file goes on after an included
+            one, the marker is followed by ``# IMPORTEDLINE=<last line read>``
         :rtype: str
         """
         res = StringIO()
+        # After an included file, for the lines that follow in the main one
+        back_to_file = os.linesep.join(['', '# IMPORTEDFROM=%s', '# IMPORTEDLINE=%d', ''])
 
         for file in files:
             # We add a \n (or \r\n) to be sure config files are separated
@@ -901,13 +915,14 @@ class Config(Item):
                 self.conf_is_correct = False
                 continue
 
-            for line in buf:
+            for (line_nb, line) in enumerate(buf, 1):
                 line = string_decode(line)
                 res.write(line)
                 if line.endswith('\n'):
                     line = line[:-1]
                 line = line.strip()
-                if re.search("^cfg_file", line) or re.search("^resource_file", line):
+                # Without =, it is reported with the other malformed parameters
+                if re.search("^(cfg_file|resource_file).*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         cfg_file_name = elts[1]
@@ -927,7 +942,8 @@ class Config(Item):
                                      cfg_file_name, exp)
                         # The configuration is invalid because we have a bad file!
                         self.conf_is_correct = False
-                elif re.search("^cfg_dir", line):
+                    res.write(back_to_file % (file, line_nb))
+                elif re.search("^cfg_dir.*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         cfg_dir_name = elts[1]
@@ -943,27 +959,28 @@ class Config(Item):
 
                     # Now walk for it. Always in the same order: when an object is
                     # defined twice, the last definition is used
-                    for root, dirs, files in os.walk(cfg_dir_name, followlinks=True):
+                    for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True):
                         dirs.sort()
-                        for file in sorted(files):
-                            if re.search(r"\.cfg$", file):
+                        for cfg_file in sorted(cfg_files):
+                            if re.search(r"\.cfg$", cfg_file):
                                 if self.read_config_silent == 0:
                                     logger.info("Processing object config file '%s'",
-                                                os.path.join(root, file))
+                                                os.path.join(root, cfg_file))
                                 try:
-                                    txt = read_text_file(os.path.join(root, file))
+                                    txt = read_text_file(os.path.join(root, cfg_file))
                                     res.write(os.linesep + '# IMPORTEDFROM=%s' %
-                                              (os.path.join(root, file)) + os.linesep)
+                                              (os.path.join(root, cfg_file)) + os.linesep)
                                     res.write(txt)
                                     # Be sure to separate files data
                                     res.write(os.linesep)
                                 except (IOError, OSError) as exp:
                                     logger.error("Cannot open config file '%s' for reading: %s",
-                                                 os.path.join(root, file), exp)
+                                                 os.path.join(root, cfg_file), exp)
                                     # The configuration is invalid
                                     # because we have a bad file!
                                     self.conf_is_correct = False
-                elif re.search("^triggers_dir", line):
+                    res.write(back_to_file % (file, line_nb))
+                elif re.search("^triggers_dir.*=", line):
                     elts = line.split('=', 1)
                     if os.path.isabs(elts[1]):
                         trig_dir_name = elts[1]
@@ -998,10 +1015,14 @@ class Config(Item):
         tmp_line = ''
         lines = buf.split('\n')
         line_nb = 0  # Keep the line number for the file path
+        filefrom = 'unknown'
         for line in lines:
             if line.startswith("# IMPORTEDFROM="):
                 filefrom = line.split('=', 1)[1]
                 line_nb = 0  # reset the line number too
+                continue
+            if line.startswith("# IMPORTEDLINE="):
+                line_nb = int(line.split('=', 1)[1])
                 continue
 
             line_nb += 1
@@ -1057,6 +1078,7 @@ class Config(Item):
                     tmp.append(line)
                 else:
                     params.append(line)
+                    self.params_sources[line] = " in %s:%d" % (filefrom, line_nb)
 
         # Maybe the type of the last element is unknown, declare it
         if tmp_type not in objectscfg:
