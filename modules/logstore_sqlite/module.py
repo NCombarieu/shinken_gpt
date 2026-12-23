@@ -116,6 +116,14 @@ def _decode_text(raw):
         return raw.decode('latin-1')
 
 
+def _is_damaged(err):
+    """Tell whether an error comes from the content of the database file, not
+    from a lock, a full disk or missing access rights."""
+    # The low byte is the error, the others only give details
+    code = getattr(err, 'sqlite_errorcode', 0) & 0xff
+    return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
 def _escape_like(text):
     return text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
@@ -443,11 +451,36 @@ class LiveStatusLogStoreSqlite(BaseModule):
         if self.read_only:
             return
         try:
-            self._create_table(self.dbconn)
-            self.dbconn.execute("PRAGMA journal_mode=%s" % self.journal_mode)
-            self.commit()
-        except sqlite3.Error as err:
+            try:
+                self._prepare_database()
+            except sqlite3.DatabaseError as err:
+                if not _is_damaged(err):
+                    raise
+                self._set_aside(err)
+                self.open()
+                self._prepare_database()
+        except (sqlite3.Error, OSError) as err:
             raise LiveStatusLogStoreError('cannot prepare %s: %s' % (self.database_file, err))
+
+    def _prepare_database(self):
+        self._create_table(self.dbconn)
+        self.dbconn.execute("PRAGMA journal_mode=%s" % self.journal_mode)
+        self.commit()
+
+    def _set_aside(self, err):
+        """Rename a damaged database, so that a new one can be created.
+
+        Nothing is deleted: most of the lines can often be recovered.
+        """
+        aside = '%s.corrupt-%s' % (self.database_file, time.strftime('%Y%m%d-%H%M%S'))
+        for suffix in ('-wal', '-shm', ''):
+            if os.path.exists(self.database_file + suffix):
+                os.rename(self.database_file + suffix, aside + suffix)
+        # Not before: SQLite removes the -wal file when it closes the database
+        self.close()
+        logger.error("[Logstore SQLite] %s is damaged (%s). It is now %s and a new database is "
+                     "created. To recover its lines: sqlite3 %s .recover",
+                     self.database_file, err, aside, aside)
 
     def commit_and_rotate_log_db(self):
         """Periodic housekeeping, called by the Livestatus main loop.

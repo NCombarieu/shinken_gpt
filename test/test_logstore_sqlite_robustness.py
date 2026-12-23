@@ -10,9 +10,12 @@
 
 """The history of Livestatus survives strange lines and damaged databases."""
 
+import os
+import sqlite3
 import threading
 import time
 import unittest
+from unittest import mock
 
 import livestatus_testlib as lib
 
@@ -79,6 +82,93 @@ class TestLines(LogStoreTest):
             broker.interrupted = True
             thread.join(15)
         self.assertFalse(thread.is_alive())
+
+
+class TestDamagedDatabase(LogStoreTest):
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.tmpdir, 'livestatus.db')
+
+    def set_aside(self):
+        return sorted(name for name in os.listdir(self.tmpdir) if '.corrupt-' in name)
+
+    def write(self, name, content):
+        with open(os.path.join(self.tmpdir, name), 'wb') as handle:
+            handle.write(content)
+
+    def read(self, name):
+        with open(os.path.join(self.tmpdir, name), 'rb') as handle:
+            return handle.read()
+
+    def assert_works(self, broker, store):
+        self.store_line(store, 'HOST ALERT: test_host_0;DOWN;HARD;1;new')
+        self.assertEqual([['new']], self.rows(broker, 'plugin_output'))
+
+    def test_not_a_database(self):
+        garbage = b'precious but strange content ' * 100
+        self.write('livestatus.db', garbage)
+        self.write('livestatus.db-wal', b'wal')
+        with self.assertLogs('Shinken', 'ERROR') as logs:
+            broker, store = self.make_store_broker()
+        name = self.set_aside()[0]
+        self.assertEqual((garbage, b'wal'), (self.read(name), self.read(name + '-wal')))
+        self.assertIn('%s .recover' % name, logs.output[0])
+        self.assert_works(broker, store)
+
+    def test_malformed_schema(self):
+        _, store = self.make_store_broker(journal_mode='delete')
+        store.close()
+        content = self.read('livestatus.db')
+        page_size = int.from_bytes(content[16:18], 'big')
+        damaged = content[:100] + b'\xff' * (page_size - 100) + content[page_size:]
+        self.write('livestatus.db', damaged)
+        broker, store = self.make_store_broker()
+        name, = self.set_aside()
+        self.assertEqual(damaged, self.read(name))
+        self.assert_works(broker, store)
+
+    def test_read_only(self):
+        self.write('livestatus.db', b'garbage' * 1000)
+        self.make_store_broker(read_only='1')
+        self.assertEqual([], self.set_aside())
+
+    def test_other_errors(self):
+        """A sound database which cannot be used now stays where it is."""
+        _, store = self.make_store_broker(journal_mode='delete')
+        store.close()
+        connect = sqlite3.connect
+
+        def connect_without_waiting(*args, **kwargs):
+            kwargs['timeout'] = 0
+            return connect(*args, **kwargs)
+
+        other = connect(self.path, isolation_level=None)
+        self.addCleanup(other.close)
+        other.execute('BEGIN EXCLUSIVE')
+        store = lib.sqlite_store(self.tmpdir)
+        with mock.patch('sqlite3.connect', connect_without_waiting):
+            store.open()
+            self.addCleanup(store.close)
+            with self.assertRaisesRegex(Exception, 'locked'):
+                store.prepare_log_db_table()
+        self.assertEqual([], self.set_aside())
+
+    def test_only_one_attempt(self):
+        self.write('livestatus.db', b'garbage' * 1000)
+        store = lib.sqlite_store(self.tmpdir)
+        store.open()
+        self.addCleanup(store.close)
+        reopen = store.open
+
+        def fail_again():
+            self.write('livestatus.db', b'garbage' * 1000)
+            reopen()
+
+        with mock.patch.object(store, 'open', fail_again), \
+                self.assertRaisesRegex(Exception, 'not a database'):
+            store.prepare_log_db_table()
+        self.assertEqual(1, len(self.set_aside()))
 
 
 if __name__ == '__main__':
