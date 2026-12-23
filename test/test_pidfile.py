@@ -144,9 +144,9 @@ def test_two_daemons_with_the_same_pidfile(tmp_path):
 
     def launch(number):
         config = tmp_path / ("%d.ini" % number)
-        config.write_text("[daemon]\nworkdir=%s\nmodules_dir=%s\npidfile=%s\nport=%d\nhost=127.0.0.1"
-                          "\nuse_local_log=0\n" % (tmp_path, tmp_path / "modules", pidfile,
-                                                   unused_local_port()))
+        config.write_text("[daemon]\nworkdir=%s\nmodules_dir=%s\npidfile=%s\nport=%d\n"
+                          "host=127.0.0.1\nuse_local_log=0\n"
+                          % (tmp_path, tmp_path / "modules", pidfile, unused_local_port()))
         with open(tmp_path / ("%d.log" % number), "w") as log:
             return subprocess.Popen([sys.executable, os.path.join(root, "bin", "shinken-poller"),
                                      "-c", str(config)], stdout=log, stderr=subprocess.STDOUT)

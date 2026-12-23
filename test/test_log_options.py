@@ -149,7 +149,8 @@ def test_scripts_which_start_a_daemon_with_a_debugfile(tmp_path, name):
 def test_debugfile_which_cannot_be_opened(tmp_path):
     config = tmp_path / "daemon.ini"
     config.write_text("[daemon]\nworkdir=%s\npidfile=%s\nport=%d\nhost=127.0.0.1\n"
-                      "use_local_log=0\n" % (tmp_path, tmp_path / "daemon.pid", unused_local_port()))
+                      "use_local_log=0\n"
+                      % (tmp_path, tmp_path / "daemon.pid", unused_local_port()))
     process = subprocess.run(
         [sys.executable, os.path.join(ROOT, "bin", "shinken-poller"), "-c", str(config),
          "--debugfile", str(tmp_path / "missing" / "debug.log")],
