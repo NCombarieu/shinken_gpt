@@ -281,56 +281,39 @@ class Shinken(BaseSatellite):
         for s in self.sched.services:
             s.compensate_system_time_change(difference)
 
+        # What is already scheduled must match its timeperiod. But maybe there is no
+        # valid time any more, or there was none: the check was forced, or asked by a
+        # dependency. So keep it, the period is for the next one.
+        def new_time(t_to_go, period):
+            new_t = max(0, t_to_go + difference)
+            return (period and period.get_next_valid_time_from_t(new_t)) or new_t
+
         # Now all checks and actions
         for c in self.sched.checks.values():
             # Already launch checks should not be touch
             if c.status == 'scheduled' and c.t_to_go is not None:
-                t_to_go = c.t_to_go
                 ref = c.ref
-                new_t = max(0, t_to_go + difference)
-                if ref.check_period is not None:
-                    # But it's no so simple, we must match the timeperiod
-                    new_t = ref.check_period.get_next_valid_time_from_t(new_t)
-                # But maybe no there is no more new value! Not good :(
-                # Say as error, with error output
-                if new_t is None:
-                    c.state = 'waitconsume'
-                    c.exit_status = 2
-                    c.output = '(Error: there is no available check time after time change!)'
-                    c.check_time = time.time()
-                    c.execution_time = 0
-                else:
-                    c.t_to_go = new_t
-                    ref.next_chk = new_t
+                period, next_chk = 'check_period', 'next_chk'
+                if c.check_variant != ref.default_check_variant:
+                    period = '%s_check_period' % c.check_variant
+                    next_chk = 'next_%s_chk' % c.check_variant
+                c.t_to_go = new_time(c.t_to_go, getattr(ref, period))
+                # The one of a dependency is not the next one of its item
+                if not c.dependency_check:
+                    setattr(ref, next_chk, c.t_to_go)
 
         # Now all checks and actions
         for c in self.sched.actions.values():
             # Already launch checks should not be touch
             if c.status == 'scheduled' and c.t_to_go is not None:
-                t_to_go = c.t_to_go
-
-                #  Event handler do not have ref
-                ref = getattr(c, 'ref', None)
-                new_t = max(0, t_to_go + difference)
-
-                # Notification should be check with notification_period
+                period = None
+                # Notification should be check with notification_period. The scheduler
+                # looks at it again before it sends something
                 if c.is_a == 'notification':
-                    if ref.notification_period:
-                        # But it's no so simple, we must match the timeperiod
-                        new_t = ref.notification_period.get_next_valid_time_from_t(new_t)
+                    period = c.ref.notification_period
                     # And got a creation_time variable too
                     c.creation_time = c.creation_time + difference
-
-                # But maybe no there is no more new value! Not good :(
-                # Say as error, with error output
-                if new_t is None:
-                    c.state = 'waitconsume'
-                    c.exit_status = 2
-                    c.output = '(Error: there is no available check time after time change!)'
-                    c.check_time = time.time()
-                    c.execution_time = 0
-                else:
-                    c.t_to_go = new_t
+                c.t_to_go = new_time(c.t_to_go, period)
 
     def manage_signal(self, sig, frame):
         logger.warning("Received a SIGNAL %s", sig)
