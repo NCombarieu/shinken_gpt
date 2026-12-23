@@ -223,6 +223,28 @@ jobs:
       - name: Deploy Shinken and execute real checks
         run: bash integration/podman-lab.sh
 
+  native-packages:
+    # deb and rpm packages: built, then installed in a container with systemd
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "almalinux:10"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the packages
+        run: packaging/build.sh "docker.io/library/${{ matrix.image }}" "$RUNNER_TEMP/packages"
+      - name: Install, run real checks, upgrade, remove
+        # root: the sandbox of the units needs it
+        env:
+          PODMAN: sudo podman
+        run: >-
+          integration/packages-lab.sh "docker.io/library/${{ matrix.image }}"
+          "$RUNNER_TEMP/packages"
+
   quadlets:
     # Podman 5 from Debian 13: the runner has Podman 4.9
     runs-on: ubuntu-latest
