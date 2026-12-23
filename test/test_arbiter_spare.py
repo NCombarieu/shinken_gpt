@@ -1,0 +1,163 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""The spare arbiter: it takes the configuration of its master, and its place."""
+
+import pickle
+import signal
+import time
+import unittest
+from unittest import mock
+
+from fake_satellites import FakeSatellitesTest
+from shinken_test import time_hacker
+
+from shinken.daemons.arbiterdaemon import Arbiter
+
+
+class TestArbiterSpare(FakeSatellitesTest):
+
+    def get_spare(self):
+        spare = Arbiter([''], False, False, False, False, None, arb_name='arbiter-spare')
+        # The daemon took the log lines for itself
+        self.log.load_obj(self.sched)
+        spare.me = self.link('arbiter-spare')
+        spare.host, spare.port = spare.me.address, spare.me.port
+        return spare
+
+    def test_configuration_of_the_master(self):
+        spare = self.get_spare()
+        self.assertFalse(spare.interface.have_conf(str(self.arbiter_conf.magic_hash)))
+        spare.interface.put_conf(self.arbiter_conf.whole_conf_pack)
+        self.assertFalse(spare.must_run)
+        spare.setup_new_conf()
+        self.assertIsNone(spare.new_conf)
+        self.assertIs(spare.conf, spare.cur_conf)
+        self.assertTrue(spare.interface.have_conf(str(self.arbiter_conf.magic_hash)))
+        self.assertEqual(4, len(spare.conf.hosts))
+        # It is still the spare, and knows itself among the arbiters of the master
+        self.assertIs(spare.conf.arbiters.find_by_name('arbiter-spare'), spare.me)
+        self.assertEqual(['arbiter-spare'], [arb.get_name() for arb in spare.conf.arbiters
+                                             if arb.is_me('')])
+
+    def test_who_is_the_spare(self):
+        """Its own files can give it another address or another name"""
+        for name, address, expected in (
+                ('arbiter-spare', 'localhost', 'arbiter-spare'),
+                ('old-name', 'arbiter-spare', 'arbiter-spare'),
+                ('old-name', 'localhost', 'old-name')):
+            with self.subTest(name=name, address=address):
+                spare = self.get_spare()
+                spare.host = address
+                spare.interface.put_conf(self.arbiter_conf.whole_conf_pack)
+                spare.me = mock.Mock(spare=True, get_name=lambda: name)
+                spare.setup_new_conf()
+                self.assertEqual(expected, spare.me.get_name())
+                self.assertEqual([expected] if expected == 'arbiter-spare' else [], [
+                    arb.get_name() for arb in spare.conf.arbiters if arb.is_me('')])
+
+    def wait_master(self, spare, *events):
+        """Run the wait loop of the spare. Each event is a function called after some seconds.
+        Return the number of seconds before the end of the wait"""
+        events = sorted(events, key=lambda event: event[0])
+        start = time.time()
+
+        def handle_requests(timeout, socks=None):
+            time_hacker.time_warp(timeout)
+            while events and time.time() - start >= events[0][0]:
+                events.pop(0)[1]()
+            if time.time() - start > 1000:
+                spare.interrupted = True
+            return 0, [], 0
+        with mock.patch.object(spare, 'handleRequests', handle_requests):
+            spare.wait_for_master_death()
+        return round(time.time() - start)
+
+    def get_waiting_spare(self):
+        spare = self.get_spare()
+        for arb in self.arbiter_conf.arbiters:
+            arb.check_interval, arb.max_check_attempts = 10, 3
+        spare.conf = self.arbiter_conf
+        spare.interface.do_not_run()
+        self.assertFalse(spare.must_run)
+        return spare
+
+    def test_master_that_never_speaks(self):
+        spare = self.get_waiting_spare()
+        self.assertEqual(30, self.wait_master(spare))
+        self.assertTrue(spare.must_run)
+        self.assertFalse(self.link('arbiter-master').alive)
+        self.assertTrue(self.get_log_match('The arbiter arbiter-spare take the lead'))
+        # It leads until the master is back
+        self.wait_run(spare, turns=5)
+        self.assertTrue(spare.must_run)
+        self.wait_run(spare, turns=1, last=spare.interface.do_not_run)
+        self.assertFalse(spare.must_run)
+
+    def wait_run(self, spare, turns, last=None):
+        """Run the main loop, stopped after some turns"""
+        spare.modules_manager = mock.Mock(instances=[])
+        spare.modules_manager.get_external_from_queues.return_value = []
+        calls = []
+
+        def handle_requests(timeout, socks=None):
+            time_hacker.time_warp(timeout)
+            calls.append(1)
+            if len(calls) == turns:
+                spare.interrupted = last is None
+                if last:
+                    last()
+            return 0, [], 0
+        with mock.patch.object(spare, 'handleRequests', handle_requests):
+            spare.run()
+        self.assertEqual(turns, len(calls))
+        spare.interrupted = False
+
+    def test_master_that_speaks(self):
+        spare = self.get_waiting_spare()
+        speaks = [(date, spare.interface.do_not_run) for date in range(10, 101, 10)]
+        self.assertEqual(130, self.wait_master(spare, *speaks))
+
+    def test_delays_of_the_new_configuration(self):
+        for arb in self.arbiter_conf.arbiters:
+            arb.check_interval = 60
+        pack = pickle.dumps(self.arbiter_conf)
+        spare = self.get_waiting_spare()
+        self.assertEqual(200, self.wait_master(
+            spare, (20, lambda: spare.interface.put_conf(pack)), (20, spare.interface.do_not_run)))
+
+    def test_signal_while_waiting(self):
+        spare = self.get_waiting_spare()
+        self.assertEqual(7, self.wait_master(
+            spare, (7, lambda: spare.manage_signal(signal.SIGTERM, None))))
+        self.assertFalse(spare.must_run)
+
+    def test_time_of_the_system_changes(self):
+        """The master did not stop to speak"""
+        spare = self.get_waiting_spare()
+        clock = time.monotonic
+        with mock.patch('time.monotonic', lambda: clock() - self.shift):
+            self.shift = 0
+
+            def set_time():
+                self.shift = 600
+                time_hacker.time_warp(600)
+            self.assertEqual(630, self.wait_master(spare, (20, set_time)))
+
+
+if __name__ == '__main__':
+    unittest.main()

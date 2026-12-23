@@ -1,9 +1,14 @@
 import base64
+import signal
+import socket
+import time
 from types import SimpleNamespace
 
-from http_test_server import http_daemon_serving
+import pytest
+from http_test_server import http_daemon_serving, unused_local_port
 
-from shinken.http_client import HTTPClient, HTTPException, HTTPExceptions
+from shinken.http_client import (HTTPAbandoned, HTTPClient, HTTPException, HTTPExceptions,
+                                 HTTPNobodyThere, abandon_requests_if)
 from shinken.satellite import Satellite
 from shinken.scheduler import Scheduler
 
@@ -77,6 +82,43 @@ def test_http_exception_alias_can_be_combined_with_other_exceptions():
         raise HTTPException("network failure")
     except (HTTPExceptions, KeyError):
         pass
+
+
+def test_daemon_that_does_not_run_is_not_a_slow_daemon():
+    """The arbiter waits before it declares dead a daemon that is only busy"""
+    def failure(host, port):
+        with pytest.raises(HTTPException) as info:
+            HTTPClient(host, port, timeout=1).get("ping")
+        return type(info.value)
+
+    port = unused_local_port()
+    assert failure("127.0.0.1", port) is HTTPNobodyThere
+    assert failure("no-such-host.invalid", port) is HTTPNobodyThere
+    with socket.socket() as sock:
+        # The system accepts the connection, the daemon does not answer
+        sock.bind(("127.0.0.1", port))
+        sock.listen()
+        assert failure("127.0.0.1", port) is HTTPException
+
+
+def test_signal_during_a_request():
+    """A daemon that does not answer must not prevent the arbiter from stopping"""
+    signals = []
+    previous = signal.signal(signal.SIGALRM, lambda *args: signals.append(args))
+    abandon_requests_if(lambda: bool(signals))
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as sock:
+            client = HTTPClient("127.0.0.1", sock.getsockname()[1], data_timeout=20)
+            start = time.monotonic()
+            signal.setitimer(signal.ITIMER_REAL, 0.2)
+            with pytest.raises(HTTPAbandoned):
+                client.get("ping", wait="long")
+        assert signals
+        assert time.monotonic() - start < 5
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        abandon_requests_if(None)
 
 
 def test_satellite_round_robin_can_index_python3_dict_items():

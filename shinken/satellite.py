@@ -45,6 +45,8 @@ import zlib
 import base64
 import threading
 
+import bottle
+
 from shinken.http_client import HTTPClient, HTTPExceptions
 
 from shinken.imports import Empty
@@ -160,7 +162,7 @@ class IForArbiter(Interface):
     doc = 'Does the daemon got configuration (receiver)'
     # NB: only useful for receiver
     def got_conf(self):
-        return self.app.cur_conf is not None
+        return self.app.cur_conf is not None or self.app.new_conf is not None
     got_conf.need_lock = False
     got_conf.doc = doc
 
@@ -182,6 +184,10 @@ class ISchedulers(Interface):
     doc = 'Push new actions to the scheduler (internal)'
     # A Scheduler send me actions to do
     def push_actions(self, actions, sched_id):
+        # The scheduler keeps them, to give them later or to someone else. We do not know it
+        # when we have just started: the arbiter did not send us the configuration yet
+        if self.app.interrupted or int(sched_id) not in self.app.schedulers:
+            raise bottle.HTTPError(503, 'I am stopping, or I do not know this scheduler')
         self.app.add_actions(actions, int(sched_id))
     push_actions.method = 'post'
     push_actions.doc = doc
@@ -281,10 +287,15 @@ class BaseSatellite(Daemon):
     # for me it's the ids of my schedulers
     def what_i_managed(self):
         r = {}
+        new_conf = self.new_conf
         # Called without the global lock, so the main thread can add or remove
         # a scheduler during the loop
         for (k, v) in list(self.schedulers.items()):
             r[k] = v['push_flavor']
+        # I have it, I will use it in a moment: it must not be sent to someone else
+        if new_conf is not None:
+            for (k, v) in new_conf['schedulers'].items():
+                r[k] = v['push_flavor']
         return r
 
 
@@ -967,6 +978,14 @@ class Satellite(BaseSatellite):
 
         self.timeout = self.polling_interval
 
+        # We stop, and our workers too: do not replace them, do not take actions that
+        # nobody will do, but give the results that we have
+        if self.interrupted:
+            self.get_workers_results()
+            if not self.passive:
+                self.manage_returns()
+            return
+
         # Check if zombies workers are among us :)
         # If so: KILL THEM ALL!!!
         self.check_and_del_zombie_workers()
@@ -1282,7 +1301,7 @@ class Satellite(BaseSatellite):
             # We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:  # we must have either big problem or was requested to shutdown
-                return
+                self.request_stop()
             self.setup_new_conf()
 
             # We can load our modules now

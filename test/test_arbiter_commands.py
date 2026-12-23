@@ -1,0 +1,215 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""The external commands reach the scheduler, even if it dies: once, and in order."""
+
+import unittest
+from unittest import mock
+
+import bottle
+from fake_satellites import TIMEOUT, FakeDaemon, FakeSatellitesTest
+
+from shinken.daemons.arbiterdaemon import Arbiter
+from shinken.daemons.schedulerdaemon import Shinken
+from shinken.external_command import ExternalCommand, ExternalCommandManager
+
+
+class FakeScheduler(FakeDaemon):
+    """The commands go through the real interface of the scheduler."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.applied = []
+        app = mock.Mock(new_conf=None)
+        app.sched.run_external_commands = self.applied.extend
+        self.interface = Shinken(None, False, False, False, None, None).interface
+        self.interface.app = app
+        # It runs the commands but its answer is lost
+        self.loses_answers = False
+
+    def answer(self, path, args):
+        if path != 'run_external_commands' or self.error:
+            return super().answer(path, args)
+        self.calls.append(path)
+        # None: no configuration
+        self.interface.app.cur_conf = self.managed or None
+        self.interface.run_external_commands(**args)
+        if self.loses_answers:
+            raise TIMEOUT
+
+
+class TestCommandsOfTheArbiter(FakeSatellitesTest):
+
+    def setUp(self):
+        super().setUp()
+        self.master = self.daemons['scheduler-master'] = FakeScheduler('scheduler-master')
+        self.spare = self.daemons['scheduler-spare'] = FakeScheduler('scheduler-spare')
+        self.arbiter = Arbiter([''], False, False, False, False, None)
+        self.log.load_obj(self.sched)
+        self.arbiter.conf = self.arbiter_conf
+        self.arbiter.external_command = ExternalCommandManager(self.arbiter_conf, 'dispatcher')
+        self.arbiter.external_command.load_arbiter(self.arbiter)
+        self.arbiter.accept_passive_unknown_check_results = False
+        self.nb_commands = 0
+        self.tick()
+
+    def turn(self):
+        super().turn()
+        self.arbiter.get_broks_from_satellitelinks()
+        self.arbiter.push_broks_to_broker()
+        self.arbiter.get_external_commands_from_satellites()
+        self.arbiter.push_external_commands_to_schedulers()
+
+    def command(self, line='DISABLE_HOST_CHECK;host-1'):
+        self.nb_commands += 1
+        line = '[%d] %s' % (self.nb_commands, line)
+        self.arbiter.add(ExternalCommand(line))
+        return line
+
+    def test_nominal(self):
+        lines = [self.command(), self.command('DISABLE_NOTIFICATIONS')]
+        self.tick(3)
+        self.assertEqual(lines, self.master.applied)
+        # It has no configuration to apply the global command to
+        self.assertEqual(0, self.spare.count('run_external_commands'))
+
+    def test_scheduler_that_does_not_answer_for_a_while(self):
+        lines = [self.command()]
+        self.master.error = TIMEOUT
+        self.tick()
+        lines += [self.command(), self.command('DISABLE_NOTIFICATIONS')]
+        self.tick(2)
+        self.assertEqual([], self.master.applied)
+        self.master.error = None
+        self.tick(20)
+        self.assertEqual(lines, self.master.applied)
+        self.assertEqual([], self.link('scheduler-master').external_commands)
+
+    def test_lost_answer(self):
+        """The scheduler was busy, it ran the commands after our timeout"""
+        lines = [self.command()]
+        self.master.loses_answers = True
+        self.tick(20)
+        self.assertLess(1, self.master.count('run_external_commands'))
+        self.master.loses_answers = False
+        lines.append(self.command())
+        self.tick(20)
+        self.assertEqual(lines, self.master.applied)
+
+    def test_failover(self):
+        """The commands follow the configuration to the spare"""
+        self.kill('scheduler-master')
+        lines = [self.command()]
+        self.tick()
+        lines.append(self.command('DISABLE_NOTIFICATIONS'))
+        self.tick(70)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual(lines, self.spare.applied)
+        self.start('scheduler-master')
+        self.tick(70)
+        self.assertEqual([], self.master.applied)
+
+    def test_no_scheduler_at_all(self):
+        self.kill('scheduler-master')
+        self.kill('scheduler-spare')
+        self.tick(70)
+        self.assertIsNone(self.manager())
+        lines = [self.command(), self.command('DISABLE_NOTIFICATIONS')]
+        self.tick(5)
+        self.start('scheduler-spare')
+        self.tick(70)
+        self.assertEqual(lines, self.spare.applied)
+
+    def test_scheduler_without_its_configuration(self):
+        """Commands applied now would be lost"""
+        app = self.master.interface.app
+        for app.cur_conf, app.new_conf in ((None, None), ({}, {'conf': b''})):
+            with self.assertRaises(bottle.HTTPError) as error:
+                self.master.interface.run_external_commands(['x'], 'batch-1')
+            self.assertEqual(503, error.exception.status_code)
+        app.cur_conf, app.new_conf = {}, None
+        for _ in range(2):
+            # A receiver does not name its batches, and gives them to the arbiter if it fails
+            self.master.interface.run_external_commands(['receiver'])
+            self.master.interface.run_external_commands(['x'], 'batch-1')
+        self.assertEqual(['receiver', 'x', 'receiver'], self.master.applied)
+
+    def test_bounded_queue(self):
+        self.kill('scheduler-master')
+        self.kill('scheduler-spare')
+        self.tick(70)
+        with mock.patch.object(Arbiter, 'MAX_WAITING_COMMANDS', 10), \
+                mock.patch('shinken.misc.common.logger') as log, \
+                mock.patch('shinken.misc.common._full_queues.last_times', {}):
+            lines = [self.command() for _ in range(10)]
+            self.tick()
+            log.warning.assert_not_called()
+            for _ in range(5):
+                lines.append(self.command())
+                self.tick()
+            self.assertEqual(1, log.warning.call_count)
+            self.start('scheduler-spare')
+            self.tick(70)
+        self.assertEqual(lines[-10:], self.spare.applied)
+
+    def test_end_of_the_lead(self):
+        """A spare arbiter must not run them when it takes the lead again, days later"""
+        self.master.error = self.spare.error = TIMEOUT
+        self.command()
+        self.tick()
+        self.command()
+        self.arbiter.push_external_commands_to_schedulers()
+        self.clear_logs()
+        self.arbiter.forget_waiting_commands()
+        self.assert_any_log_match('WARNING.* 2 external commands are lost')
+        self.master.error = self.spare.error = None
+        self.tick(20)
+        self.assertEqual([], self.master.applied + self.spare.applied)
+        self.clear_logs()
+        self.arbiter.forget_waiting_commands()
+        self.assert_no_log_match('lost')
+
+    def test_a_daemon_that_does_not_answer_does_not_block_the_loop(self):
+        """Its port is open, but each request to it costs 3 seconds"""
+        self.tick(60)
+        for name, daemon in self.daemons.items():
+            daemon.error = TIMEOUT
+            nb_calls = len(daemon.calls)
+            longest = 0
+            for _ in range(10):
+                self.command()
+                longest = max(longest, self.tick(60))
+            with self.subTest(name):
+                self.assertLessEqual(longest, 6)
+                self.assertLessEqual((len(daemon.calls) - nb_calls) * 3, 200)
+            daemon.error = None
+            self.tick(120)
+        self.assertEqual(self.nb_commands, len(set(self.master.applied + self.spare.applied)))
+
+    def test_nobody_answers(self):
+        self.tick(60)
+        for daemon in self.daemons.values():
+            daemon.error = TIMEOUT
+        self.assertLessEqual(self.tick(600), 15)
+        nb_calls = sum(len(daemon.calls) for daemon in self.daemons.values())
+        self.tick(600)
+        nb_calls = sum(len(daemon.calls) for daemon in self.daemons.values()) - nb_calls
+        self.assertLess(nb_calls * 3, 300)
+
+
+if __name__ == '__main__':
+    unittest.main()

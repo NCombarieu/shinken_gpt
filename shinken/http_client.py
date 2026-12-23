@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import base64
+import errno
 from io import BytesIO
 
 import pickle
@@ -51,6 +52,15 @@ class HTTPException(Exception):
     pass
 
 
+class HTTPNobodyThere(HTTPException):
+    """The connection is refused, or the host has no address like a container that is
+    stopped: the daemon is not only slow to answer, it does not run."""
+
+
+class HTTPAbandoned(HTTPException):
+    """We stop, so we did not wait for the answer: see abandon_requests_if."""
+
+
 # Keep this alias for callers while exposing an exception class.  A tuple here
 # cannot be nested in clauses such as ``except (HTTPExceptions, KeyError)`` on
 # Python 3.
@@ -61,6 +71,10 @@ HTTPExceptions = HTTPException
 # once, before its first connection
 _client_defaults = {'shared_secret': '', 'ca_cert': ''}
 
+# Called about each second during a request, and more often when data is
+# exchanged. If it returns True, the request is abandoned: see abandon_requests_if
+_is_stopping = None
+
 _refusals = RateLimiter()
 _unverified = RateLimiter(period=24 * 3600)
 
@@ -68,6 +82,22 @@ _unverified = RateLimiter(period=24 * 3600)
 def set_client_defaults(shared_secret='', ca_cert=''):
     """Set what the clients of this process use to talk to the other daemons."""
     _client_defaults.update(shared_secret=shared_secret, ca_cert=ca_cert)
+
+
+def abandon_requests_if(is_stopping):
+    """Do not wait for the end of the requests of this process when it has to stop.
+
+    A signal is only handled between two instructions of Python: without this, the
+    process would see it at the end of the request, 120 seconds later at worst.
+
+    :param is_stopping: a function that returns True when the process has to stop
+    """
+    global _is_stopping
+    _is_stopping = is_stopping
+
+
+def _progress(*_sizes):
+    return 1 if _is_stopping is not None and _is_stopping() else 0
 
 
 class FileReader:
@@ -136,6 +166,8 @@ class HTTPClient(object):
         con.setopt(pycurl.FAILONERROR, True)
         con.setopt(pycurl.CONNECTTIMEOUT, self.timeout)
         con.setopt(pycurl.HTTP_VERSION, pycurl.CURL_HTTP_VERSION_1_1)
+        con.setopt(pycurl.NOPROGRESS, 0)
+        con.setopt(pycurl.XFERINFOFUNCTION, _progress)
         
         # An empty string makes curl ignore http_proxy, https_proxy and all_proxy:
         # the environment of a daemon must not divert the exchanges between daemons
@@ -168,10 +200,17 @@ class HTTPClient(object):
         response = BytesIO()
         con.setopt(pycurl.WRITEFUNCTION, response.write)
         error = None
+        exception_class = HTTPException
         try:
             con.perform()
         except pycurl.error as exp:
             error = exp
+            if exp.args[0] == pycurl.E_COULDNT_RESOLVE_HOST \
+                    or exp.args[0] == pycurl.E_COULDNT_CONNECT \
+                    and con.getinfo(pycurl.OS_ERRNO) == errno.ECONNREFUSED:
+                exception_class = HTTPNobodyThere
+            elif exp.args[0] == pycurl.E_ABORTED_BY_CALLBACK:
+                exception_class = HTTPAbandoned
         # Do NOT close the connection, we want a keep alive
         code = con.getinfo(pycurl.HTTP_CODE)
         if code == 200 and error is None:
@@ -187,7 +226,7 @@ class HTTPClient(object):
             logger.error("There was a critical error : %s",
                          response.getvalue().decode("utf-8", "replace"))
             error = code
-        raise HTTPException('Connection error to %s : %s' % (self.uri, error))
+        raise exception_class('Connection error to %s : %s' % (self.uri, error))
 
 
     # Try to get an URI path

@@ -60,13 +60,11 @@ class ArbiterLink(SatelliteLink):
                 'use_ssl': self.use_ssl, 'hard_ssl_name_check': self.hard_ssl_name_check}
 
     def do_not_run(self):
-        if self.con is None:
-            self.create_connection()
         try:
-            self.con.get('do_not_run')
+            with self.connection() as con:
+                con.get('do_not_run')
             return True
         except HTTPExceptions:
-            self.con = None
             return False
 
     def get_all_states(self):

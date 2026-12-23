@@ -25,7 +25,6 @@
 
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
 from shinken.property import BoolProp, IntegerProp, StringProp
-from shinken.log import logger
 from shinken.http_client import HTTPExceptions
 
 
@@ -54,18 +53,9 @@ class ReceiverLink(SatelliteLink):
 
     def push_host_names(self, sched_id, hnames):
         try:
-            if self.con is None:
-                self.create_connection()
-            logger.info(" (%s)", self.uri)
-
-            # If the connection failed to initialize, bail out
-            if self.con is None:
-                self.add_failed_check_attempt()
-                return
-
-            # r = self.con.push_host_names(sched_id, hnames)
-            self.con.get('ping')
-            self.con.post('push_host_names', {'sched_id': sched_id, 'hnames': hnames}, wait='long')
+            with self.connection() as con:
+                con.get('ping')
+                con.post('push_host_names', {'sched_id': sched_id, 'hnames': hnames}, wait='long')
         except HTTPExceptions as exp:
             self.add_failed_check_attempt(reason=str(exp))
 

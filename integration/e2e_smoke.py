@@ -54,6 +54,8 @@ PORTS = {"scheduler": 7768, "reactionner": 7769, "arbiter": 7770, "poller": 7771
 
 
 class Smoke:
+    title = "smoke"
+
     def __init__(self, args):
         self.args = args
         self.ports = {name: port + args.port_offset for name, port in PORTS.items()}
@@ -112,6 +114,9 @@ class Smoke:
             shutil.copy(ROOT / "etc" / "commands" / name, self.etc / "commands" / name)
         for state in ("host", "flip", "static", "passive"):
             self.state(state, 0)
+        self.create_secret()
+
+    def create_secret(self):
         subprocess.run(self.program("shinken-secret") + ["create"], env=self.env(),
                        cwd=self.work, check=True, stdout=subprocess.DEVNULL)
 
@@ -398,7 +403,7 @@ class Smoke:
 
     def report(self):
         failed = [name for name, ok, _ in self.results if not ok]
-        print("\n== Shinken e2e smoke test ==")
+        print("\n== Shinken e2e %s test ==" % self.title)
         for name, ok, detail in self.results:
             print("  %-11s %s  %s" % (name, "PASS" if ok else "FAIL", detail))
         if failed:

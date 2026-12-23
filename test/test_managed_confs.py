@@ -17,12 +17,14 @@ def link(monkeypatch):
     return link
 
 
+# A malformed answer is ignored as a whole: what was known before is kept
 @pytest.mark.parametrize("answer, managed, warning", [
     ({"1": 12, 2: 13}, {1: 12, 2: 13}, ""),
-    ({"1": 12, "x": 13}, {1: 12}, "scheduler-1"),
-    ("garbage", {}, ""),
+    ({"1": 12, "x": 13}, {7: 70}, "scheduler-1"),
+    ("garbage", {7: 70}, "scheduler-1"),
 ])
 def test_nothing_on_the_standard_output(link, answer, managed, warning, capfd, caplog):
+    link.managed_confs = {7: 70}
     link.con.get.return_value = answer
     with caplog.at_level(logging.WARNING, logger="Shinken"):
         link.update_managed_list()

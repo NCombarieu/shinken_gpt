@@ -38,6 +38,7 @@ import bottle
 from shinken.objects.config import Config
 from shinken.external_command import ExternalCommandManager
 from shinken.dispatcher import Dispatcher
+from shinken.http_client import abandon_requests_if
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.daemon import Daemon, Interface
 from shinken.log import logger
@@ -45,6 +46,7 @@ from shinken.stats import statsmgr
 from shinken.brok import Brok
 from shinken.external_command import ExternalCommand
 from shinken.property import BoolProp
+from shinken.misc.common import limit_queue
 from shinken.util import jsonify_r, get_memory, free_memory
 
 # Interface for the other Arbiter
@@ -56,6 +58,9 @@ class IForArbiter(Interface):
     def have_conf(self, magic_hash):
         # Beware, we got an str in entry, not an int
         magic_hash = int(magic_hash)
+        # The master has just sent it, we load it in a moment
+        if self.app.new_conf is not None:
+            return True
         # I've got a conf and a good one
         if self.app.cur_conf and self.app.cur_conf.magic_hash == magic_hash:
             return True
@@ -83,7 +88,7 @@ class IForArbiter(Interface):
         # Else, I'm just a spare, so I listen to my master
         else:
             logger.debug("Received message to not run. I am the spare, stopping.")
-            self.app.last_master_speack = time.time()
+            self.app.last_master_speack = time.monotonic()
             self.app.must_run = False
     do_not_run.need_lock = False
     do_not_run.doc = doc
@@ -174,6 +179,16 @@ class IForArbiter(Interface):
 # Main Arbiter Class
 class Arbiter(Daemon):
 
+    # Broks that wait for a broker. An arbiter raises some for each line of its log and each
+    # check of a satellite: this is hours without a broker
+    MAX_WAITING_BROKS = 50000
+
+    # External commands that wait for each scheduler, when it is dead for example
+    MAX_WAITING_COMMANDS = 10000
+
+    # Seconds given to the brokers at each turn, if they are slow
+    MAX_PUSH_TIME = 3
+
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
                  debug_file, profile=None, analyse=None, arb_name='',
                  dump_config_file=None):
@@ -182,6 +197,8 @@ class Arbiter(Daemon):
                                       debug, debug_file)
 
         self.graceful_enabled = False
+        # The Arbiter has no properties: this is the value until the configuration is loaded
+        self.aggressive_memory_management = False
         self.config_files = config_files
         self.verify_only = verify_only
         self.analyse = analyse
@@ -219,31 +236,41 @@ class Arbiter(Daemon):
     # We must push our broks to the broker
     # because it's stupid to make a crossing connection
     # so we find the broker responsible for our broks,
-    # and we send it to him
+    # and we send it to him. If it refuses them, they are for the next one, or
+    # for the next turn: the main loop has other things to do
     # TODO: better find the broker, here it can be dead?
     # or not the good one?
     def push_broks_to_broker(self):
-        brokers = self.conf.brokers
-        for brk in [b for b in brokers if b.manage_arbiters and b.alive]:
-            while len(self.broks) > 0:
+        brokers = [b for b in self.conf.brokers if b.manage_arbiters]
+        if not brokers:
+            # Nobody will ever take them
+            del self.broks[:]
+        end = time.monotonic() + self.MAX_PUSH_TIME
+        for brk in [b for b in brokers if b.is_available()]:
+            while self.broks and not self.interrupted and time.monotonic() < end:
                 count = len(self.broks)
                 if brk.broks_batch > 0:
                     count = min(brk.broks_batch, count)
-                is_send = brk.push_broks(self.broks[:count])
-                if is_send:
-                    # They are gone, we keep none!
-                    del self.broks[:count]
-                    statsmgr.incr('core.arbiter.broks.out', count, 'queue')
+                if not brk.push_broks(self.broks[:count]):
+                    break
+                # They are gone, we keep none!
+                del self.broks[:count]
+                statsmgr.incr('core.arbiter.broks.out', count, 'queue')
+        limit_queue(self.broks, self.MAX_WAITING_BROKS, 'broks for the broker')
+
 
     # We must take external_commands from all satellites
     # like brokers, pollers, reactionners or receivers
     def get_external_commands_from_satellites(self):
         sat_lists = [self.conf.brokers, self.conf.receivers,
                      self.conf.pollers, self.conf.reactionners]
+        end = time.monotonic() + self.MAX_PUSH_TIME
         for lst in sat_lists:
             for sat in lst:
+                if self.interrupted or time.monotonic() > end:
+                    return
                 # Get only if alive of course
-                if sat.alive:
+                if sat.is_available():
                     new_cmds = sat.get_external_commands()
                     for new_cmd in new_cmds:
                         self.external_commands.append(new_cmd)
@@ -485,6 +512,7 @@ class Arbiter(Daemon):
         self.daemon_enabled = self.conf.daemon_enabled
         self.daemon_thread_pool_size = self.conf.daemon_thread_pool_size
         self.http_backend = getattr(self.conf, 'http_backend', 'auto')
+        self.aggressive_memory_management = self.conf.aggressive_memory_management
 
         self.accept_passive_unknown_check_results = BoolProp.pythonize(
             getattr(self.me, 'accept_passive_unknown_check_results', '0')
@@ -606,6 +634,9 @@ class Arbiter(Daemon):
 
             self.uri_arb = self.http_daemon.register(self.interface)
 
+            # What we send can be sent again by the next arbiter
+            abandon_requests_if(lambda: self.interrupted)
+
             # ok we are now fully daemonized (if requested)
             # now we can start our "external" modules (if any):
             self.modules_manager.start_external_instances()
@@ -635,12 +666,18 @@ class Arbiter(Daemon):
         self.conf = conf
         if self.aggressive_memory_management:
             free_memory()
-        for arb in self.conf.arbiters:
-            if (arb.address, arb.port) == (self.host, self.port):
-                self.me = arb
-                arb.is_me = lambda x: True  # we now definitively know who we are, just keep it.
-            else:
-                arb.is_me = lambda x: False  # and we know who we are not, just keep it.
+        # Our address may not be written in the same way in our own configuration files
+        me = conf.arbiters.find_by_name(self.me.get_name()) or next(
+            (arb for arb in conf.arbiters
+             if (arb.address, arb.port) == (self.host, self.port)), None)
+        if me is None:
+            logger.error("The arbiter %s is not in the configuration of the master arbiter",
+                         self.me.get_name())
+        else:
+            self.me = me
+        for arb in conf.arbiters:
+            # we now definitively know who we are and who we are not, just keep it.
+            arb.is_me = lambda name, is_me=arb is me: is_me
 
 
     def do_loop_turn(self):
@@ -655,40 +692,32 @@ class Arbiter(Daemon):
             self.run()
 
 
-    # We wait (block) for arbiter to send us something
-    def wait_for_master_death(self):
-        logger.info("Waiting for master death")
-        timeout = 1.0
-        self.last_master_speack = time.time()
-
-        # Look for the master timeout
+    def get_master_timeout(self):
         master_timeout = 300
         for arb in self.conf.arbiters:
             if not arb.spare:
                 master_timeout = arb.check_interval * arb.max_check_attempts
+        return master_timeout
+
+
+    # We wait (block) for arbiter to send us something
+    def wait_for_master_death(self):
+        logger.info("Waiting for master death")
+        self.last_master_speack = time.monotonic()
+        master_timeout = self.get_master_timeout()
         logger.info("I'll wait master for %d seconds", master_timeout)
 
-
         while not self.interrupted:
-            elapsed, _, tcdiff = self.handleRequests(timeout)
-            # if there was a system Time Change (tcdiff) then we have to adapt last_master_speak:
+            self.handleRequests(1.0)
             if self.new_conf:
                 self.setup_new_conf()
-            if tcdiff:
-                self.last_master_speack += tcdiff
-            if elapsed:
-                self.last_master_speack = time.time()
-                timeout -= elapsed
-                if timeout > 0:
-                    continue
+                master_timeout = self.get_master_timeout()
 
-            timeout = 1.0
             sys.stdout.write(".")
             sys.stdout.flush()
 
-            # Now check if master is dead or not
-            now = time.time()
-            if now - self.last_master_speack > master_timeout:
+            # Now check if master is dead or not. It calls do_not_run while it leads
+            if time.monotonic() - self.last_master_speack > master_timeout:
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:
@@ -705,15 +734,29 @@ class Arbiter(Daemon):
         # good schedulers
         for ext_cmd in self.external_commands:
             self.external_command.resolve_command(ext_cmd)
+        self.external_commands = []
 
-        # Now for all alive schedulers, send the commands
+        # Now send them. The ones that a scheduler does not take, or that have no
+        # scheduler for now, wait for the next turns
         for sched in self.conf.schedulers:
-            cmds = sched.external_commands
-            if len(cmds) > 0 and sched.alive:
-                logger.debug("Sending %d commands to scheduler %s", len(cmds), sched.get_name())
-                sched.run_external_commands(cmds)
-            # clean them
-            sched.external_commands = []
+            sched.push_external_commands()
+        for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
+            limit_queue(holder.external_commands, self.MAX_WAITING_COMMANDS,
+                        'external commands for the schedulers')
+
+
+    # Someone else leads now, or we stop: what we did not send would be run much
+    # too late
+    def forget_waiting_commands(self):
+        nb_lost = 0
+        for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
+            nb_lost += len(holder.external_commands)
+            holder.external_commands = []
+            if holder.commands_batch is not None:
+                nb_lost += len(holder.commands_batch[1])
+                holder.commands_batch = None
+        if nb_lost:
+            logger.warning('%d external commands are lost: no scheduler took them', nb_lost)
 
 
     # We will log if there are time period activations
@@ -832,14 +875,12 @@ class Arbiter(Daemon):
             statsmgr.timing('core.arbiter.push-external-commands', time.time() - _t,
                             'perf')
 
-            # It's sent, do not keep them
-            # TODO: check if really sent. Queue by scheduler?
-            self.external_commands = []
-
             # If asked to dump my memory, I will do it
             if self.need_dump_memory:
                 self.dump_memory()
                 self.need_dump_memory = False
+
+        self.forget_waiting_commands()
 
 
     def get_daemons(self, daemon_type):

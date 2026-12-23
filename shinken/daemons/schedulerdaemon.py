@@ -30,6 +30,9 @@ import pickle
 from shinken.safepickle import SafeUnpickler
 import zlib
 import base64
+from collections import deque
+
+import bottle
 
 from shinken.action import Action
 from shinken.scheduler import Scheduler
@@ -187,9 +190,24 @@ class IForArbiter(IArb):
         from the arbiter. The arbiter is the interface to the administrator, so we must listen
         carefully and give him the information he wants. Which could be for another scheduler """
 
+    def __init__(self, app):
+        super(IForArbiter, self).__init__(app)
+        self.last_batches = deque(maxlen=100)
+
+
     # arbiter is sending us a external command.
     # it can send us global command, or specific ones
-    def run_external_commands(self, cmds):
+    # If it did not get our answer it sends the same batch again, but a receiver
+    # gives no batch_id
+    def run_external_commands(self, cmds, batch_id=None):
+        # A spare that waits, or a configuration that we did not load yet: the
+        # commands would be applied to nothing, or to objects that go away
+        if self.app.cur_conf is None or self.app.new_conf is not None:
+            raise bottle.HTTPError(503, 'No configuration is loaded, send the commands later')
+        if batch_id is not None:
+            if batch_id in self.last_batches:
+                return
+            self.last_batches.append(batch_id)
         self.app.sched.run_external_commands(cmds)
     run_external_commands.method = 'POST'
 
@@ -250,6 +268,8 @@ class Shinken(BaseSatellite):
         self.ichecks = None
         self.ibroks = None
         self.must_run = True
+        # The configuration that the main loop of the scheduler uses
+        self.running_conf = None
 
         # Now the interface
         self.uri = None
@@ -359,7 +379,12 @@ class Shinken(BaseSatellite):
         logger.info("New configuration received")
         self.setup_new_conf()
         logger.info("New configuration loaded")
+        # A signal during the load stopped the scheduler, but the load prepares it to run
+        if self.interrupted:
+            return
+        self.running_conf = self.conf
         self.sched.run()
+        self.running_conf = None
         if self.new_conf and self.graceful_enabled:
             self.switch_process()
 
@@ -401,18 +426,18 @@ class Shinken(BaseSatellite):
             self.raw_conf = self.new_conf
         else:
             self.raw_conf = None
-        self.new_conf = None
         if self.aggressive_memory_management:
             free_memory()
 
         # Tag the conf with our data
-        self.conf = conf
-        self.conf.push_flavor = push_flavor
-        self.conf.instance_name = instance_name
-        self.conf.skip_initial_broks = skip_initial_broks
-        self.conf.accept_passive_unknown_check_results = accept_passive_unknown_check_results
+        conf.push_flavor = push_flavor
+        conf.instance_name = instance_name
+        conf.skip_initial_broks = skip_initial_broks
+        conf.accept_passive_unknown_check_results = accept_passive_unknown_check_results
 
+        self.conf = conf
         self.cur_conf = conf
+        self.new_conf = None
         self.override_conf = override_conf
         self.modules = modules
         self.satellites = satellites
@@ -538,10 +563,17 @@ class Shinken(BaseSatellite):
     # Give the arbiter the data about what I manage
     # for me it's just my instance_id and my push flavor
     def what_i_managed(self):
-        if hasattr(self, 'conf'):
-            return {self.conf.instance_id: self.conf.push_flavor}
-        else:
+        # Called without the global lock
+        # If we must give our configuration back, we have it until our retention is
+        # saved: the other scheduler may load it
+        new_conf, conf = self.new_conf, self.running_conf or self.cur_conf
+        # I have it, I will use it in a moment: it must not be given to someone else.
+        # An old arbiter does not give its id
+        if new_conf is not None and 'instance_id' in new_conf:
+            return {new_conf['instance_id']: new_conf['push_flavor']}
+        if conf is None:
             return {}
+        return {conf.instance_id: conf.push_flavor}
 
     # our main function, launch after the init
     def main(self):
