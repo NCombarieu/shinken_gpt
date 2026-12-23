@@ -38,6 +38,7 @@ from shinken.action import Action
 from shinken.scheduler import Scheduler
 from shinken.macroresolver import MacroResolver
 from shinken.external_command import ExternalCommandManager
+from shinken.http_client import abandon_requests_if
 from shinken.daemon import Daemon
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
@@ -567,6 +568,7 @@ class Shinken(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
             self.http_daemon.register(self.interface)
             self.http_daemon.register(self.istats)

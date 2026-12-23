@@ -94,7 +94,7 @@ class Regenerator(object):
         self.inp_shared_names = {}
 
         # Do not ask for full data resent too much
-        self.last_need_data_send = time.time()
+        self.last_need_data_send = time.monotonic()
 
         # Flag to say if our data came from the scheduler or not
         # (so if we skip *initial* broks)
@@ -889,11 +889,11 @@ class Regenerator(object):
         if c_id not in self.configs.keys():
             # Do not ask data too quickly, very dangerous
             # one a minute
-            if time.time() - self.last_need_data_send > 60 and self.from_q is not None:
+            if time.monotonic() - self.last_need_data_send > 60 and self.from_q is not None:
                 logger.debug("I ask the broker for instance id data: %s" % c_id)
                 msg = Message(id=0, type='NeedData', data={'full_instance_id': c_id})
                 self.from_q.put(msg)
-                self.last_need_data_send = time.time()
+                self.last_need_data_send = time.monotonic()
             return
 
         # Ok, good conf, we can update it

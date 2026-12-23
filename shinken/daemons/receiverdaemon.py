@@ -26,7 +26,6 @@
 import os
 import time
 import traceback
-import sys
 import base64
 import zlib
 import pickle
@@ -38,7 +37,7 @@ from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
 from shinken.external_command import ExternalCommand, ExternalCommandManager
-from shinken.http_client import HTTPExceptions
+from shinken.http_client import HTTPExceptions, abandon_requests_if
 from shinken.daemon import Interface
 from shinken.stats import statsmgr
 from shinken.util import parse_memory_expr, free_memory
@@ -158,6 +157,11 @@ class Receiver(Satellite):
                 to_del.append(mod)
         # Now remove mod that raise an exception
         self.modules_manager.clear_instances(to_del)
+
+
+    # We have no worker, so no result
+    def give_last_results(self):
+        pass
 
 
     def do_stop(self):
@@ -339,8 +343,7 @@ class Receiver(Satellite):
 
 
     def do_loop_turn(self):
-        sys.stdout.write(".")
-        sys.stdout.flush()
+        self.show_waiting()
 
         # Begin to clean modules
         self.check_and_del_zombie_modules()
@@ -386,6 +389,7 @@ class Receiver(Satellite):
             logger.info("[Receiver] Using working directory: %s", os.path.abspath(self.workdir))
 
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
 
             self.load_modules_manager()
 

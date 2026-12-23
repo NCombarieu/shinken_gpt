@@ -387,9 +387,8 @@ class LiveStatusLogStoreSqlite(BaseModule):
         except sqlite3.Error as err:
             raise LiveStatusLogStoreError('cannot open %s: %s' % (self.database_file, err))
         self.sql_filter_stack = SqlFilterStack()
-        now = time.time()
-        self.next_log_db_commit = now
-        self.next_log_db_rotate = now
+        self.next_log_db_commit = time.monotonic()
+        self.next_log_db_rotate = time.time()
         logger.debug("[Logstore SQLite] Opened %s", self.database_file)
 
     def close(self):
@@ -413,13 +412,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
 
     def commit(self):
         """Commit, retrying for up to 60s while the database is locked."""
-        start = time.time()
+        start = time.monotonic()
         while True:
             try:
                 self.dbconn.commit()
                 return
             except sqlite3.OperationalError:
-                if time.time() - start > 60:
+                if time.monotonic() - start > 60:
                     raise
                 time.sleep(.01)
 
@@ -492,11 +491,12 @@ class LiveStatusLogStoreSqlite(BaseModule):
         """
         if self.read_only or self.dbconn is None:
             return
-        now = time.time()
-        if self.next_log_db_commit <= now:
+        if self.next_log_db_commit <= time.monotonic():
             self.commit()
-            self.next_log_db_commit = now + 1
-        if self.next_log_db_rotate <= now:
+            self.next_log_db_commit = time.monotonic() + 1
+        now = time.time()
+        # More than one day later, it was computed while the clock was wrong
+        if self.next_log_db_rotate <= now or self.next_log_db_rotate > now + 2 * 86400:
             logger.info("[Logstore SQLite] Archiving the log database")
             self.log_db_do_archive()
             today0005 = _local_midnight(now) + 5 * 60

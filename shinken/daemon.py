@@ -24,6 +24,7 @@
 
 import os
 import errno
+import gc
 import stat
 import sys
 import time
@@ -94,6 +95,9 @@ UMASK = 0o27
 # Time allowed to load a configuration, on top of what the health checks accept for an
 # ordinary turn of the main loop
 LOADING_TIME = 900
+
+# Seconds left to the request in progress when the daemon has to stop
+REQUEST_GRACE = 5
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""
@@ -271,11 +275,14 @@ class Daemon(object):
         self.debug = debug
         self.debug_file = debug_file
         self.interrupted = False
+        # When we stop, date (of the monotonic clock) after which no request is waited for
+        self.end_of_requests = 0
 
         # Track time
         now = time.time()
         self.program_start = now
-        self.t_each_loop = now  # used to track system time change
+        # Used to track system time change
+        self.clock_offset = now - time.monotonic()
         self.sleep_time = 0.0  # used to track the time we wait
 
         self.http_daemon = None
@@ -299,9 +306,6 @@ class Daemon(object):
         self.last_turn = time.monotonic()
         self.loading = True
 
-        # Keep a trace of the local_log file desc if needed
-        self.local_log_fd = None
-
         # Put in queue some debug output we will raise
         # when we will be in daemon
         self.debug_output = []
@@ -324,9 +328,9 @@ class Daemon(object):
             if not hasattr(self, 'sched'):
                 self.hook_point('save_retention')
             # And we quit
-            print('Stopping all modules')
+            logger.info('Stopping all modules')
             self.modules_manager.stop_all()
-            print('Stopping inter-process message')
+            logger.info('Stopping inter-process message')
         if self.manager:
             try:
                 self.manager.shutdown()
@@ -344,10 +348,7 @@ class Daemon(object):
     def request_stop(self):
         self.unlink()
         self.do_stop()
-        # Brok facilities are no longer available simply print the message to STDOUT
-        msg = "Stopping daemon. Exiting"
-        logger.info(msg)
-        print(msg)
+        logger.info("Stopping daemon. Exiting")
         sys.exit(0)
 
 
@@ -406,7 +407,7 @@ class Daemon(object):
 
     def wait_parent_exit(self):
         logger.info("Waiting for parent to stop")
-        now = time.time()
+        start = time.monotonic()
         if self.host == "0.0.0.0":
             host = "127.0.0.1"
         else:
@@ -423,7 +424,7 @@ class Daemon(object):
                 time.sleep(0.5)
             else:
                 break
-            if timeout and time.time() - now > timeout:
+            if timeout and time.monotonic() - start > timeout:
                 break
 
 
@@ -560,8 +561,7 @@ class Daemon(object):
         # The arbiter doesn't have such attribute
         if hasattr(self, 'use_local_log') and self.use_local_log:
             try:
-                # self.local_log_fd = self.log.register_local_log(self.local_log)
-                self.local_log_fd = logger.register_local_log(self.local_log)
+                logger.register_local_log(self.local_log)
             except IOError as exp:
                 logger.error("Opening the log file '%s' failed with '%s'", self.local_log, exp)
                 sys.exit(2)
@@ -784,6 +784,8 @@ class Daemon(object):
             self.write_pid(pid)
             os._exit(0)
 
+        # We go on alone, so the garbage left before the forks is for us: see http_client
+        gc.unfreeze()
         self.fpid.close()
         del self.fpid
         self.pid = os.getpid()
@@ -846,13 +848,13 @@ class Daemon(object):
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
-            socket_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
-            # Do not close the local_log file too if it's open
-            if self.local_log_fd:
-                socket_fds.append(self.local_log_fd)
-
-            socket_fds = tuple(socket_fds)
-            self.daemonize(skip_close_fds=socket_fds)
+            kept_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
+            # The log files too, the one of --logfile included. The number of a closed one is
+            # given to the next socket, and the rotation at midnight closes this number
+            kept_fds += [handler.stream.fileno()
+                         for handler in logger.handlers + logging.getLogger().handlers
+                         if isinstance(handler, logging.FileHandler)]
+            self.daemonize(skip_close_fds=tuple(kept_fds))
         else:
             self.write_pid()
 
@@ -1108,7 +1110,15 @@ class Daemon(object):
         elif sig == signal.SIGUSR2:  # if USR2, ask objects dump
             self.need_objects_dump = True
         else:  # Ok, really ask us to die :)
+            if not self.interrupted:
+                self.end_of_requests = time.monotonic() + REQUEST_GRACE
             self.interrupted = True
+
+
+    # For abandon_requests_if(). The daemon that we ask can be frozen: systemd would kill us
+    # before the end of data_timeout. But an exchange that goes well can still end
+    def must_abandon_requests(self):
+        return self.interrupted and time.monotonic() > self.end_of_requests
 
 
     def set_exit_handler(self):
@@ -1170,7 +1180,7 @@ class Daemon(object):
     def handleRequests(self, timeout, suppl_socks=None):
         if suppl_socks is None:
             suppl_socks = []
-        before = time.time()
+        before = time.monotonic()
         socks = []
         if suppl_socks:
             socks.extend(suppl_socks)
@@ -1186,10 +1196,9 @@ class Daemon(object):
         # The caller loads the configuration received while we were waiting, then the modules
         # and the retention: it will be back in some minutes if there are many hosts
         self.loading = bool(self.new_conf)
-        tcdiff = self.check_for_system_time_change()
-        before += tcdiff
         # Increase our sleep time for the time go in select
-        self.sleep_time += time.time() - before
+        self.sleep_time += self.last_turn - before
+        tcdiff = self.check_for_system_time_change()
         if len(ins) == 0:  # trivial case: no fd activity:
             return 0, [], tcdiff
         # HERE WAS THE HTTP, but now it's managed in an other thread
@@ -1197,7 +1206,7 @@ class Daemon(object):
         #    if sock in ins and sock not in suppl_socks:
         #        ins.remove(sock)
         # Track in elapsed the WHOLE time, even with handling requests
-        elapsed = time.time() - before
+        elapsed = time.monotonic() - before
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?
             elapsed = 0.01  # but we absolutely need to return!= 0 to indicate that we got activity
         return elapsed, ins, tcdiff
@@ -1217,9 +1226,10 @@ class Daemon(object):
     # 0 if no time change was detected.
     # Time change can be positive or negative:
     # positive when we have been sent in the future and negative if we have been sent in the past.
+    # The time that really went by is not a change, even if a loading took half an hour.
     def check_for_system_time_change(self):
-        now = time.time()
-        difference = now - self.t_each_loop
+        clock_offset = time.time() - time.monotonic()
+        difference = clock_offset - self.clock_offset
 
         # If we have more than 15 min time change, we need to compensate it
         if abs(difference) > 900:
@@ -1227,14 +1237,14 @@ class Daemon(object):
         else:
             difference = 0
 
-        self.t_each_loop = now
+        self.clock_offset = clock_offset
 
         return difference
 
 
     # Default action for system time change. Actually a log is done
     def compensate_system_time_change(self, difference):
-        logger.warning('A system time change of %s has been detected.  Compensating...', difference)
+        logger.warning('A system time change of %d has been detected. Compensating...', difference)
 
 
     # Use to wait conf from arbiter.
@@ -1252,6 +1262,14 @@ class Daemon(object):
                 if cur_timeout > 0:
                     continue
                 cur_timeout = timeout
+            self.show_waiting()
+
+
+    # A dot per turn, only for somebody who looks at the terminal. Elsewhere (container, systemd,
+    # file) it would be at the start of the next line of the log
+    @staticmethod
+    def show_waiting():
+        if sys.stdout.isatty():
             sys.stdout.write(".")
             sys.stdout.flush()
 

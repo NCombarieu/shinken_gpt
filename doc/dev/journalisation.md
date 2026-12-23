@@ -12,7 +12,8 @@
 | options de la ligne de commande : niveau, JSON, second fichier | `shinken/bin_utils.py` (`add_logging_options`, `setup_logging_from_options`), `shinken/structured_logging.py` (`setup_logging`) | `--verbose`, `--debug`, `--json-logs`, `--logfile` |
 
 Les processus créés par `fork` (workers, modules externes) écrivent dans le même
-fichier : `LogFileHandler` fait en sorte qu'un seul le renomme.
+fichier : `LogFileHandler` fait en sorte qu'un seul le renomme. Sur un système de
+fichiers sans verrous (`flock`), c'est toujours le daemon.
 
 ## Niveaux
 

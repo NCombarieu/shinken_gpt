@@ -38,7 +38,7 @@ from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
 from shinken.external_command import ExternalCommand
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
 from shinken.daemon import Daemon, Interface
 
 
@@ -193,7 +193,7 @@ class Broker(BaseSatellite):
 
     # Check if we do not connect to often to this
     def is_connection_try_too_close(self, elt):
-        now = time.time()
+        now = time.monotonic()
         last_connection = elt['last_connection']
         if now - last_connection < 5:
             return True
@@ -237,7 +237,7 @@ class Broker(BaseSatellite):
             return
 
         # Ok, we can now update it
-        links[id]['last_connection'] = time.time()
+        links[id]['last_connection'] = time.monotonic()
 
         # DBG: print "Init connection with", links[id]['uri']
         running_id = links[id]['running_id']
@@ -614,7 +614,7 @@ class Broker(BaseSatellite):
 
 
     def do_loop_turn(self):
-        loop_time = time.time()
+        loop_time = time.monotonic()
         with self.broks_lock:
             nb_broks = len(self.broks)
             nb_external_broks = len(self.external_module_broks)
@@ -711,9 +711,9 @@ class Broker(BaseSatellite):
         statsmgr.timing('core.broker.put-to-external-queue', time.time() - t0, 'perf')
         logger.debug("[Broks] Time to send [%s] broks to module ([%.3f] secs)" % (len(to_send), time.time() - t0))
 
-        start = time.time()
+        start = time.monotonic()
         while len(broks) != 0:
-            now = time.time()
+            now = time.monotonic()
 
             # Do not 'manage' more than 1s, we must get new broks
             # every 1s
@@ -754,7 +754,7 @@ class Broker(BaseSatellite):
 
         logger.debug('[stats] broks done this loop %d/%d' % (self.broks_done, nb_broks))
 
-        time.sleep(max(0.01, min(1.0, 1.0 - (time.time() - loop_time))))
+        time.sleep(max(0.01, min(1.0, 1.0 - (time.monotonic() - loop_time))))
         # Checks if memory consumption did not exceed allowed thresold
         self.check_memory_usage()
 
@@ -775,6 +775,7 @@ class Broker(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
 
             self.uri2 = self.http_daemon.register(self.interface)

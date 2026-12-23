@@ -42,7 +42,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
     def __init__(self, *args, **kwargs):
         super(LiveStatusWaitQuery, self).__init__(*args, **kwargs)
         self.response = LiveStatusResponse()
-        self.wait_start = time.time()
+        self.wait_start = time.monotonic()
         self.wait_timeout = 0
         self.wait_trigger = 'all'
         # Calls which give the WaitCondition headers to the log store. They are

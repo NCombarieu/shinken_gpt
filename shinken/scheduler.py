@@ -793,7 +793,7 @@ class Scheduler(object):
 
     # Check if we do not connect to often to this
     def is_connection_try_too_close(self, elt):
-        now = time.time()
+        now = time.monotonic()
         last_connection = elt['last_connection']
         if now - last_connection < 5:
             return True
@@ -820,7 +820,7 @@ class Scheduler(object):
             return
 
         # Ok, we can now update it
-        links[id]['last_connection'] = time.time()
+        links[id]['last_connection'] = time.monotonic()
 
         logger.debug("Init connection with %s", links[id]['uri'])
 
@@ -1705,7 +1705,7 @@ class Scheduler(object):
         ticks = 0
         timeout = 1.0  # For the select
 
-        gogogo = time.time()
+        gogogo = time.monotonic()
 
         # We must reset it if we received a new conf from the Arbiter.
         # Otherwise, the stat check average won't be correct
@@ -1773,7 +1773,7 @@ class Scheduler(object):
                 logger.debug("Latency (avg/min/max): %.2f/%.2f/%.2f", lat_avg, lat_min, lat_max)
 
             # print "Notifications:", nb_notifications
-            now = time.time()
+            now = time.monotonic()
 
             if self.nb_checks_send != 0:
                 logger.debug("Nb checks/notifications/event send: %s", self.nb_checks_send)

@@ -101,7 +101,8 @@ class TestPassiveSatelliteReturns(ShinkenTest):
         links = {}
         for i, payload in enumerate(payloads):
             links[i] = self._link(payload)[1]
-            links[i].update({'instance_id': i, 'name': 'passive-%d' % i, 'last_connection': time.time()})
+            links[i].update({'instance_id': i, 'name': 'passive-%d' % i,
+                             'last_connection': time.monotonic()})
         return links
 
     def test_a_bad_satellite_does_not_stop_the_other_ones(self):

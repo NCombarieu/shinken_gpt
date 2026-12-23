@@ -24,11 +24,14 @@
 
 from __future__ import print_function
 from __future__ import absolute_import
+import errno
 import os
 import pickle
 import resource
 import shlex
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from queue import Queue
@@ -37,6 +40,7 @@ from unittest import mock
 from shinken_test import ShinkenTest, unittest, time_hacker
 from shinken.action import Action
 from shinken.check import Check
+from shinken.log import logger
 from shinken.worker import Worker
 
 
@@ -228,6 +232,10 @@ class TestAction(ShinkenTest):
         self.assertEqual(a.output, "hooo")
 
 
+def raise_(exception):
+    raise exception
+
+
 @unittest.skipIf(os.name == 'nt', 'POSIX only')
 class TestActionCollection(unittest.TestCase):
     """The output of a command is read without ever blocking the worker."""
@@ -268,6 +276,21 @@ class TestActionCollection(unittest.TestCase):
         self.assertEqual(threads, threading.active_count())
         self.assertEqual(fds, len(os.listdir('/proc/self/fd')))
 
+    def test_last_lines_written_by_a_child_after_the_end(self):
+        """The usual way to write a log in bash: the tee ends after the script"""
+        with tempfile.TemporaryDirectory() as directory:
+            script = os.path.join(directory, 'check.sh')
+            with open(script, 'w') as fd:
+                fd.write('exec > >(sleep 0.05; tee -a %s/log) 2>&1\n'
+                         'echo "OK - all good | a=1"\necho details\nexit 1\n' % directory)
+            a = self.run_command('bash %s' % script)
+        self.assertEqual(('done', 1), (a.status, a.exit_status))
+        self.assertEqual(('OK - all good', 'a=1', 'details'),
+                         (a.output, a.perf_data, a.long_output.strip()))
+        # No time is lost once everything is read. The child is not in the execution time
+        self.assertLess(self.duration, 0.9)
+        self.assertLess(a.execution_time, self.duration - 0.03)
+
     def test_timeout_with_a_child_out_of_the_process_group(self):
         a = self.run_command('setsid sleep 8 & echo partial; sleep 30', timeout=1)
         self.assertEqual('timeout', a.status)
@@ -285,6 +308,12 @@ class TestActionCollection(unittest.TestCase):
         self.assertEqual('done', a.status)
         lines = [a.output] + a.long_output.splitlines()
         self.assertEqual(['out %06d %s' % (i, 'x' * 100) for i in range(3000)], lines)
+
+    def test_command_with_a_huge_output_is_not_slowed_down(self):
+        a = self.run_command("echo OK; head -c 20000000 /dev/zero | tr '\\0' x; echo end >&2")
+        self.assertEqual(('done', 'OK'), (a.status, a.output))
+        self.assertIn('output truncated', a.long_output)
+        self.assertLess(self.duration, 5)
 
     def test_output_encodings(self):
         # Written in octal by printf: UTF-8, latin-1, cp1252 quote, both in one output
@@ -348,6 +377,55 @@ class TestActionCollection(unittest.TestCase):
         self.assertEqual('OK', actions[3].output)
         self.assertEqual('Internal error: broken', actions[1].output)
         self.assertEqual(4, w.returns_queue.qsize())
+
+    def test_lack_of_resources_is_not_a_result(self):
+        """The first tries fail: no more descriptors, processes or memory"""
+        popen = subprocess.Popen
+        for error in (errno.EMFILE, errno.ENFILE, errno.EAGAIN, errno.ENOMEM):
+            w = Worker(1, Queue(), Queue(), 10)
+            w.checks = []
+            for output in ('first', 'second'):
+                a = Action()
+                a.timeout, a.env, a.command, a.status = 10, {}, '/bin/echo ' + output, 'queue'
+                w.checks.append(a)
+            actions = list(w.checks)
+            failures = [OSError(error, os.strerror(error))] * 2
+            with mock.patch('shinken.action.subprocess.Popen',
+                            side_effect=lambda *args, **kwargs: popen(*args, **kwargs)
+                            if not failures else raise_(failures.pop())):
+                start = time.monotonic()
+                while w.checks and time.monotonic() < start + 10:
+                    w.launch_new_checks()
+                    w.manage_finished_checks()
+            # Not a try at each turn
+            self.assertGreater(time.monotonic() - start, 1)
+            self.assertEqual([('done', 0, 'first'), ('done', 0, 'second')],
+                             [(a.status, a.exit_status, a.output) for a in actions])
+            self.assertFalse(w.i_am_dying)
+            self.assertEqual(2, w.returns_queue.qsize())
+
+    def test_lack_of_resources_for_too_long(self):
+        w = Worker(1, Queue(), Queue(), 10)
+        w.checks = []
+        for _ in range(3):
+            a = Action()
+            a.timeout, a.env, a.command, a.status = 10, {}, '/bin/echo OK', 'queue'
+            w.checks.append(a)
+        actions = list(w.checks)
+        with mock.patch('shinken.action.subprocess.Popen',
+                        side_effect=OSError(errno.EMFILE, 'Too many open files')):
+            w.launch_new_checks()
+            w.manage_finished_checks()
+            self.assertEqual(3, len(w.checks))
+            now = time.monotonic()
+            with mock.patch('time.monotonic', return_value=now + 31), \
+                    self.assertLogs(logger, 'ERROR') as logs:
+                w.launch_new_checks()
+        self.assertTrue(w.i_am_dying)
+        self.assertEqual(1, len(logs.output))
+        # UNKNOWN: this tells nothing about the services
+        self.assertEqual([('done', 3, '[Errno 24] Too many open files')] * 3,
+                         [(a.status, a.exit_status, a.output) for a in actions])
 
     def test_environment_of_the_daemon_is_not_sent_back(self):
         with mock.patch.dict(os.environ, {'POLLER_SECRET_TOKEN': 'do-not-send-me'}):

@@ -28,6 +28,17 @@ import pytest
 from http_test_server import unused_local_port
 from shinken_test import time_hacker
 
+# Runs a program for which it is tomorrow as soon as a file exists
+TOMORROW = """
+import os, runpy, sys, time
+del sys.argv[0]
+flag, program = sys.argv.pop(0), sys.argv[0]
+real_time, real_time_ns = time.time, time.time_ns
+time.time = lambda: real_time() + 86400 * os.path.exists(flag)
+time.time_ns = lambda: real_time_ns() + 86400 * 10 ** 9 * os.path.exists(flag)
+runpy.run_path(program, run_name='__main__')
+"""
+
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin")
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX only")
@@ -63,6 +74,7 @@ class Program:
         self.pidfile = directory / "daemon.pid"
         self.log = directory / "daemon.log"
         self.config = directory / "daemon.ini"
+        self.tomorrow = directory / "tomorrow"
         self.config.write_text("\n".join((
             "[daemon]", "workdir=%s" % directory, "modules_dir=%s" % directory, "host=127.0.0.1",
             "port=%d" % self.port, "pidfile=%s" % self.pidfile, "local_log=%s" % self.log)))
@@ -70,7 +82,8 @@ class Program:
 
     def launch(self, *options):
         """The command gives the prompt back"""
-        done = subprocess.run([sys.executable, os.path.join(BIN, "shinken-" + self.kind),
+        done = subprocess.run([sys.executable, "-c", TOMORROW, str(self.tomorrow),
+                               os.path.join(BIN, "shinken-" + self.kind),
                                "--daemon", "-c", str(self.config), *options],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=30)
@@ -78,17 +91,22 @@ class Program:
             self.pids.append(int(self.pidfile.read_text()))
         return done
 
-    def ping(self):
+    def get(self, path):
+        """The answer, None if there is none or if it is an error"""
         con = pycurl.Curl()
-        con.setopt(con.URL, "http://127.0.0.1:%d/ping" % self.port)
+        con.setopt(con.URL, "http://127.0.0.1:%d/%s" % (self.port, path))
         con.setopt(con.PROXY, "")
         con.setopt(con.TIMEOUT, 5)
+        con.setopt(con.FAILONERROR, True)
         try:
-            return con.perform_rs() == '"pong"'
+            return con.perform_rs()
         except pycurl.error:
-            return False
+            return None
         finally:
             con.close()
+
+    def ping(self):
+        return self.get("ping") == '"pong"'
 
 
 @pytest.fixture
@@ -137,3 +155,25 @@ def test_replace(program):
     assert not is_running(first)
     wait_until(program.ping)
     assert int(program.pidfile.read_text()) == second
+
+
+@pytest.mark.parametrize("program", ["scheduler", "poller"], indirect=True)
+def test_log_files_after_midnight(program, tmp_path):
+    """The rotation closes the old files, and nothing else: not our listening socket."""
+    other_log = tmp_path / "other.log"
+    done = program.launch("--logfile", str(other_log))
+    assert done.returncode == 0, done.stdout
+    wait_until(program.ping)
+    wait_until(lambda: "Waiting for initial configuration" in program.log.read_text())
+    # Still written once in the background
+    assert "Waiting for initial configuration" in other_log.read_text()
+
+    program.tomorrow.touch()
+    # The refusal of a request without secret is a new line
+    assert program.get("get_running_id") is None
+    yesterday = time.strftime("%Y-%m-%d")
+    for log in (program.log, other_log):
+        wait_until((tmp_path / ("%s.%s" % (log.name, yesterday))).exists)
+        wait_until(lambda: "get_running_id" in log.read_text())
+    assert program.ping()
+    assert is_running(program.pids[0])

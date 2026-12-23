@@ -106,8 +106,9 @@ journal du poller).
   dans le `shinken.cfg` fourni), la fin est coupée. Écrivez les mesures sur la
   première ligne : elles ne seront pas perdues.
 - **Pas de processus laissé en arrière-plan.** S'il en faut un, redirigez ses
-  sorties (`commande >/dev/null 2>&1 &`) : Shinken ferme les tubes dès que le
-  plugin est terminé.
+  sorties (`commande >/dev/null 2>&1 &`). Shinken lit la sortie jusqu'à sa fin, et
+  au plus une seconde après l'arrêt du plugin : un script bash qui écrit par
+  `exec > >(tee fichier)` ne perd donc rien.
 - **Arguments plutôt que valeurs en dur** : seuils, hôte et port en options,
   pour réutiliser le plugin.
 

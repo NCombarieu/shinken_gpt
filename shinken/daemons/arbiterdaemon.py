@@ -713,8 +713,7 @@ class Arbiter(Daemon):
                 self.setup_new_conf()
                 master_timeout = self.get_master_timeout()
 
-            sys.stdout.write(".")
-            sys.stdout.flush()
+            self.show_waiting()
 
             # Now check if master is dead or not. It calls do_not_run while it leads
             if time.monotonic() - self.last_master_speack > master_timeout:
@@ -804,7 +803,7 @@ class Arbiter(Daemon):
 
             # If FIFO, read external command
             if ins:
-                now = time.time()
+                now = time.monotonic()
                 ext_cmds = self.external_command.get()
                 if ext_cmds:
                     for ext_cmd in ext_cmds:
@@ -815,7 +814,7 @@ class Arbiter(Daemon):
                         suppl_socks = [self.fifo]
                     else:
                         suppl_socks = None
-                elapsed += time.time() - now
+                elapsed += time.monotonic() - now
 
             if elapsed or ins:
                 timeout -= elapsed

@@ -48,20 +48,19 @@ class Load:
         # The first call do not change the value, just tag
         # the beginning of last_update
         # IF  we force : bail out all time thing
+        # Not the time of the day: someone can change it
+        now = time.monotonic()
         if not forced_interval and self.last_update == 0:
-            self.last_update = time.time()
+            self.last_update = now
             return
-        now = time.time()
         try:
             if forced_interval:
                 diff = forced_interval
             else:
                 diff = now - self.last_update
-            self.exp = 1 / math.exp(diff / (self.m * 60.0))
+            self.exp = math.exp(-diff / (self.m * 60.0))
             self.val = new_val + self.exp * (self.val - new_val)
             self.last_update = now
-        except OverflowError:  # if the time change without notice, we overflow :(
-            pass
         except ZeroDivisionError:  # do not care
             pass
 

@@ -33,8 +33,15 @@ import traceback
 
 
 from shinken.log import logger
-from shinken.misc.common import setproctitle
+from shinken.misc.common import RateLimiter, setproctitle
 from shinken.util import leave_parent_daemon, parent_is_gone
+
+# Seconds without being able to launch any command, for lack of descriptors, of processes or
+# of memory, before the worker gives up and lets another one take its place
+MAX_SHORTAGE = 30
+
+_shortages = RateLimiter()
+
 
 class Worker(object):
     """This class is used for poller and reactionner to work.
@@ -71,6 +78,8 @@ class Worker(object):
         self.returns_queue = returns_queue
         self.max_plugins_output_length = max_plugins_output_length
         self.i_am_dying = False
+        # When it became impossible to launch the commands, and the last try
+        self.shortage_start = self.last_try = None
         # pid of the daemon owning this worker: the worker must not outlive it
         self._parent_pid = os.getpid()
         # Keep a trace where the worker is launch from (poller or reactionner?)
@@ -168,6 +177,9 @@ class Worker(object):
     # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
         # queue
+        now = time.monotonic()
+        if self.shortage_start is not None and now - self.last_try < 1:
+            return
         for chk in self.checks:
             if chk.status == 'queue':
                 self._idletime = 0
@@ -176,13 +188,26 @@ class Worker(object):
                 except Exception as exp:
                     self.abort_action(chk, exp)
                     continue
-                # Maybe we got a true big problem in the
-                # action launching
-                if r == 'toomanyopenfiles':
-                    # We should die as soon as we return all checks
-                    logger.error("[%d] I am dying Too many open files, action %s ... ",
-                                 self.id, chk.id)
-                    self.i_am_dying = True
+                if r != 'shortage':
+                    self.shortage_start = None
+                    continue
+                if self.shortage_start is None:
+                    self.shortage_start = now
+                self.last_try = now
+                if now - self.shortage_start < MAX_SHORTAGE:
+                    # It is not the fault of this action, nor a result: it can wait for the
+                    # end of the running ones
+                    if _shortages.allows('warning'):
+                        logger.warning("[%d] I cannot launch more commands now, I will try "
+                                       "again: %s", self.id, chk.output)
+                    chk.status = 'queue'
+                    return
+                # Maybe a leak of ours. We die as soon as we have returned all the actions
+                if not self.i_am_dying:
+                    logger.error("[%d] I could not launch any command for %d seconds, I give my "
+                                 "place to another worker: %s, action %s", self.id, MAX_SHORTAGE,
+                                 chk.output, chk.id)
+                self.i_am_dying = True
 
 
     # Check the status of checks
@@ -191,7 +216,7 @@ class Worker(object):
     def manage_finished_checks(self):
         to_del = []
         wait_time = 1
-        now = time.time()
+        now = time.monotonic()
         for action in self.checks:
             if action.status == 'launched' and action.last_poll < now - action.wait_time:
                 try:
@@ -218,21 +243,6 @@ class Worker(object):
 
         # Little sleep
         time.sleep(wait_time)
-
-    # Check if our system time change. If so, change our
-    def check_for_system_time_change(self):
-        now = time.time()
-        difference = now - self.t_each_loop
-
-        # Now set the new value for the tick loop
-        self.t_each_loop = now
-
-        # return the diff if it need, of just 0
-        if abs(difference) > 900:
-            return difference
-        else:
-            return 0
-
 
     # Wrapper function for work in order to catch the exception
     # to see the real work, look at do_work
@@ -267,21 +277,16 @@ class Worker(object):
             # running server.
             self.http_daemon = None
 
-        timeout = 1.0
         self.checks = []
         self.returns_queue = returns_queue
         self.s = s
-        self.t_each_loop = time.time()
         while True:
-            begin = time.time()
-            msg = None
-            cmsg = None
-
             # If we are dying (big problem!) we do not
             # take new jobs, we just finished the current one
             if not self.i_am_dying:
                 # REF: doc/shinken-action-queues.png (3)
-                self.get_new_checks()
+                if self.shortage_start is None:
+                    self.get_new_checks()
                 # REF: doc/shinken-action-queues.png (4)
                 self.launch_new_checks()
             # REF: doc/shinken-action-queues.png (5)
@@ -293,6 +298,8 @@ class Worker(object):
                 if cmsg.get_type() == 'Die':
                     logger.debug("[%d] Dad say we are dying...", self.id)
                     break
+                if cmsg.get_type() == 'Settings':
+                    self.change_settings(**cmsg.get_data())
             except Exception:
                 pass
 
@@ -310,13 +317,14 @@ class Worker(object):
                 logger.warning("[%d] My parent daemon is gone, I exit", self.id)
                 break
 
-            # Manage a possible time change (our avant will be change with the diff)
-            diff = self.check_for_system_time_change()
-            begin += diff
-
-            timeout -= time.time() - begin
-            if timeout < 0:
-                timeout = 1.0
+    # A new configuration does not start us again
+    def change_settings(self, processes_by_worker, max_plugins_output_length, timezone):
+        self.processes_by_worker = processes_by_worker
+        self.max_plugins_output_length = max_plugins_output_length
+        if timezone is not None:
+            # For the plugins
+            os.environ['TZ'] = timezone
+            time.tzset()
 
     def set_proctitle(self):
         setproctitle("shinken-%s worker" % self.loaded_into)

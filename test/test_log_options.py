@@ -10,12 +10,14 @@ import re
 import subprocess
 import sys
 import time
+from unittest import mock
 
 import pytest
 
 from http_test_server import unused_local_port
 from shinken.brok import Brok
 from shinken.daemon import Interface
+from shinken.daemons.receiverdaemon import Receiver
 from shinken.log import BrokHandler, ColorStreamHandler, logger
 from shinken_test import time_hacker
 
@@ -45,7 +47,7 @@ def run(tmp_path):
     (tmp_path / "modules").mkdir()
     local_log = tmp_path / "daemon.log"
 
-    def run_daemon(daemon, log_level, *options):
+    def run_daemon(daemon, log_level, *options, stop=False):
         config = tmp_path / "daemon.ini"
         config.write_text("[daemon]\nworkdir=%s\nmodules_dir=%s\npidfile=%s\nport=%d\n"
                           "host=127.0.0.1\nuse_local_log=1\nlocal_log=%s\nlog_level=%s\n"
@@ -63,6 +65,10 @@ def run(tmp_path):
                 assert process.poll() is None and time.monotonic() < deadline, \
                     paths[0].read_text() + paths[1].read_text()
                 time.sleep(0.05)
+            if stop:
+                time.sleep(2)
+                process.terminate()
+                process.wait(30)
         finally:
             process.kill()
             process.wait()
@@ -108,6 +114,26 @@ def test_level_of_the_json_console(run, log_level, options, console):
     assert len([e for e in entries if "http_allow_unauthenticated is set" in e["message"]]) == 1
     assert {e["module"] for e in entries} == ({"http_daemon", "daemon", "satellite"} if options
                                               else {"daemon"})
+
+
+@pytest.mark.parametrize("daemon", ["receiver", "broker"])
+def test_nothing_else_than_the_log_on_the_console(run, daemon):
+    """No dot while the daemon waits, no other line when it stops."""
+    stdout, stderr, local_log = run(daemon, "INFO", stop=True)
+    assert [line for line in stdout.splitlines() if not re.match(r"\[\d+\] [A-Z]+: ", line)] == []
+    assert stderr == ""
+    assert stdout.count("Stopping daemon. Exiting") == 1
+    assert "Stopping daemon. Exiting" in local_log
+    stdout, stderr, _ = run(daemon, "INFO", "--json-logs", stop=True)
+    assert stdout == ""
+    assert "Stopping daemon. Exiting" in [json.loads(line)["message"]
+                                          for line in stderr.splitlines()]
+
+
+def test_receiver_at_work_writes_no_dot(capsys):
+    receiver = mock.Mock(spec=Receiver, new_conf=None, show_waiting=Receiver.show_waiting)
+    Receiver.do_loop_turn(receiver)
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("options, expected", [

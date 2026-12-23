@@ -69,6 +69,9 @@ class FakeWorker(object):
     def join(self, timeout=None):
         pass
 
+    def send_message(self, msg):
+        pass
+
 
 def make_satellite(max_workers=2):
     satellite = Reactionner('', False, False, False, '')
@@ -91,6 +94,21 @@ def with_id(action, id):
 
 def make_check(id, command='x'):
     return with_id(Check('scheduled', command, None, 0), id)
+
+
+def get_conf(**values):
+    """A configuration, as sent by the arbiter."""
+    conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
+    conf.update(reactionner_name='reactionner-1', statsd_enabled=False, statsd_port=8125,
+                statsd_interval=5, harakiri_threshold=None, passive=False, satellitemap={},
+                max_workers=1, min_workers=1, processes_by_worker=10, max_q_size=0,
+                q_factor=0, results_batch=0, polling_interval=1, use_timezone='NOTSET',
+                modules=[])
+    conf.update(values)
+    return {'global': conf, 'schedulers': {3: {
+        'name': 'scheduler-1', 'address': '192.0.2.1', 'port': 7768, 'use_ssl': False,
+        'hard_ssl_name_check': False, 'active': True, 'timeout': 3, 'data_timeout': 120,
+        'push_flavor': 1}}}
 
 
 class TestSatelliteActions(unittest.TestCase):
@@ -300,25 +318,12 @@ class TestSatelliteActions(unittest.TestCase):
             # One per worker
             self.assertEqual(calls, satellite.get_returns_queue_len.call_count)
 
-    def get_conf(self):
-        """A configuration, as sent by the arbiter."""
-        conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
-        conf.update(reactionner_name='reactionner-1', statsd_enabled=False, statsd_port=8125,
-                    statsd_interval=5, harakiri_threshold=None, passive=False, satellitemap={},
-                    max_workers=1, min_workers=1, processes_by_worker=10, max_q_size=0,
-                    q_factor=0, results_batch=0, polling_interval=1, use_timezone='NOTSET',
-                    modules=[])
-        return {'global': conf, 'schedulers': {3: {
-            'name': 'scheduler-1', 'address': '192.0.2.1', 'port': 7768, 'use_ssl': False,
-            'hard_ssl_name_check': False, 'active': True, 'timeout': 3, 'data_timeout': 120,
-            'push_flavor': 1}}}
-
     def test_scheduler_restarted_during_a_new_configuration(self):
         """The new configuration of the arbiter must not hide the restart."""
         satellite = self.satellite
         satellite.schedulers.clear()
         for running_id, expected in (('10.1', 1), ('10.1', 1), ('20.2', 0)):
-            satellite.new_conf = self.get_conf()
+            satellite.new_conf = get_conf()
             with mock.patch('shinken.satellite.HTTPClient') as http_client:
                 http_client.return_value.get.return_value = running_id
                 satellite.setup_new_conf()
@@ -345,13 +350,11 @@ class TestSatelliteActions(unittest.TestCase):
 class TestKilledWorker(unittest.TestCase):
     """With real worker processes and real commands."""
 
-    def test_killed_worker(self):
-        satellite = make_satellite()
+    def start_satellite(self, max_workers=1):
+        satellite = make_satellite(max_workers)
         satellite.manager = multiprocessing.Manager()
         self.addCleanup(satellite.manager.shutdown)
         satellite.returns_queue = satellite.manager.Queue()
-        workdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, workdir)
         satellite.adjust_worker_number_by_load()
 
         def kill_workers():
@@ -361,6 +364,23 @@ class TestKilledWorker(unittest.TestCase):
                     process.kill()
                     process.join(5)
         self.addCleanup(kill_workers)
+        return satellite
+
+    def get_results(self, satellite, number):
+        returned = satellite.schedulers[3]['wait_homerun']
+        deadline = real_clock() + 20
+        while len(returned) < number and real_clock() < deadline:
+            satellite.get_workers_results()
+            real_sleep(0.05)
+        results = list(returned)
+        del returned[:]
+        self.assertEqual(number, len(results))
+        return results
+
+    def test_killed_worker(self):
+        satellite = self.start_satellite(max_workers=2)
+        workdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, workdir)
 
         # Each command writes one line when it starts. The ids are even: same worker
         command = 'echo x >> %s/%%s; sleep 2' % workdir
@@ -387,6 +407,83 @@ class TestKilledWorker(unittest.TestCase):
         self.assertEqual({'check': 2, 'notification': 1, 'handler': 1}, runs())
         self.assertEqual({0: 0, 2: 3, 4: 3}, {a.id: a.exit_status for a in returned})
         self.assertEqual({}, satellite.schedulers[3]['actions'])
+
+    def test_new_values_for_the_running_workers(self):
+        satellite = self.start_satellite()
+
+        def output(id):
+            command = "date +%Z; head -c 500 /dev/zero | tr '\\0' x"
+            satellite.add_actions([make_check(id, command)], 3)
+            return self.get_results(satellite, 1)[0]
+        self.assertEqual(500, len(output(0).long_output))
+        worker, = satellite.workers.values()
+        pid = worker._process.pid
+        satellite.schedulers[3].update(address='192.0.2.1', port=7768, running_id=1)
+        satellite.new_conf = get_conf(max_plugins_output_length=100, processes_by_worker=2,
+                                      use_timezone='Pacific/Chatham')
+        with mock.patch.dict(os.environ), mock.patch('shinken.satellite.HTTPClient'):
+            satellite.setup_new_conf()
+        time.tzset()
+        # Read at the end of a turn
+        result = output(2)
+        deadline = real_clock() + 20
+        while len(result.long_output) == 500 and real_clock() < deadline:
+            result = output(result.id + 2)
+        self.assertEqual(100, len(result.output + '\n' + result.long_output))
+        self.assertIn(result.output, ('+1245', '+1345'))
+        # No more than two at the same time now
+        satellite.add_actions([make_check(id, 'date +%s.%N; sleep 0.5; date +%s.%N')
+                               for id in range(1000, 1012, 2)], 3)
+        moments = []
+        for result in self.get_results(satellite, 6):
+            moments += [(float(result.output), 1), (float(result.long_output), -1)]
+        running = 0
+        for _, change in sorted(moments):
+            running += change
+            self.assertLessEqual(running, 2)
+        # Still the same process
+        self.assertEqual([pid], [w._process.pid for w in satellite.workers.values()])
+
+    def test_less_workers(self):
+        satellite = self.start_satellite(max_workers=3)
+        satellite.add_actions([make_check(id, 'sleep 1.5; echo OK') for id in range(6)], 3)
+        real_sleep(0.7)
+        satellite.max_workers = 1
+        satellite.adjust_worker_number_by_load()
+        # They are not stopped before the end of their checks
+        satellite.check_and_del_zombie_workers()
+        self.assertEqual(3, len(satellite.workers))
+        # Nor taken again when the scheduler gives them again: a notification would leave twice
+        satellite.add_actions([make_check(id, 'echo twice') for id in range(6)], 3)
+        self.assertEqual({'sleep 1.5; echo OK'},
+                         {a.command for a in satellite.schedulers[3]['actions'].values()})
+        # And get no new ones
+        satellite.add_actions([make_check(id, 'echo OK') for id in range(6, 12)], 3)
+        first, = satellite.q_by_mod['fork']
+        self.assertEqual({first}, {satellite.schedulers[3]['actions'][id].worker_id
+                                   for id in range(6, 12)})
+        self.assertEqual(['OK'] * 12, [a.output for a in self.get_results(satellite, 12)])
+        with self.assertLogs(logger, 'INFO') as logs:
+            satellite.check_and_del_zombie_workers()
+        self.assertNotIn('unexpectedly', str(logs.output))
+        self.assertEqual([first], list(satellite.workers))
+        self.assertEqual({}, satellite.retired_workers)
+        # One more again
+        satellite.max_workers = 2
+        satellite.adjust_worker_number_by_load()
+        self.assertEqual(2, len(satellite.workers))
+
+    def test_retired_worker_that_dies(self):
+        satellite = self.start_satellite(max_workers=2)
+        satellite.add_actions([make_check(id, 'sleep 1; echo OK') for id in range(4)], 3)
+        satellite.max_workers = 1
+        satellite.adjust_worker_number_by_load()
+        retired, = satellite.retired_workers
+        satellite.workers[retired]._process.kill()
+        satellite.workers[retired]._process.join(5)
+        satellite.check_and_del_zombie_workers()
+        self.assertEqual({}, satellite.retired_workers)
+        self.assertEqual(['OK'] * 4, [a.output for a in self.get_results(satellite, 4)])
 
 
 if __name__ == '__main__':

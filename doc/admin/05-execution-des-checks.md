@@ -140,6 +140,7 @@ sortie standard est vide. Deux limites s'appliquent :
 | Code retour 0, 1, 2 ou 3 | normal | OK, WARNING, CRITICAL, UNKNOWN |
 | Plugin introuvable ou non exécutable | le check échoue sans être lancé | **CRITICAL**, sortie `[Errno 2] No such file or directory: '…'` ou `[Errno 13] Permission denied: '…'` |
 | Même cas, mais la commande passe par le shell | code 127 ou 126 ramené à 3 | UNKNOWN, sortie `/bin/sh: 1: …: not found` |
+| La machine du poller manque de descripteurs, de processus ou de mémoire | le worker réessaie chaque seconde | rien ne change ; UNKNOWN avec l'erreur, par exemple `[Errno 24] Too many open files`, si aucune commande n'a pu démarrer pendant 30 s |
 | Autre code retour hors de 0 à 3 (255 erreur SSH…) ou plugin tué par un signal | ramené à 3 | UNKNOWN, avec la sortie du plugin ou, s'il n'a rien écrit, `Abnormal termination with code: N` |
 | Guillemet non fermé dans la commande | non lancé | UNKNOWN, `Not a valid shell command: No closing quotation` |
 | Commande vide après remplacement des macros | non lancé | UNKNOWN, `The command is empty` |

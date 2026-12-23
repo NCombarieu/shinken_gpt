@@ -47,7 +47,7 @@ import threading
 
 import bottle
 
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
 from shinken.http_daemon import decompress
 
 from shinken.imports import Empty
@@ -63,6 +63,9 @@ from shinken.stats import statsmgr
 # An action that has not come back this many seconds after its timeout, while
 # the queue of its worker is empty, is taken again if the scheduler asks for it
 LOST_ACTION_DELAY = 300
+
+# Seconds left to give the last results when we stop. systemd and compose wait for 60 seconds
+LAST_RESULTS_TIME = 10
 
 
 # For the logs: the names and addresses of the daemons only. The links hold
@@ -321,6 +324,9 @@ class Satellite(BaseSatellite):
         self.broks = []
 
         self.workers = {}   # dict of active workers
+        # The queues of the ones that get no new action, as max_workers was lowered. They are
+        # stopped once they have given back all their actions
+        self.retired_workers = {}
 
         # Init stats like Load for workers
         self.wait_ratio = Load(initial_value=1)
@@ -564,9 +570,36 @@ class Satellite(BaseSatellite):
         w.start()
 
 
+    # The ones that do_loop_turn() could not give, for example because the signal came during a
+    # request. Nobody will have them after us: the schedulers would wait for some minutes
+    # before they launch these checks again
+    def give_last_results(self):
+        if self.passive:
+            return
+        # Its own time: a frozen scheduler may have used the one of the other requests
+        self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
+        self.get_workers_results()
+        waiting = [(sched_id, sched) for sched_id, sched in self.schedulers.items()
+                   if sched['active'] and sched['wait_homerun']]
+        for sched_id, sched in waiting:
+            if sched['con'] is None:
+                self.pynag_con_init(sched_id)
+        left = sum(len(sched['wait_homerun']) for _, sched in waiting)
+        # In several times if there is a results_batch, but only while they are accepted
+        while left:
+            self.manage_returns()
+            before, left = left, sum(len(sched['wait_homerun']) for _, sched in waiting)
+            if left == before:
+                logger.warning("[%s] %d results are lost: their scheduler does not take them",
+                               self.name, left)
+                break
+
+
     # The main stop of this daemon. Stop all workers
     # modules and sockets
     def do_stop(self):
+        if self.schedulers:
+            self.give_last_results()
         logger.info("[%s] Stopping all workers", self.name)
         for w in self.workers.values():
             try:
@@ -631,7 +664,13 @@ class Satellite(BaseSatellite):
         active_children()
 
         w_to_del = []
-        for w in self.workers.values():
+        for w in list(self.workers.values()):
+            if w.id in self.retired_workers and w.is_alive() and not self.has_actions(w):
+                logger.info("[%s] Stopping the worker %s: max_workers is lower", self.name, w.id)
+                w.terminate()
+                w.join(timeout=1)
+                del self.workers[w.id], self.retired_workers[w.id]
+                continue
             # If a worker goes down and we did not ask him, it's not
             # good: we can think that we have a worker and it's not True
             # So we del it
@@ -652,7 +691,7 @@ class Satellite(BaseSatellite):
         never_taken = set()
         for id in w_to_del:
             w = self.workers.pop(id)
-            q = self.q_by_mod[w.module_name].pop(id)
+            q = self.retired_workers.pop(id, None) or self.q_by_mod[w.module_name].pop(id)
             # The actions still in its queue were not even read by the worker
             try:
                 while True:
@@ -700,16 +739,20 @@ class Satellite(BaseSatellite):
 
 
 
-    # Here we create new workers if the queue load (len of verifs) is too long
+    def has_actions(self, w):
+        return any(a.worker_id == w.id for sched in self.schedulers.values()
+                   for a in list(sched['actions'].values()))
+
+
+    # Here we keep max_workers workers for each module, whatever the load is. The min_workers
+    # of the old configurations is accepted, but has no effect
     def adjust_worker_number_by_load(self):
         to_del = []
         logger.debug("[%s] Trying to adjust worker number."
-                     " Actual number : %d, min per module : %d, max per module : %d",
-                     self.name, len(self.workers), self.min_workers, self.max_workers)
+                     " Actual number : %d, wanted for each module : %d",
+                     self.name, len(self.workers), self.max_workers)
 
-        # I want at least min_workers by module then if I can, I add worker for load balancing
         for mod in self.q_by_mod:
-            # At least min_workers
             while len(self.q_by_mod[mod]) < self.max_workers:
                 try:
                     self.create_and_launch_worker(module_name=mod)
@@ -718,26 +761,14 @@ class Satellite(BaseSatellite):
                 except NotWorkerMod:
                     to_del.append(mod)
                     break
-            """
-            # Try to really adjust load if necessary
-            if self.get_max_q_len(mod) > self.max_q_size:
-                if len(self.q_by_mod[mod]) >= self.max_workers:
-                    logger.info("Cannot add a new %s worker, even if load is high. "
-                                "Consider changing your max_worker parameter") % mod
-                else:
-                    try:
-                        self.create_and_launch_worker(module_name=mod)
-                    # Maybe this modules is not a true worker one.
-                    # if so, just delete if from q_by_mod
-                    except NotWorkerMod:
-                        to_del.append(mod)
-            """
+            # A new configuration can ask for less of them
+            for id in list(self.q_by_mod[mod])[self.max_workers:]:
+                self.retired_workers[id] = self.q_by_mod[mod].pop(id)
 
         for mod in to_del:
             logger.debug("[%s] The module %s is not a worker one, "
                          "I remove it from the worker list", self.name, mod)
             del self.q_by_mod[mod]
-        # TODO: if len(workers) > 2*wish, maybe we can kill a worker?
 
 
     # Get the Queue() from an action by looking at which module
@@ -784,7 +815,8 @@ class Satellite(BaseSatellite):
     # Look if an action will never come back from its worker. A long queue is not
     # a loss: running the action twice would only make it longer
     def is_action_lost(self, a):
-        q = self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
+        q = self.retired_workers.get(a.worker_id) or \
+            self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
         if q is None:
             return True
         waiting = time.monotonic() - a.queued_at
@@ -832,6 +864,9 @@ class Satellite(BaseSatellite):
         # We check for new check in each schedulers and put the result in new_checks
         count = 0
         for sched_id in self.schedulers:
+            # A signal came while we were waiting for the previous one: see do_loop_turn
+            if self.interrupted:
+                break
             sched = self.schedulers[sched_id]
             # If sched is not active, I do not try return
             if not sched['active']:
@@ -964,16 +999,17 @@ class Satellite(BaseSatellite):
         # When it push a conf, we reinit connections
         # Sleep in waiting a new conf :)
         # TODO: manage the diff again.
-        while self.timeout > 0:
-            begin = time.time()
-            self.watch_for_new_conf(self.timeout)
-            end = time.time()
+        while self.timeout > 0 and not self.interrupted:
+            # Durations are not measured with the time of the day, which can go back
+            begin = time.monotonic()
+            # A little at a time: a signal to stop does not put an end to the wait
+            self.watch_for_new_conf(min(self.timeout, 1.0))
             if self.new_conf:
                 if self.graceful_enabled and self.switch_process() is True:
                     # Child successfully spawned, we're exiting
                     return
                 self.setup_new_conf()
-            self.timeout = self.timeout - (end - begin)
+            self.timeout -= time.monotonic() - begin
 
         logger.debug(" ======================== ")
 
@@ -1201,13 +1237,6 @@ class Satellite(BaseSatellite):
             except NotImplementedError:
                 self.max_workers = 4
         logger.info("[%s] Using max workers: %s", self.name, self.max_workers)
-        self.min_workers = g_conf['min_workers']
-        if self.min_workers == 0:
-            try:
-                self.min_workers = cpu_count()
-            except NotImplementedError:
-                self.min_workers = 4
-        logger.info("[%s] Using min workers: %s", self.name, self.min_workers)
 
         self.processes_by_worker = g_conf['processes_by_worker']
         self.max_q_size = g_conf['max_q_size']
@@ -1241,6 +1270,15 @@ class Satellite(BaseSatellite):
                 self.modules_manager.modules.append(module)
                 logger.info("[%s] Got module: %s ", self.name, module.module_type)
                 self.q_by_mod[module.module_type] = {}
+
+        # The running workers only know the values of their start. The ones of the modules have
+        # their own code
+        for w in list(self.workers.values()):
+            if w.module_name == 'fork':
+                w.send_message(Message(id=0, type='Settings', data={
+                    'processes_by_worker': self.processes_by_worker,
+                    'max_plugins_output_length': self.max_plugins_output_length,
+                    'timezone': None if use_timezone == 'NOTSET' else use_timezone}))
 
 
     # Gets internal metrics for both statsd and
@@ -1294,6 +1332,7 @@ class Satellite(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
 
             self.do_post_daemon_init()
 

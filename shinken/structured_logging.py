@@ -82,7 +82,8 @@ class _NotShinkenFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         name = record.name
-        return not (name == SHINKEN_LOGGER_NAME or
+        # The brokers and the receivers give it their own name, see Log.load_obj()
+        return not (name in (SHINKEN_LOGGER_NAME, logging.getLogger(SHINKEN_LOGGER_NAME).name) or
                     name.startswith(SHINKEN_LOGGER_NAME + '.'))
 
 
