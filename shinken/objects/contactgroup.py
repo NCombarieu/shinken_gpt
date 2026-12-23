@@ -31,6 +31,7 @@ from .itemgroup import Itemgroup, Itemgroups
 
 from shinken.property import IntegerProp, StringProp
 from shinken.log import logger
+from shinken.util import uniq
 
 
 class Contactgroup(Itemgroup):
@@ -136,7 +137,7 @@ class Contactgroups(Itemgroups):
                     cg.add_string_unknown_member(mbr)
 
             # Make members uniq
-            new_mbrs = list(set(new_mbrs))
+            new_mbrs = uniq(new_mbrs)
 
             # We find the id, we replace the names
             cg.replace_members(new_mbrs)

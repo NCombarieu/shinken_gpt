@@ -24,7 +24,7 @@
 
 from .item import Item, Items
 
-from shinken.util import strip_and_uniq
+from shinken.util import strip_and_uniq, uniq
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp
 from shinken.log import logger, naglog_result
 
@@ -255,7 +255,7 @@ class Contacts(Items):
                           (i.__class__.my_type, i.get_name(), nw_name)
                     i.configuration_errors.append(err)
             # Get the list, but first make elements uniq
-            i.notificationways = list(set(new_notificationways))
+            i.notificationways = uniq(new_notificationways)
 
     def late_linkify_c_by_commands(self, commands):
         for i in self:

@@ -25,6 +25,7 @@
 
 from shinken.property import StringProp, IntegerProp
 from shinken.log import logger
+from shinken.util import uniq
 
 from .itemgroup import Itemgroup, Itemgroups
 
@@ -151,14 +152,14 @@ class Servicegroups(Itemgroups):
                 seek += 1
 
             # Make members uniq
-            new_mbrs = list(set(new_mbrs))
+            new_mbrs = uniq(new_mbrs)
 
             # We find the id, we replace the names
             sg.replace_members(new_mbrs)
             for s in sg.members:
                 s.servicegroups.append(sg)
                 # and make this uniq
-                s.servicegroups = list(set(s.servicegroups))
+                s.servicegroups = uniq(s.servicegroups)
 
     # Add a service string to a service member
     # if the service group do not exist, create it

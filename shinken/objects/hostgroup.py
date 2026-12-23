@@ -26,6 +26,7 @@ from .itemgroup import Itemgroup, Itemgroups
 from shinken.util import get_obj_name
 from shinken.property import StringProp, IntegerProp
 from shinken.log import logger
+from shinken.util import uniq
 
 
 class Hostgroup(Itemgroup):
@@ -141,7 +142,7 @@ class Hostgroups(Itemgroups):
                         hg.add_string_unknown_member(mbr)
 
             # Make members uniq
-            new_mbrs = list(set(new_mbrs))
+            new_mbrs = uniq(new_mbrs)
 
             # We find the id, we replace the names
             hg.replace_members(new_mbrs)
@@ -150,7 +151,7 @@ class Hostgroups(Itemgroups):
             for h in hg.members:
                 h.hostgroups.append(hg)
                 # and be sure we are uniq in it
-                h.hostgroups = list(set(h.hostgroups))
+                h.hostgroups = uniq(h.hostgroups)
 
     # More than an explode function, but we need to already
     # have members so... Will be really linkify just after

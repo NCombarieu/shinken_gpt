@@ -491,13 +491,17 @@ def nighty_five_percent(t):
 
 
 # #################### Cleaning ##############
+def uniq(tab):
+    """Remove the duplicates of a list and keep its order.
+
+    The order of a set changes at each start, and with it the order of what the
+    administrator wrote in the configuration.
+    """
+    return list(dict.fromkeys(tab))
+
+
 def strip_and_uniq(tab):
-    new_tab = set()
-    for elt in tab:
-        val = elt.strip()
-        if (val != ''):
-            new_tab.add(val)
-    return list(new_tab)
+    return uniq(val for val in (elt.strip() for elt in tab) if val)
 
 
 # ################### Pattern change application (mainly for host) #######

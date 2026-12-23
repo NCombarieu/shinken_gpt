@@ -35,7 +35,7 @@ from shinken.commandcall import CommandCall
 from shinken.property import (StringProp, ListProp, BoolProp,
                               IntegerProp, ToGuessProp, PythonizeError)
 from shinken.brok import Brok
-from shinken.util import strip_and_uniq, is_complex_expr
+from shinken.util import strip_and_uniq, uniq, is_complex_expr
 from shinken.acknowledge import Acknowledge
 from shinken.comment import Comment
 from shinken.log import logger
@@ -1028,7 +1028,7 @@ class Items(object):
         for t in item.templates:
             all_tags.append(t.name)
             all_tags.extend(self.get_all_tags(t))
-        return list(set(all_tags))
+        return uniq(all_tags)
 
 
     def linkify_item_templates(self, item):
@@ -1249,7 +1249,7 @@ class Items(object):
                                                                                     i.get_name())
                             i.configuration_errors.append(err)
                 # Get the list, but first make elements uniq
-                i.contacts = list(set(new_contacts))
+                i.contacts = uniq(new_contacts)
 
 
     # Make link between an object and its escalations
@@ -1509,23 +1509,19 @@ class Items(object):
         # Expands host names
         hname = getattr(item, "host_name", '')
         hnames_list.extend([n.strip() for n in hname.split(',') if n.strip()])
-        hnames = set()
+        hnames = {}  # used as a set that keeps the order
 
         for h in hnames_list:
             # If the host start with a !, it's to be removed from
             # the hostgroup get list
             if h.startswith('!'):
-                hst_to_remove = h[1:].strip()
-                try:
-                    hnames.remove(hst_to_remove)
-                except KeyError:
-                    pass
+                hnames.pop(h[1:].strip(), None)
             elif h == '*':
-                [hnames.add(h.host_name) for h in hosts.items.values()
-                 if getattr(h, 'host_name', '')]
+                hnames.update((h.host_name, None) for h in hosts.items.values()
+                              if getattr(h, 'host_name', ''))
             # Else it's a host to add, but maybe it's ALL
             else:
-                hnames.add(h)
+                hnames[h] = None
 
         item.host_name = ','.join(hnames)
 

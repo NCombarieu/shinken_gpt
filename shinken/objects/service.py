@@ -42,7 +42,7 @@ from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
 
 from shinken.autoslots import AutoSlots
-from shinken.util import strip_and_uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
+from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
     is_complex_expr
@@ -1676,7 +1676,7 @@ class Services(Items):
                 duplicate_for_hosts.append(hname)
 
         # remove duplicate items from duplicate_for_hosts:
-        duplicate_for_hosts = list(set(duplicate_for_hosts))
+        duplicate_for_hosts = uniq(duplicate_for_hosts)
 
         # Ok now we clean the duplicate_for_hosts with all hosts
         # of the not
@@ -1860,8 +1860,7 @@ class Services(Items):
             self.explode_contact_groups_into_contacts(s, contactgroups)
 
             hnames = getattr(s, "host_name", '')
-            hnames = list(set([n.strip() for n in hnames.split(',') if n.strip()]))
-            # hnames = strip_and_uniq(hnames)
+            hnames = strip_and_uniq(hnames.split(','))
             # We will duplicate if we have multiple host_name
             # or if we are a template (so a clean service)
             if len(hnames) == 1:
