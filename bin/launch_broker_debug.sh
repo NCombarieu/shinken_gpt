@@ -31,4 +31,4 @@ ETC="$DIR"/../etc
 DEBUG_PATH="/tmp/broker.debug"
 
 echo "Launching Broker (which exports all data) in debug mode to the file $DEBUG_PATH"
-"$BIN"/shinken-broker.py -d -c "$ETC"/daemons/brokerd.ini --debug "$DEBUG_PATH" --profile /tmp/broker.profile
+"$BIN"/shinken-broker.py -d -c "$ETC"/daemons/brokerd.ini --debugfile "$DEBUG_PATH" --profile /tmp/broker.profile

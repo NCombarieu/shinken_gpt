@@ -39,4 +39,4 @@ echo "Launching Arbiter (which reads configuration and dispatches it) " \
 
 "$BIN"/shinken-arbiter.py -d \
     -c "$ETC"/shinken.cfg \
-    --debug "$DEBUG_PATH" -p /tmp/arbiter.profile
+    --debugfile "$DEBUG_PATH" -p /tmp/arbiter.profile

@@ -744,11 +744,7 @@ class Broker(BaseSatellite):
         try:
             self.load_config_file()
 
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             for line in self.get_header():
                 logger.info(line)

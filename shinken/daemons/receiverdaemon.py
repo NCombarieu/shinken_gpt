@@ -374,11 +374,7 @@ class Receiver(Satellite):
         try:
             self.load_config_file()
 
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             # Look if we are enabled or not. If ok, start the daemon mode
             self.look_for_early_exit()

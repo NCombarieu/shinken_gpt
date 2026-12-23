@@ -576,18 +576,14 @@ class Arbiter(Daemon):
     # Main loop function
     def main(self):
         try:
-            # Setting log level
-            logger.setLevel('INFO')
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level('INFO')
 
             # Log will be broks
             for line in self.get_header():
                 logger.info(line)
 
             self.load_config_file()
-            logger.setLevel(self.log_level)
+            self.init_log_level(self.log_level)
             # Maybe we are in a migration phase. If so, we will bailout here
             if self.migrate:
                 self.go_migrate()

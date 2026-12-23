@@ -12,46 +12,8 @@ import logging
 from pathlib import Path
 from typing import Optional, Tuple
 
-from shinken.bin import VERSION
+from shinken.log import logger
 from shinken.structured_logging import setup_logging
-
-
-def add_common_options(parser: optparse.OptionParser) -> None:
-    """Add common options to a daemon's option parser.
-
-    Args:
-        parser: optparse.OptionParser instance to add options to
-    """
-    parser.add_option(
-        '-d', '--daemon',
-        action='store_true',
-        dest='is_daemon',
-        help='Run in daemon mode (fork to background)'
-    )
-    parser.add_option(
-        '--verbose',
-        action='store_true',
-        dest='verbose',
-        help='Enable verbose output (DEBUG level)'
-    )
-    parser.add_option(
-        '--debug',
-        action='store_true',
-        dest='debug',
-        help='Enable debug output (very verbose)'
-    )
-    parser.add_option(
-        '--json-logs',
-        action='store_true',
-        dest='json_logs',
-        help='Output structured JSON logs (for log aggregation)'
-    )
-    parser.add_option(
-        '--logfile',
-        dest='log_file',
-        metavar='FILE',
-        help='Log file path (default: log to stderr only)'
-    )
 
 
 LOGGING_OPTION_DESTS = ('verbose', 'debug', 'json_logs', 'log_file')
@@ -60,9 +22,9 @@ LOGGING_OPTION_DESTS = ('verbose', 'debug', 'json_logs', 'log_file')
 def add_logging_options(parser: optparse.OptionParser) -> None:
     """Add logging controls without reintroducing daemon-specific parsers."""
     parser.add_option('--verbose', action='store_true', default=False,
-                      help='Enable informational logging')
+                      help='Log at INFO level on the console, whatever log_level is')
     parser.add_option('--debug', action='store_true', default=False,
-                      help='Enable debug logging')
+                      help='Log at DEBUG level on the console and in the log files')
     parser.add_option('--json-logs', action='store_true', default=False,
                       help='Emit structured JSON logs')
     parser.add_option('--logfile', dest='log_file', metavar='FILE', default=None,
@@ -92,13 +54,12 @@ def setup_logging_from_options(
     Returns:
         Configured logger
     """
-    # Determine log level from verbosity
-    if options.debug:
-        level = 'DEBUG'
-    elif options.verbose:
-        level = 'INFO'
-    else:
-        level = 'WARNING'
+    level = 'WARNING'
+    if options.debug or options.verbose:
+        level = 'DEBUG' if options.debug else 'INFO'
+        # The daemon will read log_level later, and this is the one that wins
+        logger.forced_level = level
+        logger.setLevel(level)
 
     # Convert log_file to Path if provided
     log_file = None

@@ -51,6 +51,6 @@ OPTIONS
   -m MIGRATE, --migrate=MIGRATE             Migrate the raw configuration read from the arbiter to another module. --> VERY EXPERIMENTAL!
   -n ARB_NAME, --name=ARB_NAME              Give the arbiter name to use. Optionnal, will use the hostaddress if not provide to find it.
   --verbose                                 Log at INFO level on the console
-  --debug                                   Log at DEBUG level on the console
+  --debug                                   Log at DEBUG level on the console and in the log files
   --json-logs                               Emit one JSON object per log line (for log aggregation)
   --logfile=FILE                            Also write the logs to *FILE*

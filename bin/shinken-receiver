@@ -72,8 +72,7 @@ def main():
                       dest="do_replace",
                       help="Replace previous running receiver")
     parser.add_option('--debugfile', dest='debug_file',
-                      help=("Debug file. Default: not used "
-                            "(why debug a bug free program? :) )"))
+                      help="Log at DEBUG level, and write the logs in this file too")
     add_logging_options(parser)
     opts, args = parser.parse_args()
     setup_logging_from_options('shinken-receiver', opts)

@@ -31,4 +31,4 @@ ETC="$DIR"/../etc
 DEBUG_PATH="/tmp/poller.debug"
 
 echo "Launching Poller (which launches checks) in debug mode to the file $DEBUG_PATH"
-"$BIN"/shinken-poller.py -d -c "$ETC"/daemons/pollerd.ini --debug "$DEBUG_PATH" --profile /tmp/poller.profile
+"$BIN"/shinken-poller.py -d -c "$ETC"/daemons/pollerd.ini --debugfile "$DEBUG_PATH" --profile /tmp/poller.profile

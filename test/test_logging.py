@@ -468,6 +468,9 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
         for handler in logger.handlers:
             if isinstance(handler, Collector) or isinstance(handler, BrokHandler):
                 self.assertEqual(handler.level, INFO)
+            elif isinstance(handler, logging.FileHandler):
+                # All that the logger lets through, as when the file comes after the level
+                self.assertEqual(handler.level, NOTSET)
             else:
                 self.assertEqual(handler.level, ERROR)
         logfile = NamedTemporaryFile("w", delete=False)

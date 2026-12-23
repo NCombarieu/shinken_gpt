@@ -126,14 +126,18 @@ class Log(logging.Logger):
     def __init__(self, name="Shinken", level=NOTSET, log_set=False):
         logging.Logger.__init__(self, name, level)
         self.requested_level = level
+        # The one of the command line, if any
+        self.forced_level = None
         # Bounded: no memory leak please
         self.pre_log_buffer = deque(maxlen=500)
         self.log_set = log_set
 
 
     def setLevel(self, level):
-        """ Set level of logger and handlers.
-        The logger need the lowest level (see link above)
+        """ Set the level asked for by log_level or by the command line.
+
+        It is the one of the console. The broks and the files never get less than INFO: this
+        history is looked for once the problem is there. They get DEBUG when asked for.
         """
         if not isinstance(level, int):
             level = getattr(logging, level, None)
@@ -144,11 +148,9 @@ class Log(logging.Logger):
         # Never above INFO, for the brok handler. The method of the parent also forgets
         # the answers that isEnabledFor() keeps in its cache
         logging.Logger.setLevel(self, min(level, logging.INFO))
-        # Only set level to file and/or console handler
         for handler in self.handlers:
-            if isinstance(handler, BrokHandler):
-                continue
-            handler.setLevel(level)
+            if not isinstance(handler, (BrokHandler, FileHandler)):
+                handler.setLevel(level)
 
 
     def load_obj(self, object, name_=None):
@@ -206,6 +208,17 @@ class Log(logging.Logger):
 
         # Todo : Do we need this now we use logging?
         return handler.stream.fileno()
+
+
+    def register_debug_file(self, path):
+        """ Write all the messages in this file too, from the first one """
+        handler = FileHandler(path, 'w')
+        handler.setFormatter(defaultFormatter_named)
+        self.addHandler(handler)
+        # The other messages kept until now are still to be logged
+        for record, already_logged in self.pre_log_buffer:
+            if already_logged:
+                handler.handle(record)
 
 
     def set_human_format(self, on=True):

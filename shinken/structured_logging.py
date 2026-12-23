@@ -84,6 +84,17 @@ class _NotShinkenFilter(logging.Filter):
                     name.startswith(SHINKEN_LOGGER_NAME + '.'))
 
 
+class _RequestedLevelFilter(_NotShinkenFilter):
+    """Reject the records of the ``Shinken`` logger under its log level.
+
+    The logger itself lets more go through, for its log files and the broks.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        shinken_logger = logging.getLogger(SHINKEN_LOGGER_NAME)
+        return super().filter(record) or record.levelno >= shinken_logger.requested_level
+
+
 def _remove_shinken_console_handlers() -> None:
     """Remove the legacy console handlers of the ``Shinken`` logger."""
     from shinken.log import ColorStreamHandler
@@ -122,11 +133,12 @@ def setup_logging(
     # to the root logger: without care every line would be printed twice.
     # - human format: the root console handler ignores Shinken records;
     # - JSON format: the legacy console handler is removed so that JSON is
-    #   the only console output.
+    #   the only console output, at the level that the legacy one would have.
     console_handler = StreamHandler(sys.stderr)
     console_handler.setFormatter(formatter)
     if json_format:
         _remove_shinken_console_handlers()
+        console_handler.addFilter(_RequestedLevelFilter())
     else:
         console_handler.addFilter(_NotShinkenFilter())
     root_logger.addHandler(console_handler)

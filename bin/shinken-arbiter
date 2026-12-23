@@ -86,8 +86,7 @@ def main():
                       dest="do_replace",
                       help="Replace previous running arbiter")
     parser.add_option('--debugfile', dest='debug_file',
-                      help=("Debug file. Default: not used "
-                            "(why debug a bug free program? :) )"))
+                      help="Log at DEBUG level, and write the logs in this file too")
     parser.add_option("-v", "--verify-config",
                       dest="verify_only", action="store_true",
                       help="Verify config file and exit")

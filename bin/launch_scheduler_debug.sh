@@ -31,4 +31,4 @@ ETC="$DIR"/../etc
 DEBUG_PATH="/tmp/scheduler.debug"
 
 echo "Launching Scheduler (that is only in charge of scheduling) in debug mode to the file $DEBUG_PATH"
-"$BIN"/shinken-scheduler.py -d -c "$ETC"/daemons/schedulerd.ini --debug "$DEBUG_PATH"  --profile /tmp/scheduler.profile
+"$BIN"/shinken-scheduler.py -d -c "$ETC"/daemons/schedulerd.ini --debugfile "$DEBUG_PATH"  --profile /tmp/scheduler.profile

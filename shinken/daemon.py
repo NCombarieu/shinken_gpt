@@ -531,6 +531,25 @@ class Daemon(object):
             logger.error("Got an error unlinking our pidfile: %s", e)
 
 
+    # The command line wins over the log_level of the configuration
+    def init_log_level(self, level):
+        if self.debug:
+            level = 'DEBUG'
+        elif logger.forced_level is not None:
+            level = logger.forced_level
+        logger.setLevel(level)
+
+
+    # When we go in the background, daemonize() redirects our outputs to this file
+    def register_debug_file(self):
+        if self.debug_file and not self.is_daemon:
+            try:
+                logger.register_debug_file(self.debug_file)
+            except OSError as exp:
+                logger.error("Opening the debug file '%s' failed with '%s'", self.debug_file, exp)
+                sys.exit(2)
+
+
     # Look if we need a local log or not
     def register_local_log(self):
         # The arbiter doesn't have such attribute
@@ -810,12 +829,9 @@ class Daemon(object):
         if use_pyro:
             self.setup_pyro_daemon()
 
-        # Setting log level
-        logger.setLevel(self.log_level)
-        # Force the debug level if the daemon is said to start with such level
-        if self.debug:
-            logger.setLevel('DEBUG')
+        self.init_log_level(self.log_level)
 
+        self.register_debug_file()
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
