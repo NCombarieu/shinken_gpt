@@ -87,7 +87,7 @@ class FakeDaemon:
             if isinstance(conf, bytes):  # the whole configuration, for a spare arbiter
                 pass
             elif 'instance_name' in conf:  # a scheduler has only one
-                self.managed = {0: conf['push_flavor']}
+                self.managed = {conf['instance_id']: conf['push_flavor']}
             else:
                 self.managed.update({cfg_id: sched['push_flavor']
                                      for cfg_id, sched in conf['schedulers'].items()})

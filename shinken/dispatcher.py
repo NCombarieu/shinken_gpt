@@ -178,6 +178,12 @@ class Dispatcher:
                 # print "Arb", arb.get_name(), "alive?", arb.alive, arb.__dict__
 
 
+    # A configuration stays where it already runs, so nothing can move before each
+    # scheduler was asked, once at least: the silent ones make us wait some turns
+    def are_schedulers_known(self):
+        return all(sched.last_check != 0 for sched in self.schedulers)
+
+
     # Check if all active items are still alive
     # the result goes into self.dispatch_ok
     # TODO: finish need conf
@@ -323,6 +329,9 @@ class Dispatcher:
     # Bad dispatch: a link that has a conf but I do not allow this
     # so I ask it to wait a new conf and stop kidding.
     def check_bad_dispatch(self):
+        if not self.are_schedulers_known():
+            return
+
         for elt in self.elements:
             if hasattr(elt, 'conf'):
                 # If element has a conf, I do not care, it's a good dispatch
@@ -454,6 +463,9 @@ class Dispatcher:
     # Manage the dispatch
     # REF: doc/shinken-conf-dispatching.png (3)
     def dispatch(self):
+        if not self.are_schedulers_known():
+            return
+
         # Ok, we pass at least one time in dispatch, so now errors are True errors
         self.first_dispatch_done = True
 

@@ -29,7 +29,8 @@ timeout, 3 seconds here.
 import time
 import unittest
 
-from fake_satellites import ARBITERS, CONTACT, HOSTS, TIMEOUT, FakeSatellitesTest, daemon
+from fake_satellites import (ARBITERS, CONTACT, HOSTS, SATELLITES, TIMEOUT, FakeDaemon,
+                             FakeSatellitesTest, daemon)
 
 PORTS = {'scheduler': 7768, 'reactionner': 7769, 'poller': 7771, 'broker': 7772}
 
@@ -101,6 +102,59 @@ class TestLostMachine(TwoMachines):
             if 'arbiter' not in link.get_name():
                 with self.subTest(link.get_name()):
                     self.assertLess(time.time() - link.last_check, 5 * 5 * len(PORTS))
+
+
+class TestSilentSchedulers(FakeSatellitesTest):
+    """The other schedulers must keep what they run when an arbiter takes the lead"""
+
+    objects = (HOSTS + CONTACT + ARBITERS + daemon('scheduler', 'scheduler-1', 7768)
+               + daemon('scheduler', 'scheduler-2', 7768) + daemon('scheduler', 'scheduler-3', 7768)
+               + daemon('scheduler', 'scheduler-4', 7768, spare=1) + SATELLITES)
+
+    def who(self):
+        """Scheduler -> its configurations"""
+        return {name: list(fake.managed) for name, fake in self.daemons.items()
+                if name.startswith('scheduler') and not fake.error}
+
+    def setUp(self):
+        super().setUp()
+        self.tick(3)
+        # An earlier failure: the spare has the configuration of scheduler-3, that is idle
+        lost, = self.daemons['scheduler-3'].managed
+        self.kill('scheduler-3')
+        self.tick(65)
+        self.start('scheduler-3')
+        self.tick(65)
+        self.before = self.who()
+        self.assertEqual(([lost], []), (self.before['scheduler-4'], self.before['scheduler-3']))
+
+    def check_nothing_moves(self, *silent):
+        for name in silent:
+            self.daemons[name].error = TIMEOUT
+        self.start_arbiter('arbiter-spare')
+        FakeDaemon.journal.clear()
+        self.tick(20)
+        after = self.who()
+        self.assertEqual({name: confs for name, confs in self.before.items()
+                          if confs and name not in silent},
+                         {name: confs for name, confs in after.items() if name != 'scheduler-3'})
+        # The idle one works for one of the silent ones
+        self.assertIn(after['scheduler-3'], [self.before[name] for name in silent])
+        self.assertNotIn('wait_new_conf', [path for _, path in FakeDaemon.journal])
+
+    def test_one_silent_scheduler(self):
+        self.check_nothing_moves('scheduler-1')
+
+    def test_two_silent_schedulers(self):
+        self.check_nothing_moves('scheduler-1', 'scheduler-2')
+
+    def test_first_dispatch_does_not_wait_for_ever(self):
+        """Each silent scheduler is only asked once before it"""
+        for name in ('scheduler-1', 'scheduler-2', 'scheduler-3'):
+            self.daemons[name].error = TIMEOUT
+        self.start_arbiter('arbiter-spare')
+        self.assertLess(self.tick_until(
+            lambda: self.link('scheduler-4').conf is not None, 60), 15)
 
 
 if __name__ == '__main__':
