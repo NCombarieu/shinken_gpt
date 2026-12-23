@@ -30,18 +30,31 @@ import traceback
 from shinken.log import logger
 
 
+DEFAULT_STATSD_TYPES = ('system', 'object', 'queue', 'perf')
+
+# Seconds between two looks for the address of the statsd server
+RESOLUTION_INTERVAL = 60
+
+
 class Stats(object):
     def __init__(self):
         self.name = ''
         self.type = ''
         self.app = None
+        self.statsd_host = 'localhost'
+        self.statsd_port = 8125
+        self.statsd_prefix = 'shinken'
+        self.statsd_enabled = False
         self.statsd_interval = 5
-        self.statsd_types = ['system', 'queue', 'perf']
-        self.statsd_sock = None
-        self.statsd_addr = None
-        self.statsd_types = 'system,object,queue,perf'
+        self.statsd_types = DEFAULT_STATSD_TYPES
         self.statsd_pattern = None
+        self.statsd_sock = None
+        # None: nothing is sent
+        self.statsd_addr = None
+        self.statsd_problem = ''
+        self.next_resolution = 0
         self.name_cache = {}
+        self.wake_up_harvester = threading.Event()
 
 
     def launch_harvester_thread(self):
@@ -61,35 +74,50 @@ class Stats(object):
         self.statsd_prefix = statsd_prefix
         self.statsd_enabled = statsd_enabled
         self.statsd_interval = statsd_interval
+        self.statsd_types = DEFAULT_STATSD_TYPES
         if statsd_types is not None:
             self.statsd_types = [t.strip() for t in statsd_types.split(",") if t.strip()]
-        if statsd_pattern is not None:
-            self.statsd_pattern = statsd_pattern
+        self.statsd_pattern = statsd_pattern or None
         self.name_cache = {}
 
-        if self.statsd_enabled:
-            logger.debug('Loading statsd communication with %s:%s.%s',
-                         self.statsd_host, self.statsd_port, self.statsd_prefix)
-            self.load_statsd()
-
-
-    # Tells whether statsd is enabled and stats should be sent
-    def is_statsd_enabled(self):
-        return (self.statsd_sock is not None and
-                self.name and
-                self.app is not None)
+        # The harvester thread looks for the address, see load_statsd
+        self.statsd_addr = None
+        self.statsd_problem = ''
+        self.next_resolution = 0
+        self.wake_up_harvester.set()
 
 
     # Let be crystal clear about why I don't use the statsd lib in python: it's crappy.
     # how guys did you fuck this up to this point? django by default for the conf?? really?...
     # So raw socket are far better here
     def load_statsd(self):
+        """Look for the address of the statsd server.
+
+        Only the harvester thread does it: a name server that does not answer
+        would block the main loop of the daemon for a long time. It is done
+        again from time to time, because the server may not be there yet or may
+        come back with another address.
+        """
+        host, port = self.statsd_host, self.statsd_port
         try:
-            self.statsd_addr = (socket.gethostbyname(self.statsd_host), self.statsd_port)
-            self.statsd_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        except (socket.error, socket.gaierror) as exp:
-            logger.error('Cannot create statsd socket: %s' % exp)
+            if not 0 < port < 65536:
+                raise ValueError('the port %s is not between 1 and 65535' % port)
+            address = (socket.gethostbyname(host), port)
+            if self.statsd_sock is None:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                # Better lose a metric than wait for a network that is down
+                sock.setblocking(False)
+                self.statsd_sock = sock
+        except (OSError, ValueError) as exp:
+            # Once by problem. An address found before is kept
+            if str(exp) != self.statsd_problem:
+                self.statsd_problem = str(exp)
+                logger.error('Cannot send the metrics to the statsd server %s:%s: %s',
+                             host, port, exp)
             return
+        if (host, port) == (self.statsd_host, self.statsd_port):
+            self.statsd_problem = ''
+            self.statsd_addr = address
 
 
     # Calculates a complete metric name from prefix or pattern
@@ -97,81 +125,85 @@ class Stats(object):
     # As formatting may involve extra CPU, we cache the calculated metric
     # name to speed next calls.
     def get_metric_name(self, name):
-        if name not in self.name_cache:
-            if self.statsd_pattern is not None:
-                try:
-                    self.name_cache[name] = self.statsd_pattern.format(
-                        metric=name,
-                        name=self.name,
-                        service=self.type)
-                except Exception as e:
-                    logger.error("Failed to build metric name, check your "
-                                 "statsd_pattern parameter: %s" % e)
-            elif self.prefix:
-                self.name_cache[name] = "%s.%s" % (self.statsd_prefix, name)
-            else:
-                self.name_cache[name] = name
-        return self.name_cache[name]
+        metric_name = self.name_cache.get(name)
+        if metric_name is None:
+            metric_name = self.build_metric_name(name)
+            self.name_cache[name] = metric_name
+        return metric_name
+
+
+    def build_metric_name(self, name):
+        pattern = self.statsd_pattern
+        if pattern:
+            try:
+                return pattern.format(metric=name, name=self.name, service=self.type)
+            except (LookupError, ValueError, TypeError, AttributeError) as exp:
+                # Said once
+                self.statsd_pattern = None
+                logger.error("Failed to build metric name, check your statsd_pattern parameter "
+                             "'%s' (%s: %s). statsd_prefix is used instead",
+                             pattern, type(exp).__name__, exp)
+        if self.statsd_prefix:
+            return "%s.%s" % (self.statsd_prefix, name)
+        return name
 
 
     # Sends a metric to statsd daemon
-    def send_metric(self, packet):
+    def send_metric(self, k, value, unit, _type):
+        # The harvester thread can change it in the meantime
+        address = self.statsd_addr
+        if not (self.statsd_enabled and address and self.name and _type in self.statsd_types):
+            return
+        packet = '%s:%d|%s' % (self.get_metric_name(k), value, unit)
         try:
-            self.statsd_sock.sendto(packet, self.statsd_addr)
-        except (socket.error, socket.gaierror):
+            self.statsd_sock.sendto(packet.encode('utf-8'), address)
+        except (OSError, UnicodeError):
             # cannot send? ok not a huge problem here and cannot
             # log because it will be far too verbose :p
-            self.load_statsd()
+            pass
 
 
     # Will increment a counter key
     def incr(self, k, v, t):
-        if self.statsd_sock and self.name and t in self.statsd_types:
-            name = self.get_metric_name(k)
-            packet = '%s:%d|c' % (name, v)
-            self.send_metric(packet)
+        self.send_metric(k, v, 'c', t)
 
 
     # Will send a gauge value
     def gauge(self, k, v, t):
-        if self.statsd_sock and self.name and t in self.statsd_types:
-            name = self.get_metric_name(k)
-            packet = '%s:%d|g' % (name, v)
-            self.send_metric(packet)
+        self.send_metric(k, v, 'g', t)
 
 
     # Will increment a timer key, if None, start at 0
     def timing(self, k, v, t):
-        if self.statsd_sock and self.name and t in self.statsd_types:
-            name = self.get_metric_name(k)
-            # beware, we are sending ms here, v is in s
-            packet = '%s:%d|ms' % (name, v * 1000)
-            self.send_metric(packet)
+        # beware, we are sending ms here, v is in s
+        self.send_metric(k, v * 1000, 'ms', t)
 
 
     def harvester(self):
         while True:
             try:
-                if not self.is_statsd_enabled():
-                    time.sleep(self.statsd_interval)
-                    continue
-
-                # During daemon config load operation, some attributes may not
-                # have been initialized when we query stats_struct, so we
-                # ignore AttributeError.
-                try:
-                    metrics = self.app.get_internal_metrics()
-                except AttributeError:
-                    time.sleep(self.statsd_interval)
-                    continue
-
-                for metric in metrics:
-                    name, val, _type = metric
-                    self.gauge(name, val, _type)
+                if self.statsd_enabled:
+                    if self.statsd_addr is None or time.monotonic() >= self.next_resolution:
+                        self.next_resolution = time.monotonic() + RESOLUTION_INTERVAL
+                        self.load_statsd()
+                    self.send_internal_metrics()
             except Exception as e:
                 logger.error("Harvester: %s", str(e))
                 logger.debug(traceback.format_exc())
-            time.sleep(self.statsd_interval)
+            self.wake_up_harvester.wait(max(1, self.statsd_interval))
+            self.wake_up_harvester.clear()
+
+
+    def send_internal_metrics(self):
+        # During daemon config load operation, some attributes may not
+        # have been initialized when we query the metrics, so we
+        # ignore AttributeError.
+        try:
+            metrics = self.app.get_internal_metrics()
+        except AttributeError:
+            return
+        for (name, val, _type) in metrics:
+            self.gauge(name, val, _type)
 
 
 statsmgr = Stats()

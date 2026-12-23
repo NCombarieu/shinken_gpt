@@ -135,3 +135,22 @@ def test_raw_stats(kind, expected):
         assert expected.items() <= stats.items()
     else:
         assert stats == expected
+
+
+def test_metrics_read_while_the_scheduler_works():
+    """The statsd thread counts the checks without the lock of the main loop."""
+    sched = scheduler().sched
+
+    class CheckAddedMeanwhile:
+        @property
+        def status(self):
+            sched.checks["new-%d" % len(sched.checks)] = mock.Mock(status="scheduled")
+            return "zombie"
+
+    sched.checks = {number: CheckAddedMeanwhile() for number in range(3)}
+    for service in sched.services:
+        service.latency = 0
+    metrics = {name: value for (name, value, _type) in sched.get_internal_metrics()}
+    assert metrics["core.scheduler.checks.zombie"] == 3
+    assert metrics["core.scheduler.checks.inpoller"] == 0
+    assert metrics["core.scheduler.latency.max"] == 0

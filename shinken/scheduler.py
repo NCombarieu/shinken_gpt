@@ -26,6 +26,7 @@ import time
 import os
 import tempfile
 import traceback
+from collections import Counter
 from shinken.safepickle import SafeUnpickler
 
 import threading
@@ -1553,16 +1554,17 @@ class Scheduler(object):
             ('core.scheduler.comments.queue', len(self.comments), 'queue'),
         ]
 
-        # Queues
+        # Queues. The statsd thread is here while the main one changes the checks:
+        # only the copy is done in one go
+        states = Counter([c.status for c in list(self.checks.values())])
         for s in ("scheduled", "inpoller", "zombie", "timeout",
                   "waitconsume", "waitdep", "havetoresolvedep"):
-            count = len([c for c in self.checks.values() if c.status == s])
-            metrics.append(('core.scheduler.checks.%s' % s, count, 'queue'))
+            metrics.append(('core.scheduler.checks.%s' % s, states[s], 'queue'))
 
         # Latency
         latencies = [s.latency for s in self.services]
         lat_avg, lat_min, lat_max = nighty_five_percent(latencies)
-        if lat_min:
+        if lat_min is not None:
             metrics.append(('core.scheduler.latency.min', lat_min, 'queue'))
             metrics.append(('core.scheduler.latency.avg', lat_avg, 'queue'))
             metrics.append(('core.scheduler.latency.max', lat_max, 'queue'))
