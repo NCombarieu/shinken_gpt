@@ -24,6 +24,8 @@
 
 import base64
 import errno
+import gc
+import os
 from io import BytesIO
 
 import pickle
@@ -74,6 +76,12 @@ _client_defaults = {'shared_secret': '', 'ca_cert': ''}
 # Called about each second during a request, and more often when data is
 # exchanged. If it returns True, the request is abandoned: see abandon_requests_if
 _is_stopping = None
+
+# curl looks for the address of a daemon in a thread, and waits for the end of this thread
+# when the connection is freed. In a forked process (worker, external module) the thread
+# does not exist: the wait has no end, or the process crashes. So what the daemon left to
+# the garbage collector is never freed there
+os.register_at_fork(after_in_child=gc.freeze)
 
 _refusals = RateLimiter()
 _unverified = RateLimiter(period=24 * 3600)

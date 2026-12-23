@@ -24,6 +24,7 @@
 
 import os
 import errno
+import gc
 import stat
 import sys
 import time
@@ -783,6 +784,8 @@ class Daemon(object):
             self.write_pid(pid)
             os._exit(0)
 
+        # We go on alone, so the garbage left before the forks is for us: see http_client
+        gc.unfreeze()
         self.fpid.close()
         del self.fpid
         self.pid = os.getpid()
