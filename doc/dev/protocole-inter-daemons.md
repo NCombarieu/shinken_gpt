@@ -142,7 +142,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | 413 | `Request too large` | corps au-delà de la limite |
 | 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
 | 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
-| 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête ou vient de démarrer |
+| 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête, qui vient de démarrer, ou de secours. Le scheduler garde les actions, et réessaie après 5 secondes. |
 
 Côté client, tout échec lève `HTTPException`. `HTTPNobodyThere` (nom inconnu ou
 connexion refusée) permet à l'arbiter de réessayer aussitôt, et `HTTPAbandoned` dit que

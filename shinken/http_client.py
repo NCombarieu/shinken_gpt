@@ -57,6 +57,11 @@ class HTTPNobodyThere(HTTPException):
     stopped: the daemon is not only slow to answer, it does not run."""
 
 
+class HTTPNotReady(HTTPException):
+    """The daemon answers that it can not do it for now (error 503): it stops, or it has no
+    configuration. It did nothing with what we sent."""
+
+
 class HTTPSecretRefused(HTTPException):
     """The daemon answers, but it has not the same shared secret: it will not do anything
     for us before one of us is restarted with the right one."""
@@ -220,6 +225,8 @@ class HTTPClient(object):
         code = con.getinfo(pycurl.HTTP_CODE)
         if code == 200 and error is None:
             return response.getvalue()
+        if code == 503:
+            exception_class = HTTPNotReady
         if code == 401 and self.to_daemon:
             exception_class = HTTPSecretRefused
             error = '401, it refuses our shared secret'

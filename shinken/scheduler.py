@@ -44,12 +44,15 @@ from shinken.acknowledge import Acknowledge
 from shinken.log import logger
 from shinken.util import nighty_five_percent, get_memory
 from shinken.load import Load
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, HTTPNotReady
 from shinken.stats import statsmgr
 from shinken.misc.common import DICT_MODATTR
 
 class Scheduler(object):
     """Please Add a Docstring to describe the class here"""
+
+    # Seconds before we send actions again to a passive satellite that does not take them
+    PASSIVE_REFUSAL_DELAY = 5
 
     def __init__(self, scheduler_daemon):
         '''
@@ -862,13 +865,18 @@ class Scheduler(object):
         return res
 
 
-    # We should push actions to our passives satellites
+    # We should push actions to our passives satellites. Not at each turn to the ones that do
+    # not take them for now
     def push_actions_to_passives_satellites(self):
         for p in self.get_connected_passives('poller'):
+            if time.monotonic() < p.get('refuses_until', 0):
+                continue
             lst = self.get_to_run_checks(True, False, p['poller_tags'], worker_name=p['name'])
             self.push_actions(p, 'poller', lst, self.checks)
 
         for p in self.get_connected_passives('reactionner'):
+            if time.monotonic() < p.get('refuses_until', 0):
+                continue
             lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
                                          worker_name=p['name'])
             self.push_actions(p, 'reactionner', lst, self.actions)
@@ -876,13 +884,22 @@ class Scheduler(object):
 
     # Send the actions lst, that are copies of the ones in the queue, to the passive satellite p
     def push_actions(self, p, kind, lst, queue):
+        if not lst:
+            return
         logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
         try:
             p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
         except (HTTPExceptions, KeyError) as exp:
-            logger.warning("Cannot send %d actions to the %s %s: %s", len(lst), kind, p['name'],
-                           exp)
-            p['con'] = None
+            if isinstance(exp, HTTPNotReady):
+                # Said once: a spare one that waits for the death of the others is not a problem
+                if 'refuses_until' not in p:
+                    logger.info("The %s %s takes no action for now: it is a spare, it has just "
+                                "started, or it stops", kind, p['name'])
+                p['refuses_until'] = time.monotonic() + self.PASSIVE_REFUSAL_DELAY
+            else:
+                logger.warning("Cannot send %d actions to the %s %s: %s", len(lst), kind,
+                               p['name'], exp)
+                p['con'] = None
             # Nobody has them: without this they would wait for the check of the orphans
             for a in lst:
                 if a.id in queue:
@@ -890,6 +907,8 @@ class Scheduler(object):
                     queue[a.id].worker = 'none'
         else:
             self.nb_checks_send += len(lst)
+            if p.pop('refuses_until', None) is not None:
+                logger.info("The %s %s takes our actions now", kind, p['name'])
 
 
     def get_actions_from_passives_satellites(self):

@@ -23,13 +23,14 @@ convert it to ``str`` before unpickling, which lost every result.
 
 import pickle
 import queue
+from unittest import mock
 
 from http_test_server import http_daemon_serving
 from shinken_test import *
 from shinken.check import Check
 from shinken.daemons.pollerdaemon import Poller
 from shinken.eventhandler import EventHandler
-from shinken.http_client import HTTPClient, HTTPException
+from shinken.http_client import HTTPClient, HTTPException, HTTPNotReady
 from shinken.satellite import ISchedulers
 
 
@@ -143,6 +144,39 @@ class TestPassiveSatelliteReturns(ShinkenTest):
             self.sched.push_actions_to_passives_satellites()
             self.assertEqual(('scheduled', 'none'), (action.status, action.worker))
             self.assertEqual([None, None], [p['con'] for p in links.values()])
+
+    def test_spare_satellite(self):
+        """It refuses the actions while another one works: this is not a problem to report"""
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        chk = Check('scheduled', 'check_dummy', svc, 0)
+        links = self._links(HTTPNotReady('error 503'), b'')
+        spare, other = links[0]['con'], links[1]['con']
+        self.sched.pollers, self.sched.reactionners = links, {}
+        now = [1000]
+        with mock.patch('time.monotonic', lambda: now[0]):
+            for turn in range(20):
+                now[0] = 1000 + turn
+                chk.status = 'scheduled'
+                self.sched.checks = {chk.id: chk}
+                self.sched.push_actions_to_passives_satellites()
+                self.assertEqual(('inpoller', 'passive-1'), (chk.status, chk.worker))
+        self.assertEqual((4, 20), (len(spare.calls), len(other.calls)))
+        self.assertIsNotNone(links[0]['con'])
+        self.assertEqual([], self.get_log_match('WARNING'))
+        self.assertEqual(1, len(self.get_log_match('passive-0 takes no action for now')))
+        # The other one died, and the arbiter gave its job to the spare
+        spare.payload = None
+        now[0] += 5
+        chk.status = 'scheduled'
+        self.sched.push_actions_to_passives_satellites()
+        self.assertEqual([chk.id], [a.id for a in spare.pushed])
+        self.assertEqual(1, len(self.get_log_match('passive-0 takes our actions now')))
+
+    def test_nothing_to_send(self):
+        links = self._links(b'')
+        self.sched.pollers, self.sched.reactionners, self.sched.checks = links, {}, {}
+        self.sched.push_actions_to_passives_satellites()
+        self.assertEqual([], links[0]['con'].calls)
 
     def test_satellite_never_connected(self):
         links = self._links(b'')

@@ -187,6 +187,9 @@ poller est derrière un pare-feu qui interdit les connexions sortantes vers le
 scheduler. L'arbiter **et** le scheduler doivent alors joindre le port 7771 du
 poller. Un reactionner accepte aussi `passive 1`.
 
+Un poller passif de secours refuse le travail tant que les autres vivent. Le scheduler
+l'écrit une fois, `The poller … takes no action for now`, et essaie toutes les 5 secondes.
+
 ## Pour aller plus loin
 
 - [Performances](24-performances.md) : dimensionner pollers et workers.
