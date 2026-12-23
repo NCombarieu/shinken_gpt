@@ -126,6 +126,63 @@ class TestNamedPipe(unittest.TestCase):
                           '[1700000000] ENABLE_NOTIFICATIONS'],
                          [c.cmd_line for c in commands])
 
+    def test_removed_fifo(self):
+        """A script, or a cleanup, removes the FIFO: it is created again."""
+        self.module.open()
+        self.write(b'[1] LAST\n[1] HALF')
+        os.unlink(self.path)
+        self.assertEqual(1, self.module.do_loop_turn(timeout=1))
+        self.write(b'[1] NEW\n')
+        self.assertEqual(1, self.module.do_loop_turn(timeout=1))
+        self.assertEqual(['[1] LAST', '[1] NEW'], [c.cmd_line for c in self.received()])
+
+    def test_replaced_fifo(self):
+        """Another program created its own FIFO: a writer may already wait in open()."""
+        self.module.open()
+        os.unlink(self.path)
+        os.mkfifo(self.path)
+        inode = os.stat(self.path).st_ino
+        self.assertEqual(0, self.module.do_loop_turn(timeout=0))
+        self.assertEqual(inode, os.stat(self.path).st_ino)
+        self.write(b'[1] NEW\n')
+        self.assertEqual(1, self.module.do_loop_turn(timeout=1))
+
+    def test_fifo_replaced_by_a_file(self):
+        """echo > nagios.cmd, just after the FIFO was removed."""
+        self.module.open()
+        os.unlink(self.path)
+        with open(self.path, 'w') as handle:
+            handle.write('[1] FIRST\n\n[2] SECOND')
+        self.assertEqual(2, self.module.do_loop_turn(timeout=0))
+        self.assertEqual(['[1] FIRST', '[2] SECOND'], [c.cmd_line for c in self.received()])
+        self.assertTrue(stat.S_ISFIFO(os.stat(self.path).st_mode))
+
+    def test_fifo_replaced_by_something_else(self):
+        self.module.open()
+        os.unlink(self.path)
+        os.symlink('/etc/passwd', self.path)
+        self.assertEqual(0, self.module.do_loop_turn(timeout=0))
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.path).st_mode))
+        os.unlink(self.path)
+        os.mkdir(self.path)
+        self.assertEqual(0, self.module.do_loop_turn(timeout=0))
+        # No crash: main() tries again later
+        self.assertIsNone(self.module.fifo)
+        os.rmdir(self.path)
+        self.module.do_loop_turn(timeout=0)
+        self.write(b'[1] NEW\n')
+        self.assertEqual(1, self.module.do_loop_turn(timeout=1))
+
+    def test_stop_after_the_new_process(self):
+        """The arbiter starts a new process: the old one must not remove its FIFO."""
+        self.module.open()
+        new = make_module(self.path)
+        new.open()
+        self.module.do_stop()
+        self.assertTrue(os.path.exists(self.path))
+        new.do_stop()
+        self.assertFalse(os.path.exists(self.path))
+
     def test_stop_removes_the_fifo(self):
         self.module.open()
         self.module.do_stop()

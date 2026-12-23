@@ -139,13 +139,16 @@ class NamedPipe(BaseModule):
         # web interfaces and scripts of the shinken group rely on.
         os.chmod(self.pipe_path, 0o660)
 
+    def open_fifo(self):
+        self.fifo = os.open(self.pipe_path, os.O_RDONLY | os.O_NONBLOCK)
+        self._keepalive_fd = os.open(self.pipe_path, os.O_WRONLY | os.O_NONBLOCK)
+
     def open(self):
         """Create and open the FIFO; return the read file descriptor or None."""
         self.close()
         try:
             self.create_fifo()
-            self.fifo = os.open(self.pipe_path, os.O_RDONLY | os.O_NONBLOCK)
-            self._keepalive_fd = os.open(self.pipe_path, os.O_WRONLY | os.O_NONBLOCK)
+            self.open_fifo()
         except OSError as exp:
             logger.error("[NamedPipe] Cannot create the named pipe %s: %s",
                          self.pipe_path, exp)
@@ -153,6 +156,39 @@ class NamedPipe(BaseModule):
             return None
         logger.info("[%s] The named pipe '%s' is open", self.get_name(), self.pipe_path)
         return self.fifo
+
+    def is_replaced(self):
+        """Tell if ``pipe_path`` is not the FIFO that we read any more."""
+        try:
+            current = os.lstat(self.pipe_path)
+        except OSError:
+            return True
+        return not os.path.samestat(current, os.fstat(self.fifo))
+
+    def reopen(self):
+        """Read the commands of ``pipe_path`` again, after somebody removed or replaced it.
+
+        Return the commands of the regular file that a script created in place of the FIFO.
+        """
+        logger.warning("[NamedPipe] The named pipe %s was removed or replaced, opening it again",
+                       self.pipe_path)
+        self.close()
+        self.buffer = CommandBuffer()
+        lines = []
+        try:
+            mode = os.lstat(self.pipe_path).st_mode
+            if stat.S_ISFIFO(mode):
+                # Another program needs it, and maybe already waits for a reader
+                self.open_fifo()
+                return []
+            if stat.S_ISREG(mode):
+                with open(self.pipe_path, 'rb') as handle:
+                    lines = CommandBuffer().feed(handle.read(MAX_LINE_LENGTH) + b'\n')
+        except OSError as exp:
+            self.close()
+            logger.debug("[NamedPipe] Cannot use %s: %s", self.pipe_path, exp)
+        self.open()
+        return [ExternalCommand(line) for line in lines]
 
     def close(self):
         for attr in ('_keepalive_fd', 'fifo'):
@@ -194,9 +230,9 @@ class NamedPipe(BaseModule):
             logger.error("[NamedPipe] select() on %s failed: %s", self.pipe_path, exp)
             self.close()
             return 0
-        if not readable:
-            return 0
-        commands = self.get()
+        commands = self.get() if readable else []
+        if self.is_replaced():
+            commands += self.reopen()
         for command in commands:
             logger.debug("[NamedPipe] Got external command: %s", command.cmd_line)
             self.from_q.put(command)
@@ -219,10 +255,11 @@ class NamedPipe(BaseModule):
 
     def do_stop(self):
         """Close and remove the FIFO so that writers fail instead of blocking."""
-        self.close()
         try:
-            if stat.S_ISFIFO(os.lstat(self.pipe_path).st_mode):
+            # Not the one of the process that replaces us
+            if self.fifo is not None and not self.is_replaced():
                 os.unlink(self.pipe_path)
         except OSError:
             pass
+        self.close()
         logger.info("[%s] Named pipe %s closed", self.get_name(), self.pipe_path)
