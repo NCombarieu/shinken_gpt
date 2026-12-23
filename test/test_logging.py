@@ -24,6 +24,7 @@ Test shinken.logging
 """
 
 from __future__ import absolute_import
+import itertools
 import sys
 import os
 import time
@@ -98,6 +99,24 @@ class TestLevels(NoSetup, ShinkenTest):
         self.assertEqual(logger.level, min(CRITICAL, INFO))
 
 
+    def test_level_can_change_after_the_first_message(self):
+        # Python keeps the answers of isEnabledFor() in a cache
+        handler = StreamHandler(StringIO())
+        old_level = shinken_logger.requested_level
+        with patch.multiple(shinken_logger, handlers=[handler], propagate=False, log_set=True):
+            for level, wanted in ((INFO, ''), (DEBUG, 'message\n'), (INFO, 'message\n')):
+                shinken_logger.setLevel(level)
+                shinken_logger.debug('message')
+                self.assertEqual(level == DEBUG, shinken_logger.isEnabledFor(DEBUG))
+                self.assertEqual(wanted, handler.stream.getvalue())
+            shinken_logger.setLevel(old_level)
+
+    def test_loggers_of_the_libraries_are_ordinary_ones(self):
+        library = logging.getLogger('some library')
+        self.assertNotIsInstance(library, Log)
+        library.setLevel(WARNING)
+        self.assertEqual(WARNING, library.level)
+
     def test_load_obj_again_does_not_duplicate_the_broks(self):
         # A broker or a receiver calls it at each configuration
         logger = Log(name=None, log_set=True)
@@ -150,7 +169,6 @@ class LogCollectMixin:
         sh.setFormatter(defaultFormatter)
         logger.addHandler(sh)
         logger.load_obj(self._collector)
-        logger.pre_log_buffer = [] # reset the pre_log for several tests
         return logger
 
 
@@ -193,24 +211,110 @@ class LogCollectMixin:
         return loglist
 
 
+numbers = itertools.count()
+
+
+class RecordHandler(logging.Handler):
+    """Keep the records"""
+    def __init__(self):
+        logging.Handler.__init__(self)
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+    def messages(self):
+        return [record.getMessage() for record in self.records]
+
+
+def new_log():
+    """A logger like the one of the daemons, known by the logging module"""
+    logging.setLoggerClass(Log)
+    try:
+        log = logging.getLogger('test_logging %d' % next(numbers))
+    finally:
+        logging.setLoggerClass(logging.Logger)
+    log.name = 'Shinken'
+    return log
+
+
 class TestMessagesLoggedBeforeTheLogFile(unittest.TestCase):
+    """Messages of the daemon start, logged before its log file is open"""
+
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp()
+        os.close(fd)
+        self.addCleanup(os.remove, self.path)
+        self.log = new_log()
+        self.console = RecordHandler()
+        self.log.addHandler(self.console)
+
+    def register_local_log(self):
+        self.log.register_local_log(self.path)
+        self.addCleanup(self.log.handlers[-1].close)
+
+    def content(self):
+        with open(self.path) as f:
+            return f.read()
 
     def test_every_level_reaches_the_file(self):
-        """Messages of the daemon start, logged before its log file is open"""
-        log = Log('Shinken')
         levels = ('debug', 'info', 'warning', 'error', 'critical')
-        log.setLevel('DEBUG')
+        self.log.setLevel('DEBUG')
         for level in levels:
-            getattr(log, level)('early %s message', level)
-        fd, path = tempfile.mkstemp()
-        os.close(fd)
-        self.addCleanup(os.remove, path)
-        log.register_local_log(path)
-        with open(path) as f:
-            content = f.read()
-        log.handlers[0].close()
+            getattr(self.log, level)('early %s message', level)
+        self.register_local_log()
         for level in levels:
-            self.assertIn('%s: [Shinken] early %s message' % (level.upper(), level), content)
+            self.assertIn('%s: [Shinken] early %s message' % (level.upper(), level),
+                          self.content())
+
+    def test_nothing_is_logged_twice(self):
+        self.log.setLevel('INFO')
+        self.log.debug('detail')
+        self.log.info('hello')
+        self.assertEqual(['hello'], self.console.messages())
+        # The level read in the configuration
+        self.log.setLevel('DEBUG')
+        self.register_local_log()
+        self.assertEqual(['hello', 'detail'], self.console.messages())
+        self.assertEqual(2, len(self.content().splitlines()))
+        self.log.info('later')
+        self.assertEqual(['hello', 'detail', 'later'], self.console.messages())
+        self.assertEqual(3, len(self.content().splitlines()))
+
+    def test_without_log_file(self):
+        self.log.info('hello')
+        self.assertEqual([], self.console.messages())
+        self.log.setLevel('INFO')
+        self.log.flush_pre_log_buffer()
+        self.assertEqual(['hello'], self.console.messages())
+        self.assertFalse(self.log.isEnabledFor(DEBUG))
+
+    def test_time_is_the_one_of_the_message(self):
+        with patch('time.time', lambda: 1000.5), patch('time.time_ns', lambda: 1000500000000):
+            self.log.warning('hello')
+        self.register_local_log()
+        self.assertEqual('[1000] WARNING: [Shinken] hello\n', self.content())
+
+
+class TestCallerOfTheMessages(unittest.TestCase):
+    """What the JSON logs tell about the origin of a message"""
+
+    def test_caller(self):
+        handler = RecordHandler()
+        log = new_log()
+        log.addHandler(handler)
+        for level in ('debug', 'info', 'warning', 'error', 'critical', 'exception'):
+            getattr(log, level)('message')
+        log.setLevel(DEBUG)
+        log.flush_pre_log_buffer()
+        for level in ('debug', 'info', 'warning', 'error', 'critical', 'exception'):
+            getattr(log, level)('message')
+        with patch('shinken.log.logger', log):
+            naglog_result('info', 'message')
+        # exception() did not wait
+        self.assertEqual(13, len(handler.records))
+        for record in handler.records:
+            self.assertEqual(('test_logging', 'test_caller'), (record.module, record.funcName))
 
 
 class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):
@@ -288,7 +392,6 @@ class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -298,47 +401,39 @@ class TestDefaultLoggingMethods(NoSetup, ShinkenTest, LogCollectMixin):
         self.test_basic_logging_info()
 
 
+class Terminal(StringIO):
+    """The output of a daemon started by hand"""
+
+    def isatty(self):
+        return True
+
+
 class TestColorConsoleLogger(NoSetup, ShinkenTest, LogCollectMixin):
 
-    def test_basic_logging_info_colored(self):
-        return
-        shinken_logger.setLevel(INFO)
+    def _prepare_logging(self):
         self._collector = Collector()
-        sys.stdout = StringIO()
-        shinken_logger.handlers[0].stream = sys.stdout
+        sys.stdout = Terminal()
+        patcher = patch.object(shinken_logger, 'handlers', [ColorStreamHandler(sys.stdout)])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        shinken_logger.setLevel(INFO)
         shinken_logger.load_obj(self._collector)
-        if isinstance(shinken_logger.handlers[0], ColorStreamHandler):
-            self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
-        else:
-            self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO:\s+Some log-message$',
-                              r'^\[.+?\] INFO:\s+Some log-message$'])
+
+    def test_basic_logging_info_colored(self):
+        self._prepare_logging()
+        self.generic_tst(shinken_logger.info, 'Some log-message',
+                         [1, 1],
+                         [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
+                          r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
 
     def test_human_timestamp_format(self):
-        return
         "test output using the human timestamp format"
-        shinken_logger.setLevel(INFO)
-        self._collector = Collector()
-        sys.stdout = StringIO()
-        shinken_logger.handlers[0].stream = sys.stdout
-        shinken_logger.load_obj(self._collector)
+        self._prepare_logging()
         shinken_logger.set_human_format(True)
-        if isinstance(shinken_logger.handlers[0], ColorStreamHandler):
-            loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
-        else:
-            loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
-                             [1, 1],
-                             [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
-                              r'^\[.+?\] INFO: \[Shinken\] Some log-message$'])
-
-
+        loglist = self.generic_tst(shinken_logger.info, 'Some log-message',
+                         [1, 1],
+                         [r'^\[.+?\] INFO: \[Shinken\] Some log-message$',
+                          r'^\x1b\[95m\[.+?\] INFO: \[Shinken\] Some log-message\x1b\[0m$'])
         times = loglist[1][0].split(' INFO: ', 1)[0]
         _, time2 = times.rsplit('[', 1)
         time.strptime(time2.rsplit(']')[0], '%a %b %d %H:%M:%S %Y')
@@ -346,7 +441,6 @@ class TestColorConsoleLogger(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -374,6 +468,9 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
         for handler in logger.handlers:
             if isinstance(handler, Collector) or isinstance(handler, BrokHandler):
                 self.assertEqual(handler.level, INFO)
+            elif isinstance(handler, logging.FileHandler):
+                # All that the logger lets through, as when the file comes after the level
+                self.assertEqual(handler.level, NOTSET)
             else:
                 self.assertEqual(handler.level, ERROR)
         logfile = NamedTemporaryFile("w", delete=False)
@@ -453,7 +550,6 @@ class TestWithLocalLogging(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         "test output after switching of the human timestamp format"
         # ensure the human timestamp format is set, ...
         self.test_human_timestamp_format()
@@ -501,7 +597,6 @@ class TestNamedCollector(NoSetup, ShinkenTest, LogCollectMixin):
         logger.set_human_format(False)
 
     def test_reset_human_timestamp_format(self):
-        return
         # ensure human timestamp format is set and working
         self.test_human_timestamp_format()
         # turn of human timestamp format

@@ -146,7 +146,7 @@ class MacroResolver(Borg):
     # Return all macros of a string, so cut the $
     # And create a dict with it:
     # val: value, not set here
-    # type: type of macro, like class one, or ARGN one
+    # type = type of macro, like class one, or ARGN one
     def _get_macros(self, s):
         # if s in self.cache:
         #    return self.cache[s]
@@ -180,11 +180,8 @@ class MacroResolver(Borg):
         except AttributeError as exp:
             # Return no value
             return ''
-        except UnicodeError as exp:
-            if isinstance(value, str):
-                return unicode(value, 'utf8', errors='ignore')
-            else:
-                return ''
+        except UnicodeError:
+            return ''
 
 
     # The members of a group, like Nagios: host1,host2 or host1,service1,host2,service2

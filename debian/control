@@ -1,0 +1,79 @@
+Source: shinken
+Section: net
+Priority: optional
+Maintainer: Shinken Developers <shinken-devel@lists.sourceforge.net>
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-installsysusers,
+               python3 (>= 3.11),
+               python3-venv
+Standards-Version: 4.7.0
+Homepage: https://github.com/NCombarieu/shinken_gpt
+Rules-Requires-Root: no
+
+Package: shinken
+Architecture: any
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+         ${shinken:Python}
+Suggests: openssl
+Description: monitoring framework compatible with Nagios - common files
+ Shinken checks hosts and services with the plugins of Nagios, reads its
+ configuration files, and shares the work between six daemons on one or many
+ machines.
+ .
+ This package contains the code, its Python libraries, the modules, the scripts,
+ the account of the daemons, and the secret that they share, created by the
+ installation. It starts nothing: each daemon is in its own package.
+
+Package: shinken-arbiter
+Architecture: all
+Depends: ${misc:Depends},
+         shinken (= ${binary:Version})
+Description: monitoring framework compatible with Nagios - arbiter
+ The arbiter reads the configuration, cuts it into parts and sends them to the
+ other daemons. This package contains the configuration in /etc/shinken: one
+ machine needs it, two with a spare arbiter.
+
+Package: shinken-scheduler
+Architecture: all
+Depends: ${misc:Depends},
+         shinken (= ${binary:Version})
+Description: monitoring framework compatible with Nagios - scheduler
+ The scheduler plans the checks and the notifications of its hosts and services,
+ and computes their states.
+
+Package: shinken-poller
+Architecture: all
+Depends: ${misc:Depends},
+         monitoring-plugins-basic,
+         shinken (= ${binary:Version})
+Recommends: monitoring-plugins-standard,
+            nagios-nrpe-plugin
+Suggests: nagios-snmp-plugins,
+          sudo
+Description: monitoring framework compatible with Nagios - poller
+ The poller runs the checks that the schedulers give, with the monitoring
+ plugins.
+
+Package: shinken-reactionner
+Architecture: all
+Depends: ${misc:Depends},
+         shinken (= ${binary:Version})
+Description: monitoring framework compatible with Nagios - reactionner
+ The reactionner sends the notifications and runs the event handlers.
+
+Package: shinken-broker
+Architecture: all
+Depends: ${misc:Depends},
+         shinken (= ${binary:Version})
+Description: monitoring framework compatible with Nagios - broker
+ The broker gives the data of the monitoring to its modules: Livestatus for the
+ web interfaces, history of the states, status page.
+
+Package: shinken-receiver
+Architecture: all
+Depends: ${misc:Depends},
+         shinken (= ${binary:Version})
+Description: monitoring framework compatible with Nagios - receiver
+ The receiver takes the passive check results and the external commands, near
+ the machines which send them.

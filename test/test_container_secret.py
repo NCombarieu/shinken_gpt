@@ -15,9 +15,11 @@ ROLES = ("scheduler", "poller", "reactionner", "broker", "receiver", "arbiter")
 @pytest.fixture
 def container(tmp_path, monkeypatch):
     """Environment of the entrypoint, with daemons that show the secret they would use."""
-    for name in ("bin", "data", "etc"):
-        (tmp_path / name).mkdir()
+    for name in ("bin", "data", "etc/daemons"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "etc" / "shinken.cfg").touch()
     for role in ROLES:
+        (tmp_path / "etc" / "daemons" / ("%sd.ini" % role)).touch()
         daemon = tmp_path / "bin" / ("shinken-%s" % role)
         daemon.write_text('#!/bin/sh\necho "$SHINKEN_SHARED_SECRET_FILE"\n'
                           'cat "$SHINKEN_SHARED_SECRET_FILE"\n')
@@ -80,7 +82,21 @@ def test_the_image_receives_all_the_code():
     setup = configparser.ConfigParser()
     setup.read(ROOT / "setup.cfg")
     needed = setup["options"]["scripts"].split()
-    needed += [str(path.relative_to(ROOT)) for path in (ROOT / "shinken").rglob("*.py")]
+    for folder in ("shinken", "modules", "libexec", "cli", "containers"):
+        needed += [str(path.relative_to(ROOT)) for path in (ROOT / folder).rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts
+                   # Examples for the developers of modules
+                   and not path.relative_to(ROOT / folder).parts[0].startswith("dummy_")]
+    # A module added later must not disappear from the image because of its name
+    needed += ["shinken/misc/secretstore.py", "modules/vault/secrets.py"]
     assert "bin/shinken-secret" in needed
     assert [path for path in needed if is_ignored(path, patterns)] == []
-    assert is_ignored("etc/shared_secret", patterns)
+    assert is_ignored("modules/dummy_poller/module.py", patterns)
+
+
+@pytest.mark.parametrize("path", [
+    "etc/shared_secret", "shared_secret", "modules/shared_secret", "etc/resource.d/secrets.cfg",
+    "etc/certs/server.pem", "bin/server.key", "db.secret", "secrets/smtp", ".env"])
+def test_the_image_receives_no_secret(path):
+    lines = (ROOT / ".containerignore").read_text().splitlines()
+    assert is_ignored(path, [line for line in lines if line and not line.startswith("#")])

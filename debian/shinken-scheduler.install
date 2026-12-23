@@ -1,0 +1,4 @@
+etc/shinken/daemons/schedulerd.ini
+usr/bin/shinken-scheduler
+usr/lib/systemd/system/shinken-scheduler.service
+usr/share/man/man8/shinken-scheduler.8.gz

@@ -23,10 +23,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import fcntl
 import logging
 import sys
 import os
 import stat
+import time
+from collections import deque
 from logging import Handler, Formatter, StreamHandler, NOTSET, FileHandler
 from logging.handlers import TimedRotatingFileHandler
 
@@ -116,6 +119,42 @@ class ColorStreamHandler(StreamHandler):
             self.handleError(record)
 
 
+class LogFileHandler(TimedRotatingFileHandler):
+    """ A log file renamed at midnight, shared by a daemon and the processes it forked.
+
+    The first of them that logs after midnight renames the file, the others only have
+    to open the new one.
+    """
+
+    def __init__(self, path, when='midnight', backupCount=5):
+        TimedRotatingFileHandler.__init__(self, path, when, backupCount=backupCount)
+        # Not a pipe nor /dev/stdout
+        self.can_be_renamed = stat.S_ISREG(os.fstat(self.stream.fileno()).st_mode)
+
+
+    def shouldRollover(self, record):
+        # The method of the parent looks at the path twice. When another process renames the
+        # file in the meantime, it takes it for a special file and waits for the next day
+        return self.can_be_renamed and time.time() >= self.rolloverAt
+
+
+    def doRollover(self):
+        # A new descriptor: a lock on ours would be shared with the forked processes
+        with open(self.baseFilename, 'a') as current:
+            fcntl.flock(current, fcntl.LOCK_EX)
+            if self.stream and os.path.samestat(os.stat(self.baseFilename),
+                                                os.fstat(self.stream.fileno())):
+                TimedRotatingFileHandler.doRollover(self)
+            else:
+                if self.stream:
+                    self.stream.close()
+                self.stream = self._open()
+        # When it was not up to us to rename the file, the next time is still to compute
+        now = int(time.time())
+        if self.rolloverAt <= now:
+            self.rolloverAt = self.computeRollover(now)
+
+
 class Log(logging.Logger):
     """
     Shinken logger class, wrapping access to Python logging standard library.
@@ -125,13 +164,18 @@ class Log(logging.Logger):
     def __init__(self, name="Shinken", level=NOTSET, log_set=False):
         logging.Logger.__init__(self, name, level)
         self.requested_level = level
-        self.pre_log_buffer = []
+        # The one of the command line, if any
+        self.forced_level = None
+        # Bounded: no memory leak please
+        self.pre_log_buffer = deque(maxlen=500)
         self.log_set = log_set
 
 
     def setLevel(self, level):
-        """ Set level of logger and handlers.
-        The logger need the lowest level (see link above)
+        """ Set the level asked for by log_level or by the command line.
+
+        It is the one of the console. The broks and the files never get less than INFO: this
+        history is looked for once the problem is there. They get DEBUG when asked for.
         """
         if not isinstance(level, int):
             level = getattr(logging, level, None)
@@ -139,13 +183,12 @@ class Log(logging.Logger):
                 raise TypeError('log level must be an integer')
         # The one asked for: self.level can be lower
         self.requested_level = level
-        # Not very useful, all we have to do is no to set the level > info for the brok handler
-        self.level = min(level, logging.INFO)
-        # Only set level to file and/or console handler
+        # Never above INFO, for the brok handler. The method of the parent also forgets
+        # the answers that isEnabledFor() keeps in its cache
+        logging.Logger.setLevel(self, min(level, logging.INFO))
         for handler in self.handlers:
-            if isinstance(handler, BrokHandler):
-                continue
-            handler.setLevel(level)
+            if not isinstance(handler, (BrokHandler, FileHandler)):
+                handler.setLevel(level)
 
 
     def load_obj(self, object, name_=None):
@@ -179,16 +222,10 @@ class Log(logging.Logger):
 
         Add logging to a local log-file.
 
-        The file will be rotated once a day
+        The file will be rotated once a day, see LogFileHandler
         """
         self.log_set = True
-        # Todo : Create a config var for backup count
-        if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
-            # We don't have a regular file here. Rotate may fail
-            # It can be one of the stat.S_IS* (FIFO? CHR?)
-            handler = FileHandler(path)
-        else:
-            handler = TimedRotatingFileHandler(path, 'midnight', backupCount=5)
+        handler = LogFileHandler(path)
         if level is not None:
             handler.setLevel(level)
         if self.name is not None:
@@ -199,10 +236,21 @@ class Log(logging.Logger):
 
         # Ok now unstack all previous logs
         if purge_buffer:
-            self._destack()
+            self.flush_pre_log_buffer(handler)
 
         # Todo : Do we need this now we use logging?
         return handler.stream.fileno()
+
+
+    def register_debug_file(self, path):
+        """ Write all the messages in this file too, from the first one """
+        handler = FileHandler(path, 'w')
+        handler.setFormatter(defaultFormatter_named)
+        self.addHandler(handler)
+        # The other messages kept until now are still to be logged
+        for record, already_logged in self.pre_log_buffer:
+            if already_logged:
+                handler.handle(record)
 
 
     def set_human_format(self, on=True):
@@ -227,58 +275,40 @@ class Log(logging.Logger):
                 handler.setFormatter(human_timestamp_log and humanFormatter or defaultFormatter)
 
 
-    # Stack logs if we don't open a log file so we will be able to flush them
-    # Stack max 500 logs (no memory leak please...)
-    def _stack(self, level, args, kwargs):
-        if self.log_set:
-            return
-        self.pre_log_buffer.append((level, args, kwargs))
-        if len(self.pre_log_buffer) > 500:
-            self.pre_log_buffer = self.pre_log_buffer[2:]
+    # The messages logged before the log file is known are kept for it, with the ones
+    # refused because log_level was not read yet
+    def isEnabledFor(self, level):
+        return not self.log_set or logging.Logger.isEnabledFor(self, level)
 
 
-    # Ok, we are opening a log file, flush all the logs now
-    def _destack(self):
-        for (level, args, kwargs) in self.pre_log_buffer:
-            f = getattr(logging.Logger, level, None)
-            if f is None:
-                self.warning('Missing level for a log? %s', level)
+    def handle(self, record):
+        if not self.log_set:
+            enabled = logging.Logger.isEnabledFor(self, record.levelno)
+            self.pre_log_buffer.append((record, enabled))
+            if not enabled:
+                return
+        logging.Logger.handle(self, record)
+
+
+    def flush_pre_log_buffer(self, new_handler=None):
+        """ The level is known, and the log file if there is one: log the messages kept
+        until now. The ones already logged only go to the new handler """
+        self.log_set = True
+        while self.pre_log_buffer:
+            record, already_logged = self.pre_log_buffer.popleft()
+            if not self.isEnabledFor(record.levelno):
                 continue
-            f(self, *args, **kwargs)
-
-
-    def debug(self, *args, **kwargs):
-        self._stack('debug', args, kwargs)
-        logging.Logger.debug(self, *args, **kwargs)
-
-
-    def info(self, *args, **kwargs):
-        self._stack('info', args, kwargs)
-        # super(logging.Logger, self).info(*args, **kwargs)
-        logging.Logger.info(self, *args, **kwargs)
-
-
-
-    def warning(self, *args, **kwargs):
-        self._stack('warning', args, kwargs)
-        logging.Logger.warning(self, *args, **kwargs)
-
-
-    def error(self, *args, **kwargs):
-        self._stack('error', args, kwargs)
-        logging.Logger.error(self, *args, **kwargs)
-
-
-    def critical(self, *args, **kwargs):
-        self._stack('critical', args, kwargs)
-        logging.Logger.critical(self, *args, **kwargs)
-
-
+            if not already_logged:
+                self.handle(record)
+            elif new_handler is not None and record.levelno >= new_handler.level:
+                new_handler.handle(record)
 
 
 # --- create the main logger ---
 logging.setLoggerClass(Log)
 logger = logging.getLogger('Shinken')
+# The loggers of the libraries stay ordinary ones: nothing kept for a log file, own level
+logging.setLoggerClass(logging.Logger)
 if hasattr(sys.stdout, 'isatty'):
     csh = ColorStreamHandler(sys.stdout)
     if logger.name is not None:
@@ -303,7 +333,8 @@ def naglog_result(level, result, *args):
     log_fun = getattr(logger, level)
 
     if log_fun:
-        log_fun(result)
+        # The caller of this function is the one worth a mention
+        log_fun(result, stacklevel=2)
 
     for index, handler in enumerate(logger.handlers):
         handler.setFormatter(prev_formatters[index])

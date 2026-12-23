@@ -2,7 +2,7 @@
 # (see pyproject.toml); everything below is needed to build the container
 # image or to deploy from the sdist.
 include MANIFEST.in Changelog COPYING THANKS README README.rst
-include requirements.txt Containerfile compose.yaml .containerignore .env.example
+include requirements.txt requirements.lock requirements-build.in requirements-build.lock Containerfile compose.yaml .containerignore .env.example
 recursive-include bin *
 recursive-include libexec *
 recursive-include modules *
@@ -10,10 +10,11 @@ recursive-include cli *
 recursive-include etc *
 recursive-include containers *
 recursive-include deploy *
+recursive-include packaging *
+recursive-include debian *
 recursive-include plugins-local *
 recursive-include integration *
 recursive-include doc *
-recursive-include share *
 recursive-include manpages *
 recursive-include test *.py *.cfg *.txt *.json *.ini *.sh
 prune etc/certs

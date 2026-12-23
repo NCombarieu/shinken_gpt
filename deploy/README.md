@@ -36,7 +36,7 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
 | État | `systemctl --user status 'shinken-*'` ; `podman ps` (colonne health) |
 | Logs | `journalctl --user -u shinken-scheduler -f` |
 | Valider la configuration | `podman run --rm -v ~/shinken/etc:/etc/shinken:ro,z -e SHINKEN_CONTAINER_DNS=1 localhost/shinken:2.4.3 check` |
-| Recharger la configuration | `systemctl --user restart shinken-arbiter` |
+| Recharger la configuration | `podman exec shinken-arbiter shinken-reload` (la vérifie d'abord ; en cas d'erreur, rien n'est arrêté) |
 | Modules du broker modifiés | `systemctl --user restart shinken-broker shinken-arbiter` |
 | Arrêt complet | `systemctl --user stop 'shinken-*'` |
 
@@ -54,8 +54,10 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
   ne publiez jamais Livestatus sur une interface publique).
 - **Daemons supplémentaires** (par exemple `poller-2`) : copiez
   `shinken-poller.container` en `shinken-poller-2.container` et mettez
-  `ContainerName=shinken-poller-2` et `NetworkAlias=poller-2` : l'entrypoint
-  remplace l'adresse `localhost` d'un daemon par son nom.
+  `ContainerName=shinken-poller-2` et `PodmanArgs=--network-alias=poller-2` :
+  l'entrypoint remplace l'adresse `localhost` d'un daemon par son nom.
+- **Limites** : `PidsLimit=` (processus et threads) et `PodmanArgs=--memory=`.
+  Un conteneur qui dépasse sa mémoire est arrêté, puis relancé par systemd.
 
 ## Secret partagé
 

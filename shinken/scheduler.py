@@ -26,6 +26,7 @@ import time
 import os
 import tempfile
 import traceback
+from collections import Counter
 from shinken.safepickle import SafeUnpickler
 
 import threading
@@ -1553,16 +1554,17 @@ class Scheduler(object):
             ('core.scheduler.comments.queue', len(self.comments), 'queue'),
         ]
 
-        # Queues
+        # Queues. The statsd thread is here while the main one changes the checks:
+        # only the copy is done in one go
+        states = Counter([c.status for c in list(self.checks.values())])
         for s in ("scheduled", "inpoller", "zombie", "timeout",
                   "waitconsume", "waitdep", "havetoresolvedep"):
-            count = len([c for c in self.checks.values() if c.status == s])
-            metrics.append(('core.scheduler.checks.%s' % s, count, 'queue'))
+            metrics.append(('core.scheduler.checks.%s' % s, states[s], 'queue'))
 
         # Latency
         latencies = [s.latency for s in self.services]
         lat_avg, lat_min, lat_max = nighty_five_percent(latencies)
-        if lat_min:
+        if lat_min is not None:
             metrics.append(('core.scheduler.latency.min', lat_min, 'queue'))
             metrics.append(('core.scheduler.latency.avg', lat_avg, 'queue'))
             metrics.append(('core.scheduler.latency.max', lat_max, 'queue'))
@@ -1576,21 +1578,22 @@ class Scheduler(object):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
 
         res = self.sched_daemon.get_stats_struct()
         instance_name = getattr(self, "instance_name", "")
         res.update({'name': instance_name, 'type': 'scheduler'})
+        # Without a configuration (spare scheduler) there is nothing else to say
+        if not hasattr(self, 'services'):
+            return res
 
         # Get a overview of the latencies with just
         # a 95 percentile view, but lso min/max values
         latencies = [s.latency for s in self.services]
         lat_avg, lat_min, lat_max = nighty_five_percent(latencies)
-        res['latency'] = (0.0, 0.0, 0.0)
-        if lat_avg:
-            res['latency'] = {'avg': lat_avg, 'min': lat_min, 'max': lat_max}
+        res['latency'] = {'avg': lat_avg or 0.0, 'min': lat_min or 0.0, 'max': lat_max or 0.0}
 
         # Managed objects
         res["objects"] = {}
@@ -1602,7 +1605,7 @@ class Scheduler(object):
         metrics = res['metrics']
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
 
         all_commands = {}
         # compute some stats
@@ -1625,14 +1628,8 @@ class Scheduler(object):
         for (c, e) in all_commands.items():
             u_time, s_time = e
             p.append({'cmd': c, 'u_time': u_time, 's_time': s_time})
-        def p_sort(e1, e2):
-            if e1['u_time'] > e2['u_time']:
-                return 1
-            if e1['u_time'] < e2['u_time']:
-                return -1
-            return 0
-        p.sort(p_sort)
-        # takethe first 10 ones for the put
+        p.sort(key=lambda e: e['u_time'], reverse=True)
+        # Only the 10 that take the most CPU time
         res['commands'] = p[:10]
         return res
 

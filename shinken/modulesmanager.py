@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import importlib
 import os
 import time
 import sys
@@ -33,7 +34,6 @@ from os import listdir
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
-from shinken.misc import importlib
 
 
 # We need to manage pre-2.0 module types with _ into the new 2.0 - mode
@@ -88,10 +88,7 @@ class ModulesManager(object):
             return
         # if the module have a 'properties' and a 'get_instance'
         # then we are happy and we'll use that:
-        try:
-            mod.properties
-            mod.get_instance
-        except AttributeError:
+        if not hasattr(mod, 'properties') or not hasattr(mod, 'get_instance'):
             return
         return mod
 

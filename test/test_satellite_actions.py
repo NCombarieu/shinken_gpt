@@ -273,8 +273,7 @@ class TestSatelliteActions(unittest.TestCase):
 
     def get_conf(self):
         """A configuration, as sent by the arbiter."""
-        conf = dict.fromkeys(('api_key', 'secret', 'http_proxy', 'statsd_host', 'statsd_prefix',
-                              'statsd_pattern', 'statsd_types'), '')
+        conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
         conf.update(reactionner_name='reactionner-1', statsd_enabled=False, statsd_port=8125,
                     statsd_interval=5, harakiri_threshold=None, passive=False, satellitemap={},
                     max_workers=1, min_workers=1, processes_by_worker=10, max_q_size=0,

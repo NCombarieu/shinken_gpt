@@ -1,0 +1,52 @@
+[Unit]
+Description=Shinken receiver (receives the passive data)
+Documentation=man:shinken-receiver(8)
+Wants=network-online.target
+After=network-online.target
+PartOf=shinken.target
+
+[Service]
+Type=exec
+User=shinken
+Group=shinken
+ExecStart=/usr/bin/shinken-receiver -c /etc/shinken/daemons/receiverd.ini
+Restart=always
+RestartSec=5
+# The daemon stops its own processes. What is left after that is killed.
+KillMode=mixed
+TimeoutStopSec=60
+# Shared by the daemons: a daemon that stops must not remove it
+RuntimeDirectory=shinken
+RuntimeDirectoryPreserve=yes
+StateDirectory=shinken
+StateDirectoryMode=0750
+LogsDirectory=shinken
+LogsDirectoryMode=0750
+
+# This daemon runs no plugin: it writes in its own directories only, and needs
+# neither privilege nor device. A module that needs more: "systemctl edit".
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target shinken.target

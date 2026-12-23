@@ -337,7 +337,7 @@ class TestShippedAddress(unittest.TestCase):
 
     LINES = '''define module {
     module_name     other
-    module_type     status_webui
+    module_type     named_pipe
     host            127.0.0.1
 }
 # host 127.0.0.1

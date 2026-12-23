@@ -37,6 +37,7 @@ test/                  tests (pytest) et leurs configurations (test/etc/)
 integration/           tests d'intégration (pile Podman, essai de bout en bout)
 containers/            point d'entrée de l'image
 deploy/                quadlets Podman
+packaging/, debian/    paquets deb et rpm, unités systemd
 doc/                   documentation (doc/tools/ : outils de la documentation)
 ```
 

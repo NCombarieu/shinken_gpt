@@ -4,6 +4,15 @@
 build
 dist
 INSTALLED_FILES
+# dpkg-buildpackage
+debian/.debhelper
+debian/debhelper-build-stamp
+debian/files
+debian/shinken/
+debian/shinken-*/
+debian/tmp
+debian/*.debhelper
+debian/*.substvars
 .project
 .pydevproject
 .settings

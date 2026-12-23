@@ -1,0 +1,4 @@
+# Tools that build the wheels of the container image (see containers/lock-requirements.sh)
+build>=1.2,<2
+setuptools>=77
+wheel>=0.42

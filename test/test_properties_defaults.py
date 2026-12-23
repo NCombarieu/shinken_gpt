@@ -98,7 +98,8 @@ class TestConfig(PropertiesTester, ShinkenTest):
         'free_child_process_memory', 'child_processes_fork_twice',
         'admin_email', 'admin_pager', 'event_broker_options',
         'debug_file', 'debug_level', 'debug_verbosity',
-        'max_debug_file_size', 'use_multiprocesses_serializer']
+        'max_debug_file_size', 'use_multiprocesses_serializer',
+        'api_key', 'secret', 'http_proxy']
 
     without_default = []
 
@@ -110,6 +111,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('conflict_policy', 'loose'),
         ('use_local_log', True),
         ('log_level', 'WARNING'),
+        ('log_backup_count', 5),
         ('local_log', '/var/log/shinken/arbiterd.log'),
         ('resource_file', '/tmp/resources.txt'),
         ('shinken_user', shinken.daemon.get_cur_user()),
@@ -240,11 +242,6 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('daemon_thread_pool_size', 16),
         ('enable_environment_macros', True),
         ('timeout_exit_status', 2),
-
-        # kernel.shinken.io part
-        ('api_key', ''),
-        ('secret', ''),
-        ('http_proxy', ''),
 
         # statsd part
         ('statsd_host', 'localhost'),

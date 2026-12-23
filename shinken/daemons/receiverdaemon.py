@@ -79,7 +79,7 @@ class Receiver(Satellite):
         'local_log': PathProp(default='receiverd.log'),
     })
 
-    def __init__(self, config_file, is_daemon, do_replace, debug, debug_file):
+    def __init__(self, config_file, is_daemon, do_replace, debug, debug_file, profile=''):
 
         super(Receiver, self).__init__(
             'receiver', config_file, is_daemon, do_replace, debug, debug_file)
@@ -177,9 +177,6 @@ class Receiver(Satellite):
         else:
             name = 'Unnamed receiver'
         self.name = name
-        self.api_key = conf['global']['api_key']
-        self.secret = conf['global']['secret']
-        self.http_proxy = conf['global']['http_proxy']
         self.statsd_host = conf['global']['statsd_host']
         self.statsd_port = conf['global']['statsd_port']
         self.statsd_prefix = conf['global']['statsd_prefix']
@@ -199,9 +196,6 @@ class Receiver(Satellite):
             free_memory()
 
         statsmgr.register(self, self.name, 'receiver',
-                          api_key=self.api_key,
-                          secret=self.secret,
-                          http_proxy=self.http_proxy,
                           statsd_host=self.statsd_host,
                           statsd_port=self.statsd_port,
                           statsd_prefix=self.statsd_prefix,
@@ -380,11 +374,7 @@ class Receiver(Satellite):
         try:
             self.load_config_file()
 
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             # Look if we are enabled or not. If ok, start the daemon mode
             self.look_for_early_exit()
@@ -433,7 +423,7 @@ class Receiver(Satellite):
             raise
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         # call the daemon one
         res = super(Receiver, self).get_stats_struct()

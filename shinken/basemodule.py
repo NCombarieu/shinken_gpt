@@ -132,7 +132,7 @@ class BaseModule(object):
 
 
     def create_queues(self, manager=None):
-        """The manager is None on android, but a true Manager() elsewhere
+        """The manager is None in the tests, but a true Manager() elsewhere
         Create the shared queues that will be used by shinken daemon
         process and this module process.
         But clear queues if they were already set before recreating new one.

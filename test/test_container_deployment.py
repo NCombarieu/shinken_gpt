@@ -1,0 +1,62 @@
+"""compose.yaml and the container laboratory: options that no unit test runs for real."""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLES = ("arbiter", "scheduler", "poller", "reactionner", "broker", "receiver")
+
+
+def compose_blocks():
+    """First-level blocks of compose.yaml, and the ones of each service."""
+    text = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^\s*#.*\n", "", text)
+    blocks = dict(re.findall(r"(?ms)^([\w-]+):(.*?)(?=^\S|\Z)", text))
+    services = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", blocks["services"]))
+    return blocks, services
+
+
+def test_compose_services_are_read_only_and_limited():
+    blocks, services = compose_blocks()
+    common = blocks["x-shinken"]
+    assert common.startswith(" &shinken\n")
+    for option in ("read_only: true", "tmpfs:\n    - /tmp:mode=1777\n    - /run/shinken:mode=1777",
+                   "mem_limit: ${SHINKEN_MEM_LIMIT:-4g}",
+                   "pids_limit: ${SHINKEN_PIDS_LIMIT:-1024}", "stop_grace_period: 60s"):
+        assert "\n  %s\n" % option in common
+    for role in ROLES:
+        assert "<<: *shinken\n" in services[role]
+        assert "read_only" not in services[role]
+        assert ("pids_limit: *workers-pids-limit" in services[role]) == (
+            role in ("poller", "reactionner"))
+
+
+def test_compose_limits_the_output_of_the_containers():
+    # Written to a file without limit, it fills the disk of the host
+    common = compose_blocks()[0]["x-shinken"]
+    logging = re.search(r"(?m)^  logging:\n((?:    .*\n)+)", common).group(1)
+    assert re.search(r"(?m)^      max-size: \S+", logging)
+
+
+def test_env_example_gives_the_defaults_of_compose():
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    example = dict(re.findall(r"(?m)^(\w+)=(.*)$",
+                              (ROOT / ".env.example").read_text(encoding="utf-8")))
+    defaults = dict(re.findall(r"\$\{(\w+):-([^}]*)\}", compose))
+    assert {name: example.get(name) for name in defaults} == defaults
+
+
+def test_shared_mounts_have_a_shared_selinux_label():
+    # Z gives the directory to one container: on an enforcing host the others lose it
+    lab = (ROOT / "integration" / "podman-lab.sh").read_text(encoding="utf-8")
+    common = re.search(r"^common_args=\(\n(.*?)^\)", lab, re.S | re.M).group(1)
+    files = {"podman-lab.sh": common,
+             "compose.yaml": (ROOT / "compose.yaml").read_text(encoding="utf-8")}
+    for path in (ROOT / "deploy" / "quadlet").glob("*.container"):
+        files[path.name] = path.read_text(encoding="utf-8")
+    shared = re.compile(r":(/etc/shinken|/var/lib/shinken|/var/log/shinken|/opt/shinken-integration"
+                        r"|/usr/local/lib/shinken/plugins-local):(\S*?)\"?$", re.M)
+    for name, text in files.items():
+        mounts = shared.findall(text)
+        assert mounts, name
+        assert [mount for mount in mounts if "z" not in mount[1].split(",")] == [], name

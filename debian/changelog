@@ -1,0 +1,5 @@
+shinken (2.4.3-1) unstable; urgency=medium
+
+  * Python 3 version, one common package and one package for each daemon.
+
+ -- Shinken Developers <shinken-devel@lists.sourceforge.net>  Wed, 23 Dec 2026 06:16:05 +0000

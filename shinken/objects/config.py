@@ -87,6 +87,7 @@ no_longer_used_txt = ('This parameter is not longer take from the main file, but
                       'in the status_dat broker module instead. But Shinken will create you one '
                       'if there are no present and use this parameter in it, so no worry.')
 not_interresting_txt = 'We do not think such an option is interesting to manage.'
+no_longer_shinken_io_txt = 'The service shinken.io no longer exists.'
 
 
 class Config(Item):
@@ -128,6 +129,9 @@ class Config(Item):
         'log_level':
             LogLevelProp(default='WARNING'),
 
+        # Number of old log files kept, 0 for all
+        'log_backup_count':
+            IntegerProp(default=5),
 
         'local_log':
             StringProp(default='/var/log/shinken/arbiterd.log'),
@@ -644,24 +648,17 @@ class Config(Item):
             UnusedProp(text='The configurations are always serialized by the arbiter itself, '
                             'which is faster.'),
 
-        # About shinken.io part
+        # Service that was stopped, and that had the metrics
         'api_key':
-            StringProp(default='',
-                       class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
-                                      (BrokerLink, None), (PollerLink, None),
-                                      (ReceiverLink, None),  (ArbiterLink, None)]),
-        'secret':
-            StringProp(default='',
-                       class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
-                                      (BrokerLink, None), (PollerLink, None),
-                                      (ReceiverLink, None),  (ArbiterLink, None)]),
-        'http_proxy':
-            StringProp(default='',
-                       class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
-                                      (BrokerLink, None), (PollerLink, None),
-                                      (ReceiverLink, None),  (ArbiterLink, None)]),
+            UnusedProp(text=no_longer_shinken_io_txt),
 
-        # and local statsd one
+        'secret':
+            UnusedProp(text=no_longer_shinken_io_txt),
+
+        'http_proxy':
+            UnusedProp(text=no_longer_shinken_io_txt),
+
+        # statsd server
         'statsd_host':
             StringProp(default='localhost',
                        class_inherit=[(SchedulerLink, None), (ReactionnerLink, None),
@@ -900,7 +897,7 @@ class Config(Item):
 
     def _cut_line(self, line):
         # punct = '"#$%&\'()*+/<=>?@[\\]^`{|}~'
-        tmp = re.split("[" + string.whitespace + "]+", line, 1)
+        tmp = re.split("[" + string.whitespace + "]+", line, maxsplit=1)
         r = [elt for elt in tmp if elt != '']
         return r
 

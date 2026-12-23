@@ -45,7 +45,7 @@ def get_instance(mod_conf):
 # Just print some stuff
 class Dummy_broker(BaseModule):
 
-    def __init__(self, mod_conf, foo):
+    def __init__(self, mod_conf):
         BaseModule.__init__(self, mod_conf)
 
 

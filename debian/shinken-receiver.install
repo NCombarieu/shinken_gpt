@@ -1,0 +1,4 @@
+etc/shinken/daemons/receiverd.ini
+usr/bin/shinken-receiver
+usr/lib/systemd/system/shinken-receiver.service
+usr/share/man/man8/shinken-receiver.8.gz
