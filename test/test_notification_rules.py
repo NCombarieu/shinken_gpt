@@ -453,6 +453,22 @@ define service{
         self.wait(24 * 60)
         self.assertEqual([], self.messages())
 
+    def test_custom_notification_before_the_problem(self):
+        """Its number (option 4) is not the one of a problem that comes later"""
+        for attempts in (1, 2):
+            web = self.start_web('first_notification_delay 30\n max_check_attempts %d' % attempts)
+            self.command('SEND_CUSTOM_SVC_NOTIFICATION;srv;web;4;admin;hello')
+            self.wait(1)
+            self.assertEqual(['web CUSTOM'], self.messages())
+            self.assertEqual(1, web.current_notification_number)
+            self.codes[web] = CRITICAL
+            self.wait(20)
+            self.assertEqual([], self.messages())
+            self.command('SEND_CUSTOM_SVC_NOTIFICATION;srv;web;4;admin;hello')
+            self.wait(20)
+            self.assertEqual(['web CUSTOM', 'web CRITICAL'], self.messages())
+            self.assertEqual(2, web.current_notification_number)
+
     def test_first_notification_delay_without_period(self):
         self.start("""
 define host{

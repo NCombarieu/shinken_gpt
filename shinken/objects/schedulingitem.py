@@ -1611,6 +1611,9 @@ class SchedulingItem(Item):
     # in many "child" notifications, one for each contact.
     def create_notifications(self, type, t_wished=None, author='', comment='', options=0):
         cls = self.__class__
+        # A new problem: the custom notifications sent before it do not count
+        if type == 'PROBLEM' and self.last_hard_state in (cls.ok_up, 'PENDING'):
+            self.current_notification_number = 0
         # t_wished==None for the first notification launch after consume
         # here we must look at the self.notification_period
         if t_wished is None:
