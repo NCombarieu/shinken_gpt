@@ -2227,11 +2227,6 @@ class SchedulingItem(Item):
             state = 0
             c.execution_time = 0
             c.output = 'Host assumed to be UP'
-        # Echo is just putting the same state again
-        elif c.command == '_echo':
-            state = self.state
-            c.execution_time = 0
-            c.output = self.output
         else:
             state = 3
             c.output = "Unknown internal command: %s" % c.command
