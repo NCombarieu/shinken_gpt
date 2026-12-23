@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+from .livestatus_lines import replace_control_characters, split_lines
 from .livestatus_query import LiveStatusQuery
 from shinken.external_command import ExternalCommand
 from shinken.log import logger
@@ -38,7 +39,7 @@ class LiveStatusCommandQuery(LiveStatusQuery):
         sets the attributes of the request object
 
         """
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:
@@ -46,7 +47,7 @@ class LiveStatusCommandQuery(LiveStatusQuery):
                 line = line.replace(':', ': ')
             keyword = line.split(' ')[0].rstrip(':')
             if keyword == 'COMMAND':
-                _, self.extcmd = line.split(' ', 1)
+                self.extcmd = replace_control_characters(line.split(' ', 1)[1])
             else:
                 # This line is not valid or not implemented
                 logger.warning("[Livestatus Broker Command Query] Received a line of input "

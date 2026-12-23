@@ -24,6 +24,7 @@
 
 import time
 
+from .livestatus_lines import split_lines
 from .livestatus_query import LiveStatusQuery
 from .livestatus_wait_query import LiveStatusWaitQuery
 from .livestatus_command_query import LiveStatusCommandQuery
@@ -57,7 +58,7 @@ class LiveStatusRequest:
         external_cmds = []
         query_cmds = []
         wait_cmds = []
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:
