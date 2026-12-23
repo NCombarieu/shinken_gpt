@@ -121,7 +121,7 @@ class TestRetentionRoundTrip(ShinkenTest):
         for item, obsess in ((host, 'obsess_over_host'), (svc, 'obsess_over_service')):
             for prop in ('active_checks_enabled', 'passive_checks_enabled',
                          'flap_detection_enabled', 'process_perf_data', 'notifications_enabled',
-                         obsess):
+                         'event_handler_enabled', obsess):
                 setattr(item, prop, 'conf')
         self.sched.restore_retention_data(pickle.loads(blob))
         return host, svc
@@ -130,7 +130,7 @@ class TestRetentionRoundTrip(ShinkenTest):
         for old_version in (False, True):
             for item in self._restart(old_version):
                 for prop, entry in item.__class__.properties.items():
-                    if entry.retention and prop != 'event_handler_enabled':
+                    if entry.retention:
                         self.assertEqual('conf', getattr(item, prop), prop)
 
     def test_modified_properties_are_kept(self):
@@ -138,10 +138,15 @@ class TestRetentionRoundTrip(ShinkenTest):
             self.setUp()
             for line in ('DISABLE_HOST_CHECK;test_host_0', 'START_OBSESSING_OVER_HOST;test_host_0',
                          'DISABLE_SVC_CHECK;test_host_0;test_ok_0',
+                         'DISABLE_HOST_EVENT_HANDLER;test_host_0',
+                         'DISABLE_SVC_EVENT_HANDLER;test_host_0;test_ok_0',
                          'STOP_OBSESSING_OVER_SVC;test_host_0;test_ok_0'):
                 self.sched.run_external_command('[%d] %s' % (time.time(), line))
             host, svc = self._restart(old_version)
             self.assertIs(False, host.active_checks_enabled)
+            # Like for the services
+            self.assertIs(False, host.event_handler_enabled)
+            self.assertIs(False, svc.event_handler_enabled)
             self.assertIs(True, host.obsess_over_host)
             self.assertIs(False, svc.active_checks_enabled)
             self.assertIs(False, svc.obsess_over_service)

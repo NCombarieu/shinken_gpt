@@ -110,7 +110,7 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'event_handler':
             StringProp(default='', fill_brok=['full_status']),
         'event_handler_enabled':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
             IntegerProp(default=25, fill_brok=['full_status']),
         'high_flap_threshold':
