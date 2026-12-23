@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from xml.etree.ElementTree import ElementTree
+from xml.etree.ElementTree import ElementTree, ParseError
 
 VERSION = '0.1.1'
 DEFAULT_CMD = (
@@ -175,7 +175,7 @@ xml_input = simulate or run_nmap()
 try:
     tree = ElementTree()
     tree.parse(xml_input)
-except (OSError, ValueError) as exp:
+except (OSError, ValueError, ParseError) as exp:
     print("Error opening file '%s': %s" % (xml_input, exp))
     raise SystemExit(2)
 

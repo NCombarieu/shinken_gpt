@@ -23,7 +23,10 @@ from shinken.cli_compat import optparse
 import shutil
 import sys
 
-import XenAPI
+try:
+    import XenAPI
+except ImportError:
+    XenAPI = None
 
 VERSION = '0.1'
 
@@ -133,6 +136,8 @@ if __name__ == "__main__":
     opts, args = parser.parse_args()
     if args:
         parser.error("does not take any positional arguments")
+    if XenAPI is None:
+        parser.error("python module XenAPI is required")
     if opts.user is None:
         parser.error("missing -u or --user option for the pool master username")
     if opts.password is None:

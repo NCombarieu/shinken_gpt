@@ -27,7 +27,10 @@ from shinken.cli_compat import optparse
 import signal
 import sys
 
-import libvirt
+try:
+    import libvirt
+except ImportError:
+    libvirt = None
 
 
 class TimeoutException(Exception):
@@ -98,6 +101,8 @@ if __name__ == "__main__":
     opts, args = parser.parse_args()
     if args:
         parser.error("does not take any positional arguments")
+    if libvirt is None:
+        parser.error("python module libvirt is required")
 
     if opts.uris is None:
         print("At least one URI is mandatory")
