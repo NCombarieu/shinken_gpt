@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULES_DIR = os.path.join(REPO, 'modules')
@@ -72,6 +73,27 @@ class TestCommandBuffer(unittest.TestCase):
         buf.feed(b'x' * (pipe_mod.MAX_LINE_LENGTH + 1))
         self.assertEqual(b'', buf.pending)
 
+    def test_line_without_its_end(self):
+        """printf '[%s] COMMAND' > nagios.cmd"""
+        buf = pipe_mod.CommandBuffer()
+        with mock.patch.object(pipe_mod.time, 'monotonic') as now:
+            now.return_value = 100
+            self.assertEqual([], buf.flush())
+            buf.feed(b'[1] ENABLE_')
+            now.return_value = 101
+            self.assertEqual([], buf.flush())
+            buf.feed(b'NOTIFICATIONS')
+            now.return_value = 102.5
+            self.assertEqual([], buf.flush())
+            now.return_value = 103
+            self.assertEqual(['[1] ENABLE_NOTIFICATIONS'], buf.flush())
+            self.assertEqual([], buf.flush())
+            # The next writer has a good line
+            buf.feed(b'garbage')
+            now.return_value = 106
+            self.assertEqual([], buf.flush())
+            self.assertEqual(['[2] X'], buf.feed(b'[2] X\n'))
+
 
 class TestNamedPipe(unittest.TestCase):
 
@@ -125,6 +147,15 @@ class TestNamedPipe(unittest.TestCase):
                           '[1700000000] ADD_HOST_COMMENT;h1;1;admin;été',
                           '[1700000000] ENABLE_NOTIFICATIONS'],
                          [c.cmd_line for c in commands])
+
+    def test_command_without_newline(self):
+        self.module.open()
+        self.write(b'[1] ENABLE_NOTIFICATIONS')
+        self.assertEqual(0, self.module.do_loop_turn(timeout=1))
+        self.assertEqual(0, self.module.do_loop_turn(timeout=0))
+        with mock.patch.object(pipe_mod, 'LINE_TIMEOUT', 0):
+            self.assertEqual(1, self.module.do_loop_turn(timeout=0))
+        self.assertEqual(['[1] ENABLE_NOTIFICATIONS'], [c.cmd_line for c in self.received()])
 
     def test_removed_fifo(self):
         """A script, or a cleanup, removes the FIFO: it is created again."""
