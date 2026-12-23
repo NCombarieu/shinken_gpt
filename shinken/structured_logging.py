@@ -151,49 +151,6 @@ def setup_logging(
         root_logger.addHandler(file_handler)
 
     # Reduce verbosity of chatty libraries
-    logging.getLogger('Pyro5').setLevel(logging.WARNING)
     logging.getLogger('bottle').setLevel(logging.WARNING)
 
     return root_logger
-
-
-class LogContext:
-    """Context manager for adding extra fields to log records.
-
-    Usage:
-        with LogContext(host_id='web-01', service_id='HTTP'):
-            logger.info("Check executed")  # Will include host_id and service_id
-    """
-
-    def __init__(self, **fields) -> None:
-        self.fields = fields
-        self._token = None
-
-    def __enter__(self):
-        # Add fields to the logging context (thread-local)
-        adapter = logging.LoggerAdapter(
-            logging.getLogger(),
-            extra=self.fields,
-        )
-        return adapter
-
-    def __exit__(self, *args):
-        pass
-
-
-def create_daemon_logger(
-    daemon_name: str,
-    level: str = 'INFO',
-) -> logging.Logger:
-    """Create a logger for a specific daemon module.
-
-    Args:
-        daemon_name: Logger name (e.g., 'shinken.daemons.arbiterdaemon')
-        level: Logging level
-
-    Returns:
-        Configured logger
-    """
-    logger = logging.getLogger(daemon_name)
-    logger.setLevel(getattr(logging, level.upper()))
-    return logger

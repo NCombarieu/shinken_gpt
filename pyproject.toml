@@ -29,7 +29,6 @@ dependencies = [
   "Bottle>=0.13.4,<0.14",
   "cheroot>=11.1.2,<12",
   "pycurl>=7.45.2",
-  "Pyro5>=5.15",
 ]
 
 [project.optional-dependencies]
@@ -46,9 +45,8 @@ dev = [
   "twine>=4.0",
   "wheel>=0.42",
 ]
-sqlite = ["pysqlite3>=2.6"]
-mysql = ["PyMySQL>=1.1"]
-oracle = ["cx_Oracle>=8.3"]
+# Bounds the time that the regular expressions of the Livestatus queries can take
+livestatus = ["regex>=2023.12.25"]
 setproctitle = ["setproctitle>=1.3"]
 
 [project.urls]
