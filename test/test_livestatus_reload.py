@@ -20,6 +20,8 @@ import threading
 from shinken_modules import BigLivestatusTest
 from shinken_test import unittest
 
+from shinken.brok import Brok
+
 HOSTS = 'GET hosts\nColumns: name num_services\n'
 SERVICES = 'GET services\nColumns: host_name description host_state\n'
 GROUPS = 'GET hostgroups\nColumns: name members\n'
@@ -260,6 +262,44 @@ class TestReloadOfOneInstance(ReloadTest):
                     self.play(self.stream(0, self.odd))
                     self.assertTrue(is_known(kind))
                     self.play(self.stream(1, self.odd))
+
+    def test_removed_instance(self):
+        self.addCleanup(self.play, self.stream(0, lambda host_name: False))
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        self.assertEqual(2, len(self.rows('GET status\n')))
+        answers = self.answers()
+
+        # Known by the instance 1 only
+        broks = self.stream(1, self.odd)
+        command = copy.deepcopy(next(b for b in broks if b.type == 'initial_command_status'))
+        command.data['command_name'] = 'deleted'
+        broks.insert(2, command)
+        self.play(broks)
+        self.assertIn(['deleted'], self.rows(OTHERS[2]))
+
+        def remove(instance):
+            brok = Brok('clean_all_my_instance_id', {'instance_id': instance, 'removed': True})
+            brok.prepare()
+            self.play([brok])
+
+        remove(7)  # we never had it
+        self.assertEqual(12, len(self.rows(HOSTS)))
+        remove(1)
+        self.assertEqual(1, len(self.rows('GET status\n')))
+        left = self.answers()
+        self.assertEqual([row for row in answers[HOSTS] if not self.odd(row[0])], left[HOSTS])
+        self.assertEqual([row for row in answers[SERVICES] if not self.odd(row[0])],
+                         left[SERVICES])
+        self.assertEqual([[name, [host for host in members if not self.odd(host)]]
+                          for name, members in answers[GROUPS]], left[GROUPS])
+        for request in OTHERS:
+            self.assertEqual(answers[request], left[request])
+
+        # It is back
+        self.play(self.stream(1, self.odd))
+        self.assertEqual(answers, self.answers())
+        self.assertEqual(2, len(self.rows('GET status\n')))
 
 
 if __name__ == '__main__':

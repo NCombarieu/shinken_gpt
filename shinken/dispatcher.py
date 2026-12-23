@@ -284,6 +284,9 @@ class Dispatcher:
                     id_to_delete = []
                     for cfg_id in cfg_ids:
                         # DBG print kind, ":", satellite.get_name(), "manage cfg id:", cfg_id
+                        # Maybe its scheduler was removed from the configuration of Shinken
+                        if not any(cfg_id in r.confs for r in self.realms):
+                            id_to_delete.append(cfg_id)
                         # Ok, we search for realms that have the conf
                         for r in self.realms:
                             if cfg_id in r.confs:

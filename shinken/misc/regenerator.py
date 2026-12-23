@@ -558,6 +558,29 @@ class Regenerator(object):
 # INITIAL PART
 #######
 
+    # A scheduler sends it before its initial broks: we already replace all its
+    # objects after them. But the broker sends it, with 'removed', for a scheduler
+    # that it does not follow any more
+    def manage_clean_all_my_instance_id_brok(self, b):
+        inst_id = b.data['instance_id']
+        if not b.data.get('removed') or inst_id not in self.configs:
+            return
+        logger.debug("[Regen] Forget the instance %s", inst_id)
+        # As if it had no object
+        self.reset_in_progress(inst_id)
+        self.all_done_linking(inst_id)
+        del self.configs[inst_id]
+
+
+    def reset_in_progress(self, inst_id):
+        self.inp_hosts[inst_id] = Hosts([])
+        self.inp_services[inst_id] = Services([])
+        self.inp_hostgroups[inst_id] = Hostgroups([])
+        self.inp_servicegroups[inst_id] = Servicegroups([])
+        self.inp_contactgroups[inst_id] = Contactgroups([])
+        self.inp_shared_names[inst_id] = set()
+
+
     def manage_program_status_brok(self, b):
         data = b.data
         c_id = data['instance_id']
@@ -568,13 +591,7 @@ class Regenerator(object):
         self.update_element(c, data)
 
         # Clean all in_progress things.
-        # And in progress one
-        self.inp_hosts[c_id] = Hosts([])
-        self.inp_services[c_id] = Services([])
-        self.inp_hostgroups[c_id] = Hostgroups([])
-        self.inp_servicegroups[c_id] = Servicegroups([])
-        self.inp_contactgroups[c_id] = Contactgroups([])
-        self.inp_shared_names[c_id] = set()
+        self.reset_in_progress(c_id)
 
         # And we save it
         self.configs[c_id] = c

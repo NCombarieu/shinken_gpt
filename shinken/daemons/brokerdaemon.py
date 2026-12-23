@@ -31,6 +31,7 @@ import copy
 from multiprocessing import active_children
 from collections import deque
 
+from shinken.brok import Brok
 from shinken.satellite import BaseSatellite, describe_conf, describe_links, load_objects
 from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
@@ -88,6 +89,9 @@ class Broker(BaseSatellite):
         self.pollers = {}
         self.reactionners = {}
         self.receivers = {}
+
+        # Ids of the schedulers whose objects are in our modules
+        self.followed_schedulers = set()
 
         # Modules are load one time
         self.have_modules = False
@@ -334,6 +338,18 @@ class Broker(BaseSatellite):
             self.arbiter_broks = []
 
 
+    # The arbiter can take a scheduler away from us (see remove_from_conf), for
+    # example because it was removed from the configuration. Nobody will send
+    # broks for its objects any more, so tell the modules to forget them
+    def forget_removed_schedulers(self):
+        removed = self.followed_schedulers.difference(self.schedulers)
+        self.followed_schedulers = set(self.schedulers)
+        for sched_id in sorted(removed):
+            logger.info("The scheduler %d was removed, the modules must forget it", sched_id)
+            self.add_broks_to_queue([Brok('clean_all_my_instance_id',
+                                          {'instance_id': sched_id, 'removed': True})])
+
+
     # We get new broks from schedulers
     # REF: doc/broker-modules.png (2)
     def get_new_broks(self, type='scheduler'):
@@ -566,6 +582,7 @@ class Broker(BaseSatellite):
         self.pollers.clear()
         self.reactionners.clear()
         self.receivers.clear()
+        self.followed_schedulers.clear()
         # The broks and external commands already received are kept
 
         # And now modules
@@ -664,6 +681,9 @@ class Broker(BaseSatellite):
             self.get_new_broks(type=_type)
             statsmgr.timing('core.broker.get-new-broks.%s' % _type, time.time() - _t,
                             'perf')
+
+        # After the broks of the others, because they can have its hosts now
+        self.forget_removed_schedulers()
 
         # We will works this turn with a copy of the broks, so we won't be
         # impacted by possible other threads (modules or so)
