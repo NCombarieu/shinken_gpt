@@ -1301,7 +1301,7 @@ class SchedulingItem(Item):
                     self.create_notifications('PROBLEM')
 
                 # What blocked the notification may be over: try again
-                self.retry_blocked_notification()
+                self.confirm_problem_notification()
 
                 # PROBLEM/IMPACT
                 # Forces problem/impact registration even if no state change
@@ -1533,19 +1533,35 @@ class SchedulingItem(Item):
     def is_last_notification(self, n):
         return self.notification_interval == 0 and n.contacts_notified
 
-    # A new result confirms the problem: its notification has not to wait any more
-    def retry_blocked_notification(self):
-        for n in self.notifications_in_progress.values():
-            if n.type == 'PROBLEM' and not n.contact and n.blocked_at:
+    def confirm_problem_notification(self):
+        """A new result confirms a HARD problem: its notification has not to wait any more.
+
+        Such a problem has a "master" notification in progress, unless it is over. If there is
+        none, create it again: the queue was too long (see Scheduler.clean_queues()), an older
+        version removed it before the last save of the retention, or notification_interval
+        is not 0 any more.
+        """
+        now = time.time()
+        masters = [n for n in self.notifications_in_progress.values()
+                   if n.type == 'PROBLEM' and not n.contact]
+        for n in masters:
+            if n.blocked_at:
                 n.blocked_at = 0
-                n.t_to_go = int(time.time())
+                n.t_to_go = int(now)
+        if masters or not self.is_in_notification_period(now):
+            return
+        if self.current_notification_number == 0:
+            self.create_notifications('PROBLEM')
+        elif self.notification_interval != 0:
+            interval = self.notification_interval * self.__class__.interval_length
+            self.create_notifications('PROBLEM', max(now, self.last_notification + interval))
 
     def plan_next_notification(self, n, now, sent):
         """Plan the next try of the "master" notification of a problem.
 
         It is over when a contact got it and it must not be repeated. As long as nobody got
         it, whatever the reason is, it is tried again, like in Nagios: at the start of the
-        notification period, at each result of the check (see retry_blocked_notification())
+        notification period, at each result of the check (see confirm_problem_notification())
         and every few minutes.
 
         :param Notification n: the "master" notification

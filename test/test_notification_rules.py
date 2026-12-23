@@ -645,6 +645,15 @@ define service{
         self.wait(120)
         self.assertEqual([], self.messages())
 
+    def test_new_interval(self):
+        """The interval was 0 when the notification left"""
+        self.start_problem()
+        self.restart('a-service', 'a-service\n notification_interval 30')
+        self.wait(35)
+        self.assertEqual(['web CRITICAL'], self.messages())
+        self.wait(60)
+        self.assertEqual(['web CRITICAL'] * 2, self.messages())
+
     def test_time_based_escalation(self):
         """The only message is for the contacts of the service, whenever it leaves"""
         self.start("""
@@ -663,6 +672,56 @@ define escalation{
         self.wait(10)
         self.assertEqual([], self.messages('day-worker', clear=False))
         self.assertEqual(['web CRITICAL'], self.messages())
+
+
+class TestLostNotification(NotificationTest):
+    """A HARD problem without notification in progress"""
+
+    OBJECTS = """
+define service{
+    use                     a-service
+    host_name               srv
+    service_description     web
+    notification_interval   %d
+}
+"""
+
+    def start_problem(self, interval):
+        self.start(self.OBJECTS % interval)
+        self.wait(6)
+        self.codes[self.service('web')] = CRITICAL
+
+    def test_problem_that_an_older_version_did_not_notify(self):
+        """It removed the notification that something blocked"""
+        for interval in (0, 60):
+            self.start_problem(interval)
+            self.command('DISABLE_NOTIFICATIONS')
+            self.wait(20)
+            self.service('web').remove_in_progress_notifications()
+            self.restart()
+            self.command('ENABLE_NOTIFICATIONS')
+            self.wait(10)
+            self.assertEqual(['web CRITICAL'], self.messages())
+            self.wait(45)
+            self.assertEqual([], self.messages())
+
+    def test_queue_too_long(self):
+        """The reminders go on, at their pace"""
+        for interval in (0, 60):
+            self.start_problem(interval)
+            self.wait(20)
+            minute = self.minutes()[0]
+            web = self.service('web')
+            for n in list(web.notifications_in_progress.values()):
+                web.remove_in_progress_notification(n)
+                del self.sched.actions[n.id]
+            self.wait(60)
+            minutes = self.minutes()
+            if interval:
+                self.assertEqual(2, len(minutes))
+                self.assertIn(minutes[1] - minute, range(60, 67))
+            else:
+                self.assertEqual([minute], minutes)
 
 
 class TestDependencies(NotificationTest):
