@@ -194,6 +194,17 @@ class TestMacroResolver(ShinkenTest):
             self.assertIn('NAGIOS_' + macro, env)
 
 
+    def test_start_time(self):
+        """When the scheduler took its configuration, like program_start in Livestatus"""
+        mr = self.get_mr()
+        start = int(time.time())
+        time.sleep(100)
+        for macro in ('PROCESSSTARTTIME', 'EVENTSTARTTIME'):
+            self.assertEqual(str(start), mr.resolve_simple_macros_in_string('$%s$' % macro, []))
+        mr.init(self.conf)
+        self.assertEqual(str(start + 100),
+                         mr.resolve_simple_macros_in_string('$PROCESSSTARTTIME$', []))
+
     def test_resource_file(self):
         mr = self.get_mr()
         (svc, hst) = self.get_hst_svc()
