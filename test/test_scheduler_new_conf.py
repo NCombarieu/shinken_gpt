@@ -33,8 +33,9 @@ class TestSchedulerNewConf(ShinkenTest):
     def _setup_new_conf(self, pollers, reactionners, satellitemap=None):
         d = self.scheddaemon
         d.aggressive_memory_management = False
-        d.pollers = {}
-        d.reactionners = {}
+        if not hasattr(d, 'pollers'):
+            d.pollers = {}
+            d.reactionners = {}
         d.http_daemon = mock.Mock()
         d.new_conf = {
             'conf': pickle.dumps(self.conf), 'instance_name': 'scheduler-1', 'push_flavor': 1,
@@ -63,6 +64,17 @@ class TestSchedulerNewConf(ShinkenTest):
         d = self._setup_new_conf({}, {0: satellite('reac-1', 7769, False)},
                                  {'reac-1': {'port': 17769, 'use_ssl': True}})
         self.assertEqual('https://192.0.2.1:17769/', d.reactionners[0]['uri'])
+
+    def test_satellites_of_the_previous_conf(self):
+        """A passive satellite that was removed must not be contacted any more"""
+        self._setup_new_conf({0: satellite('poller-1', 7771, False),
+                              1: satellite('poller-2', 7771, False)},
+                             {0: satellite('reac-1', 7769, False)})
+        d = self._setup_new_conf({1: satellite('poller-2', 7771, False)},
+                                 {2: satellite('reac-2', 7769, False)})
+        for sats, expected in ((d.pollers, [1]), (d.sched.pollers, [1]),
+                               (d.reactionners, [2]), (d.sched.reactionners, [2])):
+            self.assertEqual(expected, list(sats))
 
 
 if __name__ == '__main__':
