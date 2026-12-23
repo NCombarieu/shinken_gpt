@@ -1224,9 +1224,12 @@ class Daemon(object):
         except Exception as exp:
             logger.error('The HTTP daemon failed with the error %s, exiting', str(exp))
             logger.error("Back trace of this error: %s", traceback.format_exc())
-            self.do_stop()
-            # Hard mode exit from a thread
-            os._exit(2)
+            try:
+                self.do_stop()
+            finally:
+                # Hard mode exit from a thread, even if the stop fails: a reactionner cannot wait
+                # for its last mails from here, the main thread holds the lock
+                os._exit(2)
 
 
     # Wait up to timeout to handle the pyro daemon requests.

@@ -1,9 +1,11 @@
 """A poller stops soon, even if a scheduler does not answer, and gives its last results."""
 
+import contextlib
 import multiprocessing
 import queue
 import signal
 import socket
+import sys
 import threading
 import time
 from unittest import mock
@@ -202,8 +204,9 @@ class LastMails:
         self.queue = self.worker._process._args[1]
         daemon.q_by_mod["fork"] = {self.worker.id: self.queue}
 
-    def stop_while_it_sends(self, commands):
-        """Stop it during the first mail, and give the duration of the stop."""
+    @contextlib.contextmanager
+    def sending(self, commands):
+        """The first mail is being sent."""
         self.worker.start()
         with http_daemon_serving(self.scheduler) as port:
             add_scheduler(self.daemon, port)
@@ -216,6 +219,11 @@ class LastMails:
             self.daemon.add_actions(mails, 0)
             while not self.sent.exists():
                 time.sleep(0.05)
+            yield
+
+    def stop_while_it_sends(self, commands):
+        """Stop it during the first mail, and give the duration of the stop."""
+        with self.sending(commands):
             start = time.monotonic()
             with pytest.raises(SystemExit):
                 self.daemon.request_stop()
@@ -276,6 +284,31 @@ def test_reactionner_does_not_wait_for_a_dead_worker(tmp_path, monkeypatch):
     stopped.worker.is_alive = killed
     assert stopped.stop_while_it_sends(["sleep 6"]) < 2
     assert stopped.scheduler.results == []
+
+
+def test_reactionner_exits_if_its_http_server_fails(tmp_path, monkeypatch, caplog):
+    """It went on without server: the main thread holds the lock, so its stop failed"""
+    stopped = LastMails(tmp_path, monkeypatch)
+    lock = threading.RLock()
+    codes = []
+
+    def http_thread():
+        with pytest.raises(SystemExit) as stop:
+            stopped.daemon.http_daemon_thread()
+        codes.append(stop.value.code)
+
+    with stopped.sending(["sleep 1"]):
+        stopped.daemon.http_daemon = mock.Mock(lock=lock)
+        stopped.daemon.http_daemon.run.side_effect = OSError("Too many open files")
+        with monkeypatch.context() as patch, lock:
+            patch.setattr("os._exit", sys.exit)
+            thread = threading.Thread(target=http_thread)
+            thread.start()
+            thread.join(10)
+        stopped.worker.terminate()
+        stopped.worker.join()
+    assert codes == [2]
+    assert "The HTTP daemon failed with the error Too many open files" in caplog.text
 
 
 def test_receiver_has_no_results():
