@@ -21,76 +21,41 @@
 Test libexec/external_mapping.py
 """
 
-from __future__ import print_function
-from __future__ import absolute_import
+import json
 import os
-import time
+import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
-from tempfile import NamedTemporaryFile
 
-import pytest
-
-from shinken_test import *
-
-
-pytest.skip("external_mapping legacy tests are disabled", allow_module_level=True)
-
-try:
-    import json
-except ImportError:
-    # For old Python version, load
-    # simple json (it can be hard json?! It's 2 functions guy!)
-    try:
-        import simplejson as json
-    except ImportError:
-        print("Error: you need the json or simplejson module")
-        raise
-
-external_mapping = os.path.join(os.path.dirname(__file__),
+external_mapping = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', 'libexec', 'external_mapping.py')
 
 
-class TestExternalMapping(ShinkenTest):
+class TestExternalMapping(unittest.TestCase):
 
     def setUp(self):
-        time_hacker.set_real_time()
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.input_filename = os.path.join(self.directory, 'flat.txt')
+        self.output_filename = os.path.join(self.directory, 'mapping.json')
 
-    def __setup(self, inputlines):
+    def __run(self, lines, *options, output_age=60):
         """
-        Create a temporary input file and a temporary output-file.
+        Convert the lines, over an output file older than the input file.
         """
-        # create output file fist, so it is older
-        outputfile = NamedTemporaryFile("w", suffix='.json', delete=False)
-        outputfile.write('--- empty marker ---')
-        outputfile.close()
-        self.output_filename = outputfile.name
-
-        time.sleep(1) # ensure a time-difference between files
-
-        inputfile = NamedTemporaryFile("w", suffix='.txt', delete=False)
-        for line in inputlines:
-            inputfile.writelines((line, '\n'))
-        inputfile.close()
-        self.input_filename = inputfile.name
-
-
-    def __cleanup(self):
-        """
-        Cleanup the temporary files.
-        """
-        os.remove(self.input_filename)
-        os.remove(self.output_filename)
-
-    def __run(self, lines):
-        self.__setup(lines)
-        subprocess.call([external_mapping,
-                         '--input', self.input_filename,
-                         '--output', self.output_filename])
-        result = json.load(open(self.output_filename))
-        self.__cleanup()
-        return result
-
+        with open(self.input_filename, 'w') as fd:
+            fd.writelines(line + '\n' for line in lines)
+        with open(self.output_filename, 'w') as fd:
+            fd.write('"previous mapping"')
+        input_time = os.path.getmtime(self.input_filename)
+        os.utime(self.output_filename, (input_time - output_age, input_time - output_age))
+        subprocess.run([sys.executable, external_mapping,
+                        '--input', self.input_filename,
+                        '--output', self.output_filename, *options], check=True)
+        with open(self.output_filename) as fd:
+            return json.load(fd)
 
     def test_simple(self):
         lines = [
@@ -131,6 +96,14 @@ class TestExternalMapping(ShinkenTest):
         self.assertEqual(result,
                          [[["host", "myhost"], ["host", "vm1"]],
                           [["host", "yourhost"], ["host", "vm1"]]])
+
+    def test_services(self):
+        result = self.__run(['db1:db2'], '--type', 'service')
+        self.assertEqual(result, [[["service", "db1"], ["service", "db2"]]])
+
+    def test_output_newer_than_the_input_is_kept(self):
+        result = self.__run(['myhost:vm1'], output_age=-60)
+        self.assertEqual(result, 'previous mapping')
 
 
 if __name__ == '__main__':
