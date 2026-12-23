@@ -29,7 +29,11 @@ sudo /usr/lib/shinken/gen-certs.sh -d /etc/shinken/certs poller1.example.com
 |---|---|---|
 | `ca.pem` | autorité, à copier sur chaque machine (`ca_cert`) | 10 ans |
 | `server.cert`, `server.key` | certificat et clé des daemons, à copier sur chaque machine | 5 ans |
-| `ca.key` | clé de l'autorité : à garder hors ligne, les daemons n'en ont pas besoin | |
+| `ca.key` | clé de l'autorité, inutile aux daemons | |
+
+**Mettez tout de suite `ca.key` à l'abri, hors de cette machine** (coffre de secrets,
+support débranché). Qui la lit peut fabriquer un certificat que vos daemons
+acceptent.
 
 Le certificat porte toujours les noms `arbiter`, `scheduler`, `poller`,
 `reactionner`, `broker`, `receiver`, `localhost` et l'adresse `127.0.0.1`.

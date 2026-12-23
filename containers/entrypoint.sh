@@ -34,6 +34,11 @@
 #     dans le conteneur de l'arbiter, car c'est lui qui envoie au broker la
 #     configuration de ses modules. Une autre adresse n'est pas touchée.
 #
+# La copie contient le fichier désigné par un lien, pas le lien. Un fichier que le
+# compte des daemons ne peut pas lire y reste un lien vers l'original : un message
+# le nomme, et seul un daemon qui en a besoin s'arrête. certs/ca.key n'est pas
+# copié : aucun daemon n'en a besoin.
+#
 # Secret partagé : les daemons ne répondent qu'aux requêtes qui le portent.
 # Si rien n'est fourni (variable SHINKEN_SHARED_SECRET_FILE, ou fichier
 # shared_secret dans la configuration montée), le premier conteneur démarré le
@@ -56,6 +61,10 @@ data_root="${SHINKEN_DATA_DIR:-/var/lib/shinken}"
 fail() {
   echo "shinken-entrypoint: $1" >&2
   exit "${2:-2}"
+}
+
+cannot_read() {
+  echo "the user $(id -u):$(id -g) cannot read $1, chown or chmod it"
 }
 
 enabled() {
@@ -84,6 +93,7 @@ for arg in "$@"; do
   esac
 done
 if [ -n "$default_config" ] && [ ! -f "${config_root}/${default_config}" ]; then
+  [ ! -d "$config_root" ] || [ -x "$config_root" ] || fail "$(cannot_read "$config_root")"
   fail "${default_config} not found in ${config_root}: mount your configuration there"
 fi
 
@@ -211,6 +221,37 @@ rewrite_listen_address() {
   '
 }
 
+copy_config() {
+  # The daemons follow the links: so does the copy, to adapt these files too. What
+  # cannot be read stays a link: only a daemon that needs it stops, with its name.
+  [ -r "$config_root" ] && [ -x "$config_root" ] || fail "$(cannot_read "$config_root")"
+  closed=$(mktemp)
+  (
+    cd "$config_root"
+    find -L . -path ./certs/ca.key -o \
+      \( -type l -o ! -readable -o -type d ! -executable \) -prune -fprint "$closed" -o \
+      \( -type d -o -type f \) -print0 |
+      tar -c --null --no-recursion -h -T - -f - |
+      tar -x -m --no-same-owner --no-same-permissions -C "$runtime_root" -f -
+  )
+  # The directories mounted in the container may be read-only
+  chmod -R u+w "$runtime_root"
+  while IFS= read -r name; do
+    name="${name#./}"
+    if [ -e "${config_root}/${name}" ]; then
+      echo "shinken-entrypoint: WARNING: $(cannot_read "${config_root}/${name}")" \
+        "if a daemon needs it" >&2
+    fi
+    if [ -d "${config_root}/${name}" ]; then
+      # Shinken would ignore it without a word, with the hosts that it may hold
+      mkdir "${runtime_root}/${name}"
+      name="${name}/unreadable-directory.cfg"
+    fi
+    ln -s "${config_root}/${name}" "${runtime_root}/${name}"
+  done <"$closed"
+  rm "$closed"
+}
+
 prepare_container_config() {
   webui=0
   if enabled SHINKEN_STATUS_WEBUI "${SHINKEN_STATUS_WEBUI:-}"; then webui=1; fi
@@ -219,7 +260,7 @@ prepare_container_config() {
   runtime_root="${SHINKEN_RUNTIME_CONFIG:-/tmp/shinken-config}"
   rm -rf "$runtime_root"
   mkdir -p "$runtime_root"
-  cp -R "${config_root}/." "$runtime_root/"
+  copy_config
 
   # 1. Adresses des satellites, et module status-webui des brokers
   defining 'scheduler|poller|reactionner|broker|receiver' | while IFS= read -r cfg; do
