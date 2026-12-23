@@ -71,14 +71,13 @@ class TestEmptyNames(DependencyTest):
                 self.dependency('servicedependency', hostgroup_name=value,
                                 dependent_host_name='h4', service_description='base',
                                 dependent_service_description='http')
-                self.assertIn(('h4/http', 'h1/base'), self.links(self.conf.services))
-                self.assert_correct()
+                self.assert_links(self.conf.services,
+                                  *[('h4/http', name + '/base') for name in names])
             with self.subTest(dependent_hostgroup_name=value):
                 self.dependency('servicedependency', dependent_hostgroup_name=value,
-                                host_name='h4', dependent_host_name='h4',
-                                service_description='base',
+                                host_name='h4', service_description='base',
                                 dependent_service_description='http')
-                self.assert_links(self.conf.services, ('h4/http', 'h4/base'),
+                self.assert_links(self.conf.services,
                                   *[(name + '/http', 'h4/base') for name in names])
             with self.subTest(explode_hostgroup=value):
                 self.dependency('servicedependency', hostgroup_name=value, explode_hostgroup=1,
@@ -115,6 +114,59 @@ class TestEmptyNames(DependencyTest):
         self.dependency('servicedependency', host_name='h1', service_description=',',
                         dependent_service_description='http')
         self.assert_refused('servicedependency', 'has no service_description')
+
+
+class TestDependentHosts(DependencyTest):
+    """The hosts of the masters are dependent only when no dependent host is given."""
+
+    def service_dependency(self, father='base', son='http', **hosts):
+        self.dependency('servicedependency', service_description=father,
+                        dependent_service_description=son, **hosts)
+
+    def test_group_of_masters_and_dependent_host(self):
+        self.service_dependency(hostgroup_name='linux', dependent_host_name='h4')
+        self.assert_links(self.conf.services, ('h4/http', 'h1/base'), ('h4/http', 'h2/base'))
+
+    def test_master_and_dependent_group(self):
+        self.service_dependency(host_name='h4', dependent_hostgroup_name='linux')
+        self.assert_links(self.conf.services, ('h1/http', 'h4/base'), ('h2/http', 'h4/base'))
+
+    def test_same_service_on_both_sides(self):
+        # http depended on itself, a loop
+        self.service_dependency(father='http', hostgroup_name='linux', dependent_host_name='h4')
+        self.assert_links(self.conf.services, ('h4/http', 'h1/http'), ('h4/http', 'h2/http'))
+        self.service_dependency(father='http', host_name='h4', dependent_hostgroup_name='linux')
+        self.assert_links(self.conf.services, ('h1/http', 'h4/http'), ('h2/http', 'h4/http'))
+
+    def test_two_groups(self):
+        self.service_dependency(hostgroup_name='linux', dependent_hostgroup_name='windows')
+        self.assert_links(self.conf.services, ('h3/http', 'h1/base'), ('h3/http', 'h2/base'))
+
+    def test_dependent_host_and_group(self):
+        self.service_dependency(host_name='h1', dependent_host_name='h4',
+                                dependent_hostgroup_name='windows')
+        self.assert_links(self.conf.services, ('h3/http', 'h1/base'), ('h4/http', 'h1/base'))
+
+    def test_no_dependent_host(self):
+        self.service_dependency(host_name='h1')
+        self.assert_links(self.conf.services, ('h1/http', 'h1/base'))
+        # Every host of the masters depends on every one
+        self.service_dependency(hostgroup_name='linux')
+        self.assert_links(self.conf.services, *[(son + '/http', father + '/base')
+                                                for son in ('h1', 'h2') for father in ('h1', 'h2')])
+        self.service_dependency(hostgroup_name='windows', host_name='h1')
+        self.assert_links(self.conf.services, *[(son + '/http', father + '/base')
+                                                for son in ('h1', 'h3') for father in ('h1', 'h3')])
+
+    def test_empty_directive_is_like_no_directive(self):
+        self.service_dependency(hostgroup_name='windows', dependent_host_name='')
+        self.assert_links(self.conf.services, ('h3/http', 'h3/base'))
+
+    def test_empty_dependent_group(self):
+        objects = OBJECTS + "define hostgroup{\n hostgroup_name empty\n}\n"
+        self.service_dependency(host_name='h1', dependent_hostgroup_name='empty', objects=objects)
+        self.assert_links(self.conf.services)
+        self.assertIn('is ignored, it matches no host', self.logs())
 
 
 if __name__ == '__main__':

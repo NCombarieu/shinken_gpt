@@ -107,6 +107,12 @@ define servicedependency {
 UNREACHABLE (hôte), `d` DOWN, `p` PENDING, `n` aucun (valeur par défaut des
 deux directives : sans elles, l'objet n'a aucun effet).
 
+Les hôtes se donnent aussi par groupe : `hostgroup_name` pour le maître,
+`dependent_hostgroup_name` pour le dépendant. Chaque dépendant dépend de
+**tous** les maîtres. Dans un `servicedependency` sans hôte ni groupe
+dépendant, les hôtes dépendants sont ceux du maître. Pour lier alors les
+services hôte par hôte, ajoutez `explode_hostgroup 1` à un `hostgroup_name`.
+
 ## Escalades
 
 Une escalade change les destinataires quand un problème dure : par exemple

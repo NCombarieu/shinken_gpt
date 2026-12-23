@@ -134,7 +134,7 @@ ABSENT = {
     },
     'servicedependency': {
         'host_name': '**obligatoire**, ou `hostgroup_name`',
-        'dependent_host_name': 'même hôte que le maître',
+        'dependent_host_name': 'hôtes du maître, sauf avec `dependent_hostgroup_name`',
     },
     'escalation': {name: '**obligatoire**, par couple' for name in (
         'first_notification', 'last_notification', 'first_notification_time',

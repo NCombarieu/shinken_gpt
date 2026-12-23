@@ -165,38 +165,28 @@ class Servicedependencies(Items):
                         continue
                     hnames.extend([m.strip() for m in hg.get_hosts()])
 
-            if not hasattr(sd, 'host_name'):
-                sd.host_name = ''
-
-            if sd.host_name != '':
-                hnames.extend(strip_and_uniq(sd.host_name.split(',')))
+            hnames.extend(strip_and_uniq(getattr(sd, 'host_name', '').split(',')))
             snames = strip_and_uniq(sd.service_description.split(','))
             couples = []
             for hname in hnames:
                 for sname in snames:
                     couples.append((hname.strip(), sname.strip()))
 
-            if not hasattr(sd, 'dependent_hostgroup_name') and hasattr(sd, 'hostgroup_name'):
-                sd.dependent_hostgroup_name = sd.hostgroup_name
-
             # Now the dep part (the sons)
-            dep_hnames = []
-            if hasattr(sd, 'dependent_hostgroup_name'):
-                hg_names = strip_and_uniq(sd.dependent_hostgroup_name.split(','))
-                for hg_name in hg_names:
-                    hg = hostgroups.find_by_name(hg_name)
-                    if hg is None:
-                        self.configuration_errors.append(
-                            "The servicedependency%s got an unknown dependent_hostgroup_name '%s'"
-                            % (source, hg_name))
-                        continue
-                    dep_hnames.extend([m.strip() for m in hg.get_hosts()])
+            dep_hg_names = strip_and_uniq(getattr(sd, 'dependent_hostgroup_name', '').split(','))
+            dep_hnames = strip_and_uniq(getattr(sd, 'dependent_host_name', '').split(','))
+            # The sons are on the hosts of the fathers only when no host is given for them
+            if not dep_hg_names and not dep_hnames:
+                dep_hnames = hnames
+            for hg_name in dep_hg_names:
+                hg = hostgroups.find_by_name(hg_name)
+                if hg is None:
+                    self.configuration_errors.append(
+                        "The servicedependency%s got an unknown dependent_hostgroup_name '%s'"
+                        % (source, hg_name))
+                    continue
+                dep_hnames.extend([m.strip() for m in hg.get_hosts()])
 
-            if not hasattr(sd, 'dependent_host_name'):
-                sd.dependent_host_name = getattr(sd, 'host_name', '')
-
-            if sd.dependent_host_name != '':
-                dep_hnames.extend(strip_and_uniq(sd.dependent_host_name.split(',')))
             dep_snames = strip_and_uniq(sd.dependent_service_description.split(','))
             dep_couples = []
             for dep_hname in dep_hnames:
