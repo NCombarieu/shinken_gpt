@@ -14,11 +14,15 @@ From test_livestatus_hints.py and test_long_livestatus.py of mod-livestatus.
 """
 
 import json
+from unittest import mock
 
 from shinken_modules import BigLivestatusTest
 from shinken_test import unittest
 
-from livestatus.livestatus_query_metainfo import HINT_NONE, LiveStatusQueryMetainfo
+from livestatus.livestatus_query_metainfo import (
+    HINT_HOST, HINT_HOSTS, HINT_HOSTS_BY_GROUP, HINT_NONE, HINT_SERVICE, HINT_SERVICES,
+    HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOST, HINT_SERVICES_BY_HOSTGROUP,
+    HINT_SERVICES_BY_HOSTS, LiveStatusQueryMetainfo)
 
 
 class TestHints(BigLivestatusTest):
@@ -27,23 +31,15 @@ class TestHints(BigLivestatusTest):
 
     def check(self, count, request):
         """The right number of rows, and the same rows without any hint."""
-        self.assertEqual(count, len(self.same_without_hints(request)), request)
-        # Cannot restrict anything, but can defeat the choice of a hint.
-        self.assertEqual(count, len(self.same_without_hints(request + 'Filter: host_name !=\n')))
+        # The second one restricts nothing, but could defeat the choice of a hint
+        for text in (request, request + 'Filter: host_name !=\n'):
+            self.assertEqual(count, len(self.rows(text)), text)
+            self.same_without_hints(text)
 
     def same_without_hints(self, request):
         rows = self.rows(request)
-        categorize = LiveStatusQueryMetainfo.categorize
-
-        def without_hints(metainfo):
-            categorize(metainfo)
-            metainfo.query_hints['target'] = HINT_NONE
-
-        LiveStatusQueryMetainfo.categorize = without_hints
-        try:
+        with mock.patch.object(LiveStatusQueryMetainfo, 'choose_hint'):
             expected = self.rows(request)
-        finally:
-            LiveStatusQueryMetainfo.categorize = categorize
         self.assertEqual(sorted(json.dumps(row) for row in expected),
                          sorted(json.dumps(row) for row in rows), request)
         return rows
@@ -95,6 +91,42 @@ class TestHints(BigLivestatusTest):
                                 'Columns: hostgroup_name host_name description\n')
         self.check(groups, 'GET hostsbygroup\nFilter: host_groups >= test\n'
                            'Columns: hostgroup_name host_name\n')
+
+    def test_or_with_another_filter(self):
+        self.check(22, 'GET hosts\nFilter: name = test_host_000\nFilter: alias ~ .\nOr: 2\n'
+                       'Columns: name\n')
+        self.check(22, 'GET hosts\nFilter: groups >= up\nFilter: alias ~ .\nOr: 2\n'
+                       'Columns: name\n')
+        self.check(29, 'GET services\nFilter: host_name = test_host_005\n'
+                       'Filter: description = test_ok_00\nOr: 2\nColumns: host_name description\n')
+        # 20 services of two hosts, 40 services 00 and 05 of all of them, 4 of both
+        self.check(56, 'GET services\nFilter: groups >= test\nFilter: host_groups >= test\n'
+                       'Filter: groups >= servicegroup_01\nOr: 2\nOr: 2\nFilter: state = 0\n'
+                       'Columns: host_name description\n')
+
+    def test_choice_of_the_hint(self):
+        for target, table, filters in (
+                (HINT_NONE, 'hosts', ''),
+                (HINT_HOST, 'hosts', 'name = a\nalias ~ .'),
+                (HINT_HOST, 'hostsbygroup', 'host_name = a'),
+                (HINT_HOSTS, 'hosts', 'name = a\nname = b\nname = c\nOr: 2\nOr: 2\nstate = 0'),
+                (HINT_NONE, 'hosts', 'name = a\nstate = 0\nOr: 2'),
+                (HINT_NONE, 'hosts', 'name = a\nNegate:'),
+                (HINT_NONE, 'hosts', 'name != a'),
+                (HINT_HOSTS_BY_GROUP, 'hosts', 'host_groups >= a\nstate = 0\nAnd: 2\nstate = 1'),
+                (HINT_SERVICES_BY_HOST, 'services', 'host_name = a\nstate = 0\nstate = 1\nOr: 2'),
+                (HINT_SERVICES_BY_HOSTS, 'services', 'host_name = a\nhost_name = b\nOr: 2'),
+                (HINT_SERVICE, 'services', 'host_name = a\nservice_description = b\nstate = 0'),
+                (HINT_SERVICES, 'services', 'host_name = a\ndescription = b\nAnd: 2\n'
+                                            'description = d\nhost_name = c\nAnd: 2\nOr: 2'),
+                (HINT_NONE, 'services', 'host_name = a\ndescription = b\nAnd: 2\nstate = 0\nOr: 2'),
+                (HINT_SERVICES_BY_GROUP, 'services', 'groups >= a\nhost_name ~ x'),
+                (HINT_SERVICES_BY_HOSTGROUP, 'servicesbyhostgroup', 'host_groups >= a\nstate = 0')):
+            request = 'GET %s\n%s' % (table, ''.join(
+                line if line.endswith(':') or line.startswith(('Or', 'And')) else 'Filter: ' + line
+                for line in filters.splitlines(True)))
+            with self.subTest(request=request):
+                self.assertEqual(target, LiveStatusQueryMetainfo(request).query_hints['target'])
 
 
 class TestBigTables(BigLivestatusTest):
