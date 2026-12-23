@@ -262,6 +262,8 @@ class Shinken(BaseSatellite):
         self.ichecks = None
         self.ibroks = None
         self.must_run = True
+        # The configuration that the main loop of the scheduler uses
+        self.running_conf = None
 
         # Now the interface
         self.uri = None
@@ -374,7 +376,9 @@ class Shinken(BaseSatellite):
         # A signal during the load stopped the scheduler, but the load prepares it to run
         if self.interrupted:
             return
+        self.running_conf = self.conf
         self.sched.run()
+        self.running_conf = None
         if self.new_conf and self.graceful_enabled:
             self.switch_process()
 
@@ -560,7 +564,9 @@ class Shinken(BaseSatellite):
     # for me it's just my instance_id and my push flavor
     def what_i_managed(self):
         # Called without the global lock
-        new_conf, conf = self.new_conf, self.cur_conf
+        # If we must give our configuration back, we have it until our retention is
+        # saved: the other scheduler may load it
+        new_conf, conf = self.new_conf, self.running_conf or self.cur_conf
         # I have it, I will use it in a moment: it must not be given to someone else.
         # An old arbiter does not give its id
         if new_conf is not None and 'instance_id' in new_conf:

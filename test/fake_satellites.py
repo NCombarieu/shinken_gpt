@@ -12,6 +12,7 @@ from shinken_test import time_hacker
 
 from shinken.dispatcher import Dispatcher
 from shinken.http_client import HTTPException, HTTPNobodyThere
+from shinken.safepickle import SafeUnpickler
 
 TIMEOUT = HTTPException('Operation timed out after 3000 milliseconds')
 REFUSED = HTTPNobodyThere('Connection refused')
@@ -39,6 +40,9 @@ SATELLITES = (daemon('poller', 'poller-1', 7771) + daemon('reactionner', 'reacti
 class FakeDaemon:
     """What answers at an address, with the configurations that it manages."""
 
+    # All the requests, to all the daemons: name of the daemon, path
+    journal = []
+
     def __init__(self, name):
         self.name = name
         self.calls = []
@@ -50,9 +54,14 @@ class FakeDaemon:
         self.managed = {}
         self.got_conf = False
         self.confs = []
+        # A scheduler that has to give its configuration back saves its retention
+        # first: number of requests before the end
+        self.release_time = 0
+        self.releasing = 0
 
     def answer(self, path, args):
         self.calls.append(path)
+        self.journal.append((self.name, path))
         answer = self.error or self.answers.get(path)
         if answer is TIMEOUT:
             time_hacker.time_warp(3)
@@ -63,6 +72,10 @@ class FakeDaemon:
         if path == 'ping':
             return 'pong'
         if path == 'what_i_managed':
+            if self.releasing:
+                self.releasing -= 1
+                if not self.releasing:
+                    self.managed = {}
             # JSON only has texts for the keys
             return {str(cfg_id): flavor for cfg_id, flavor in self.managed.items()}
         if path in ('have_conf', 'got_conf'):
@@ -79,7 +92,10 @@ class FakeDaemon:
                 self.managed.update({cfg_id: sched['push_flavor']
                                      for cfg_id, sched in conf['schedulers'].items()})
         elif path == 'wait_new_conf':
-            self.managed, self.got_conf = {}, False
+            self.got_conf = False
+            self.releasing = self.release_time
+            if not self.releasing:
+                self.managed = {}
         elif path == 'get_external_commands':
             return pickle.dumps([])
         return None
@@ -117,8 +133,16 @@ class FakeSatellitesTest(ConfFromText):
 
         self.arbiter_conf = self.dispatcher.conf
         self.dispatcher = Dispatcher(self.arbiter_conf, self.link('arbiter-master'))
+        FakeDaemon.journal.clear()
         for link in self.links():
             self.daemons[link.address] = FakeDaemon(link.address)
+
+    def start_arbiter(self, name):
+        """This arbiter leads. It does not know what happened before"""
+        pack = self.arbiter_conf.whole_conf_pack
+        self.arbiter_conf = SafeUnpickler.loads(pack)
+        self.arbiter_conf.whole_conf_pack = pack
+        self.dispatcher = Dispatcher(self.arbiter_conf, self.link(name))
 
     def links(self):
         conf = self.arbiter_conf

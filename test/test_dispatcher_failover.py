@@ -19,7 +19,7 @@
 
 import unittest
 
-from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest, daemon
+from fake_satellites import REFUSED, TIMEOUT, FakeDaemon, FakeSatellitesTest, daemon
 
 from shinken.http_client import HTTPException
 
@@ -121,6 +121,63 @@ class TestSchedulerFailover(FakeSatellitesTest):
         for name in ('scheduler-master', 'poller-1'):
             self.link(name).last_check += 24 * 3600
             self.assertEqual(1, self.pings(self.daemons[name], 1))
+
+
+class TestNewArbiter(FakeSatellitesTest):
+    """The other daemons already run when an arbiter takes the lead"""
+
+    def setUp(self):
+        super().setUp()
+        self.master = self.daemons['scheduler-master']
+        self.spare = self.daemons['scheduler-spare']
+        self.tick()
+        self.kill('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.start('scheduler-master')
+        self.tick(65)
+        self.assertEqual('scheduler-spare', self.manager())
+
+    def start_arbiter(self, name):
+        super().start_arbiter(name)
+        for fake_daemon in self.daemons.values():
+            fake_daemon.calls.clear()
+        FakeDaemon.journal.clear()
+
+    def test_spare_arbiter_does_not_move_the_configurations(self):
+        """The states that the scheduler did not save yet would be lost"""
+        self.start_arbiter('arbiter-spare')
+        self.tick(3)
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual((0, 1, 0), (self.master.count('put_conf'), self.spare.count('put_conf'),
+                                     self.spare.count('wait_new_conf')))
+
+    def test_master_arbiter_comes_back_to_the_nominal_scheduler(self):
+        """Once the other one has saved its retention, that they may share"""
+        self.spare.release_time = 3
+        self.start_arbiter('arbiter-master')
+        self.tick()
+        self.assertEqual('scheduler-master', self.manager())
+        journal = FakeDaemon.journal
+        put_conf = journal.index(('scheduler-master', 'put_conf'))
+        self.assertLess(journal.index(('scheduler-spare', 'wait_new_conf')), put_conf)
+        self.assertEqual(4, journal[:put_conf].count(('scheduler-spare', 'what_i_managed')))
+        self.assertEqual({}, self.spare.managed)
+
+    def test_scheduler_that_does_not_give_its_configuration_back(self):
+        self.spare.release_time = 1000
+        self.start_arbiter('arbiter-master')
+        self.assertLessEqual(self.tick(), 6)
+        self.assertEqual('scheduler-master', self.manager())
+
+    def test_nominal_scheduler_that_is_still_dead(self):
+        for name in ('arbiter-master', 'arbiter-spare'):
+            self.kill('scheduler-master')
+            self.start_arbiter(name)
+            self.tick(3)
+            self.assertEqual('scheduler-spare', self.manager())
+            self.assertEqual((1, 0), (self.spare.count('put_conf'),
+                                      self.spare.count('wait_new_conf')))
 
 
 class TestSpareArbiter(FakeSatellitesTest):

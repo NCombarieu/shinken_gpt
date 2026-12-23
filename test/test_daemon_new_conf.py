@@ -124,6 +124,23 @@ class TestNewConf(FakeSatellitesTest):
         self.assertEqual(['http://reactionner-1:7769/'],
                          [r['uri'] for r in app.reactionners.values()])
 
+    def test_scheduler_gives_its_configuration_back_when_it_is_saved(self):
+        """The arbiter waits for it before it gives the configuration to another one"""
+        app = self.create('scheduler-master')
+        self.put_conf(app, 'scheduler-master')
+        managed = self.link('scheduler-master').managed_confs
+
+        def run():
+            self.assertEqual(managed, app.interface.what_i_managed())
+            app.interface.wait_new_conf()
+            # It must save its retention before the end of this function
+            self.assertEqual(managed, app.interface.what_i_managed())
+            self.assertFalse(app.interface.have_conf())
+        with mock.patch.object(app.sched, 'run', side_effect=run) as run:
+            app.do_loop_turn()
+        run.assert_called_once_with()
+        self.assertEqual({}, app.interface.what_i_managed())
+
     def test_signal_during_the_load_of_the_scheduler(self):
         """load_conf() prepares the scheduler to run: the signal must not be lost"""
         app = self.create('scheduler-master')

@@ -48,6 +48,9 @@ class Dispatcher:
     RETRY_INTERVAL = 5
     # Seconds given at each turn to the pings of the daemons, if some do not answer
     MAX_CHECK_TIME = 3
+    # Seconds given to a scheduler to save its retention, when another one gets its
+    # configuration
+    MAX_RELEASE_TIME = 5
 
     # Load all elements, set them as not assigned
     # and add them to elements, so loop will be easier :)
@@ -390,6 +393,33 @@ class Dispatcher:
         return scheds
 
 
+    # The schedulers of a realm for one configuration, the best one is the last. When
+    # the arbiter starts, or when the spare one takes the lead, they already run: a
+    # configuration stays where it is, for the states and the retention. But the
+    # master arbiter comes back to the nominal schedulers if they are alive again
+    def sort_schedulers_for_conf(self, scheds, conf):
+        keep_spares = self.arbiter is not None and self.arbiter.spare
+        scheds.sort(key=lambda s: (keep_spares or not s.spare, conf.id in s.managed_confs,
+                                   not s.managed_confs))
+
+
+    # Another scheduler runs this configuration, like a spare that is not needed any
+    # more: ask it to stop first. It saves its retention, that the new one may load
+    def release_conf(self, conf, new_sched):
+        for sched in self.schedulers:
+            if (sched is new_sched or sched.conf is not None or not sched.reachable
+                    or not sched.is_available() or conf.id not in sched.managed_confs):
+                continue
+            logger.info("The scheduler %s gives the configuration %d to %s",
+                        sched.get_name(), conf.id, new_sched.get_name())
+            sched.wait_new_conf()
+            end = time.monotonic() + self.MAX_RELEASE_TIME
+            while (conf.id in sched.managed_confs and sched.is_available()
+                   and time.monotonic() < end):
+                time.sleep(0.2)
+                sched.update_managed_list()
+
+
     # What an attempt to dispatch depends on: who can take a configuration, what has
     # to be given and who has it
     def get_dispatch_state(self):
@@ -457,6 +487,8 @@ class Dispatcher:
                         log_attempt('[%s] but there a no alive schedulers in this realm!',
                                     r.get_name())
 
+                    self.sort_schedulers_for_conf(scheds, conf)
+
                     # we need to loop until the conf is assigned
                     # or when there are no more schedulers available
                     while True:
@@ -513,6 +545,10 @@ class Dispatcher:
                             'statsd_types': self.conf.statsd_types,
                             'statsd_pattern': self.conf.statsd_pattern,
                         }
+
+                        # If it does not answer, the other one may keep it
+                        if sched.reachable:
+                            self.release_conf(conf, sched)
 
                         t1 = time.time()
                         is_sent = sched.put_conf(conf_package)
