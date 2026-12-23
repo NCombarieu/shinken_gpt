@@ -110,6 +110,8 @@ class Dispatcher:
         self.last_attempt = None
         # Subject -> what we said about it, see log_change
         self.last_logs = {}
+        # Rank of the next element to check, see check_alive
+        self.next_check = 0
 
         # Prepare the satellites confs
         for satellite in self.satellites:
@@ -151,13 +153,18 @@ class Dispatcher:
 
     # checks alive elements
     def check_alive(self):
-        # The ones that we do not check at this turn will be the first of the next
+        # Each one in turn: we go on after the last one of the previous turn. If we came
+        # back to the first one, some silent daemons, a machine that is lost for example,
+        # would take all the time, and the last ones would never be checked
         end = time.monotonic() + self.MAX_CHECK_TIME
-        for elt in self.elements:
-            # print "Updating elements", elt.get_name(), elt.__dict__
-            if time.monotonic() < end:
-                elt.update_infos()
+        for _ in self.elements:
+            if time.monotonic() >= end:
+                break
+            elt = self.elements[self.next_check % len(self.elements)]
+            self.next_check += 1
+            elt.update_infos()
 
+        for elt in self.elements:
             # Not alive needs new need_conf
             # and spare too if they do not have already a conf
             # REF: doc/shinken-scheduler-lost.png (1)
