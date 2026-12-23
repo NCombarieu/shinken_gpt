@@ -9,6 +9,7 @@ from unittest import mock
 from conf_from_text import ConfFromText, unittest
 
 from shinken.daemon import Daemon
+from shinken.property import IntegerProp
 from shinken.objects.config import Config
 
 
@@ -111,21 +112,51 @@ class TestParameters(ConfFromText):
         self.load('', 'log_level=FOO')
         self.assert_refused('log_level', "'FOO'", 'WARNING', 'shinken.cfg:4')
 
-    def test_log_level_of_a_daemon(self):
+    def daemon_with(self, content):
         ini = os.path.join(os.path.dirname(self.write_conf('')), 'daemon.ini')
-        for level, expected in (('info', logging.INFO), ('FOO', None)):
-            with open(ini, 'w', encoding='utf-8') as fd:
-                fd.write('[daemon]\nlog_level=%s\n' % level)
-            daemon = Daemon('test', ini, False, False, False, '')
-            with mock.patch('shinken.daemon.logger.error') as error:
-                if expected is None:
-                    self.assertRaises(SystemExit, daemon.parse_config_file)
-                    message = error.call_args[0][0] % error.call_args[0][1:]
-                    for text in ('log_level', "'FOO'", 'daemon.ini', 'WARNING'):
-                        self.assertIn(text, message)
-                else:
-                    daemon.parse_config_file()
-                    self.assertEqual(expected, daemon.log_level)
+        with open(ini, 'wb') as fd:
+            fd.write(content if isinstance(content, bytes) else content.encode('utf-8'))
+        return Daemon('test', ini, False, False, False, '')
+
+    def assert_daemon_refuses(self, content, *texts):
+        daemon = self.daemon_with(content)
+        with mock.patch('shinken.daemon.logger.error') as error:
+            with self.assertRaises(SystemExit) as stop:
+                daemon.parse_config_file()
+        self.assertEqual(2, stop.exception.code)
+        message = error.call_args[0][0] % error.call_args[0][1:]
+        for text in texts + ('daemon.ini',):
+            self.assertIn(text, message)
+
+    def test_log_level_of_a_daemon(self):
+        daemon = self.daemon_with('[daemon]\nlog_level=info\n')
+        daemon.parse_config_file()
+        self.assertEqual(logging.INFO, daemon.log_level)
+        self.assert_daemon_refuses('[daemon]\nlog_level=FOO\n', 'log_level', "'FOO'", 'WARNING')
+
+    def test_ini_file_of_the_2_4(self):
+        daemon = self.daemon_with(
+            '[daemon]\n#-- Network --\nuse_ssl=0\nport=1   ; the port; really\n'
+            'port=7768 ; the last one wins\nuse_ssl=1 ; ssl on\n; alone\n'
+            'workdir=/tmp/a;b\npidfile=%(workdir)s/a.pid ; \u00e9t\u00e9\n'
+            '[daemon]\nmax_queue_size=3\n')
+        Daemon.properties['port'] = IntegerProp(default=0)
+        self.addCleanup(Daemon.properties.pop, 'port')
+        daemon.parse_config_file()
+        self.assertEqual(7768, daemon.port)
+        self.assertIs(True, daemon.use_ssl)
+        self.assertEqual('/tmp/a;b', daemon.workdir)
+        self.assertEqual('/tmp/a;b/a.pid', daemon.pidfile)
+        self.assertEqual(3, daemon.max_queue_size)
+
+    def test_bad_ini_file(self):
+        self.assert_daemon_refuses('port=7768\n', 'port=7768')
+        self.assert_daemon_refuses('[daemon]\nport\n', 'port')
+        self.assert_daemon_refuses('[demon]\nport=1\n', "'daemon'")
+        self.assert_daemon_refuses('[daemon]\nlocal_log=100%\n', "'%'")
+        self.assert_daemon_refuses('[daemon]\nlocal_log=%(nothing)s\n', "'nothing'")
+        self.assert_daemon_refuses(b'[daemon]\n# \xe9t\xe9\nport=1\n', 'decode')
+        self.assert_daemon_refuses('', 'missing')
 
 
 if __name__ == '__main__':

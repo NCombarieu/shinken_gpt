@@ -1057,12 +1057,13 @@ class Daemon(object):
     def parse_config_file(self):
         properties = self.__class__.properties
         if self.config_file is not None:
-            config = ConfigParser.ConfigParser()
-            config.read(self.config_file)
-            if config._sections == {}:
-                logger.error("Bad or missing config file: %s ", self.config_file)
-                sys.exit(2)
+            # Like in the 2.4: a comment can follow a value, the last value of a key wins
+            config = ConfigParser.ConfigParser(strict=False, inline_comment_prefixes=(';',))
             try:
+                config.read(self.config_file)
+                if config._sections == {}:
+                    logger.error("Bad or missing config file: %s ", self.config_file)
+                    sys.exit(2)
                 for (key, value) in config.items('daemon'):
                     if key in properties:
                         try:
@@ -1072,11 +1073,8 @@ class Daemon(object):
                                          value, key, self.config_file, exp)
                             sys.exit(2)
                     setattr(self, key, value)
-            except ConfigParser.InterpolationMissingOptionError as e:
-                e = str(e)
-                wrong_variable = e.split('\n')[3].split(':')[1].strip()
-                logger.error("Incorrect or missing variable '%s' in config file : %s",
-                             wrong_variable, self.config_file)
+            except (ConfigParser.Error, UnicodeDecodeError) as exp:
+                logger.error("Cannot read the config file %s: %s", self.config_file, exp)
                 sys.exit(2)
         else:
             logger.warning("No config file specified, use defaults parameters")
