@@ -6,7 +6,7 @@ import os
 import pytest
 from http_test_server import SECRET, http_daemon_serving
 
-from shinken import http_client, stats
+from shinken import http_client
 from shinken.daemon import Interface
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.pollerdaemon import Poller
@@ -113,8 +113,7 @@ def test_client_explains_a_refusal_once(app, caplog):
 
 def test_external_host_never_receives_the_secret(app, caplog):
     with http_daemon_serving(Interface(app)) as port:
-        client = stats.Stats().con
-        client.uri = "http://127.0.0.1:%d/" % port
+        client = HTTPClient("127.0.0.1", port, shared_secret="")
         with pytest.raises(HTTPException, match="401"):
             client.get("have_conf")
     assert "it has no shared secret" in caplog.text

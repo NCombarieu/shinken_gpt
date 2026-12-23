@@ -131,6 +131,12 @@ class Interface(object):
 
 
 
+    doc = 'Get the state of the daemon: modules, queues, number of objects'
+    def get_stats_struct(self):
+        return self.app.get_stats_struct()
+    get_stats_struct.doc = doc
+
+
     doc = 'Get the start time of the daemon'
     def get_start_time(self):
         return self.start_time
@@ -765,7 +771,7 @@ class Daemon(object):
     # Main "go daemon" mode. Will launch the double fork(), close old file descriptor
     # and such things to have a true DAEMON :D
     # use_pyro= open the TCP port for communication
-    # fake= use for test to do not launch runonly feature, like the stats reaper thread
+    # fake= use for test to do not launch runonly feature, like the stats thread
     def do_daemon_init_and_start(self, use_pyro=True, fake=False):
         self.change_to_workdir()
         self.change_to_user_group()
@@ -799,7 +805,6 @@ class Daemon(object):
         # We can start our stats thread but after the double fork() call and if we are not in
         # a test launch (time.time() is hooked and will do BIG problems there)
         if not fake:
-            statsmgr.launch_reaper_thread()
             statsmgr.launch_harvester_thread()
 
         # Now start the http_daemon thread
@@ -1217,7 +1222,7 @@ class Daemon(object):
         pass
 
 
-    # Dummy function for having the stats main structure before sending somewhere
+    # Main structure for stats, given over HTTP. Common part of all the daemons
     def get_stats_struct(self):
         r = {'metrics': [], 'version': VERSION, 'name': '', 'type': '', 'modules':
              {'internal': {}, 'external': {}}}

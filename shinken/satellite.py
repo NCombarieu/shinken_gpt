@@ -933,7 +933,8 @@ class Satellite(BaseSatellite):
 
     # In android we got a Queue, and a manager list for others
     def get_returns_queue_len(self):
-        return self.returns_queue.qsize()
+        # The receivers have none
+        return self.returns_queue.qsize() if self.returns_queue is not None else 0
 
 
     # In android we got a Queue, and a manager list for others
@@ -1116,11 +1117,6 @@ class Satellite(BaseSatellite):
             name = 'Unnamed satellite'
             service = 'unknown'
         self.name = name
-        # kernel.io part
-        self.api_key = g_conf['api_key']
-        self.secret = g_conf['secret']
-        self.http_proxy = g_conf['http_proxy']
-        # local statsd
         self.statsd_host = g_conf['statsd_host']
         self.statsd_port = g_conf['statsd_port']
         self.statsd_prefix = g_conf['statsd_prefix']
@@ -1140,9 +1136,6 @@ class Satellite(BaseSatellite):
 
         # we got a name, we can now say it to our statsmgr
         statsmgr.register(self, self.name, service,
-                          api_key=self.api_key,
-                          secret=self.secret,
-                          http_proxy=self.http_proxy,
                           statsd_host=self.statsd_host,
                           statsd_port=self.statsd_port,
                           statsd_prefix=self.statsd_prefix,
@@ -1278,7 +1271,7 @@ class Satellite(BaseSatellite):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
         # call the daemon one
@@ -1292,7 +1285,7 @@ class Satellite(BaseSatellite):
         metrics = res['metrics']
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
         return res
 
 

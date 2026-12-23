@@ -308,9 +308,6 @@ class Arbiter(Daemon):
                 else:
                     logger.info("I am a spare Arbiter: %s", arb.get_name())
                 # export this data to our statsmgr object :)
-                api_key = getattr(self.conf, 'api_key', '')
-                secret = getattr(self.conf, 'secret', '')
-                http_proxy = getattr(self.conf, 'http_proxy', '')
                 statsd_host = getattr(self.conf, 'statsd_host', 'localhost')
                 statsd_port = getattr(self.conf, 'statsd_port', 8125)
                 statsd_interval = getattr(self.conf, 'statsd_interval', 5)
@@ -319,7 +316,6 @@ class Arbiter(Daemon):
                 statsd_types = getattr(self.conf, 'statsd_types', None)
                 statsd_pattern = getattr(self.conf, 'statsd_pattern', '')
                 statsmgr.register(self, arb.get_name(), 'arbiter',
-                                  api_key=api_key, secret=secret, http_proxy=http_proxy,
                                   statsd_host=statsd_host, statsd_port=statsd_port,
                                   statsd_prefix=statsd_prefix,
                                   statsd_enabled=statsd_enabled,
@@ -876,7 +872,7 @@ class Arbiter(Daemon):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
         # call the daemon one
@@ -893,6 +889,6 @@ class Arbiter(Daemon):
         metrics = res['metrics']
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
 
         return res

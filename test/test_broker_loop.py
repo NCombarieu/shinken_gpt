@@ -128,8 +128,7 @@ class TestBrokerLoop(unittest.TestCase):
 
     def get_conf(self, schedulers=True):
         """A configuration, as sent by the arbiter: one link of each kind."""
-        conf = dict.fromkeys(('api_key', 'secret', 'http_proxy', 'statsd_host', 'statsd_prefix',
-                              'statsd_pattern', 'statsd_types'), '')
+        conf = dict.fromkeys(('statsd_host', 'statsd_prefix', 'statsd_pattern', 'statsd_types'), '')
         conf.update(broker_name='broker-1', broks_batch=0, statsd_enabled=False, statsd_port=8125,
                     statsd_interval=5, harakiri_threshold=None, use_timezone='NOTSET', modules=[],
                     satellitemap={'poller-1': {'address': '198.51.100.7', 'port': 17771}})
