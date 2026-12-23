@@ -325,6 +325,20 @@ class TestWeightOfSchedulers(FakeSatellitesTest):
             self.assertEqual([0, 1, 3], [len(self.link('scheduler-%d' % i).conf.hosts)
                                          for i in range(3)])
 
+    def test_scheduler_added_to_the_ones_that_run(self):
+        """Their configurations got other numbers. Each one must not keep its number"""
+        for added in range(3):
+            names = ['scheduler-%d' % i for i in range(3)]
+            for name in names:
+                self.daemons[name].managed = {}
+            others = [name for name in reversed(names) if name != 'scheduler-%d' % added]
+            for cfg_id, name in enumerate(others):
+                self.daemons[name].managed = {cfg_id: 7}
+            with self.subTest(added=added):
+                self.start_arbiter('arbiter-master')
+                self.tick(3)
+                self.assertEqual([0, 1, 3], [len(self.link(name).conf.hosts) for name in names])
+
 
 class TestSpareSchedulerOfSeveralRealms(FakeSatellitesTest):
     """It runs the configuration of one of them: another one must not take it"""

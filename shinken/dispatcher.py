@@ -467,14 +467,21 @@ class Dispatcher:
         return scheds
 
 
+    # This scheduler runs this configuration, that has the size for its weight. It has not
+    # when a scheduler with another weight was added: the numbers of the others changed
+    def can_keep(self, sched, conf):
+        return conf.id in sched.managed_confs and (
+            sched.spare or sched.weight == self.nominal_schedulers[conf.id].weight)
+
+
     # The schedulers of a realm for one configuration, the best one is the last. When
     # the arbiter starts, or when the spare one takes the lead, they already run: a
     # configuration stays where it is, for the states and the retention. But the
     # master arbiter comes back to the nominal schedulers if they are alive again
     def sort_schedulers_for_conf(self, scheds, conf):
         keep_spares = self.arbiter is not None and self.arbiter.spare
-        scheds.sort(key=lambda s: (keep_spares or not s.spare, conf.id in s.managed_confs,
-                                   s is self.nominal_schedulers.get(conf.id),
+        scheds.sort(key=lambda s: (keep_spares or not s.spare, self.can_keep(s, conf),
+                                   s is self.nominal_schedulers[conf.id],
                                    not s.managed_confs))
 
 
@@ -482,7 +489,7 @@ class Dispatcher:
     # If it took this one, the hosts of the other one would not be checked any more, and
     # their states would stay in its retention: the scheduler of this one is maybe only down
     def must_keep_its_conf(self, sched, conf):
-        return any(cfg.id in sched.managed_confs and cfg is not conf and not cfg.is_assigned
+        return any(self.can_keep(sched, cfg) and cfg is not conf and not cfg.is_assigned
                    and sched in self.get_scheduler_ordered_list(r)
                    for r in self.realms for cfg in r.confs.values())
 
@@ -492,7 +499,7 @@ class Dispatcher:
     def sort_confs_to_dispatch(self, confs):
         confs.sort(key=lambda conf: (
             not self.nominal_schedulers[conf.id].is_available(),
-            any(conf.id in s.managed_confs for s in self.schedulers)))
+            any(self.can_keep(s, conf) for s in self.schedulers)))
 
 
     # Another scheduler runs this configuration, like a spare that is not needed any
