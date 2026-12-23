@@ -324,6 +324,9 @@ class Satellite(BaseSatellite):
         self.broks = []
 
         self.workers = {}   # dict of active workers
+        # The queues of the ones that get no new action, as max_workers was lowered. They are
+        # stopped once they have given back all their actions
+        self.retired_workers = {}
 
         # Init stats like Load for workers
         self.wait_ratio = Load(initial_value=1)
@@ -661,7 +664,13 @@ class Satellite(BaseSatellite):
         active_children()
 
         w_to_del = []
-        for w in self.workers.values():
+        for w in list(self.workers.values()):
+            if w.id in self.retired_workers and w.is_alive() and not self.has_actions(w):
+                logger.info("[%s] Stopping the worker %s: max_workers is lower", self.name, w.id)
+                w.terminate()
+                w.join(timeout=1)
+                del self.workers[w.id], self.retired_workers[w.id]
+                continue
             # If a worker goes down and we did not ask him, it's not
             # good: we can think that we have a worker and it's not True
             # So we del it
@@ -682,7 +691,7 @@ class Satellite(BaseSatellite):
         never_taken = set()
         for id in w_to_del:
             w = self.workers.pop(id)
-            q = self.q_by_mod[w.module_name].pop(id)
+            q = self.retired_workers.pop(id, None) or self.q_by_mod[w.module_name].pop(id)
             # The actions still in its queue were not even read by the worker
             try:
                 while True:
@@ -730,6 +739,11 @@ class Satellite(BaseSatellite):
 
 
 
+    def has_actions(self, w):
+        return any(a.worker_id == w.id for sched in self.schedulers.values()
+                   for a in list(sched['actions'].values()))
+
+
     # Here we create new workers if the queue load (len of verifs) is too long
     def adjust_worker_number_by_load(self):
         to_del = []
@@ -748,6 +762,9 @@ class Satellite(BaseSatellite):
                 except NotWorkerMod:
                     to_del.append(mod)
                     break
+            # A new configuration can ask for less of them
+            for id in list(self.q_by_mod[mod])[self.max_workers:]:
+                self.retired_workers[id] = self.q_by_mod[mod].pop(id)
             """
             # Try to really adjust load if necessary
             if self.get_max_q_len(mod) > self.max_q_size:
@@ -814,7 +831,8 @@ class Satellite(BaseSatellite):
     # Look if an action will never come back from its worker. A long queue is not
     # a loss: running the action twice would only make it longer
     def is_action_lost(self, a):
-        q = self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
+        q = self.retired_workers.get(a.worker_id) or \
+            self.q_by_mod.get(getattr(a, 'module_type', 'fork'), {}).get(a.worker_id)
         if q is None:
             return True
         waiting = time.monotonic() - a.queued_at
@@ -1275,6 +1293,15 @@ class Satellite(BaseSatellite):
                 self.modules_manager.modules.append(module)
                 logger.info("[%s] Got module: %s ", self.name, module.module_type)
                 self.q_by_mod[module.module_type] = {}
+
+        # The running workers only know the values of their start. The ones of the modules have
+        # their own code
+        for w in list(self.workers.values()):
+            if w.module_name == 'fork':
+                w.send_message(Message(id=0, type='Settings', data={
+                    'processes_by_worker': self.processes_by_worker,
+                    'max_plugins_output_length': self.max_plugins_output_length,
+                    'timezone': None if use_timezone == 'NOTSET' else use_timezone}))
 
 
     # Gets internal metrics for both statsd and

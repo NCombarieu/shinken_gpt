@@ -272,6 +272,8 @@ class Worker(object):
                 if cmsg.get_type() == 'Die':
                     logger.debug("[%d] Dad say we are dying...", self.id)
                     break
+                if cmsg.get_type() == 'Settings':
+                    self.change_settings(**cmsg.get_data())
             except Exception:
                 pass
 
@@ -288,6 +290,15 @@ class Worker(object):
             if parent_is_gone(self._parent_pid):
                 logger.warning("[%d] My parent daemon is gone, I exit", self.id)
                 break
+
+    # A new configuration does not start us again
+    def change_settings(self, processes_by_worker, max_plugins_output_length, timezone):
+        self.processes_by_worker = processes_by_worker
+        self.max_plugins_output_length = max_plugins_output_length
+        if timezone is not None:
+            # For the plugins
+            os.environ['TZ'] = timezone
+            time.tzset()
 
     def set_proctitle(self):
         setproctitle("shinken-%s worker" % self.loaded_into)
