@@ -42,6 +42,12 @@ x-shinken: &shinken
   pids_limit: ${SHINKEN_PIDS_LIMIT:-1024}
   # Le scheduler enregistre sa rétention à l'arrêt : lui en laisser le temps
   stop_grace_period: 60s
+  # Sortie des conteneurs (podman-compose logs). Avec Docker : json-file.
+  # Les fichiers du volume shinken-logs ont leur propre rotation.
+  logging:
+    driver: ${SHINKEN_LOG_DRIVER:-k8s-file}
+    options:
+      max-size: ${SHINKEN_LOG_SIZE:-10mb}
   # shinken-data contient aussi le secret partagé des daemons (shared_secret),
   # créé au premier démarrage : ce volume doit être commun aux six conteneurs.
   # « z » minuscule : label SELinux partagé, les six conteneurs montent les

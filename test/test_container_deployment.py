@@ -31,6 +31,13 @@ def test_compose_services_are_read_only_and_limited():
             role in ("poller", "reactionner"))
 
 
+def test_compose_limits_the_output_of_the_containers():
+    # Written to a file without limit, it fills the disk of the host
+    common = compose_blocks()[0]["x-shinken"]
+    logging = re.search(r"(?m)^  logging:\n((?:    .*\n)+)", common).group(1)
+    assert re.search(r"(?m)^      max-size: \S+", logging)
+
+
 def test_env_example_gives_the_defaults_of_compose():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     example = dict(re.findall(r"(?m)^(\w+)=(.*)$",

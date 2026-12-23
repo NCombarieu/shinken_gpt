@@ -77,6 +77,7 @@ def test_container_is_read_only_and_limited(units, role):
     # Up to 256 commands for each worker, each one with several processes
     limit = 8192 if role in ("poller", "reactionner") else 1024
     assert options(command, "--pids-limit") == [str(limit)]
+    assert options(command, "--log-driver") == ["journald"]
 
 
 @pytest.mark.parametrize("role", ROLES)

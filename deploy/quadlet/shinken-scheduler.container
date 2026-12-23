@@ -31,6 +31,8 @@ PidsLimit=1024
 PodmanArgs=--memory=4g
 # Temps d'arrêt propre (rétention), inférieur à TimeoutStopSec
 PodmanArgs=--stop-timeout=60
+# Sortie du conteneur dans le journal systemd, avec sa rotation
+LogDriver=journald
 # HEALTHCHECK de l'image (le daemon répond sur son port) ; l'unité n'est
 # considérée démarrée qu'une fois le conteneur sain.
 Notify=healthy
