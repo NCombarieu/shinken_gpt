@@ -1,0 +1,168 @@
+#!/usr/bin/env python
+#
+# This file is part of Shinken.
+#
+# Shinken is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Shinken is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
+
+"""An external command never stops a daemon nor loses the other ones of its batch."""
+
+from shinken_test import *
+
+COMMANDS = ExternalCommandManager.commands
+
+# These ones run an administrator command and wait for it
+WAITING_COMMANDS = ('RESTART_PROGRAM', 'RESTART_PROCESS', 'RELOAD_CONFIG')
+
+# A valid value for the arguments that name an object
+OBJECTS = {
+    'host': ('test_host_0',), 'service': ('test_host_0', 'test_ok_0'),
+    'contact': ('test_contact',), 'time_period': ('24x7',), 'command': ('check_service',),
+    'host_group': ('hostgroup_01',), 'service_group': ('servicegroup_01',),
+    'contact_group': ('test_contact',),
+}
+
+BAD_VALUES = ('', 'abc', 'inf', 'nan', '1e400', '-1', '0', '253402300799', '9' * 30, 'é\\;|`')
+
+MALFORMED = (
+    '', ';', '[', '[]', 'garbage', '[inf] X', '[nan] X', '[1e400] X', '[] X', '[abc] X',
+    '[99999999999999999999] DISABLE_NOTIFICATIONS', '[1] ', '[1] UNKNOWN', '[1] UNKNOWN;a',
+    '[1] DISABLE_NOTIFICATIONS X',
+    '[1] SCHEDULE_FORCED_HOST_CHECK;test_host_0;abc',
+    '[1] SCHEDULE_FORCED_HOST_CHECK;test_host_0;1e400',
+    '[1] SCHEDULE_FORCED_HOST_CHECK;test_host_0',
+    '[1] SCHEDULE_FORCED_HOST_CHECK;unknown;1',
+    '[1] DEL_HOST_DOWNTIME;abc',
+    '[1] DEL_HOST_DOWNTIME',
+    '[1] SCHEDULE_HOST_DOWNTIME;test_host_0;1;2;1;0;;admin;x',
+    '[1] PROCESS_HOST_CHECK_RESULT;test_host_0;abc;output',
+    '[1] PROCESS_SERVICE_CHECK_RESULT;test_host_0;test_ok_0;;output',
+    '[1] CHANGE_MAX_HOST_CHECK_ATTEMPTS;test_host_0;abc',
+    '[1] CHANGE_HOST_MODATTR;test_host_0;abc',
+    '[1] CHANGE_CONTACT_MODATTR;test_contact;abc',
+    '[1] CHANGE_CONTACT_MODHATTR;test_contact;',
+    '[1] CHANGE_CONTACT_MODSATTR;test_contact;nan',
+    '[1] ENABLE_HOST_NOTIFICATIONS;unknown',
+    '[1] ENABLE_SVC_NOTIFICATIONS;;',
+    '[1] ENABLE_SVC_NOTIFICATIONS;test_host_0;unknown',
+)
+
+
+def build(name, value, objects):
+    """Build a command line: ``value`` for each argument, or only for the ones
+    that are not the name of an object."""
+    args = []
+    for kind in COMMANDS[name]['args']:
+        if kind in OBJECTS:
+            args.extend(OBJECTS[kind] if objects else [value] * len(OBJECTS[kind]))
+        else:
+            args.append(value)
+    return ';'.join(['[%d] %s' % (time.time(), name)] + args)
+
+
+def fuzz(name):
+    """Every bad line for a command, always the same ones"""
+    lines = ['[%d] %s' % (time.time(), name)]
+    for value in BAD_VALUES:
+        lines.append(build(name, value, True))
+        lines.append(build(name, value, False))
+    # Missing arguments
+    complete = build(name, '1', True).split(';')
+    lines.extend(';'.join(complete[:i]) for i in range(1, len(complete)))
+    return lines
+
+
+class TestExternalCommandsRobustness(ShinkenTest):
+
+    def setUp(self):
+        super().setUp()
+        self.host = self.sched.hosts.find_by_name('test_host_0')
+        self.svc = self.sched.services.find_srv_by_name_and_hostname('test_host_0', 'test_ok_0')
+
+    def _main_loop(self):
+        """What the main loop of the scheduler does with the changed objects"""
+        self.scheduler_loop(2, [[self.host, 0, 'UP'], [self.svc, 2, 'CRITICAL']], verbose=False)
+        self.sched.schedule()
+        for _, function, _ in self.sched.recurrent_works.values():
+            function()
+        self.sched.get_retention_data()
+
+    def _assert_next_command_applied(self, run):
+        """A valid command that comes after the bad ones is applied"""
+        for name, expected in (('DISABLE', False), ('ENABLE', True)):
+            run('[%d] %s_HOST_CHECK;test_host_0' % (time.time(), name))
+            self.assertIs(expected, self.host.active_checks_enabled)
+
+    def test_malformed_commands_in_a_batch(self):
+        for accept in (False, True):
+            self.sched.conf.accept_passive_unknown_check_results = accept
+            for line in MALFORMED:
+                self.clear_logs()
+                self.host.notifications_enabled = True
+                self.sched.run_external_commands(
+                    [line, '[%d] DISABLE_HOST_NOTIFICATIONS;test_host_0' % time.time()])
+                self.assertFalse(self.host.notifications_enabled, line)
+                self.assert_no_log_match('failed, it is ignored')
+                # One clear line that shows the command
+                warnings = self.get_log_match('WARNING')
+                self.assertEqual(1, len(warnings), (line, warnings))
+                if not line.endswith((';1', ';unknown', ';;')) and 'NOTIFICATIONS;unk' not in line:
+                    self.assertIn(line.strip(), warnings[0])
+
+    def test_failure_in_a_command_is_logged(self):
+        def broken(host):
+            raise KeyError('bug in the command')
+
+        self.sched.external_command.ENABLE_HOST_CHECK = broken
+        self.sched.run_external_commands(
+            ['[1] ENABLE_HOST_CHECK;test_host_0', '[1] DISABLE_HOST_NOTIFICATIONS;test_host_0'])
+        self.assert_any_log_match("ERROR.*ENABLE_HOST_CHECK;test_host_0' failed")
+        self.assert_any_log_match("(?s)ERROR.*failed.*bug in the command")
+        self.assertFalse(self.host.notifications_enabled)
+
+    def test_out_of_range_settings_are_refused(self):
+        for item, name, cmd in ((self.host, 'test_host_0', 'HOST'),
+                                (self.svc, 'test_host_0;test_ok_0', 'SVC')):
+            before = (item.max_check_attempts, item.check_interval, item.retry_interval)
+            for line in ('CHANGE_MAX_%s_CHECK_ATTEMPTS;%s;0', 'CHANGE_MAX_%s_CHECK_ATTEMPTS;%s;-3',
+                         'CHANGE_NORMAL_%s_CHECK_INTERVAL;%s;-1',
+                         'CHANGE_RETRY_%s_CHECK_INTERVAL;%s;-5'):
+                self.clear_logs()
+                self.sched.run_external_command('[1] ' + line % (cmd, name))
+                self.assert_any_log_match("WARNING.*%s.*cannot be" % name.replace(';', '.'))
+            self.assertEqual(
+                before, (item.max_check_attempts, item.check_interval, item.retry_interval))
+
+    def test_fuzz_arbiter(self):
+        sched = list(self.conf.schedulers)[0]
+        sched.alive = True
+        self.conf.is_assigned = True
+        self.conf.assigned_to = sched
+        self.external_command_dispatcher.confs = {0: self.conf}
+        for accept in (False, True):
+            self.accept_passive_unknown_check_results = accept
+            lines = list(MALFORMED)
+            for name in sorted(COMMANDS):
+                if not COMMANDS[name].get('internal'):
+                    lines.extend(fuzz(name))
+            for line in lines:
+                self.external_command_dispatcher.resolve_command(ExternalCommand(line))
+            self.assert_no_log_match('failed, it is ignored')
+        sched.external_commands = []
+        self.external_command_dispatcher.resolve_command(
+            ExternalCommand('[1] DISABLE_HOST_CHECK;test_host_0'))
+        self.assertEqual(['[1] DISABLE_HOST_CHECK;test_host_0'], sched.external_commands)
+
+
+if __name__ == '__main__':
+    unittest.main()
