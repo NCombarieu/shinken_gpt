@@ -17,6 +17,9 @@ must see the old configuration, then the new one, and nothing in between.
 import copy
 import queue
 import threading
+import time
+import types
+from unittest import mock
 
 from shinken_modules import BigLivestatusTest
 from shinken_test import unittest
@@ -37,11 +40,19 @@ class ReloadTest(BigLivestatusTest):
 
     size = {'routers': 2, 'hosts': 10, 'services': 10}
     generation = 0
+    clock = 1000.0
 
     def setUp(self):
         super(ReloadTest, self).setUp()
+        patch = mock.patch('shinken.misc.regenerator.time', types.SimpleNamespace(
+            time=time.time, monotonic=lambda: ReloadTest.clock))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.play(self.initial_broks())
         self.addCleanup(self.play, self.initial_broks())
+
+    def later(self, seconds):
+        ReloadTest.clock += seconds
 
     def initial_broks(self):
         """What the scheduler sends after a reload: other ids, same names."""
@@ -234,8 +245,8 @@ class TestReload(ReloadTest):
 
         self.assertEqual([5, 6], ask())
         self.assertEqual([], ask())
-        self.rg.asked_data[5] -= 61
-        self.assertEqual([5], ask())
+        self.later(61)
+        self.assertEqual([5, 6], ask())
 
 
 class TestReloadOfOneInstance(ReloadTest):
@@ -282,6 +293,51 @@ class TestReloadOfOneInstance(ReloadTest):
             self.assertIs(service.host, self.rg.hosts.find_by_name(service.host_name))
             for group in service.servicegroups:
                 self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
+
+    def stream_without(self, host_name, instance):
+        return [brok for brok in self.stream(instance, self.odd)
+                if brok.data.get('host_name') != host_name]
+
+    def test_the_schedulers_exchange_their_hosts(self):
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+
+        def check():
+            self.assertEqual(expected, self.answers())
+
+        self.later(60)
+        for instance in (0, 1):
+            self.play(self.stream(instance, lambda name: not self.odd(name)), check)
+        for item in list(self.rg.hosts) + list(self.rg.services):
+            self.assertEqual(int(not self.odd(item.host_name)), item.instance_id)
+
+    def test_host_deleted_with_two_schedulers(self):
+        hosts = 'GET hosts\nColumns: name\nFilter: name = test_host_002\n'
+        services = 'GET services\nStats: host_name = test_host_002\n'
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        self.later(60)
+        # The other scheduler may have it now
+        self.play(self.stream_without('test_host_002', 0))
+        self.assertEqual([['test_host_002']], self.rows(hosts))
+        self.play(self.stream_without('test_host_002', 1))
+        self.assertEqual([], self.rows(hosts))
+        self.assertEqual([[0]], self.rows(services))
+
+        # But maybe the other one is down
+        self.play(self.stream(0, self.odd))
+        self.later(60)
+        self.play(self.stream_without('test_host_002', 0))
+        brok = Brok('update_program_status', {'instance_id': 0})
+        brok.prepare()
+        self.play([brok])
+        self.assertEqual([['test_host_002']], self.rows(hosts))
+        self.later(31)
+        self.play([brok])
+        self.assertEqual([], self.rows(hosts))
+        self.assertEqual([[0]], self.rows(services))
+        self.assertEqual(2, len(self.rows('GET status\n')))
 
     def test_ids_of_the_other_instance(self):
         """The arbiter numbers all the hosts again, but one scheduler is late, or down."""
@@ -382,7 +438,12 @@ class TestReloadOfOneInstance(ReloadTest):
 
         remove(7)  # we never had it
         self.assertEqual(12, len(self.rows(HOSTS)))
+        # The other scheduler may be about to send its hosts
+        self.later(60)
         remove(1)
+        self.assertEqual(1, len(self.rows('GET status\n')))
+        self.assertEqual(12, len(self.rows(HOSTS)))
+        self.play(self.stream(0, self.odd))
         self.assertEqual(1, len(self.rows('GET status\n')))
         left = self.answers()
         self.assertEqual([row for row in answers[HOSTS] if not self.odd(row[0])], left[HOSTS])
