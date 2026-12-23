@@ -11,8 +11,17 @@ import pytest
 
 from http_test_server import unused_local_port
 from shinken.daemons.pollerdaemon import Poller
+from shinken_test import time_hacker
 
 SLEEP = "import time; print('ready', flush=True); time.sleep(60)"
+
+
+@pytest.fixture(autouse=True)
+def real_time():
+    """The clock of shinken_test does not wait for the other processes."""
+    time_hacker.set_real_time()
+    yield
+    time_hacker.set_my_time()
 
 
 @pytest.fixture

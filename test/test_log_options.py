@@ -18,10 +18,19 @@ from http_test_server import unused_local_port
 from shinken.brok import Brok
 from shinken.daemon import Interface
 from shinken.log import BrokHandler, ColorStreamHandler, logger
+from shinken_test import time_hacker
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 READY = "Waiting for initial configuration"
+
+
+@pytest.fixture(autouse=True)
+def real_time():
+    """The clock of shinken_test does not wait for the other processes."""
+    time_hacker.set_real_time()
+    yield
+    time_hacker.set_my_time()
 
 
 def levels(text):

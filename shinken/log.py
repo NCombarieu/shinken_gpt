@@ -23,10 +23,12 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import fcntl
 import logging
 import sys
 import os
 import stat
+import time
 from collections import deque
 from logging import Handler, Formatter, StreamHandler, NOTSET, FileHandler
 from logging.handlers import TimedRotatingFileHandler
@@ -117,6 +119,42 @@ class ColorStreamHandler(StreamHandler):
             self.handleError(record)
 
 
+class LogFileHandler(TimedRotatingFileHandler):
+    """ A log file renamed at midnight, shared by a daemon and the processes it forked.
+
+    The first of them that logs after midnight renames the file, the others only have
+    to open the new one.
+    """
+
+    def __init__(self, path, when='midnight', backupCount=5):
+        TimedRotatingFileHandler.__init__(self, path, when, backupCount=backupCount)
+        # Not a pipe nor /dev/stdout
+        self.can_be_renamed = stat.S_ISREG(os.fstat(self.stream.fileno()).st_mode)
+
+
+    def shouldRollover(self, record):
+        # The method of the parent looks at the path twice. When another process renames the
+        # file in the meantime, it takes it for a special file and waits for the next day
+        return self.can_be_renamed and time.time() >= self.rolloverAt
+
+
+    def doRollover(self):
+        # A new descriptor: a lock on ours would be shared with the forked processes
+        with open(self.baseFilename, 'a') as current:
+            fcntl.flock(current, fcntl.LOCK_EX)
+            if self.stream and os.path.samestat(os.stat(self.baseFilename),
+                                                os.fstat(self.stream.fileno())):
+                TimedRotatingFileHandler.doRollover(self)
+            else:
+                if self.stream:
+                    self.stream.close()
+                self.stream = self._open()
+        # When it was not up to us to rename the file, the next time is still to compute
+        now = int(time.time())
+        if self.rolloverAt <= now:
+            self.rolloverAt = self.computeRollover(now)
+
+
 class Log(logging.Logger):
     """
     Shinken logger class, wrapping access to Python logging standard library.
@@ -184,16 +222,10 @@ class Log(logging.Logger):
 
         Add logging to a local log-file.
 
-        The file will be rotated once a day
+        The file will be rotated once a day, see LogFileHandler
         """
         self.log_set = True
-        # Todo : Create a config var for backup count
-        if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
-            # We don't have a regular file here. Rotate may fail
-            # It can be one of the stat.S_IS* (FIFO? CHR?)
-            handler = FileHandler(path)
-        else:
-            handler = TimedRotatingFileHandler(path, 'midnight', backupCount=5)
+        handler = LogFileHandler(path)
         if level is not None:
             handler.setLevel(level)
         if self.name is not None:

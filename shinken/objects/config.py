@@ -129,6 +129,9 @@ class Config(Item):
         'log_level':
             LogLevelProp(default='WARNING'),
 
+        # Number of old log files kept, 0 for all
+        'log_backup_count':
+            IntegerProp(default=5),
 
         'local_log':
             StringProp(default='/var/log/shinken/arbiterd.log'),

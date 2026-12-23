@@ -50,7 +50,7 @@ except ImportError:
 import shinken.http_daemon
 from shinken.http_client import set_client_defaults
 from shinken.http_daemon import HTTPDaemon, InvalidWorkDir
-from shinken.log import logger
+from shinken.log import LogFileHandler, logger
 from shinken.stats import statsmgr
 from shinken.modulesctx import modulesctx
 from shinken.modulesmanager import ModulesManager
@@ -245,6 +245,8 @@ class Daemon(object):
         'server_cert':   StringProp(default='etc/certs/server.cert'),
         'use_local_log': BoolProp(default=True),
         'log_level':     LogLevelProp(default='WARNING'),
+        # Number of old files kept for local_log and --logfile, 0 for all
+        'log_backup_count': IntegerProp(default=5),
         'hard_ssl_name_check':    BoolProp(default=False),
         'shared_secret_file': StringProp(default=''),
         'http_allow_unauthenticated': BoolProp(default=False),
@@ -563,6 +565,9 @@ class Daemon(object):
             logger.info("Using the local log file '%s'", self.local_log)
         else:
             logger.flush_pre_log_buffer()
+        for handler in logger.handlers + logging.getLogger().handlers:
+            if isinstance(handler, LogFileHandler):
+                handler.backupCount = self.log_backup_count
 
 
     # Only on linux: Check for /dev/shm write access

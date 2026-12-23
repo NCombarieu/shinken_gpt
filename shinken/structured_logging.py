@@ -12,9 +12,11 @@ Usage:
 import json
 import logging
 import sys
-from logging import Formatter, StreamHandler, FileHandler
+from logging import Formatter, StreamHandler
 from pathlib import Path
 from typing import Optional
+
+from shinken.log import ColorStreamHandler, LogFileHandler
 
 
 class StructuredFormatter(Formatter):
@@ -97,8 +99,6 @@ class _RequestedLevelFilter(_NotShinkenFilter):
 
 def _remove_shinken_console_handlers() -> None:
     """Remove the legacy console handlers of the ``Shinken`` logger."""
-    from shinken.log import ColorStreamHandler
-
     shinken_logger = logging.getLogger(SHINKEN_LOGGER_NAME)
     for handler in list(shinken_logger.handlers):
         if isinstance(handler, ColorStreamHandler):
@@ -146,7 +146,7 @@ def setup_logging(
     # File handler — if log file specified
     if log_file:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = FileHandler(log_file)
+        file_handler = LogFileHandler(log_file)
         file_handler.setFormatter(formatter)
         root_logger.addHandler(file_handler)
 

@@ -111,6 +111,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('conflict_policy', 'loose'),
         ('use_local_log', True),
         ('log_level', 'WARNING'),
+        ('log_backup_count', 5),
         ('local_log', '/var/log/shinken/arbiterd.log'),
         ('resource_file', '/tmp/resources.txt'),
         ('shinken_user', shinken.daemon.get_cur_user()),
