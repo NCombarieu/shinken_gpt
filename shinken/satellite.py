@@ -34,20 +34,7 @@ If Arbiter wants it to have a new conf, the satellite forgets the previous
  Schedulers (and actions into) and takes the new ones.
 """
 
-
-
-# Try to see if we are in an android device or not
-is_android = True
-try:
-    import android
-except ImportError:
-    is_android = False
-
-if not is_android:
-    from multiprocessing import Queue, active_children, cpu_count
-else:
-    from Queue import Queue
-
+from multiprocessing import active_children, cpu_count
 import os
 import time
 import logging
@@ -524,10 +511,7 @@ class Satellite(BaseSatellite):
     def create_and_launch_worker(self, module_name='fork', mortal=True):
         # create the input queue of this worker
         try:
-            if is_android:
-                q = Queue()
-            else:
-                q = self.manager.Queue()
+            q = self.manager.Queue()
         # If we got no /dev/shm on linux, we can got problem here.
         # Must raise with a good message
         except OSError as exp:
@@ -631,10 +615,8 @@ class Satellite(BaseSatellite):
     # *0.005%: alien attack
     # So they need to be detected, and restart if need
     def check_and_del_zombie_workers(self):
-        # In android, we are using threads, so there is not active_children call
-        if not is_android:
-            # Active children make a join with everyone, useful :)
-            active_children()
+        # Active children make a join with everyone, useful :)
+        active_children()
 
         w_to_del = []
         for w in self.workers.values():
@@ -927,17 +909,14 @@ class Satellite(BaseSatellite):
         return len(self.workers)
 
 
-    # In android we got a Queue, and a manager list for others
     def is_returns_queue_empty(self):
         return self.returns_queue.empty()
 
-    # In android we got a Queue, and a manager list for others
     def get_returns_queue_len(self):
         # The receivers have none
         return self.returns_queue.qsize() if self.returns_queue is not None else 0
 
 
-    # In android we got a Queue, and a manager list for others
     def get_returns_queue_item(self):
         return self.returns_queue.get()
 
@@ -1084,14 +1063,7 @@ class Satellite(BaseSatellite):
         # We can open the Queue for fork AFTER
         self.q_by_mod['fork'] = {}
 
-        # Under Android, we do not have multiprocessing lib
-        # so use standard Queue threads things
-        # but in multiprocess, we are also using a Queue(). It's just
-        # not the same
-        if is_android:
-            self.returns_queue = Queue()
-        else:
-            self.returns_queue = self.manager.Queue()
+        self.returns_queue = self.manager.Queue()
 
         # For multiprocess things, we should not have
         # socket timeouts.
@@ -1203,14 +1175,14 @@ class Satellite(BaseSatellite):
         # Now the limit part, 0 mean: number of cpu of this machine :)
         # if not available, use 4 (modern hardware)
         self.max_workers = g_conf['max_workers']
-        if self.max_workers == 0 and not is_android:
+        if self.max_workers == 0:
             try:
                 self.max_workers = cpu_count()
             except NotImplementedError:
                 self.max_workers = 4
         logger.info("[%s] Using max workers: %s", self.name, self.max_workers)
         self.min_workers = g_conf['min_workers']
-        if self.min_workers == 0 and not is_android:
+        if self.min_workers == 0:
             try:
                 self.min_workers = cpu_count()
             except NotImplementedError:

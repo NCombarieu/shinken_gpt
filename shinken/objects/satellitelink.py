@@ -313,7 +313,7 @@ class SatelliteLink(Item):
 
         try:
             tab = self.con.get('what_i_managed')
-            print("[%s]What i managed raw value is %s" % (self.get_name(), tab))
+            logger.debug("[%s] What i managed raw value is %s", self.get_name(), tab)
 
             # Protect against bad return
             if not isinstance(tab, dict):
@@ -327,8 +327,8 @@ class SatelliteLink(Item):
                 try:
                     tab_cleaned[int(k)] = v
                 except ValueError:
-                    print("[%s]What i managed: Got exception: bad what_i_managed returns" %
-                          self.get_name(), tab)
+                    logger.warning("[%s] This daemon gives a bad list of its configurations: %s",
+                                   self.get_name(), tab)
             # We can update our list now
             self.managed_confs = tab_cleaned
         except HTTPExceptions as exp:

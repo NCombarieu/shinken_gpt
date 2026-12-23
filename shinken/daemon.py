@@ -37,15 +37,8 @@ import inspect
 import subprocess
 import socket
 
-# Try to see if we are in an android device or not
-try:
-    import android
-    is_android = True
-except ImportError:
-    is_android = False
-    from multiprocessing import active_children
-    from multiprocessing.managers import SyncManager
-
+from multiprocessing import active_children
+from multiprocessing.managers import SyncManager
 
 import shinken.http_daemon
 from shinken.http_client import set_client_defaults
@@ -226,13 +219,8 @@ class Interface(object):
     api_full.doc = doc
 
 
-# If we are under android, we can't give parameters
-if is_android:
-    DEFAULT_WORK_DIR = '/sdcard/sl4a/scripts/'
-    DEFAULT_LIB_DIR = DEFAULT_WORK_DIR
-else:
-    DEFAULT_WORK_DIR = '/var/run/shinken/'
-    DEFAULT_LIB_DIR = '/var/lib/shinken/'
+DEFAULT_WORK_DIR = '/var/run/shinken/'
+DEFAULT_LIB_DIR = '/var/lib/shinken/'
 
 
 class Daemon(object):
@@ -805,41 +793,37 @@ class Daemon(object):
         self.set_proctitle()
 
 
-    if is_android:
-        def _create_manager(self):
-            pass
-    else:
-        # The Manager is a sub-process, so we must be sure it won't have
-        # a socket of your http server alive
-        def _create_manager(self):
-            manager = SyncManager(('127.0.0.1', 0))
-            parent_pid = os.getpid()
+    # The Manager is a sub-process, so we must be sure it won't have
+    # a socket of your http server alive
+    def _create_manager(self):
+        manager = SyncManager(('127.0.0.1', 0))
+        parent_pid = os.getpid()
 
-            def close_http_daemon(daemon):
-                # Runs in the manager process: die with the daemon and do
-                # not keep its listening port bound
-                die_with_parent(parent_pid)
-                try:
-                    daemon.close_listening_sockets()
-                except Exception:
-                    pass
-                try:
-                    # Be sure to release the lock so there won't be lock in shutdown phase
-                    daemon.lock.release()
-                except Exception as exp:
-                    pass
-                daemon.shutdown()
-            # Some multiprocessing lib got problems with start() that cannot take args
-            # so we must look at it before
-            startargs = inspect.getfullargspec(manager.start)
-            # startargs[0] will be ['self'] if old multiprocessing lib
-            # and ['self', 'initializer', 'initargs'] in newer ones
-            # note: windows do not like pickle http_daemon...
-            if os.name != 'nt' and len(startargs[0]) > 1:
-                manager.start(close_http_daemon, initargs=(self.http_daemon,))
-            else:
-                manager.start()
-            return manager
+        def close_http_daemon(daemon):
+            # Runs in the manager process: die with the daemon and do
+            # not keep its listening port bound
+            die_with_parent(parent_pid)
+            try:
+                daemon.close_listening_sockets()
+            except Exception:
+                pass
+            try:
+                # Be sure to release the lock so there won't be lock in shutdown phase
+                daemon.lock.release()
+            except Exception as exp:
+                pass
+            daemon.shutdown()
+        # Some multiprocessing lib got problems with start() that cannot take args
+        # so we must look at it before
+        startargs = inspect.getfullargspec(manager.start)
+        # startargs[0] will be ['self'] if old multiprocessing lib
+        # and ['self', 'initializer', 'initargs'] in newer ones
+        # note: windows do not like pickle http_daemon...
+        if os.name != 'nt' and len(startargs[0]) > 1:
+            manager.start(close_http_daemon, initargs=(self.http_daemon,))
+        else:
+            manager.start()
+        return manager
 
 
     # Main "go daemon" mode. Will launch the double fork(), close old file descriptor
@@ -1008,10 +992,6 @@ class Daemon(object):
     def change_to_user_group(self, insane=None):
         if insane is None:
             insane = self.idontcareaboutsecurity
-
-        if is_android:
-            logger.warning("You can't change user on this system")
-            return
 
         # TODO: change user on nt
         if os.name == 'nt':
@@ -1332,8 +1312,6 @@ class Daemon(object):
                         "details mentioned in the README")
         logger.critical("Back trace of the error: %s", trace)
 
-        if is_android:
-            return
         children = active_children()
         for process in children:
             process.terminate()
