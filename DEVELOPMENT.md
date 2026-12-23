@@ -185,7 +185,7 @@ def test_accents():
 |---|---|---|
 | `python integration/e2e_smoke.py` | six daemons : checks, Livestatus, mail, `nagios.cmd`, rétention | une minute |
 | `python integration/e2e_smoke.py --tls` | la même chose en HTTPS, certificats vérifiés | une minute |
-| `python integration/e2e_ha.py` | neuf daemons : panne et retour d'un scheduler et d'un arbiter | deux minutes |
+| `python integration/e2e_ha.py` | neuf daemons : panne et retour d'un scheduler et d'un arbiter ; puis dix : perte et retour d'une machine sur deux | quatre minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 

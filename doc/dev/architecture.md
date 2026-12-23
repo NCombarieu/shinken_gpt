@@ -142,7 +142,8 @@ Scheduler : POST /run_external_commands → ExternalCommandManager (mode « appl
 - L'arbiter garde les commandes qu'il n'a pas pu envoyer. Il les renvoie avec le
   même `batch_id` : le scheduler n'exécute un lot qu'une fois.
 - Avec `direct_routing=1`, le receiver envoie lui-même aux schedulers les
-  commandes qui nomment un hôte ou un service (mode « receiver »).
+  commandes qui nomment un hôte ou un service (mode « receiver »), avec un
+  `batch_id` lui aussi.
 - La méthode qui applique une commande porte son nom
   (`ExternalCommandManager.PROCESS_HOST_CHECK_RESULT`), avec ses arguments.
 

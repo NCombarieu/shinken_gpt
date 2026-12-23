@@ -29,6 +29,7 @@ import traceback
 import base64
 import zlib
 import pickle
+import uuid
 
 from multiprocessing import active_children
 
@@ -37,8 +38,10 @@ from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
 from shinken.external_command import ExternalCommand, ExternalCommandManager
-from shinken.http_client import HTTPExceptions, abandon_requests_if
+from shinken.http_client import (HTTPExceptions, HTTPNobodyThere, HTTPNotReady,
+                                 HTTPSecretRefused, abandon_requests_if)
 from shinken.daemon import Interface
+from shinken.misc.common import limit_queue
 from shinken.stats import statsmgr
 from shinken.util import parse_memory_expr, free_memory
 
@@ -71,6 +74,12 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
 class Receiver(Satellite):
     my_type = 'receiver'
 
+    # Seconds before we ask again a scheduler that does not take the commands
+    RETRY_DELAY = 5
+
+    # External commands that wait for a scheduler that does not answer, like in the arbiter
+    MAX_WAITING_COMMANDS = 10000
+
     properties = Satellite.properties.copy()
     properties.update({
         'pidfile':   PathProp(default='receiverd.pid'),
@@ -98,8 +107,15 @@ class Receiver(Satellite):
         self.external_commands = []
         # and the unprocessed one, a buffer
         self.unprocessed_external_commands = []
+        # With direct_routing, by scheduler id: the ones that we did not send yet, and the
+        # batch (its name, its commands) whose answer did not come. Not in self.schedulers,
+        # which forgets everything when another scheduler takes a configuration
+        self.waiting_commands = {}
+        self.commands_batches = {}
 
+        # Host name -> id of its scheduler, and the ids of the ones that gave theirs
         self.host_assoc = {}
+        self.known_scheds = set()
         self.direct_routing = False
         self.accept_passive_unknown_check_results = False
 
@@ -130,8 +146,17 @@ class Receiver(Satellite):
 
 
     def push_host_names(self, sched_id, hnames):
-        for h in hnames:
-            self.host_assoc[h] = sched_id
+        # Without its hosts of the previous configuration
+        host_assoc = {h: i for h, i in self.host_assoc.items() if i != sched_id}
+        host_assoc.update((h, sched_id) for h in hnames)
+        self.host_assoc = host_assoc
+        self.known_scheds.add(sched_id)
+
+
+    # After a restart, the arbiter gives them just after the configuration, but the modules do
+    # not wait for them
+    def knows_all_hosts(self):
+        return self.known_scheds.issuperset(self.schedulers)
 
 
     def get_sched_from_hname(self, hname):
@@ -304,42 +329,60 @@ class Receiver(Satellite):
         for ext_cmd in commands_to_process:
             self.external_command.resolve_command(ext_cmd)
 
-        # Now for all alive schedulers, send the commands
-        for sched_id in self.schedulers:
-            sched = self.schedulers[sched_id]
-            extcmds = sched['external_commands']
-            cmds = [extcmd.cmd_line for extcmd in extcmds]
-            con = sched.get('con', None)
-            sent = False
-            if not con:
-                logger.warning("The scheduler is not connected %s", sched)
-                self.pynag_con_init(sched_id)
-                con = sched.get('con', None)
+        for sched_id, sched in list(self.schedulers.items()):
+            self.waiting_commands.setdefault(sched_id, []).extend(sched['external_commands'])
+            sched['external_commands'] = []
+        for sched_id in list(self.waiting_commands):
+            if not self.send_waiting_commands(sched_id):
+                _, commands = self.commands_batches.pop(sched_id, (None, []))
+                self.external_commands.extend(commands + self.waiting_commands.pop(sched_id))
 
-            # If there are commands and the scheduler is alive
-            if len(cmds) > 0 and con:
-                logger.debug("Sending %d commands to scheduler %s", len(cmds), sched)
-                try:
-                    # con.run_external_commands(cmds)
-                    con.post('run_external_commands', {'cmds': cmds})
-                    sent = True
-                # Not connected or sched is gone
-                except (HTTPExceptions, KeyError) as exp:
-                    logger.warning("Cannot send %d external commands to the scheduler %s, "
-                                   "the arbiter will do it: %s", len(cmds), sched_id, exp)
-                    self.pynag_con_init(sched_id)
-                except AttributeError as exp:  # the scheduler must  not be initialized
-                    logger.debug('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                except Exception as exp:
-                    logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
 
-            # Wether we sent the commands or not, clean the scheduler list
-            self.schedulers[sched_id]['external_commands'] = []
+    # Return False if the arbiter must send the commands of this scheduler: it did not get them,
+    # and maybe another one has its configuration now. If we only miss its answer, it may
+    # have run them: we send the same batch again, that it runs only once
+    def send_waiting_commands(self, sched_id):
+        sched = self.schedulers.get(sched_id)
+        if sched is None:
+            return False
+        waiting = self.waiting_commands[sched_id]
+        batch = self.commands_batches.get(sched_id)
+        if batch is None and not waiting:
+            return True
+        limit_queue(waiting, self.MAX_WAITING_COMMANDS, 'external commands for the schedulers')
 
-            # If we didn't send them, add the commands to the arbiter list
-            if not sent:
-                for extcmd in extcmds:
-                    self.external_commands.append(extcmd)
+        if time.monotonic() < sched.get('commands_retry_at', 0):
+            return batch is not None
+        if not sched['con']:
+            self.pynag_con_init(sched_id)
+        if not sched['con']:
+            sched['commands_retry_at'] = time.monotonic() + self.RETRY_DELAY
+            return batch is not None
+
+        if batch is None:
+            batch = self.commands_batches[sched_id] = (uuid.uuid4().hex, waiting)
+            self.waiting_commands[sched_id] = []
+        batch_id, commands = batch
+        name = sched.get('name', sched_id)
+        logger.debug("Sending %d commands to scheduler %s", len(commands), name)
+        try:
+            sched['con'].post('run_external_commands', {
+                'cmds': [extcmd.cmd_line for extcmd in commands], 'batch_id': batch_id})
+        except (HTTPNobodyThere, HTTPNotReady, HTTPSecretRefused) as exp:
+            logger.warning("Cannot send %d external commands to the scheduler %s, "
+                           "the arbiter will do it: %s", len(commands), name, exp)
+            sched['con'] = None
+            return False
+        except HTTPExceptions as exp:
+            logger.warning("The scheduler %s did not answer when it got %d external commands, "
+                           "I will ask it again: %s", name, len(commands), exp)
+            sched['commands_retry_at'] = time.monotonic() + self.RETRY_DELAY
+            return True
+        except Exception as exp:
+            logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
+            return False
+        del self.commands_batches[sched_id]
+        return True
 
 
     def do_loop_turn(self):

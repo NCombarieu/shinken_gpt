@@ -17,15 +17,23 @@
 
 """The external commands reach the scheduler, even if it dies: once, and in order."""
 
+import os
+import shutil
+import tempfile
+import threading
+import time
 import unittest
+from queue import Queue
 from unittest import mock
 
 import bottle
 from fake_satellites import TIMEOUT, FakeDaemon, FakeSatellitesTest
+from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.external_command import ExternalCommand, ExternalCommandManager
+from shinken.http_client import HTTPAbandoned
 
 
 class FakeScheduler(FakeDaemon):
@@ -143,7 +151,7 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
             self.assertEqual(503, error.exception.status_code)
         app.cur_conf, app.new_conf = {}, None
         for _ in range(2):
-            # A receiver does not name its batches, and gives them to the arbiter if it fails
+            # The batch is optional
             self.master.interface.run_external_commands(['receiver'])
             self.master.interface.run_external_commands(['x'], 'batch-1')
         self.assertEqual(['receiver', 'x', 'receiver'], self.master.applied)
@@ -165,6 +173,99 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
             self.start('scheduler-spare')
             self.tick(70)
         self.assertEqual(lines[-10:], self.spare.applied)
+
+    def stop(self):
+        """SIGTERM comes during the turn. Return the seconds used by the end of the arbiter"""
+        for scheduler in (self.master, self.spare):
+            def answer(path, args, real=scheduler.answer):
+                if self.arbiter.must_abandon_requests():
+                    time_hacker.time_warp(1)
+                    raise HTTPAbandoned()
+                return real(path, args)
+            scheduler.answer = answer
+        self.arbiter.interrupted = True
+        self.turn()
+        self.assertEqual([], self.master.applied)
+        self.clear_logs()
+        start = time.time()
+        self.arbiter.send_last_commands()
+        return time.time() - start
+
+    def test_reload_of_the_arbiter(self):
+        """The commands of its last turn, and the ones that its modules have just read"""
+        lines = [self.command()]
+        queue = Queue()
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [queue])
+        lines.append('[2] DISABLE_HOST_CHECK;host-2')
+        queue.put(ExternalCommand(lines[1]))
+        self.stop()
+        self.assertEqual(lines, self.master.applied)
+        self.assert_no_log_match('lost')
+
+    def test_stop_with_a_frozen_scheduler(self):
+        self.command()
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [])
+        self.master.error = TIMEOUT
+        self.assertLessEqual(self.stop(), 6)
+        self.assert_any_log_match('WARNING.* 1 external commands are lost')
+
+    def test_main_loop_during_a_reload(self):
+        """The arbiter goes on working while the command checks the configuration"""
+        arbiter = self.arbiter
+        arbiter.me, arbiter.arb_name = self.link('arbiter-master'), 'arbiter-master'
+        arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [], instances=[])
+        arbiter_spare = self.daemons['arbiter-spare']
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        end = os.path.join(folder, 'end')
+        reload_command = mock.Mock(command_line="while [ ! -e '%s' ]; do sleep 0.1; done; "
+                                                "echo valid; exit 1" % end)
+        line = self.command('DISABLE_HOST_CHECK;host-2')
+        calls = []
+        turns = iter(range(200))
+
+        def handle_requests(timeout, socks):
+            turn = next(turns)
+            time_hacker.time_warp(1)
+            manager = arbiter.external_command
+            if turn == 1:
+                manager.commands = mock.Mock(find_by_name=lambda name: reload_command)
+                self.command('RELOAD_CONFIG')
+            elif turn == 8:
+                calls.append(arbiter_spare.count('do_not_run'))
+                self.assertIsNotNone(manager.admin_command)
+                open(end, 'w').close()
+            elif turn > 8:
+                threading.Event().wait(0.1)
+                arbiter.interrupted = manager.admin_command is None
+            return 0, [], 0
+        before = arbiter_spare.count('do_not_run')
+        with mock.patch.object(arbiter, 'handleRequests', handle_requests):
+            arbiter.run()
+        self.assertGreaterEqual(calls[0] - before, 7)
+        self.assertEqual([line], self.master.applied)
+        self.assert_any_log_match("ERROR.*'reload-shinken' command failed.*valid")
+
+    def test_the_reload_command_stops_the_arbiter(self):
+        """Its message is in the log, although it ends after the signal"""
+        arbiter = self.arbiter
+        arbiter.me, arbiter.arb_name = self.link('arbiter-master'), 'arbiter-master'
+        arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [], instances=[])
+        command = mock.Mock(command_line="sleep 0.4; echo end $((1 + 1))")
+        turns = iter(range(200))
+
+        def handle_requests(timeout, socks):
+            time_hacker.time_warp(1)
+            if next(turns) == 1:
+                arbiter.external_command.commands = mock.Mock(find_by_name=lambda name: command)
+                self.command('RELOAD_CONFIG')
+            else:
+                arbiter.interrupted = arbiter.external_command.admin_command is not None
+            return 0, [], 0
+        with mock.patch.object(arbiter, 'handleRequests', handle_requests), \
+                mock.patch('time.sleep', threading.Event().wait):
+            arbiter.run()
+        self.assert_any_log_match("end 2")
 
     def test_end_of_the_lead(self):
         """A spare arbiter must not run them when it takes the lead again, days later"""

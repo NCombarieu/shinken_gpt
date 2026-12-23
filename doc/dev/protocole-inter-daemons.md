@@ -28,6 +28,8 @@ daemons. Le serveur le compare avant de lire les arguments (`HTTPDaemon.authenti
   `/secret_problem`. Elles ne changent rien, et ne donnent que `OK`, `pong`, un nombre de
   secondes, et une phrase si les daemons n'ont pas le même secret.
 - Un secret absent ou faux donne 401, et une ligne par minute dans le journal du serveur.
+- `/ping` répond à tout le monde : après lui, l'arbiter demande `/get_running_id`, pour
+  savoir si le daemon accepte aussi ses ordres.
 - Un daemon sans secret refuse tout le reste, sauf avec `http_allow_unauthenticated=1`.
 
 Une nouvelle route est protégée d'office. N'ajoutez un nom à
@@ -89,14 +91,14 @@ méthode dont le nom commence par `_` n'est pas publiée.
 |---|---|---|---|
 | `/got_conf` | GET | scheduler, satellites | une configuration est-elle arrivée ? |
 | `/remove_from_conf?sched_id=` | GET | satellites | ne plus servir ce scheduler |
-| `/push_broks` | POST | broker | broks de l'arbiter |
+| `/push_broks` | POST | broker | broks de l'arbiter. Chaque minute, et après un `/put_conf`, il y a l'état de tous les daemons, précédé de leurs noms (`daemon_names`) : un module oublie les autres. |
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`) |
-| `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` |
+| `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
 | `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
 
 `batch_id` évite d'appliquer deux fois un lot dont la réponse s'est perdue : le scheduler
-retient les 100 derniers. Un receiver n'en envoie pas. Les conséquences sont dans
+retient les 1 000 derniers. L'arbiter et les receivers en envoient. Les conséquences sont dans
 [haute disponibilité](../exploitation/15-haute-disponibilite.md#commandes-externes--ce-qui-est-garanti).
 
 ### Travail et données
@@ -105,9 +107,13 @@ retient les 100 derniers. Un receiver n'en envoie pas. Les conséquences sont da
 |---|---|---|---|---|
 | `/get_checks` | GET | scheduler | poller, reactionner | travail à faire |
 | `/put_results` | POST | scheduler | poller, reactionner | résultats |
-| `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif |
+| `/push_actions`, `/get_returns` | POST, GET | poller et reactionner passifs | scheduler | mode passif (voir `push_flavor` ci-dessous) |
 | `/fill_initial_broks` | GET | scheduler | broker | demander l'état complet |
 | `/get_broks` | GET | scheduler, poller, reactionner, receiver | broker | broks en attente |
+
+En mode passif, le scheduler envoie aussi `push_flavor` : le numéro que l'arbiter a donné à
+cette répartition. Un scheduler bloqué puis réveillé, ou retiré de la configuration, a le
+même `sched_id` que son remplaçant. Le satellite ne lui prend rien et ne lui donne rien.
 
 ### Pour les outils
 
@@ -162,7 +168,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | 413, 414 | | en-têtes ou première ligne au-delà de la limite |
 | 500 | `Internal Server Error, see the log of the daemon` | défaut du programme : la trace est dans le journal du daemon, pas dans la réponse |
 | 503 | `No configuration is loaded, send the commands later` | `run_external_commands` sur un scheduler sans configuration |
-| 503 | `I am stopping, or I do not know this scheduler` | `push_actions` sur un satellite qui s'arrête ou vient de démarrer |
+| 503 | `I am stopping, or I do not know this scheduler`, `I have no worker for these actions` | `push_actions` sur un satellite qui s'arrête, qui vient de démarrer, ou de secours. Le scheduler garde les actions, et réessaie après 5 secondes. |
 
 Côté client, tout échec lève `HTTPException`. `HTTPNobodyThere` (nom inconnu ou
 connexion refusée) permet à l'arbiter de réessayer aussitôt, et `HTTPAbandoned` dit que

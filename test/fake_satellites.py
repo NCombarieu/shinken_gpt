@@ -11,7 +11,7 @@ from conf_from_text import ConfFromText
 from shinken_test import time_hacker
 
 from shinken.dispatcher import Dispatcher
-from shinken.http_client import HTTPException, HTTPNobodyThere
+from shinken.http_client import HTTPException, HTTPNobodyThere, HTTPSecretRefused
 from shinken.safepickle import SafeUnpickler
 
 TIMEOUT = HTTPException('Operation timed out after 3000 milliseconds')
@@ -48,6 +48,8 @@ class FakeDaemon:
         self.calls = []
         # The exception that each request gets, None when the daemon answers
         self.error = None
+        # It was started with another shared secret
+        self.refuses_secret = False
         # Path of a request -> its answer, or the exception to raise
         self.answers = {}
         # Configuration id -> push flavor
@@ -67,6 +69,8 @@ class FakeDaemon:
             time_hacker.time_warp(3)
         if isinstance(answer, Exception):
             raise answer
+        if self.refuses_secret and path != 'ping':
+            raise HTTPSecretRefused('401, it refuses our shared secret')
         if answer is not None:
             return answer
         if path == 'ping':
@@ -87,7 +91,7 @@ class FakeDaemon:
             if isinstance(conf, bytes):  # the whole configuration, for a spare arbiter
                 pass
             elif 'instance_name' in conf:  # a scheduler has only one
-                self.managed = {0: conf['push_flavor']}
+                self.managed = {conf['instance_id']: conf['push_flavor']}
             else:
                 self.managed.update({cfg_id: sched['push_flavor']
                                      for cfg_id, sched in conf['schedulers'].items()})
@@ -96,6 +100,8 @@ class FakeDaemon:
             self.releasing = self.release_time
             if not self.releasing:
                 self.managed = {}
+        elif path == 'remove_from_conf':
+            self.managed.pop(args['sched_id'], None)
         elif path == 'get_external_commands':
             return pickle.dumps([])
         return None
@@ -167,6 +173,7 @@ class FakeSatellitesTest(ConfFromText):
         self.dispatcher.check_alive()
         self.dispatcher.check_dispatch()
         self.dispatcher.dispatch()
+        self.dispatcher.push_host_names()
         self.dispatcher.check_bad_dispatch()
 
     def tick(self, seconds=1):

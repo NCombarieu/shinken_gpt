@@ -866,6 +866,15 @@ class Regenerator(object):
 
 
 
+    # The arbiter gives the names of all the daemons, then their status: forget the ones that
+    # are no longer in the configuration
+    def manage_daemon_names_brok(self, b):
+        for table in ('schedulers', 'pollers', 'reactionners', 'brokers', 'receivers'):
+            links = getattr(self, table)
+            for name in set(links.items).difference(b.data[table]):
+                del links[name]
+
+
     # This brok is here when the WHOLE initial phase is done.
     # So we got all data, we can link all together :)
     def manage_initial_broks_done_brok(self, b):

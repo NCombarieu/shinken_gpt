@@ -29,6 +29,7 @@ from shinken_test import *
 from shinken.external_command import ExternalCommandManager
 import os
 import pickle
+import threading
 
 
 class TestConfig(ShinkenTest):
@@ -185,20 +186,30 @@ class TestConfig(ShinkenTest):
         # RESTART_PROGRAM
         excmd = '[%d] RESTART_PROGRAM' % int(time.time())
         self.sched.run_external_command(excmd)
-        self.scheduler_loop(2, [])
+        self.wait_for_admin_command()
         self.assert_any_log_match('RESTART')
         self.assert_any_log_match('I awoke after sleeping 0.3 seconds')
 
         # RELOAD_CONFIG
         excmd = '[%d] RELOAD_CONFIG' % int(time.time())
         self.sched.run_external_command(excmd)
-        self.scheduler_loop(2, [])
+        self.wait_for_admin_command()
         self.assert_any_log_match('RELOAD')
         self.assert_any_log_match('I awoke after sleeping 0.2 seconds')
 
         # Show recent logs
         self.show_logs()
 
+
+    # It runs while the scheduler goes on
+    def wait_for_admin_command(self):
+        for _ in range(200):
+            self.sched.check_admin_command()
+            if self.sched.external_command.admin_command is None:
+                return
+            # The time of the tests is not the real one
+            threading.Event().wait(0.05)
+        self.fail('the command does not end')
 
     # Tests sending passive check results for unconfigured hosts to a scheduler
     def test_unknown_check_result_command_scheduler(self):

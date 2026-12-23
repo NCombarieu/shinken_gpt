@@ -81,6 +81,42 @@ class TestSchedulerFailover(FakeSatellitesTest):
         self.assertEqual((1, 2), (len(self.spare.confs), len(self.poller.confs)))
         self.assertEqual('scheduler-spare', self.poller.confs[-1]['schedulers'][0]['name'])
 
+    def test_scheduler_restarted_with_another_secret(self):
+        """It still answers to the ping, but nothing can be asked to it"""
+        self.master.refuses_secret = True
+        self.master.managed = {}
+        link = self.link('scheduler-master')
+        with self.assertLogs('Shinken', 'WARNING') as logs:
+            self.tick_until(lambda: link.attempt, 60)
+            self.assertEqual('scheduler-master', self.manager())
+            self.tick(2)
+        self.assertIn('Add failed attempt to scheduler-master (1/3) 401, it refuses our '
+                      'shared secret', logs.output[0])
+        self.assertEqual('scheduler-spare', self.manager())
+        self.assertEqual((1, 2), (len(self.spare.confs), len(self.poller.confs)))
+        # Restarted with the right one
+        self.master.refuses_secret = False
+        self.tick(60)
+        self.assertTrue(link.alive)
+        self.kill('scheduler-spare')
+        self.tick(63)
+        self.assertEqual('scheduler-master', self.manager())
+
+    def test_every_daemon_refuses_the_secret_of_the_arbiter(self):
+        """Only the arbiter was restarted: they still work together"""
+        managed = dict(self.master.managed)
+        for fake_daemon in self.daemons.values():
+            fake_daemon.refuses_secret = True
+        self.tick(300)
+        self.assertEqual(managed, self.master.managed)
+        self.assertEqual((1, 0, 1),
+                         tuple(len(d.confs) for d in (self.master, self.spare, self.poller)))
+        for fake_daemon in self.daemons.values():
+            fake_daemon.refuses_secret = False
+        self.tick(60)
+        self.assertEqual('scheduler-master', self.manager())
+        self.assertEqual([], self.spare.confs)
+
     def test_arbiter_that_stops(self):
         """It does not wait for the answers: this tells nothing about the scheduler"""
         self.master.error = HTTPAbandoned()
@@ -233,6 +269,64 @@ class TestSpareSatellites(FakeSatellitesTest):
                 self.assertEqual((managed, {}), (master.managed, spare.managed))
 
 
+class TestHostNamesOfReceivers(FakeSatellitesTest):
+    """Without them, a receiver with direct_routing does not know where its commands go"""
+
+    objects = (FakeSatellitesTest.objects
+               + daemon('receiver', 'receiver-1', 7773, direct_routing=1)
+               + daemon('receiver', 'receiver-2', 7773, direct_routing=1, spare=1))
+
+    def setUp(self):
+        super().setUp()
+        self.receiver = self.daemons['receiver-1']
+        self.names = []
+        answer = self.receiver.answer
+
+        def answer_names(path, args):
+            answered = answer(path, args)
+            if path == 'push_host_names':
+                self.names.append((args['sched_id'], sorted(args['hnames'])))
+            return answered
+        self.receiver.answer = answer_names
+
+    ALL = [(0, ['host-%d' % i for i in range(4)])]
+
+    def test_nominal(self):
+        self.tick(600)
+        self.assertEqual(self.ALL, self.names)
+        self.assertEqual(0, self.daemons['receiver-2'].count('push_host_names'))
+
+    def test_failure(self):
+        self.receiver.answers['push_host_names'] = HTTPException('error 500')
+        self.tick(20)
+        self.assertEqual(1, self.receiver.count('push_host_names'))
+        self.assertEqual([], self.names)
+        self.tick(300)
+        self.assertLessEqual(self.receiver.count('push_host_names'), 6)
+        self.assertTrue(self.link('receiver-1').alive)
+        del self.receiver.answers['push_host_names']
+        self.tick(60)
+        self.assertEqual(self.ALL, self.names)
+
+    def test_receiver_restarted_between_two_checks(self):
+        """The arbiter does not see that it was dead, but it has no configuration any more"""
+        self.tick(20)
+        for managed in ({}, self.receiver.managed):
+            self.names.clear()
+            self.receiver.managed = managed
+            self.receiver.got_conf = False
+            self.tick(2)
+            self.assertEqual(self.ALL, self.names)
+            self.tick(300)
+            self.assertEqual(self.ALL, self.names)
+
+    def test_failover_to_the_spare_receiver(self):
+        self.tick(5)
+        self.kill('receiver-1')
+        self.tick(70)
+        self.assertEqual(1, self.daemons['receiver-2'].count('push_host_names'))
+
+
 class TestSpareArbiter(FakeSatellitesTest):
     """The master gives its configuration to the spare, and prevents it from running"""
 
@@ -250,7 +344,8 @@ class TestSpareArbiter(FakeSatellitesTest):
     def test_nominal(self):
         requests = self.requests(30)
         self.assertLess(28, requests.count('do_not_run'))
-        self.assertEqual({'have_conf', 'do_not_run', 'ping', 'what_i_managed'}, set(requests))
+        self.assertEqual({'have_conf', 'do_not_run', 'ping', 'get_running_id', 'what_i_managed'},
+                         set(requests))
 
     def test_dead_spare(self):
         for error in (REFUSED, TIMEOUT):
@@ -265,6 +360,13 @@ class TestSpareArbiter(FakeSatellitesTest):
             self.tick(60)
             self.assertEqual(nb_confs + 1, len(self.spare.confs))
             self.assertEqual('do_not_run', self.spare.calls[-1])
+
+    def test_broks_of_the_link_are_not_kept(self):
+        """Nobody takes them"""
+        for error in (None, REFUSED):
+            self.spare.error = error
+            self.tick(600)
+            self.assertEqual([], self.link('arbiter-spare').broks)
 
     def test_slow_spare(self):
         """We do not know if it has the configuration: do not send it all"""
@@ -355,6 +457,28 @@ class TestDegradedCluster(FakeSatellitesTest):
         self.assertEqual(1, len(self.get_log_match('OK, all schedulers configurations')))
 
 
+class TestStart(FakeSatellitesTest):
+
+    def test_all_the_daemons_start_together(self):
+        """The nominal scheduler opens its port two seconds after the arbiter"""
+        self.kill('scheduler-master')
+        self.tick(2)
+        self.start('scheduler-master')
+        self.tick()
+        self.assertEqual('scheduler-master', self.manager())
+        self.assertEqual(0, len(self.daemons['scheduler-spare'].confs))
+
+    def test_nominal_scheduler_that_does_not_start(self):
+        self.kill('scheduler-master')
+        self.assertLessEqual(self.tick_until(
+            lambda: self.manager() == 'scheduler-spare', 10), 4)
+
+    def test_nominal_scheduler_that_is_silent(self):
+        self.daemons['scheduler-master'].error = TIMEOUT
+        self.assertLessEqual(self.tick_until(
+            lambda: self.manager() == 'scheduler-spare', 30), 10)
+
+
 class TestSeveralBrokers(FakeSatellitesTest):
 
     objects = FakeSatellitesTest.objects + daemon('broker', 'broker-2', 7772)
@@ -381,6 +505,32 @@ class TestSeveralBrokers(FakeSatellitesTest):
         self.assertTrue(self.dispatcher.dispatch_ok)
         for name in ('broker-1', 'broker-2'):
             self.assertEqual(1, len(self.daemons[name].confs))
+
+
+class TestSeveralConfigurations(FakeSatellitesTest):
+
+    objects = (FakeSatellitesTest.objects + daemon('scheduler', 'scheduler-2', 7768)
+               + daemon('broker', 'broker-2', 7772))
+
+    def test_satellite_that_loses_one_configuration(self):
+        """A broker did the job of the other one, then a new arbiter shares it again"""
+        self.assertEqual([0, 1], sorted(self.arbiter_conf.confs))
+        self.tick(3)
+        brokers = [self.daemons[name] for name in ('broker-1', 'broker-2')]
+        self.assertEqual([1, 1], [len(broker.managed) for broker in brokers])
+        self.kill('broker-2')
+        self.tick(70)
+        self.assertEqual([2, 0], [len(broker.managed) for broker in brokers])
+        self.start('broker-2')
+        self.start_arbiter('arbiter-master')
+        self.tick(3)
+        self.assertEqual([1, 1], [len(broker.managed) for broker in brokers])
+        self.assertNotEqual(*[list(broker.managed) for broker in brokers])
+        # The arbiter does not wait for the next check of the broker to know it, and does
+        # not ask it again
+        self.assertEqual(brokers[0].managed, self.link('broker-1').managed_confs)
+        self.assertEqual(1, brokers[0].count('remove_from_conf'))
+        self.assertEqual(0, brokers[0].count('wait_new_conf'))
 
 
 if __name__ == '__main__':

@@ -193,13 +193,14 @@ class IForArbiter(IArb):
 
     def __init__(self, app):
         super(IForArbiter, self).__init__(app)
-        self.last_batches = deque(maxlen=100)
+        # The arbiter and each receiver send at most one by second, and wait 5 seconds or less
+        # before they send one again
+        self.last_batches = deque(maxlen=1000)
 
 
     # arbiter is sending us a external command.
     # it can send us global command, or specific ones
-    # If it did not get our answer it sends the same batch again, but a receiver
-    # gives no batch_id
+    # If it did not get our answer it sends the same batch again. A receiver too
     def run_external_commands(self, cmds, batch_id=None):
         # A spare that waits, or a configuration that we did not load yet: the
         # commands would be applied to nothing, or to objects that go away

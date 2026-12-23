@@ -38,6 +38,15 @@ class BrokerLink(SatelliteLink):
         'harakiri_threshold': StringProp(default=None, fill_brok=['full_status'], to_send=True),
     })
 
+    # When the arbiter gave it the state of all the daemons (time.monotonic), None if it does
+    # not have them
+    daemons_sent_at = None
+
+    def put_conf(self, conf):
+        # Maybe it needs one because it was restarted
+        self.daemons_sent_at = None
+        return super().put_conf(conf)
+
     def get_name(self):
         return self.broker_name
 

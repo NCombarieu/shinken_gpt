@@ -111,6 +111,24 @@ def test_client_explains_a_refusal_once(app, caplog):
     assert SECRET not in caplog.text and "another" not in caplog.text
 
 
+def test_daemon_that_refuses_us_is_not_alive(app):
+    """It answers to /ping, like it does for anybody."""
+    link = SchedulerLink({"scheduler_name": "scheduler-1", "address": "127.0.0.1",
+                          "check_interval": "0"})
+    link.fill_default()
+    link.con = None
+    with http_daemon_serving(Interface(app), shared_secret="another") as port:
+        link.set_arbiter_satellitemap({"port": port})
+        for _ in range(3):
+            assert link.alive and not link.managed_confs
+            link.update_infos()
+        assert not link.alive and link.secret_refused_since is not None
+    with http_daemon_serving(Interface(app)) as port:
+        link.set_arbiter_satellitemap({"port": port})
+        link.update_infos()
+        assert link.alive and link.secret_refused_since is None
+
+
 def test_external_host_never_receives_the_secret(app, caplog):
     with http_daemon_serving(Interface(app)) as port:
         client = HTTPClient("127.0.0.1", port, shared_secret="")

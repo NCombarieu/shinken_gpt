@@ -17,14 +17,16 @@
 
 """An external command never stops a daemon nor loses the other ones of its batch."""
 
+import shutil
+import tempfile
 from unittest import mock
 
 from shinken_test import *
 
 COMMANDS = ExternalCommandManager.commands
 
-# These ones run an administrator command and wait for it
-WAITING_COMMANDS = ('RESTART_PROGRAM', 'RESTART_PROCESS', 'RELOAD_CONFIG')
+# These ones run an administrator command
+ADMIN_COMMANDS = ('RESTART_PROGRAM', 'RESTART_PROCESS', 'RELOAD_CONFIG')
 
 # A valid value for the arguments that name an object
 OBJECTS = {
@@ -93,6 +95,9 @@ class FakeReceiver:
     def get_sched_from_hname(self, hname):
         return self.sched if hname == 'test_host_0' else None
 
+    def knows_all_hosts(self):
+        return True
+
     def add(self, elt):
         assert elt is not None
         self.broks.append(elt)
@@ -119,18 +124,37 @@ class TestExternalCommandsRobustness(ShinkenTest):
             run('[%d] %s_HOST_CHECK;test_host_0' % (time.time(), name))
             self.assertIs(expected, self.host.active_checks_enabled)
 
-    def test_restart_command_does_not_take_a_whole_core(self):
+    def test_admin_command_does_not_block_the_main_loop(self):
+        """It checks the whole configuration, this can take minutes"""
         time_hacker.set_real_time()
         self.addCleanup(time_hacker.set_my_time)
-        command = mock.Mock(command_line='/bin/sleep 1')
         manager = self.sched.external_command
-        for restart in (manager.RESTART_PROGRAM, manager.RELOAD_CONFIG):
-            with mock.patch.object(manager, 'commands', find_by_name=lambda name: command):
-                start = os.times()
-                restart()
-                end = os.times()
-            self.assertGreaterEqual(end.elapsed - start.elapsed, 1)
-            self.assertLess(end.user + end.system - start.user - start.system, 0.3)
+        fifo = os.path.join(tempfile.mkdtemp(), 'end')
+        self.addCleanup(shutil.rmtree, os.path.dirname(fifo))
+        os.mkfifo(fifo)
+        for name, other in (('RESTART_PROGRAM', 'RELOAD_CONFIG'),
+                            ('RELOAD_CONFIG', 'RESTART_PROCESS')):
+            for code, expected in ((0, r'\d] The end'), (3, "ERROR.*'3' and the text 'The end")):
+                self.clear_logs()
+                # It ends when we write in the pipe
+                command = mock.Mock(command_line='read line < %s; echo $line; exit %d'
+                                                 % (fifo, code))
+                with mock.patch.object(manager, 'commands', find_by_name=lambda name: command):
+                    getattr(manager, name)()
+                    self.sched.check_admin_command()
+                    self.assert_no_log_match('The end')
+                    self.assert_no_log_match('still running')
+                    getattr(manager, other)()
+                    self.assert_any_log_match('WARNING.*still running')
+                with open(fifo, 'w') as pipe:
+                    pipe.write('The end\n')
+                end = time.time() + 20
+                while manager.admin_command is not None and time.time() < end:
+                    self.sched.check_admin_command()
+                    time.sleep(0.05)
+                self.assert_any_log_match(expected)
+                self.sched.check_admin_command()
+                self.assertEqual(1, len(self.get_log_match('The end')))
 
     def test_malformed_commands_in_a_batch(self):
         for accept in (False, True):
@@ -174,7 +198,7 @@ class TestExternalCommandsRobustness(ShinkenTest):
 
     def test_fuzz_scheduler(self):
         for name in sorted(COMMANDS):
-            if name in WAITING_COMMANDS:
+            if name in ADMIN_COMMANDS:
                 continue
             self.sched.conf.accept_passive_unknown_check_results = not \
                 self.sched.conf.accept_passive_unknown_check_results

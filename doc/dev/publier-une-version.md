@@ -98,7 +98,7 @@ python doc/tools/check_links.py
 python doc/tools/gen_reference.py --check
 python integration/e2e_smoke.py
 python integration/e2e_smoke.py --tls
-python integration/e2e_ha.py                    # environ 2 minutes
+python integration/e2e_ha.py                    # environ 4 minutes
 bash integration/podman-lab.sh                  # construit l'image et lance six conteneurs
 ```
 

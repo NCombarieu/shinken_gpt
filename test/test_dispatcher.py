@@ -516,6 +516,8 @@ class TestRemovedScheduler(ShinkenTest):
 
     def test_satellites_forget_it(self):
         """The satellites still have the configuration 7 of the previous arbiter."""
+        for sched in self.conf.schedulers:
+            sched.last_check = time.time()
         asked = []
         for kind in ('poller', 'reactionner', 'broker'):
             link = getattr(self.conf, kind + 's').find_by_name(kind + '-all-1')

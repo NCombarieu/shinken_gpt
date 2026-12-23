@@ -110,6 +110,12 @@ class Dispatcher:
         self.last_attempt = None
         # Subject -> what we said about it, see log_change
         self.last_logs = {}
+        # Rank of the next element to check, see check_alive
+        self.next_check = 0
+        # All the flavors that we gave, and whether a scheduler that took one now has one
+        # that comes from someone else
+        self.my_flavors = set()
+        self.another_arbiter_leads = False
 
         # Prepare the satellites confs
         for satellite in self.satellites:
@@ -151,13 +157,18 @@ class Dispatcher:
 
     # checks alive elements
     def check_alive(self):
-        # The ones that we do not check at this turn will be the first of the next
+        # Each one in turn: we go on after the last one of the previous turn. If we came
+        # back to the first one, some silent daemons, a machine that is lost for example,
+        # would take all the time, and the last ones would never be checked
         end = time.monotonic() + self.MAX_CHECK_TIME
-        for elt in self.elements:
-            # print "Updating elements", elt.get_name(), elt.__dict__
-            if time.monotonic() < end:
-                elt.update_infos()
+        for _ in self.elements:
+            if time.monotonic() >= end:
+                break
+            elt = self.elements[self.next_check % len(self.elements)]
+            self.next_check += 1
+            elt.update_infos()
 
+        for elt in self.elements:
             # Not alive needs new need_conf
             # and spare too if they do not have already a conf
             # REF: doc/shinken-scheduler-lost.png (1)
@@ -168,7 +179,18 @@ class Dispatcher:
             # If not me, but not the master too
             if arb != self.arbiter and arb.spare:
                 arb.update_infos()
-                # print "Arb", arb.get_name(), "alive?", arb.alive, arb.__dict__
+                # No table of a broker shows the arbiters: nobody will take these broks
+                arb.broks = []
+
+
+    # A configuration stays where it already runs, so nothing can move before each
+    # scheduler was asked, once at least: the silent ones make us wait some turns.
+    # When a machine boots, a scheduler can open its port after our start. A spare one
+    # would keep its configuration, so wait for it, some turns only: it is soon dead
+    def are_schedulers_known(self):
+        return all(sched.last_check != 0
+                   and (self.first_dispatch_done or not (sched.alive and sched.nobody_there))
+                   for sched in self.schedulers)
 
 
     # Check if all active items are still alive
@@ -221,6 +243,14 @@ class Dispatcher:
                         self.dispatch_ok = False  # so we ask a new dispatching
                         logger.warning("Scheduler %s did not managed its configuration %d, "
                                        "I am not happy.", sched.get_name(), cfg_id)
+                        # Not a restart: it took ours, then this one
+                        if sched.managed_confs.get(cfg_id, push_flavor) not in self.my_flavors:
+                            self.another_arbiter_leads = True
+                            self.log_change(
+                                logger.error, 'another arbiter',
+                                "Another arbiter gives configurations too, to %s for example: "
+                                "it can not reach me, or I can not reach it. Check the network "
+                                "between the arbiters, and their addresses", sched.get_name())
                         self.unassign(sched)
                         sched.need_conf = True
                     # Else: ok the conf is managed by a living scheduler
@@ -287,6 +317,21 @@ class Dispatcher:
                     rec.need_conf = True
 
 
+    # The receivers must know the hosts of the configurations that they manage. To be done at
+    # each turn: they forget them when they restart, and a request can fail
+    def push_host_names(self):
+        for r in self.realms:
+            for cfg in r.confs.values():
+                for rec in r.to_satellites_managed_by['receiver'].get(cfg.id, []):
+                    if cfg.id in rec.known_host_names or not rec.reachable \
+                            or not rec.is_available():
+                        continue
+                    hnames = [h.get_name() for h in cfg.hosts]
+                    logger.debug("[%s] Sending %s hostnames to the receiver %s",
+                                 r.get_name(), len(hnames), rec.get_name())
+                    rec.push_host_names(cfg.id, hnames)
+
+
     # This scheduler does not manage its configuration any more: it is to be
     # given to another one, with the external commands that it did not take
     def unassign(self, sched):
@@ -316,6 +361,9 @@ class Dispatcher:
     # Bad dispatch: a link that has a conf but I do not allow this
     # so I ask it to wait a new conf and stop kidding.
     def check_bad_dispatch(self):
+        if not self.are_schedulers_known():
+            return
+
         for elt in self.elements:
             if hasattr(elt, 'conf'):
                 # If element has a conf, I do not care, it's a good dispatch
@@ -447,6 +495,9 @@ class Dispatcher:
     # Manage the dispatch
     # REF: doc/shinken-conf-dispatching.png (3)
     def dispatch(self):
+        if not self.are_schedulers_known():
+            return
+
         # Ok, we pass at least one time in dispatch, so now errors are True errors
         self.first_dispatch_done = True
 
@@ -524,6 +575,7 @@ class Dispatcher:
                         instance_name = sched.scheduler_name
                         # We give this configuration a new 'flavor'
                         conf.push_flavor = random.randint(1, 1000000)
+                        self.my_flavors.add(conf.push_flavor)
                         # REF: doc/shinken-conf-dispatching.png (3)
                         # REF: doc/shinken-scheduler-lost.png (2)
                         override_conf = sched.get_override_configuration()
@@ -705,16 +757,6 @@ class Dispatcher:
                                         # broker in a classic realm.
                                         if kind == "broker" and not r.broker_complete_links:
                                             break
-
-                                        # If receiver, we must send the hostnames
-                                        # of this configuration
-                                        if kind == 'receiver':
-                                            hnames = [h.get_name() for h in cfg.hosts]
-                                            logger.debug("[%s] Sending %s hostnames to the "
-                                                         "receiver %s",
-                                                         r.get_name(), len(hnames),
-                                                         satellite.get_name())
-                                            satellite.push_host_names(cfg_id, hnames)
                             # else:
                             #    #I've got enough satellite, the next ones are considered spares
                             if nb_cfg_sent == r.get_nb_of_must_have_satellites(kind):
