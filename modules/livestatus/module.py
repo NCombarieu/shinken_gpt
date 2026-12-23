@@ -670,13 +670,13 @@ class LiveStatus_broker(BaseModule, Daemon):
         self._listening_thread = threading.Thread(target=self._listening_thread_run)
         self._listening_thread.start()
 
-        db_commit_next_time = time.time()
+        db_commit_next_time = time.monotonic()
 
         while not self.interrupted:
             if not self._listening_thread.is_alive() and not self.interrupted:
                 # Leave: the broker starts the module again
                 raise RuntimeError('the listening thread is dead')
-            now = time.time()
+            now = time.monotonic()
 
             self.livestatus.counters.calc_rate()
 

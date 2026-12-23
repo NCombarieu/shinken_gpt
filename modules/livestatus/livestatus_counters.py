@@ -67,9 +67,9 @@ class LiveStatusCounters:  # (LiveStatus):
 
     def calc_rate(self):
         with self.lock:
-            elapsed = time.time() - self.last_update
+            elapsed = time.monotonic() - self.last_update
             if elapsed > self.interval:
-                self.last_update = time.time()
+                self.last_update = time.monotonic()
                 for counter in self.counters:
                     delta = self.counters[counter] - self.last_counters[counter]
                     new_rate = delta / elapsed

@@ -10,13 +10,18 @@ from unittest import mock
 
 import pytest
 
+from livestatus_testlib import LiveStatusClientThread, sqlite_store
+
+from livestatus.livestatus_counters import LiveStatusCounters
 from shinken import daemon as daemon_module
+from shinken.brok import Brok
 from shinken.check import Check
 from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.pollerdaemon import Poller
 from shinken.http_client import HTTPException
 from shinken.load import Load
 from shinken.log import logger
+from shinken.misc.regenerator import Regenerator
 from shinken.modulesmanager import ModulesManager
 from shinken.scheduler import Scheduler
 from shinken.worker import Worker
@@ -262,3 +267,89 @@ def test_wait_for_the_end_of_the_parent(clock, poller, jump, monkeypatch):
     poller.host, poller.port, poller.graceful_timeout = "127.0.0.1", 7771, 3
     poller.wait_parent_exit()
     assert 6 <= len(tries) <= 8
+
+
+@back_and_forth
+def test_log_history_of_livestatus(clock, tmp_path, jump):
+    store = sqlite_store(str(tmp_path))
+    store.open()
+    try:
+        store.commit_and_rotate_log_db()
+        with mock.patch.object(store, "commit") as commit, \
+                mock.patch.object(store, "log_db_do_archive") as archive:
+            store.commit_and_rotate_log_db()
+            commit.assert_not_called()
+            clock.jump(jump)
+            clock.wait(1.5)
+            store.commit_and_rotate_log_db()
+            commit.assert_called_once()
+            clock.wait(24.1 * HOUR)
+            store.commit_and_rotate_log_db()
+            archive.assert_called()
+    finally:
+        store.close()
+
+
+def test_archives_when_the_clock_was_in_the_future(clock, tmp_path):
+    clock.jump(1000 * HOUR)
+    store = sqlite_store(str(tmp_path))
+    store.open()
+    try:
+        store.commit_and_rotate_log_db()
+        clock.jump(-1000 * HOUR)
+        with mock.patch.object(store, "log_db_do_archive") as archive:
+            store.commit_and_rotate_log_db()
+            store.commit_and_rotate_log_db()
+            archive.assert_called_once()
+            clock.wait(24.1 * HOUR)
+            store.commit_and_rotate_log_db()
+            assert archive.call_count == 2
+    finally:
+        store.close()
+
+
+@back_and_forth
+def test_rates_of_livestatus(clock, jump):
+    counters = LiveStatusCounters()
+    counters.calc_rate()
+    for turn in range(5):
+        counters.increment("connections")
+        clock.jump(jump)
+        clock.wait(11)
+        counters.calc_rate()
+        assert counters.last_counters["connections"] == turn + 1
+    assert 0 < counters.rate["connections"] <= 0.1
+
+
+@back_and_forth
+def test_wait_of_a_livestatus_client(clock, jump):
+    waits = []
+
+    def fulfilled():
+        waits.append(1)
+        assert len(waits) < 10, "the client waits for ever"
+        clock.jump(jump)
+        return False
+
+    thread = mock.Mock(stop_requested=False, max_wait_time=60)
+    thread._has_client_left.return_value = False
+    query = mock.Mock()
+    query.process_query.return_value = "answer", False
+    wait = mock.Mock(wait_start=time.monotonic(), wait_timeout=5, condition_fulfilled=fulfilled)
+    assert LiveStatusClientThread.handle_wait_query(thread, wait, query) == "answer"
+    assert len(waits) == 6
+
+
+@back_and_forth
+def test_data_asked_again_by_a_module_of_the_broker(clock, jump):
+    regenerator = Regenerator()
+    regenerator.from_q = queue.Queue()
+    brok = Brok("update_program_status", {"instance_id": 1})
+    brok.prepare()
+    for asked in (1, 2):
+        clock.jump(jump)
+        regenerator.manage_brok(brok)
+        assert regenerator.from_q.qsize() == asked - 1
+        clock.wait(61)
+        regenerator.manage_brok(brok)
+        assert regenerator.from_q.qsize() == asked

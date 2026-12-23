@@ -248,10 +248,10 @@ class LiveStatusClientThread(threading.Thread):
         # Without WaitTimeout, do not keep the thread for ever
         timeout = wait.wait_timeout or self.max_wait_time
         while not self.stop_requested:
-            start = time.time()
+            start = time.monotonic()
             if wait.condition_fulfilled():
                 break
-            now = time.time()
+            now = time.monotonic()
             remaining = wait.wait_start + timeout - now
             if remaining <= 0:
                 break
