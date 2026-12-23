@@ -881,6 +881,56 @@ define service{
         self.assertCountEqual(['remote UP', 'web CRITICAL'], self.messages())
 
 
+class TestReminders(NotificationTest):
+    """notification_interval is counted from the message that the contacts got."""
+
+    SERVICE = """
+define service{
+    use                     %s
+    host_name               srv
+    service_description     web
+    notification_options    c,r
+    notification_interval   60
+    max_check_attempts      1
+    %s
+}
+"""
+
+    def test_first_message_after_another_state(self):
+        """A WARNING that is not notified, 50 minutes before the CRITICAL"""
+        self.start(self.SERVICE % ('passive-service', ''))
+        web = self.service('web')
+        self.passive(web, WARNING)
+        self.wait(50)
+        self.assertEqual([], self.messages())
+        self.passive(web, CRITICAL)
+        self.wait(3 * 60)
+        self.assertEqual([51, 111, 171], self.minutes())
+
+    def test_first_message_of_an_active_service(self):
+        self.start(self.SERVICE % ('a-service', 'check_interval 40'))
+        web = self.service('web')
+        self.codes[web] = WARNING
+        while web.state != 'WARNING':
+            self.wait(1)
+        self.codes[web] = CRITICAL
+        self.wait(3 * 60)
+        minutes = self.minutes()
+        self.assertEqual([60, 60], [b - a for (a, b) in zip(minutes, minutes[1:])])
+
+    def test_scheduler_stopped(self):
+        """The reminder of this time leaves late, the next one counts from it"""
+        self.start(self.SERVICE % ('passive-service', ''))
+        self.wait(9)
+        self.passive(self.service('web'), CRITICAL)
+        self.wait(51)  # 10:00
+        self.assertEqual([10], self.minutes())
+        time.sleep(50 * 60)
+        self.restart()
+        self.wait(100)
+        self.assertEqual([10, 61, 121], self.minutes())
+
+
 class TestLostNotification(NotificationTest):
     """A HARD problem without notification in progress"""
 

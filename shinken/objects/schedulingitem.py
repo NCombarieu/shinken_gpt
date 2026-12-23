@@ -1557,14 +1557,9 @@ class SchedulingItem(Item):
                         es.notification_interval < notification_interval:
                     notification_interval = es.notification_interval
 
-        # So take the by default time
-        std_time = n.t_to_go + notification_interval * cls.interval_length
-
-        # Maybe the notification comes from retention data and
-        # next notification alert is in the past
-        # if so let use the now value instead
-        if std_time < now:
-            std_time = now + notification_interval * cls.interval_length
+        # So take the by default time, from the message that just left: like in Nagios, when
+        # it should have left does not matter
+        std_time = now + notification_interval * cls.interval_length
 
         # standard time is a good one
         res = std_time
@@ -1704,8 +1699,8 @@ class SchedulingItem(Item):
                     # this happens at initial
                     t_wished = now + self.first_notification_delay * cls.interval_length
                 else:
-                    t_wished = last_time_non_ok_or_up + \
-                        self.first_notification_delay * cls.interval_length
+                    t_wished = max(now, last_time_non_ok_or_up +
+                                   self.first_notification_delay * cls.interval_length)
             if self.notification_period is None:
                 t = int(t_wished)
             else:
