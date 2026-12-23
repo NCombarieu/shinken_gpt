@@ -159,7 +159,7 @@ flux (`copy_reg`, `__builtin__`) sont traduits.
 | Limite | Valeur | Constante |
 |---|---|---|
 | première ligne et en-têtes d'une requête | 64 Kio | `MAX_HEAD_SIZE` (`shinken/http_server.py`) |
-| connexions en attente d'une requête | 200, la plus ancienne est alors fermée | `MAX_WAITING_CONNECTIONS` |
+| connexions en attente, sans bon secret reçu | 200, la plus ancienne est alors fermée | `MAX_WAITING_CONNECTIONS` |
 | corps d'une requête | 1 Gio | `MAX_REQUEST_SIZE` (`shinken/http_daemon.py`) |
 | un argument décompressé | 4 Gio | `MAX_ARGUMENT_SIZE` |
 

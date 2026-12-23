@@ -31,12 +31,14 @@ class API:
 
     def __init__(self):
         self.received = []
+        self.nb_calls = 0
 
     def ping(self):
         return "pong"
     ping.need_lock = False
 
     def get_running_id(self):
+        self.nb_calls += 1
         return "42"
     get_running_id.need_lock = False
 
@@ -308,7 +310,8 @@ def test_only_our_clients_keep_their_connection(port):
 
 
 @pytest.mark.parametrize("silent_clients", [0, 30])
-def test_connections_of_the_daemons_are_kept(port, silent_clients):
+def test_connections_of_the_daemons_are_kept(port, silent_clients, monkeypatch):
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 20)
     client = HTTPClient("127.0.0.1", port)
     with contextlib.ExitStack() as clients:
         for _ in range(silent_clients):
@@ -319,6 +322,36 @@ def test_connections_of_the_daemons_are_kept(port, silent_clients):
             assert client.get("get_running_id") == "42"
             ports.add(client.get_con.getinfo(client.get_con.LOCAL_PORT))
     assert len(ports) == 1
+
+
+def test_many_connections_of_the_daemons(port, monkeypatch):
+    """More than the strangers can have. Each one is the oldest in its turn."""
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 5)
+    clients = [HTTPClient("127.0.0.1", port) for _ in range(20)]
+    ports = [set() for _ in clients]
+    for _ in range(3):
+        for client, seen in zip(clients, ports):
+            assert client.get("ping") == "pong"
+            seen.add(client.get_con.getinfo(client.get_con.LOCAL_PORT))
+    assert [len(seen) for seen in ports] == [1] * len(clients)
+
+
+def test_request_that_comes_when_its_connection_is_closed(port, api, monkeypatch):
+    """The answer would be lost, and most of them are given only once."""
+    monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 1)
+    make_room = http_server.Server.make_room
+    with connected(port) as ours:
+        def make_room_too_late(server):
+            ours.sendall(b"GET /get_running_id" + HEAD + TRUSTED + b"\r\n")
+            time.sleep(0.1)
+            make_room(server)
+
+        time.sleep(0.1)
+        monkeypatch.setattr(http_server.Server, "make_room", make_room_too_late)
+        with connected(port):
+            assert read_all(ours) == b""
+            time.sleep(0.1)
+            assert api.nb_calls == 0
 
 
 def test_head_in_several_parts(port, tls_port, certificates):
