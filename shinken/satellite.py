@@ -59,6 +59,7 @@ import base64
 import threading
 
 from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_daemon import decompress
 
 from shinken.imports import Empty
 from shinken.message import Message
@@ -98,7 +99,7 @@ def load_objects(answer):
     :raise ValueError: whatever is wrong in the answer
     """
     try:
-        objects = SafeUnpickler.loads(zlib.decompress(base64.b64decode(answer)))
+        objects = SafeUnpickler.loads(decompress(base64.b64decode(answer)))
     except Exception as exp:  # a malformed pickle can raise nearly anything
         raise ValueError('malformed answer: %s: %s' % (type(exp).__name__, exp)) from exp
     if not isinstance(objects, list) or not all(hasattr(obj, 'my_type') for obj in objects):
