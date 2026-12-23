@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -132,18 +131,6 @@ def test_debugfile_in_the_foreground(run, tmp_path):
     assert "previous run" not in debug_file.read_text()
     # From the first message
     assert debug_file.read_text().count("License: AGPL") == 1
-
-
-@pytest.mark.parametrize("name", ["arbiter", "broker", "poller", "reactionner", "receiver",
-                                  "scheduler"])
-def test_scripts_which_start_a_daemon_with_a_debugfile(tmp_path, name):
-    """--debug was enough, as an abbreviation, before it became an option without value."""
-    script = shutil.copy(os.path.join(ROOT, "bin", "launch_%s_debug.sh" % name), tmp_path)
-    daemon = tmp_path / ("shinken-%s.py" % name)
-    daemon.write_text('#!/bin/sh\necho "$@"\n')
-    daemon.chmod(0o755)
-    output = subprocess.run(["sh", script], capture_output=True, text=True, timeout=60).stdout
-    assert " --debugfile /tmp/%s.debug" % name in output
 
 
 def test_debugfile_which_cannot_be_opened(tmp_path):

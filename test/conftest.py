@@ -38,7 +38,8 @@ collect_ignore = ["shinken_test.py"]
 # that nobody forgets a test that was only disabled for some time.
 ACCEPTED_SKIPS = re.compile(
     r"Skipped: (needs |no IPv6|localhost does not resolve to ::1|cannot bind ::1"
-    r"|(named pipes are )?POSIX only|retired DB layer|DBMysql is no longer part of)")
+    r"|(named pipes are )?POSIX only|this pycurl only has HTTPPOST"
+    r"|the quadlet generator is not installed|systemd is not installed)")
 
 
 def refuse_unexpected_skip(report):

@@ -163,7 +163,6 @@ if [[ $plugins_dir != /usr/lib/nagios/plugins ]]; then
 fi
 # In a container, the broker is another machine and its ports are published by Podman
 adapt services/localhost.cfg 's/!broker!/!127.0.0.1!/'
-adapt modules/status-webui.cfg 's/^( +host +)0\.0\.0\.0/\1127.0.0.1/'
 
 # --- System ------------------------------------------------------------------
 install -d "$root$unit_dir" "$root/usr/lib/sysusers.d" "$root/usr/lib/tmpfiles.d" \

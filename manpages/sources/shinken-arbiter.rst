@@ -46,7 +46,7 @@ OPTIONS
   -h, --help                                Show this help message
   --version                                 Show program's version number
   --debugfile=DEBUGFILE                     Enable debug logging to *DEBUGFILE*
-  -p PROFILE, --profile=PROFILE             Dump a profile file. Need the python cProfile librairy
+  -p PROFILE, --profile=PROFILE             Dump a profile file. Need the python cProfile library
   -a ANALYSE, --analyse=ANALYSE             Dump an analyse statistics file, for support
   -n ARB_NAME, --name=ARB_NAME              Give the arbiter name to use. Optionnal, will use the hostaddress if not provide to find it.
   --dump_conf=FILE                          Write the configuration in this JSON file, as the arbiter understood it. WARNING: with the passwords it holds (contacts, macros, commands). Only you can read the file. Add -v to stop there
