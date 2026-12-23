@@ -145,6 +145,11 @@ class NotificationTest(ConfFromText):
 
     def one_loop(self):
         self.recurrent_works()
+        self.run_checks()
+        self.recurrent_works()
+        self.send_notifications()
+
+    def run_checks(self):
         for check in self.sched.get_to_run_checks(True, False, worker_name='poller'):
             item = self.sched.checks[check.id].ref
             check.check_time = time.time()
@@ -152,7 +157,8 @@ class NotificationTest(ConfFromText):
             check.get_outputs('output', 9000)
             check.status = 'done'
             self.sched.waiting_results.append(check)
-        self.recurrent_works()
+
+    def send_notifications(self):
         for action in self.sched.get_to_run_checks(False, True, worker_name='reactionner'):
             action.check_time = time.time()
             action.exit_status = 0
@@ -942,6 +948,22 @@ define service{
         self.wait(2 * 60)
         self.assertEqual(['web OK'], self.messages())
         self.check_second_problem(web)
+
+    def test_new_failure_when_the_recovery_is_told(self):
+        """The recovery of the night is not told while the service fails again"""
+        web = self.start_problem('notification_period day', at='17:40')
+        self.wait(10)
+        self.codes[web] = OK
+        self.wait(20)
+        self.command('CHANGE_MAX_SVC_CHECK_ATTEMPTS;srv;web;50')
+        self.wait(15 * 60 + 5 - self.minute)  # 8:45
+        self.codes[web] = CRITICAL
+        self.wait(30)
+        self.assertEqual(('CRITICAL', 'SOFT'), (web.state, web.state_type))
+        self.assertEqual([], self.messages())
+        self.codes[web] = OK
+        self.wait(10)
+        self.assertEqual(['web OK'], self.messages())
 
     def test_new_problem_before_the_recovery_is_told(self):
         """The recovery is then for all those who were told one of the problems"""

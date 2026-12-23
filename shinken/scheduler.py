@@ -588,6 +588,10 @@ class Scheduler(object):
                     # We use it to create "child" notifications (for the contacts and
                     # notification_commands) which are executed in the reactionner.
                     item = a.ref
+                    if a.type == 'RECOVERY' and item.state != item.ok_up:
+                        # It waited for the notification period and the item fails again: it is
+                        # told when it comes back, or removed if this problem becomes HARD
+                        continue
                     childnotifications = []
                     self.set_author_contact(a)
                     if a.options & Notification.FORCED or item.can_notify_now(a, now):
