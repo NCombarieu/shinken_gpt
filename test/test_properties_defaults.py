@@ -608,7 +608,7 @@ class TestHost(PropertiesTester, ShinkenTest):
         ('business_rule_host_notification_options', []),
         ('business_rule_service_notification_options', []),
         ('priority', 100),
-        ])
+        ] + [('address%d' % i, '') for i in range(32)])
 
     def setUp(self):
         from shinken.objects.host import Host

@@ -649,6 +649,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # Manage ADDRESSX macros by adding them dynamically
     for _i in range(32):
         macros['HOSTADDRESS%d' % _i] = 'address%d' % _i
+        # Only what is declared here is sent to the schedulers
+        properties['address%d' % _i] = StringProp(default='')
 
     # This tab is used to transform old parameters name into new ones
     # so from Nagios2 format, to Nagios3 ones.
