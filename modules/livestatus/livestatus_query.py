@@ -37,7 +37,8 @@ except ImportError:
     regex = None
 
 from shinken.log import logger
-from .mapping import table_class_map, find_filter_converter, list_livestatus_attributes, Problem, Column
+from .mapping import (
+    table_class_map, find_filter_converter, list_livestatus_attributes, Problem, Column)
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
 from .livestatus_constraints import LiveStatusConstraints
@@ -259,12 +260,14 @@ class LiveStatusQuery(object):
                         operator = {'!>': '<=', '!>=': '<', '!<': '>=', '!<=': '>'}[operator]
                     self.filtercolumns.append(attribute)
                     self.stats_columns.append(attribute)
-                    self.stats_filter_stack.put_stack(self.make_filter(operator, attribute, reference))
-                    self.stats_postprocess_stack.put_stack(self.make_filter('count', attribute, None))
+                    self.stats_filter_stack.put_stack(
+                        self.make_filter(operator, attribute, reference))
+                    self.stats_postprocess_stack.put_stack(len)
                 elif operator in STATS_AGGREGATORS:
                     self.stats_columns.append(attribute)
-                    self.stats_filter_stack.put_stack(self.make_filter('dummy', attribute, None))
-                    self.stats_postprocess_stack.put_stack(self.make_filter(operator, attribute, None))
+                    self.stats_filter_stack.put_stack(lambda item: True)
+                    self.stats_postprocess_stack.put_stack(
+                        self.make_aggregator(operator, attribute))
                 else:
                     raise self.invalid("invalid operator '%s'" % operator)
             elif keyword == 'StatsAnd':
@@ -663,183 +666,112 @@ class LiveStatusQuery(object):
                 self.regex_time_left -= time.monotonic() - start
         return search_with_time_limit
 
+    def get_column(self, name):
+        """The function which gives a column of the objects of this table"""
+        column = getattr(self.table_class_map[self.table][1], 'lsm_' + name, None)
+        if not callable(column):
+            raise LiveStatusQueryError(450, name)
+        return column
+
     def make_filter(self, operator, attribute, reference):
-        if reference is not None:
-            # Reference is now datatype string. The referring object attribute on the other hand
-            # may be an integer. (current_attempt for example)
-            # So for the filter to work correctly (the two values compared must be
-            # of the same type), we need to convert the reference to the desired type
-            converter = find_filter_converter(self.table, 'lsm_'+attribute)
-            if converter:
-                try:
-                    reference = converter(reference)
-                except ValueError:
-                    raise self.invalid("invalid value '%s' for column '%s'"
-                                       % (reference, attribute))
-            # Python 3 str is already text; no bytes->unicode decode needed.
-        attribute = 'lsm_' + attribute
+        """
+        A function which tells whether a column of an object fulfils a
+        condition. A "!" before the operator negates it.
+        """
+        column = self.get_column(attribute)
+        if column.datatype == list:
+            matches = self.make_list_matcher(operator.lstrip('!'), reference)
+        else:
+            matches = self.make_value_matcher(operator.lstrip('!'), attribute, reference)
+        negated = operator.startswith('!')
 
-        if operator in ('~', '~~', '!~', '!~~'):
-            search = self.compile_regex(str(reference), re.I if '~~' in operator else 0)
-
-        # The filters are closures.
-        # Add parameter Class (Host, Service), lookup datatype (default string), convert reference
-        def eq_filter(item):
+        def accept(item):
             try:
-                return getattr(item, attribute)(self) == reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default == reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
-
-        def match_filter(item):
-            try:
-                return search(getattr(item, attribute)(self))
+                value = column(item, self)
+                return matches(column.default if value is None else value) != negated
             except LiveStatusQueryError:
                 raise
             except Exception:
-                raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+                # This object has no such value, or an unexpected one
+                return matches(column.default) != negated
+        return accept
 
-        def eq_nocase_filter(item):
+    def make_value_matcher(self, operator, attribute, reference):
+        if operator in ('~', '~~'):
+            search = self.compile_regex(reference, re.I if operator == '~~' else 0)
+            return lambda value: search(str(value)) is not None
+        converter = find_filter_converter(self.table, 'lsm_' + attribute)
+        if converter:
+            # The value of the object is a number, the reference must be one too
             try:
-                return getattr(item, attribute)(self).lower() == reference.lower()
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default == reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+                reference = converter(reference)
+            except ValueError:
+                raise self.invalid("invalid value '%s' for column '%s'" % (reference, attribute))
+        elif operator == '=~':
+            reference = reference.lower()
+            return lambda value: value.lower() == reference
+        return {
+            '=': lambda value: value == reference,
+            '=~': lambda value: value == reference,
+            '<': lambda value: value < reference,
+            '>': lambda value: value > reference,
+            '<=': lambda value: value <= reference,
+            '>=': lambda value: value >= reference,
+        }[operator]
 
-        def lt_filter(item):
-            try:
-                return getattr(item, attribute)(self) < reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default < reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+    def make_list_matcher(self, operator, reference):
+        """
+        The operators have another meaning for a list, as in MK Livestatus:
+        = is only for an empty list, >= is "contains", < is "does not contain",
+        <= and > are the same without case. A regex must match one element.
+        """
+        separator = self.response.separators.pipe
+        lower_reference = reference.lower()
 
-        def gt_filter(item):
-            try:
-                return getattr(item, attribute)(self) > reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default > reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+        def texts(values):
+            # An element can be a number, or have several fields
+            return [separator.join(str(field) for field in value)
+                    if isinstance(value, (list, tuple)) else str(value) for value in values]
 
-        def le_filter(item):
-            try:
-                return getattr(item, attribute)(self) <= reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default <= reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+        def contains(values):
+            return reference in texts(values)
 
-        def ge_contains_filter(item):
-            try:
-                if getattr(item, attribute).datatype == list:
-                    return reference in getattr(item, attribute)(self)
-                else:
-                    return getattr(item, attribute)(self) >= reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default >= reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+        def contains_nocase(values):
+            return lower_reference in [text.lower() for text in texts(values)]
 
-        def ne_filter(item):
-            try:
-                return getattr(item, attribute)(self) != reference
-            except Exception:
-                if hasattr(item, attribute):
-                    return getattr(item.__class__, attribute).default != reference
-                else:
-                    raise LiveStatusQueryError(450, attribute.replace('lsm_', ''))
+        if operator in ('~', '~~'):
+            search = self.compile_regex(reference, re.I if operator == '~~' else 0)
+            return lambda values: any(search(text) for text in texts(values))
+        return {
+            '=': lambda values: not values and not reference,
+            '=~': lambda values: not values and not reference,
+            '>=': contains,
+            '<': lambda values: not contains(values),
+            '<=': contains_nocase,
+            '>': lambda values: not contains_nocase(values),
+        }[operator]
 
-        def not_match_filter(item):
-            return not match_filter(item)
+    def make_aggregator(self, name, attribute):
+        """A function which computes the result of a Stats header for a list of objects"""
+        attribute = 'lsm_' + attribute
 
-        def not_eq_nocase_filter(item):
-            return not eq_nocase_filter(item)
+        def values(items):
+            return [float(getattr(item, attribute)(self)) for item in items]
 
-        def dummy_filter(item):
-            return True
-
-        def count_postproc(item):
-            return len(item)
-
-        def extract_postproc(item):
-            return [float(obj[attribute]) for obj in item]
-
-        def values(item):
-            return [float(getattr(obj, attribute)(self)) for obj in item]
-
-        # No element: all the results are 0
-        def sum_postproc(item):
-            return sum(values(item))
-
-        def max_postproc(item):
-            return max(values(item), default=0)
-
-        def min_postproc(item):
-            return min(values(item), default=0)
-
-        def avg_postproc(item):
-            return sum(values(item)) / len(item) if item else 0
-
-        def std_postproc(item):
-            return pstdev(values(item)) if item else 0
+        def average(items):
+            return sum(values(items)) / len(items) if items else 0
 
         # Sum and average of the inverses, a null value has none
-        def suminv_postproc(item):
-            return sum(1 / value for value in values(item) if value)
+        def sum_of_inverses(items):
+            return sum(1 / value for value in values(items) if value)
 
-        def avginv_postproc(item):
-            return suminv_postproc(item) / len(item) if item else 0
-
-        if operator == '=':
-            return eq_filter
-        elif operator in ('~', '~~'):
-            return match_filter
-        elif operator == '=~':
-            return eq_nocase_filter
-        elif operator == '<':
-            return lt_filter
-        elif operator == '>':
-            return gt_filter
-        elif operator == '<=':
-            return le_filter
-        elif operator == '>=':
-            return ge_contains_filter
-        elif operator == '!=':
-            return ne_filter
-        elif operator in ('!~', '!~~'):
-            return not_match_filter
-        elif operator == '!=~':
-            return not_eq_nocase_filter
-        elif operator == 'dummy':
-            return dummy_filter
-        elif operator == 'sum':
-            return sum_postproc
-        elif operator == 'max':
-            return max_postproc
-        elif operator == 'min':
-            return min_postproc
-        elif operator == 'avg':
-            return avg_postproc
-        elif operator == 'std':
-            return std_postproc
-        elif operator == 'suminv':
-            return suminv_postproc
-        elif operator == 'avginv':
-            return avginv_postproc
-        elif operator == 'count':
-            # postprocess for stats
-            return count_postproc
-        elif operator == 'extract':
-            # postprocess for max,min,...
-            return extract_postproc
-        else:
-            raise Exception("wrong operation: %s" % operator)
+        # No element: all the results are 0
+        return {
+            'sum': lambda items: sum(values(items)),
+            'max': lambda items: max(values(items), default=0),
+            'min': lambda items: min(values(items), default=0),
+            'avg': average,
+            'std': lambda items: pstdev(values(items)) if items else 0,
+            'suminv': sum_of_inverses,
+            'avginv': lambda items: sum_of_inverses(items) / len(items) if items else 0,
+        }[name]

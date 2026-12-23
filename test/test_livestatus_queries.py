@@ -10,6 +10,7 @@
 
 """Livestatus query language: each header, operator and output format."""
 
+import copy
 import re
 import time
 from unittest import mock
@@ -18,6 +19,10 @@ from shinken_modules import LivestatusTest
 from shinken_test import unittest
 
 from livestatus import livestatus_query
+from shinken.comment import Comment
+from shinken.objects.contact import Contact
+from shinken.objects.host import Host
+from shinken.objects.hostgroup import Hostgroup
 
 
 class QueryTest(LivestatusTest):
@@ -151,6 +156,87 @@ class SlowRegex(object):
         return None
 
 
+class TestListOperators(QueryTest):
+    """The operators of a list are about what it contains."""
+
+    LISTS = ([], ['One'], ['One', 'two', 'three'])
+
+    def matching(self, table, column, condition):
+        """Which ones of the three objects of setUp are in the answer."""
+        names = self.names('GET %s\nColumns: display_name\nFilter: %s %s\n'
+                           % (table, column, condition))
+        return ''.join(sorted(names))
+
+    def setUp(self):
+        super(TestListOperators, self).setUp()
+        for items, item in ((self.rg.hosts, self.host), (self.rg.services, self.svc)):
+            items.items.clear()
+            for i, names in enumerate(self.LISTS):
+                new = items.items[i] = copy.copy(item)
+                new.id = i
+                new.display_name = str(i)
+                if item is self.host:
+                    new.host_name = str(i)
+                    new.hostgroups = [Hostgroup({'hostgroup_name': name}) for name in names]
+                    new.parents = [Host({'host_name': name}) for name in names]
+                    new.comments = [Comment(new, 0, 'admin', name, 1, 1, 0, False, 0)
+                                    for name in names]
+                    for number, comment in enumerate(new.comments):
+                        comment.id = number + 1
+                else:
+                    new.service_description = str(i)
+                    new.contacts = [Contact({'contact_name': name}) for name in names]
+        self.rg.before_publish()
+
+    def test_operators(self):
+        for expected, condition in (
+                ('0', '='), ('12', '!='), ('0', '=~'), ('12', '!=~'),
+                ('', '= One'), ('012', '!= One'),
+                ('12', '>= One'), ('2', '>= two'), ('', '>= one'), ('', '>= On'),
+                ('0', '!>= One'), ('01', '!>= two'),
+                ('0', '< One'), ('01', '< two'), ('012', '< one'),
+                ('12', '!< One'), ('2', '!< two'),
+                ('12', '<= oNE'), ('', '<= on'), ('0', '!<= oNE'),
+                ('0', '> oNE'), ('01', '> TWO'), ('12', '!> oNE'),
+                ('12', '~ ^O'), ('2', '~ ^t.*e$'), ('', '~ ^o'), ('0', '!~ ^O'),
+                ('01', '!~ ^t'), ('12', '~~ ^o'), ('2', '~~ ^TH'), ('0', '!~~ ^o')):
+            for table, column in (('hosts', 'groups'), ('hosts', 'parents'),
+                                  ('services', 'contacts')):
+                with self.subTest(column=column, condition=condition):
+                    self.assertEqual(expected, self.matching(table, column, condition))
+
+    def test_elements_which_are_not_texts(self):
+        for expected, condition in (('12', 'comments >= 1'), ('2', 'comments >= 3'),
+                                    ('01', 'comments < 2'), ('0', 'comments ='),
+                                    ('0', 'comments_with_info ='), ('12', 'comments_with_info !='),
+                                    ('2', 'comments_with_info ~ admin.*two'),
+                                    ('12', 'comments_with_info >= 1|admin|One')):
+            for output_format in ('csv', 'json'):
+                with self.subTest(condition=condition, output_format=output_format):
+                    answer = self.ask('GET hosts\nColumns: name\nFilter: %s\nOutputFormat: %s\n'
+                                      % (condition, output_format))
+                    self.assertEqual(expected, ''.join(re.findall('[012]', answer)))
+
+    def test_negation_of_any_operator(self):
+        self.rg.hosts[1].alias = 'One'
+        self.rg.hosts[2].alias = None
+        for column, value in (('name', '1'), ('alias', 'one'), ('state', '0'), ('latency', '0.5'),
+                              ('groups', 'one'), ('acknowledged', '0')):
+            for operator in ('=', '=~', '~', '~~', '<', '>', '<=', '>='):
+                with self.subTest(column=column, operator=operator):
+                    matching = self.matching('hosts', column, '%s %s' % (operator, value))
+                    others = self.matching('hosts', column, '!%s %s' % (operator, value))
+                    self.assertEqual('012', ''.join(sorted(matching + others)))
+
+    def test_unknown_column(self):
+        # Without waiting for an object to compare
+        for header in ('Filter: serialnumber = 1', 'Filter: columns = 1', 'Stats: other = 1',
+                       'WaitCondition: other = 1'):
+            for table in ('hosts', 'pollers'):
+                self.assertEqual("Invalid GET request, no such column '%s'\n" % header.split()[1],
+                                 self.ask('GET %s\nColumns: name\n%s\n' % (table, header)))
+
+
 class TestCostOfFilters(QueryTest):
     """A request cannot block the module, wanted or not."""
 
@@ -162,7 +248,7 @@ class TestCostOfFilters(QueryTest):
         return answer.split("Completely invalid GET request '")[1][:-2]
 
     def test_number_of_filters(self):
-        two = 'Filter: name = a\nFilter: name = b\n'
+        two = 'Filter: state = 0\nFilter: state = 1\n'
         for table in ('hosts', 'log'):
             self.assertEqual('cannot combine 20000000 filters, there are only 0',
                              self.error('And: 20000000', table))

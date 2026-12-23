@@ -4513,6 +4513,7 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
             getattr(cls, 'lsm_host_'+attribute).datatype = getattr(cls, 'lsm_'+attribute).datatype
         # this is for "GET downtimes\nFilter: service_description !=\n" which is used to fetch host-downtimes
         setattr(cls, 'lsm_description', lambda item, ref: '')
+        cls.lsm_description.datatype = str
 
 for objtype in ['Host', 'Service']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
@@ -4536,22 +4537,11 @@ for objtype in ['Host', 'Service']:
             getattr(cls, 'lsm_hostgroup_'+attribute).datatype = getattr(Hostgroup, 'lsm_'+attribute).datatype
 
 # Finally set some default values for the different datatypes
-for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
-    cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
-    for attribute in livestatus_attribute_map[objtype]:
-        entry =  livestatus_attribute_map[objtype][attribute]
-        if not hasattr(getattr(cls, 'lsm_'+attribute), 'datatype'):
-            getattr(cls, 'lsm_'+attribute).default = 0
-        elif getattr(cls, 'lsm_'+attribute).datatype == int:
-            getattr(cls, 'lsm_'+attribute).default = 0
-        elif getattr(cls, 'lsm_'+attribute).datatype == float:
-            getattr(cls, 'lsm_'+attribute).default = 0.0
-        elif getattr(cls, 'lsm_'+attribute).datatype == str:
-            getattr(cls, 'lsm_'+attribute).default = ''
-        elif getattr(cls, 'lsm_'+attribute).datatype == list:
-            getattr(cls, 'lsm_'+attribute).default = []
-        elif getattr(cls, 'lsm_'+attribute).datatype == bool:
-            getattr(cls, 'lsm_'+attribute).default = False
+default_values = {int: 0, float: 0.0, str: '', list: [], bool: False}
+for _, cls in table_class_map.values():
+    for name, function in vars(cls).items():
+        if name.startswith('lsm_') and callable(function):
+            function.default = default_values[function.datatype]
 
 for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
