@@ -77,7 +77,7 @@ podman-compose exec scheduler tail /var/log/shinken/schedulerd.log
 | `The external commands are refused: check_external_commands is 0…` | toutes les commandes sont interdites (voir [plus bas](#interdire-toutes-les-commandes)) |
 | `Malformed external command '…'` | horodatage absent, nombre attendu, date invalide |
 | `Unknown external command '…'` | nom mal écrit |
-| `… but the host could not be found!` / `… but the service could not be found!` | nom d'hôte ou de service inconnu |
+| `… but the host could not be found! It was …` / `… but the service could not be found! It was …` | nom d'hôte ou de service inconnu ; le nom de la commande est à la fin |
 | `The external command '…' is ignored: it has a missing argument, or the name of an unknown object` | argument oublié, commande, période, groupe ou contact inconnu |
 | `The external command '…' is not supported by Shinken, it does nothing` | commande Nagios sans équivalent (voir ci-dessous) |
 

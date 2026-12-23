@@ -217,7 +217,8 @@ Shinken ChangeLog
         Fix: annuler un downtime futur ne rend plus l'objet muet ; une valeur fausse déjà
              enregistrée est réparée au redémarrage.
         Fix: une commande externe mal formée ne fait plus perdre les autres ni n'arrête
-             un daemon ; sept commandes qui échouaient toujours sont réparées.
+             un daemon ; sept commandes qui échouaient toujours sont réparées. Pour un hôte ou
+             un service inconnu, le journal donne le nom de la commande.
         Add: SEND_CUSTOM_*_NOTIFICATION, SCHEDULE_AND_PROPAGATE_*, notifications d'un hôte
              et de ses enfants, SET_*_NOTIFICATION_NUMBER, CHANGE_GLOBAL_*_EVENT_HANDLER
              et SAVE_STATE_INFORMATION. Les autres commandes sans effet le disent dans le

@@ -701,8 +701,20 @@ class ExternalCommandManager:
                 # give us yet
                 daemon.external_commands.append(extcmd)
             else:
-                logger.warning("Passive check result was received for host '%s', "
-                               "but the host could not be found!", host_name)
+                self.log_unknown_object(command, 'host', "host '%s'" % host_name)
+
+
+    @staticmethod
+    def log_unknown_object(command, kind, target):
+        """Say why a command does nothing.
+
+        :param str command: the command line
+        :param str kind: what does not exist, host or service
+        :param str target: its name
+        """
+        logger.warning("A command was received for %s, but the %s could not be found! "
+                       "It was %s", target, kind, command.split(';')[0].split(' ')[-1])
+
 
     # Takes a PROCESS_SERVICE_CHECK_RESULT
     #  external command line and returns an unknown_[type]_check_result brok
@@ -880,8 +892,7 @@ class ExternalCommandManager:
                         h = self.hosts.find_by_name(val)
                         if h is None:
                             if not self.add_unknown_check_result(command):
-                                logger.warning("A command was received for host '%s', "
-                                               "but the host could not be found!", val)
+                                self.log_unknown_object(command, 'host', "host '%s'" % val)
                             return None
                         args.append(h)
 
@@ -954,9 +965,8 @@ class ExternalCommandManager:
                     s = self.services.find_srv_by_name_and_hostname(tmp_host, srv_name)
                     if s is None:
                         if not self.add_unknown_check_result(command):
-                            logger.warning(
-                                "A command was received for service '%s' on host '%s', "
-                                "but the service could not be found!", srv_name, tmp_host)
+                            self.log_unknown_object(command, 'service', "service '%s' on "
+                                                    "host '%s'" % (srv_name, tmp_host))
                         return None
                     args.append(s)
 

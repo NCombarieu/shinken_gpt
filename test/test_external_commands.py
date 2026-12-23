@@ -245,7 +245,10 @@ class TestConfig(ShinkenTest):
         self.sched.run_external_command(excmd)
         broks = [b for b in self.sched.broks if b.type == 'unknown_service_check_result']
         self.assertTrue(len(broks) == 0)
-        self.assert_log_match(1, 'A command was received for service .* on host .*, but the service could not be found!')
+        self.assert_log_match(1, 'A command was received for service .* on host .*, but the service could not be found! It was PROCESS_SERVICE_CHECK_RESULT')
+        self.clear_logs()
+        self.sched.run_external_command('[%d] DEL_ALL_HOST_COMMENTS;unknownhost' % time.time())
+        self.assert_log_match(1, "A command was received for host 'unknownhost', but the host could not be found! It was DEL_ALL_HOST_COMMENTS")
         self.clear_logs()
 
 
