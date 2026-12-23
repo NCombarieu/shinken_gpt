@@ -569,6 +569,23 @@ class TestSpareSatellites(FakeSatellitesTest):
                 self.tick(65)
                 self.assertEqual((managed, {}), (master.managed, spare.managed))
 
+    def test_the_first_one_works_again(self):
+        """It waits after its return, until its configuration is given again"""
+        for event in (lambda: self.kill('scheduler-master'),
+                      lambda: self.start_arbiter('arbiter-spare')):
+            for kind in self.kinds:
+                with self.subTest(kind):
+                    self.setUp()
+                    self.tick(2)
+                    master, spare = self.daemons[kind + '-1'], self.daemons[kind + '-spare']
+                    self.kill(master.name)
+                    self.tick(65)
+                    self.start(master.name)
+                    self.tick(65)
+                    self.assertEqual(({}, [0]), (master.managed, list(spare.managed)))
+                    event()
+                    self.tick(65)
+                    self.assertEqual(([0], {}), (list(master.managed), spare.managed))
 
     def test_all_the_daemons_start_together(self):
         """A machine boots: a daemon opens its port two seconds after the arbiter. A spare one
