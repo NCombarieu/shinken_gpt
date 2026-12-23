@@ -78,7 +78,6 @@ class LiveStatusClientThread(threading.Thread):
         :type livestatus_broker: .livestatus_broker.LiveStatus_broker
         '''
         super(LiveStatusClientThread, self).__init__()
-        client_sock.setblocking(False)  # else a slow reader blocks send() for ever
         self.client_sock = client_sock
         self.client_address = client_address
         # For the logs: an accepted unix socket has an empty address
@@ -316,6 +315,7 @@ class LiveStatusClientThread(threading.Thread):
         assert isinstance(self.livestatus, LiveStatus)
         idle_timeout = self.idle_timeout
         try:
+            self.client_sock.setblocking(False)  # else a slow reader blocks send() for ever
             self.livestatus.db.open()
             while not self.stop_requested:
                 # note: self.stop_requested is(SHOULD BE) checked in all our inner loops
