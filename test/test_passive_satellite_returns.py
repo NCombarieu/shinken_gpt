@@ -22,11 +22,15 @@ convert it to ``str`` before unpickling, which lost every result.
 """
 
 import pickle
+import queue
 
+from http_test_server import http_daemon_serving
 from shinken_test import *
 from shinken.check import Check
+from shinken.daemons.pollerdaemon import Poller
 from shinken.eventhandler import EventHandler
-from shinken.http_client import HTTPException
+from shinken.http_client import HTTPClient, HTTPException
+from shinken.satellite import ISchedulers
 
 
 class FakeCon(object):
@@ -147,6 +151,37 @@ class TestPassiveSatelliteReturns(ShinkenTest):
         self.sched.reactionners = {}
         self.sched.push_actions_to_passives_satellites()
         self.sched.get_actions_from_passives_satellites()
+
+    def test_a_check_goes_and_comes_back_by_http(self):
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        chk = Check('scheduled', "echo 'CRITICAL - données'; exit 2", svc, 0)
+        self.sched.checks = {chk.id: chk}
+        poller = Poller('', False, False, False, '', profile='')
+        poller.schedulers = {self.sched.instance_id: {'actions': {}, 'wait_homerun': []}}
+        poller.q_by_mod = {'fork': {0: queue.Queue()}}
+        poller.results_batch = 0
+        with http_daemon_serving(ISchedulers(poller)) as port:
+            _, link = self._link(None)
+            link['con'] = HTTPClient('127.0.0.1', port, timeout=3)
+            self.sched.pollers = {0: link}
+            self.sched.reactionners = {}
+            self.sched.push_actions_to_passives_satellites()
+            self.assertEqual(('inpoller', 'passive-sat'), (chk.status, chk.worker))
+
+            # What a worker of the poller does
+            received = poller.q_by_mod['fork'][0].get_nowait().get_data()
+            self.assertEqual((chk.id, chk.command), (received.id, received.command))
+            received.execute()
+            received.process.wait(10)
+            received.check_finished(8000)
+            poller.manage_action_return(received)
+
+            self.sched.get_actions_from_passives_satellites()
+        self.assertIsNotNone(link['con'])
+        result, = self.sched.waiting_results
+        self.sched.put_results(result)
+        self.assertEqual(('waitconsume', 2, 'CRITICAL - données'),
+                         (chk.status, chk.exit_status, chk.output))
 
 
 if __name__ == '__main__':
