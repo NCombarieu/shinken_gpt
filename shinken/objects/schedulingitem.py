@@ -1898,6 +1898,7 @@ class SchedulingItem(Item):
             reactionner_tag = cls.perfdata_command.reactionner_tag
             e = EventHandler(cmd, timeout=cls.perfdata_timeout,
                              ref=self, reactionner_tag=reactionner_tag)
+            e.type = 'perfdata_command'
 
             # ok we can put it in our temp action queue
             self.actions.append(e)

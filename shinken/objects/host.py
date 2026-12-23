@@ -1417,6 +1417,7 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         cmd = m.resolve_command(cls.ochp_command, data)
         e = EventHandler(cmd, timeout=cls.ochp_timeout, ref=self,
                          reactionner_tag=cls.ochp_command.reactionner_tag)
+        e.type = 'ochp_command'
 
         # ok we can put it in our temp action queue
         self.actions.append(e)

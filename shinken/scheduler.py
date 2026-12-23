@@ -47,7 +47,7 @@ from shinken.util import nighty_five_percent, get_memory
 from shinken.load import Load
 from shinken.http_client import HTTPClient, HTTPExceptions
 from shinken.stats import statsmgr
-from shinken.misc.common import DICT_MODATTR
+from shinken.misc.common import DICT_MODATTR, RateLimiter
 
 class Scheduler(object):
     """Please Add a Docstring to describe the class here"""
@@ -112,6 +112,9 @@ class Scheduler(object):
         self.nb_actions_send = 0
         self.nb_broks_send = 0
         self.nb_check_received = 0
+
+        # For the failures of the commands that run after each check
+        self.repeated_failures = RateLimiter(period=3600)
 
         # Log init
         logger.load_obj(self)
@@ -768,15 +771,7 @@ class Scheduler(object):
                 old_action.status = 'zombie'
             except KeyError:  # cannot find old action
                 return
-            if c.status == 'timeout':
-                _type = 'event handler'
-                if c.is_snapshot:
-                    _type = 'snapshot'
-                logger.warning("%s %s command '%s ' timed out after %d seconds" %
-                               (self.actions[c.id].ref.__class__.my_type.capitalize(),
-                                _type,
-                                self.actions[c.id].command,
-                                int(c.execution_time)))
+            self.log_failure_of_event_handler(old_action, c)
 
             # If it's a snapshot we should get the output an export it
             if c.is_snapshot:
@@ -785,6 +780,25 @@ class Scheduler(object):
                 self.add(b)
         else:
             logger.error("The received result type in unknown! %s", str(c.is_a))
+
+
+    def log_failure_of_event_handler(self, action, result):
+        """The reactionner only runs the commands: nobody else can tell that one failed."""
+        kind = action.type or 'event handler'
+        if action.is_snapshot:
+            kind = 'snapshot'
+        item = action.ref
+        if result.status == 'timeout':
+            failure = "timed out after %d seconds" % int(result.execution_time)
+        elif result.exit_status != 0:
+            failure = "raised an error (exit code=%d): '%s'" % (result.exit_status, result.output)
+        else:
+            return
+        # These ones run after each check
+        if action.type and not self.repeated_failures.allows((item.my_type, action.type)):
+            return
+        logger.warning("%s %s command '%s' of '%s' %s", item.my_type.capitalize(), kind,
+                       action.command, item.get_full_name(), failure)
 
 
     # Get the good tabs for links regarding to the kind. If unknown, return None

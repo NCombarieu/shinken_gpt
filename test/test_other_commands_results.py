@@ -94,8 +94,29 @@ class TestOtherCommandsResults(ConfFromText):
             for name, action in self.launch(item).items():
                 self.clear_logs()
                 self.result(action, status='timeout', exit_status=3)
-                self.assertRegex(self.logs(), r"(?s)%s.* command '/bin/%s h ?' timed out after 15 "
-                                 r"seconds" % (item.my_type.capitalize(), name))
+                self.assertIn("command '/bin/%s h' of '%s' timed out after 15 seconds"
+                              % (name, item.get_full_name()), self.logs())
+
+    def test_exit_code(self):
+        kinds = {'handler': 'event handler', 'snapshot': 'snapshot', 'perfdata': 'perfdata_command'}
+        for item, obsess in zip(self.items, ('ochp_command', 'ocsp_command')):
+            kinds['obsess'] = obsess
+            for name, action in self.launch(item).items():
+                self.clear_logs()
+                self.result(action, exit_status=2, output='no such unit')
+                self.assertIn(
+                    "%s %s command '/bin/%s h' of '%s' raised an error (exit code=2): 'no such unit'"
+                    % (item.my_type.capitalize(), kinds[name], name, item.get_full_name()),
+                    self.logs())
+            # The commands that run after each check do not fill the log
+            for name, action in self.launch(item).items():
+                self.clear_logs()
+                self.result(action, exit_status=2)
+                self.assertEqual(name in ('handler', 'snapshot'), 'raised an error' in self.logs())
+            for action in self.launch(item).values():
+                self.clear_logs()
+                self.result(action)
+                self.assertNotRegex(self.logs(), 'raised an error|timed out')
 
     def test_lost(self):
         """The reactionner took the commands and died"""
