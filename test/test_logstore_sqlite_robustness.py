@@ -137,6 +137,16 @@ class TestLines(LogStoreTest):
         self.assertFalse(thread.is_alive())
 
 
+class TestExternalLogStore(unittest.TestCase):
+
+    def test_names_of_the_package(self):
+        """What the log stores of other packages take from Livestatus."""
+        from livestatus import LiveStatusStack, LOGCLASS_INVALID, Logline
+        self.assertNotEqual(LOGCLASS_INVALID, Logline(line='[1] EXTERNAL COMMAND: X').logclass)
+        self.assertEqual(LOGCLASS_INVALID, Logline(line='[1] ?').logclass)
+        self.assertEqual(0, LiveStatusStack().qsize())
+
+
 class TestDamagedDatabase(LogStoreTest):
 
     def setUp(self):
