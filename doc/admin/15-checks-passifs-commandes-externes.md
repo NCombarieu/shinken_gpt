@@ -151,11 +151,10 @@ define service {
   concerne que les objets sans checks actifs, et ne joue que pendant leur
   `check_period`.
 
-> **Attention** — Un service qui n'a encore **jamais** reçu de résultat est
-> considéré comme périmé : quelques secondes après le chargement de la
-> configuration, il passe CRITICAL. Ce tout premier échec reste en état SOFT
-> et n'est pas notifié. Soumettez un premier résultat à la main pour partir
-> d'un état connu et vérifier le circuit.
+> **Note** — Un service qui n'a encore **jamais** reçu de résultat reste PENDING.
+> Il est périmé quand `freshness_threshold` est écoulé depuis sa création (le
+> scheduler garde cette date dans la [rétention](25-retention.md)). Soumettez un
+> premier résultat à la main pour partir d'un état connu et vérifier le circuit.
 
 ### 2. Soumettre le résultat
 

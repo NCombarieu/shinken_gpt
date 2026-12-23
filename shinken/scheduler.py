@@ -1487,7 +1487,13 @@ class Scheduler(object):
     # Raises checks for no fresh states for services and hosts
     def check_freshness(self):
         # print "********** Check freshness******"
+        now = time.time()
         for elt in self.iter_hosts_and_services():
+            # Nothing was ever received: it is not late now, but freshness_threshold after the
+            # first time that we saw it, like in Nagios. The retention keeps this date.
+            if elt.check_freshness and not elt.active_checks_enabled and \
+                    not elt.last_state_update:
+                elt.last_state_update = now
             c = elt.do_check_freshness()
             if c is not None:
                 self.add(c)

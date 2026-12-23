@@ -674,6 +674,99 @@ define escalation{
         self.assertEqual(['web CRITICAL'], self.messages())
 
 
+class TestFirstResult(NotificationTest):
+    """The first result of an object counts like the other ones"""
+
+    OBJECTS = """
+define service{
+    use                     %s
+    host_name               srv
+    service_description     backup
+    max_check_attempts      %d
+    %s
+}
+"""
+
+    def start_backup(self, attempts, use='passive-service', line=''):
+        self.start(self.OBJECTS % (use, attempts, line))
+        return self.service('backup')
+
+    def check_state(self, item, attempt, state_type):
+        self.assertEqual(('CRITICAL', state_type, attempt),
+                         (item.state, item.state_type, item.attempt))
+
+    def test_passive_service(self):
+        backup = self.start_backup(1)
+        self.wait(6)
+        self.passive(backup, CRITICAL)
+        self.wait(24 * 60)
+        self.check_state(backup, 1, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_two_attempts(self):
+        backup = self.start_backup(2)
+        self.wait(6)
+        self.passive(backup, CRITICAL)
+        self.wait(60)
+        self.check_state(backup, 1, 'SOFT')
+        self.assertEqual([], self.messages())
+        self.passive(backup, CRITICAL)
+        self.wait(1)
+        self.check_state(backup, 2, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_active_service(self):
+        backup = self.start_backup(1, 'a-service')
+        self.codes[backup] = CRITICAL
+        while backup.state == 'PENDING':
+            self.assertEqual([], self.messages())
+            self.wait(1)
+        self.check_state(backup, 1, 'HARD')
+        self.wait(1)
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+    def test_passive_host(self):
+        self.start("""
+define host{
+    use                     a-host
+    host_name               remote
+    active_checks_enabled   0
+    max_check_attempts      1
+}
+""")
+        remote = self.host('remote')
+        self.wait(6)
+        self.command('PROCESS_HOST_CHECK_RESULT;remote;%d;passive' % DOWN)
+        self.wait(60)
+        self.assertEqual(('DOWN', 'HARD', 1), (remote.state, remote.state_type, remote.attempt))
+        self.assertEqual(['remote DOWN'], self.messages())
+
+    def test_flexible_downtime(self):
+        backup = self.start_backup(1)
+        self.wait(6)
+        now = time.time()
+        self.command('SCHEDULE_SVC_DOWNTIME;srv;backup;%d;%d;0;0;600;admin;work'
+                     % (now, now + 7200))
+        self.passive(backup, CRITICAL)
+        self.wait(8)
+        self.assertEqual(['backup DOWNTIMESTART'], self.messages())
+
+    def test_nothing_received(self):
+        """A new passive object is late after freshness_threshold, not at once"""
+        backup = self.start_backup(1, line='check_freshness 1\n freshness_threshold 7200')
+        self.codes[backup] = CRITICAL  # what check_command says
+        self.wait(60)
+        self.assertEqual('PENDING', backup.state)
+        self.restart()
+        self.wait(55)
+        backup = self.service('backup')
+        self.assertEqual('PENDING', backup.state)
+        self.assertEqual([], self.messages())
+        self.wait(10)
+        self.check_state(backup, 1, 'HARD')
+        self.assertEqual(['backup CRITICAL'], self.messages())
+
+
 class TestLostNotification(NotificationTest):
     """A HARD problem without notification in progress"""
 

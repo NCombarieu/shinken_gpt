@@ -1219,6 +1219,8 @@ class SchedulingItem(Item):
         elif c.exit_status != 0 and self.last_state in (OK_UP, 'PENDING'):
             # print("Case 4: NON-OK follows OK: code:%s last_state:%s" %)
             #  (c.exit_status, self.last_state)
+            # This is the first NON-OK result, even if it is the first of all (PENDING)
+            self.attempt = 1
             if self.is_max_attempts():
                 # if max_attempts == 1 we're already in deep trouble
                 self.state_type = 'HARD'
@@ -1236,9 +1238,8 @@ class SchedulingItem(Item):
                     self.set_myself_as_problem()
 
             else:
-                # This is the first NON-OK result. Initiate the SOFT-sequence
+                # Initiate the SOFT-sequence
                 # Also launch the event handler, he might fix it.
-                self.attempt = 1
                 self.state_type = 'SOFT'
                 self.raise_alert_log_entry()
                 self.get_event_handlers()
