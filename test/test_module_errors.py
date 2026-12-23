@@ -82,6 +82,26 @@ class TestModuleErrors(unittest.TestCase):
         self.assertEqual([inst], manager.to_restart)
         self.assert_original_error_is_logged()
 
+    def test_module_failing_twice_is_restarted_once(self):
+        manager = self.get_manager()
+        with mock.patch.object(BrokenModule, 'init', mock.Mock()) as init:
+            inst, = manager.get_instances()
+            manager.set_to_restart(inst)
+            manager.set_to_restart(inst)
+            inst.last_init_try = 0
+            init.reset_mock()
+            manager.try_to_restart_deads()
+            self.assertEqual(1, init.call_count)
+        # Running: it must not be restarted again
+        self.assertEqual([], manager.to_restart)
+
+    def test_module_of_the_previous_configuration_is_not_restarted(self):
+        manager = self.get_manager()
+        old, = manager.get_instances()
+        self.assertEqual([old], manager.to_restart)
+        new, = manager.get_instances()
+        self.assertEqual([new], manager.to_restart)
+
     def test_module_failing_to_give_its_objects_to_the_arbiter(self):
         manager = self.get_manager()
         with mock.patch.object(BrokenModule, 'init', lambda self: None):

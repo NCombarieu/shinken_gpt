@@ -216,7 +216,9 @@ class ModulesManager(object):
 
     # Put an instance to the restart queue
     def set_to_restart(self, inst):
-        self.to_restart.append(inst)
+        # It can fail several times before we restart it
+        if inst not in self.to_restart:
+            self.to_restart.append(inst)
 
 
     # actually only arbiter call this method with start_external=False..
@@ -280,6 +282,8 @@ class ModulesManager(object):
 
         # Then do not listen anymore about it
         self.instances.remove(inst)
+        if inst in self.to_restart:
+            self.to_restart.remove(inst)
 
 
     def check_alive_instances(self):
