@@ -243,7 +243,8 @@ class HTTPClient(object):
         else:
             c.setopt(c.TIMEOUT, self.data_timeout)
         
-        c.setopt(c.URL, str(self.uri + path + '?' + urlencode(args)))
+        # An empty query is useless, and nothing says whether libcurl sends its "?"
+        c.setopt(c.URL, self.uri + path + ('?' + urlencode(args) if args else ''))
         c.setopt(c.VERBOSE, 0)
         # Manage special return of pycurl
         payload = self.__perform(c)
