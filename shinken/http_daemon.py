@@ -124,6 +124,9 @@ class CherootServer(bottle.ServerAdapter):
             handler,
             numthreads=daemon_thread_pool_size,
             shutdown_timeout=1,
+            # Connections that the kernel keeps until we accept them, 5 by default. It drops
+            # the others: a burst of them made our clients wait one second or more
+            request_queue_size=128,
         )
         logger.info(
             "Initializing a Cheroot backend with %d threads",

@@ -242,6 +242,15 @@ def test_client_that_sends_slowly_is_not_kept_for_ever(one_second, port):
                 time.sleep(0.1)
 
 
+def test_burst_of_connections(port):
+    """The kernel drops those that find no room in the queue: they wait a second, or more."""
+    with contextlib.ExitStack() as clients:
+        start = time.monotonic()
+        for _ in range(60):
+            clients.enter_context(connected(port))
+        assert time.monotonic() - start < 0.9
+
+
 def test_many_silent_clients(port, monkeypatch):
     """Each one takes a file descriptor: the oldest ones leave their place."""
     monkeypatch.setattr(http_server, "MAX_WAITING_CONNECTIONS", 20)
