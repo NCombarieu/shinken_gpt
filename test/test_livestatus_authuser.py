@@ -90,6 +90,14 @@ class TestLooseServices(AuthUserTest):
         self.assertEqual(['web'], self.visible('web1', 'hostgroups', 'name'))
         self.assertEqual(6, len(self.visible('adm1', 'hostgroups', 'name')))
 
+    def test_tables_without_limit(self):
+        for table in ('contacts', 'contactgroups', 'commands', 'timeperiods'):
+            with self.subTest(table=table):
+                names = sorted(row[0] for row in self.rows('GET %s\nColumns: name\n' % table))
+                self.assertTrue(names)
+                self.assertEqual(names, self.visible('bill', table, 'name'))
+                self.assertEqual(names, self.visible('nobody', table, 'name'))
+
     def test_members_of_groups(self):
         self.assertEqual([['oracle', host, service] for host in ('dbsrv1', 'dbsrv2', 'dbsrv3')
                           for service in ORACLE],
