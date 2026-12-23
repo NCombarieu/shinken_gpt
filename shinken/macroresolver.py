@@ -56,10 +56,10 @@ class MacroResolver(Borg):
         'TOTALHOSTSUP':         '_get_total_hosts_up',
         'TOTALHOSTSDOWN':       '_get_total_hosts_down',
         'TOTALHOSTSUNREACHABLE': '_get_total_hosts_unreachable',
-        'TOTALHOSTSDOWNUNHANDLED': '_get_total_hosts_unhandled',
+        'TOTALHOSTSDOWNUNHANDLED': '_get_total_hosts_down_unhandled',
         'TOTALHOSTSUNREACHABLEUNHANDLED': '_get_total_hosts_unreachable_unhandled',
-        'TOTALHOSTPROBLEMS':    '_get_total_host_problems',
-        'TOTALHOSTPROBLEMSUNHANDLED': '_get_total_host_problems_unhandled',
+        'TOTALHOSTPROBLEMS':    '_get_total_hosts_problems',
+        'TOTALHOSTPROBLEMSUNHANDLED': '_get_total_hosts_problems_unhandled',
         'TOTALSERVICESOK':      '_get_total_service_ok',
         'TOTALSERVICESWARNING': '_get_total_services_warning',
         'TOTALSERVICESCRITICAL': '_get_total_services_critical',
@@ -173,9 +173,10 @@ class MacroResolver(Borg):
         try:
             value = getattr(elt, prop)
             if callable(value):
-                return unicode(value())
-            else:
-                return unicode(value)
+                value = value()
+            if isinstance(value, list):
+                return self._get_member_names(value)
+            return unicode(value)
         except AttributeError as exp:
             # Return no value
             return ''
@@ -184,6 +185,16 @@ class MacroResolver(Borg):
                 return unicode(value, 'utf8', errors='ignore')
             else:
                 return ''
+
+
+    # The members of a group, like Nagios: host1,host2 or host1,service1,host2,service2
+    def _get_member_names(self, members):
+        names = []
+        for member in members:
+            if hasattr(member, 'service_description'):
+                names.append(member.host_name)
+            names.append(member.get_name())
+        return ','.join(names)
 
 
     # For some macros, we need to delete unwanted characters
@@ -369,6 +380,9 @@ class MacroResolver(Borg):
         r = re.search(r'ARG(?P<id>\d+)', macro)
         if r is not None:
             id = int(r.group('id')) - 1
+            # The first one is $ARG1$, and args[-1] would be the last one
+            if id < 0:
+                return ''
             try:
                 return args[id]
             except IndexError:
@@ -457,6 +471,17 @@ class MacroResolver(Borg):
     def _get_timet(self):
         return str(int(time.time()))
 
+    # Does nobody take care of this problem?
+    def _is_unhandled(self, elt):
+        return not (elt.problem_has_been_acknowledged or elt.scheduled_downtime_depth > 0 or
+                    (elt.my_type == 'service' and elt.host.scheduled_downtime_depth > 0))
+
+    def _get_total_unhandled(self, elts, state):
+        return len([e for e in elts if e.state == state and self._is_unhandled(e)])
+
+    def _get_total_problems_unhandled(self, elts):
+        return len([e for e in elts if e.is_problem and self._is_unhandled(e)])
+
     def _get_total_hosts_up(self):
         return len([h for h in self.hosts if h.state == 'UP'])
 
@@ -466,15 +491,17 @@ class MacroResolver(Borg):
     def _get_total_hosts_unreachable(self):
         return len([h for h in self.hosts if h.state == 'UNREACHABLE'])
 
-    # TODO
+    def _get_total_hosts_down_unhandled(self):
+        return self._get_total_unhandled(self.hosts, 'DOWN')
+
     def _get_total_hosts_unreachable_unhandled(self):
-        return 0
+        return self._get_total_unhandled(self.hosts, 'UNREACHABLE')
 
     def _get_total_hosts_problems(self):
         return len([h for h in self.hosts if h.is_problem])
 
     def _get_total_hosts_problems_unhandled(self):
-        return 0
+        return self._get_total_problems_unhandled(self.hosts)
 
     def _get_total_service_ok(self):
         return len([s for s in self.services if s.state == 'OK'])
@@ -488,21 +515,20 @@ class MacroResolver(Borg):
     def _get_total_services_unknown(self):
         return len([s for s in self.services if s.state == 'UNKNOWN'])
 
-    # TODO
     def _get_total_services_warning_unhandled(self):
-        return 0
+        return self._get_total_unhandled(self.services, 'WARNING')
 
     def _get_total_services_critical_unhandled(self):
-        return 0
+        return self._get_total_unhandled(self.services, 'CRITICAL')
 
     def _get_total_services_unknown_unhandled(self):
-        return 0
+        return self._get_total_unhandled(self.services, 'UNKNOWN')
 
     def _get_total_service_problems(self):
         return len([s for s in self.services if s.is_problem])
 
     def _get_total_service_problems_unhandled(self):
-        return 0
+        return self._get_total_problems_unhandled(self.services)
 
     def _get_process_start_time(self):
         return 0

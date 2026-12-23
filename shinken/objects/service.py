@@ -616,6 +616,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             return self.name
         return 'SERVICE-DESCRIPTION-MISSING'
 
+    # The name of only one servicegroup, see get_groupnames() for all of them
+    def get_groupname(self):
+        return self.servicegroups[0].get_name() if self.servicegroups else ''
+
     # Get the servicegroups names
     def get_groupnames(self):
         return ','.join([sg.get_name() for sg in self.servicegroups])

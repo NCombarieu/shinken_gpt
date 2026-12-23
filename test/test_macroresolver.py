@@ -384,6 +384,79 @@ class TestMacroResolver(ShinkenTest):
             self.assertEqual('[me(id) ]', self.get_mr().resolve_simple_macros_in_string(
                 '[$%s$]' % macro, data), macro)
 
+    # A macro that points to nothing is silently void
+    def test_macros_point_to_an_attribute(self):
+        (svc, hst) = self.get_hst_svc()
+        contact = self.sched.contacts.find_by_name('test_contact')
+        n = Notification(ref=svc, contact=contact)
+        # Not in the notifications yet
+        n.author = n.author_name = n.author_alias = n.comment = ''
+        elts = [svc, hst, contact, n, self.get_mr(), self.sched.conf]
+        elts += [list(getattr(self.sched.conf, prop))[0]
+                 for prop in ('hostgroups', 'servicegroups', 'contactgroups')]
+        elts += [r for r in self.conf.realms]
+        for elt in elts:
+            for (macro, prop) in elt.__class__.macros.items():
+                # A void one is documented as not managed
+                if prop:
+                    self.assertTrue(hasattr(elt, prop), (elt.__class__, macro, prop))
+                    value = self.get_mr()._get_value_from_element(elt, prop)
+                    self.assertNotIn(' object at 0x', value, macro)
+                    self.assertNotIn('<', value, macro)
+
+    def test_macros_of_the_groups(self):
+        (svc, hst) = self.get_hst_svc()
+        contact = self.sched.contacts.find_by_name('test_contact')
+        n = Notification(ref=svc, contact=contact)
+        self.sched.servicegroups.find_by_name('ok').members.sort(
+            key=lambda s: s.service_description, reverse=True)
+        for (macro, value) in (
+                ('HOSTGROUPNAMES', ', '.join(hg.get_name() for hg in hst.hostgroups)),
+                ('HOSTGROUPNAME', hst.hostgroups[0].hostgroup_name),
+                ('SERVICEGROUPNAMES', ','.join(sg.get_name() for sg in svc.servicegroups)),
+                ('SERVICEGROUPNAME', svc.servicegroups[0].servicegroup_name),
+                # The first one is written in the contact, the second one in the group
+                ('CONTACTGROUPNAMES', 'another_contact_test,test_contact'),
+                ('CONTACTGROUPNAME', 'another_contact_test'),
+                ('NOTIFICATIONRECIPIENTS', 'test_contact'),
+                ('HOSTGROUPMEMBERS:router', 'test_router_0'),
+                ('SERVICEGROUPMEMBERS:ok', 'test_host_0,test_ok_0,test_host_0,test_another_service'),
+                ('CONTACTGROUPMEMBERS:test_contact', 'test_contact')):
+            self.assertNotEqual('', value, macro)
+            self.assertEqual(value, self.get_mr().resolve_simple_macros_in_string(
+                '$%s$' % macro, svc.get_data_for_notifications(contact, n)), macro)
+
+    def test_total_macros(self):
+        def get_totals():
+            return tuple(int(self.resolve('$TOTAL%s$' % macro)) for macro in (
+                'HOSTSDOWN', 'HOSTSDOWNUNHANDLED', 'HOSTPROBLEMS', 'HOSTPROBLEMSUNHANDLED',
+                'SERVICESCRITICAL', 'SERVICESCRITICALUNHANDLED', 'SERVICESWARNINGUNHANDLED',
+                'SERVICEPROBLEMS', 'SERVICEPROBLEMSUNHANDLED'))
+
+        (svc, hst) = self.get_hst_svc()
+        router = self.sched.hosts.find_by_name('test_router_0')
+        svc2 = [s for s in self.sched.services if s is not svc][0]
+        self.assertEqual((0,) * 9, get_totals())
+        router.state = 'DOWN'
+        svc.state = 'CRITICAL'
+        svc2.state = 'WARNING'
+        router.is_problem = svc.is_problem = svc2.is_problem = True
+        self.assertEqual((1, 1, 1, 1, 1, 1, 1, 2, 2), get_totals())
+        router.problem_has_been_acknowledged = svc.problem_has_been_acknowledged = True
+        self.assertEqual((1, 0, 1, 0, 1, 0, 1, 2, 1), get_totals())
+        router.problem_has_been_acknowledged = svc.problem_has_been_acknowledged = False
+        router.scheduled_downtime_depth = svc2.scheduled_downtime_depth = 1
+        self.assertEqual((1, 0, 1, 0, 1, 1, 0, 2, 1), get_totals())
+        # A downtime of the host is also for its services
+        svc2.scheduled_downtime_depth = 0
+        svc2.host.scheduled_downtime_depth = 1
+        self.assertEqual(0, get_totals()[6])
+
+    def test_arg0(self):
+        data = self.get_hst_svc()[0].get_data_for_checks()
+        self.assertEqual('[][a][b][]', self.get_mr().resolve_simple_macros_in_string(
+            '[$ARG0$][$ARG1$][$ARG2$][$ARG3$]', data, args=['a', 'b']))
+
     # What the administrator wrote is not changed
     def test_custom_macros_of_the_configuration_are_untouched(self):
         (svc, hst) = self.get_hst_svc()

@@ -115,6 +115,13 @@ class Contact(Item):
         except AttributeError:
             return 'UnnamedContact'
 
+    # The name of only one contactgroup, see get_groupnames() for all of them
+    def get_groupname(self):
+        return self.contactgroups[0] if self.contactgroups else ''
+
+    def get_groupnames(self):
+        return ','.join(self.contactgroups)
+
     # Search for notification_options with state and if t is
     # in service_notification_period
     def want_service_notification(self, t, state, type, business_impact, cmd=None):

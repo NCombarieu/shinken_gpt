@@ -815,13 +815,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                 return 'UNNAMEDHOSTTEMPLATE'
 
 
+    # The name of only one hostgroup, see get_groupnames() for all of them
     def get_groupname(self):
-        groupname = ''
-        for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupname : %s %s %s' % (hg.id, hg.alias, hg.get_name()))
-            # groupname = "%s [%s]" % (hg.alias, hg.get_name())
-            groupname = hg.alias
-        return groupname
+        return self.hostgroups[0].get_name() if self.hostgroups else ''
 
 
     def get_groupnames(self):
