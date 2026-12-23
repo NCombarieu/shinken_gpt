@@ -159,6 +159,12 @@ class TestInvalidEntries(unittest.TestCase):
             with self.subTest(days):
                 self.assertIn('0 is not a valid day', self.get_errors(days + ' 00:00-24:00')[0])
 
+    def test_unknown_template(self):
+        correct, logs = get_logs(load(period('p', 'use nowhere', 'monday 00:00-24:00')).is_correct)
+        self.assertTrue(correct)
+        self.assertEqual(1, len(logs['warning']))
+        self.assertIn("unknown template ('nowhere')", logs['warning'][0])
+
     def test_dash_without_spaces(self):
         # A ValueError stopped the arbiter on this one
         tps = load(period('p', 'day 1-5 00:00-24:00', 'monday 00:00-24:00'))

@@ -716,6 +716,10 @@ class Timeperiods(Items):
     # check for loop in definition
     def is_correct(self):
         r = True
+        # An unknown template for example
+        for w in self.configuration_warnings:
+            logger.warning("[items] %s", w)
+
         # We do not want a same hg to be explode again and again
         # so we tag it
         for tp in self.items.values():
