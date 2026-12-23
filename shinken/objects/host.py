@@ -1164,9 +1164,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             state = self.state
         if self.__class__.log_notifications:
             naglog_result('critical',
-                          "HOST NOTIFICATION: %s;%s;%s;%s;%s" % (contact.get_name(),
-                                                                 self.get_name(), state,
-                                                                 command.get_name(), self.output))
+                          "HOST NOTIFICATION: %s;%s;%s;%s;%s" % (
+                              contact.get_name(), self.get_name(), state,
+                              command.get_command_name(), self.output))
 
 
     # Raise a log entry with a Eventhandler alert like
@@ -1174,9 +1174,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_event_handler_log_entry(self, command):
         if self.__class__.log_event_handlers:
             naglog_result('critical',
-                          "HOST EVENT HANDLER: %s;%s;%s;%s;%s" % (self.get_name(),
-                                                                  self.state, self.state_type,
-                                                                  self.attempt, command.get_name()))
+                          "HOST EVENT HANDLER: %s;%s;%s;%s;%s" % (
+                              self.get_name(), self.state, self.state_type, self.attempt,
+                              command.get_command_name()))
 
 
     # Raise a log entry with a Snapshot alert like
@@ -1184,9 +1184,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_snapshot_log_entry(self, command):
         if self.__class__.log_event_handlers:
             naglog_result('critical',
-                          "HOST SNAPSHOT: %s;%s;%s;%s;%s" % (self.get_name(),
-                                                             self.state, self.state_type,
-                                                             self.attempt, command.get_name()))
+                          "HOST SNAPSHOT: %s;%s;%s;%s;%s" % (
+                              self.get_name(), self.state, self.state_type, self.attempt,
+                              command.get_command_name()))
 
 
     # Raise a log entry with FLAPPING START alert like

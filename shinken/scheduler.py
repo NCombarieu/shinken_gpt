@@ -730,15 +730,12 @@ class Scheduler(object):
 
                 # If we' ve got a problem with the notification, raise a Warning log
                 if timeout:
-                    logger.warning("Contact %s %s notification command '%s ' "
-                                   "timed out after %d seconds",
-                                   self.actions[c.id].contact.contact_name,
-                                   self.actions[c.id].ref.__class__.my_type,
-                                   self.actions[c.id].command,
-                                   int(execution_time))
+                    self.log_failure_of_notification(
+                        self.actions[c.id], "timed out after %d seconds" % int(execution_time))
                 elif c.exit_status != 0:
-                    logger.warning("The notification command '%s' raised an error "
-                                   "(exit code=%d): '%s'", c.command, c.exit_status, c.output)
+                    self.log_failure_of_notification(
+                        self.actions[c.id],
+                        "raised an error (exit code=%d): '%s'" % (c.exit_status, c.output))
 
             except KeyError as exp:  # bad number for notif, not that bad
                 logger.warning('put_results:: get unknown notification : %s ', str(exp))
@@ -773,6 +770,21 @@ class Scheduler(object):
                 self.add(b)
         else:
             logger.error("The received result type in unknown! %s", str(c.is_a))
+
+
+    def log_failure_of_notification(self, notification, failure):
+        """Say which message was not sent.
+
+        :param Notification notification: the one of a contact
+        :param str failure: what happened to its command
+        """
+        item = notification.ref
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("The notification command '%s' for contact '%s' and %s '%s' %s",
+                       notification.command_call.get_command_name(),
+                       notification.contact.get_name(), item.my_type, item.get_full_name(),
+                       failure)
+        logger.debug("The command that failed is: %s", notification.command)
 
 
     def log_failure_of_event_handler(self, action, result):

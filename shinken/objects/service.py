@@ -1135,7 +1135,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             naglog_result('critical', "SERVICE NOTIFICATION: %s;%s;%s;%s;%s;%s"
                                       % (contact.get_name(),
                                          self.host.get_name(), self.get_name(), state,
-                                         command.get_name(), self.output))
+                                         command.get_command_name(), self.output))
 
     # Raise a log entry with a Eventhandler alert like
     # SERVICE EVENT HANDLER: test_host_0;test_ok_0;OK;SOFT;4;eventhandler
@@ -1144,7 +1144,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             naglog_result('critical', "SERVICE EVENT HANDLER: %s;%s;%s;%s;%s;%s"
                                       % (self.host.get_name(), self.get_name(),
                                          self.state, self.state_type,
-                                         self.attempt, command.get_name()))
+                                         self.attempt, command.get_command_name()))
 
 
     # Raise a log entry with a Eventhandler alert like
@@ -1153,7 +1153,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.__class__.log_event_handlers:
             naglog_result('critical', "SERVICE SNAPSHOT: %s;%s;%s;%s;%s;%s"
                           % (self.host.get_name(), self.get_name(),
-                             self.state, self.state_type, self.attempt, command.get_name()))
+                             self.state, self.state_type, self.attempt,
+                             command.get_command_name()))
 
 
     # Raise a log entry with FLAPPING START alert like

@@ -222,8 +222,8 @@ notifié de nouveau, même avec `notification_interval 0`.
 | Ligne du journal | Signification |
 |---|---|
 | `SERVICE NOTIFICATION: admin;localhost;Charge;CRITICAL;notify-service-by-email;…` | la notification est confiée au reactionner |
-| `The notification command '…' raised an error (exit code=2): '… Failed to send notification to admin@example.com via smtp.example.com: …'` | le script a échoué ; la cause est à la fin |
-| `Contact admin service notification command '…' timed out after 30 seconds` | délai `notification_timeout` dépassé |
+| `The notification command 'notify-service-by-email' for contact 'admin' and service 'localhost/Charge' raised an error (exit code=2): '… Failed to send notification to admin@example.com via smtp.example.com: …'` | le script a échoué ; la cause est à la fin |
+| `The notification command '…' for contact 'admin' and service '…' timed out after 30 seconds` | délai `notification_timeout` dépassé |
 | `The custom notification of 'admin' for '…' is not sent: …` | notification de test bloquée ; la raison est donnée |
 | aucune ligne | une condition de [qui reçoit quoi](#qui-reçoit-quoi) n'est pas remplie |
 
