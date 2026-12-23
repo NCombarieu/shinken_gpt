@@ -231,5 +231,52 @@ class TestPublicFields(WebUITest, ConfFromText):
         self.assertEqual('OK', self.status()['services']['srv-1/Load']['state'])
 
 
+class TestDeletedObjects(WebUITest):
+
+    def initial_broks(self, instance_id, names):
+        self.brok('clean_all_my_instance_id', {'instance_id': instance_id})
+        self.brok('program_status', {'instance_id': instance_id})
+        for name in names:
+            self.brok('initial_host_status', {'instance_id': instance_id, 'host_name': name})
+            self.brok('initial_service_status', {'instance_id': instance_id, 'host_name': name,
+                                                 'service_description': 'Load'})
+        self.brok('initial_broks_done', {'instance_id': instance_id})
+
+    def names(self):
+        status = self.status()
+        hosts = sorted(status['hosts'])
+        self.assertEqual([name + '/Load' for name in hosts], sorted(status['services']))
+        return hosts
+
+    def test_deleted_host(self):
+        self.initial_broks(1, ['srv-1', 'srv-2'])
+        self.initial_broks(2, ['srv-3'])
+        self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+        self.initial_broks(1, ['srv-1', 'srv-4'])
+        self.assertEqual(['srv-1', 'srv-3', 'srv-4'], self.names())
+        self.initial_broks(1, [])
+        self.assertEqual(['srv-3'], self.names())
+
+    def test_host_moved_to_another_scheduler(self):
+        self.initial_broks(1, ['srv-1', 'srv-2'])
+        self.initial_broks(2, ['srv-2', 'srv-3'])
+        self.initial_broks(1, ['srv-1'])
+        self.assertEqual(['srv-1', 'srv-2', 'srv-3'], self.names())
+
+    def test_states_during_the_reload(self):
+        """The page is never void, and the last known state is kept."""
+        self.initial_broks(1, ['srv-1', 'srv-2'])
+        self.brok('host_check_result', {'instance_id': 1, 'host_name': 'srv-2', 'state': 'DOWN'})
+        self.brok('program_status', {'instance_id': 1})
+        self.brok('initial_host_status', {'instance_id': 1, 'host_name': 'srv-1'})
+        self.assertEqual(['srv-1', 'srv-2'], self.names())
+        self.assertEqual('DOWN', self.status()['hosts']['srv-2']['state'])
+
+    def test_end_without_beginning(self):
+        self.brok('host_check_result', {'instance_id': 1, 'host_name': 'srv-1'})
+        self.brok('initial_broks_done', {'instance_id': 1})
+        self.assertEqual(['srv-1'], sorted(self.status()['hosts']))
+
+
 if __name__ == '__main__':
     unittest.main()

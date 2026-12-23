@@ -88,6 +88,11 @@ class StatusWebUI(BaseModule):
         self._lock = threading.RLock()
         self._hosts: dict[str, dict[str, Any]] = {}
         self._services: dict[str, dict[str, Any]] = {}
+        # Which scheduler gave each object, and what the ones that are sending
+        # their initial broks gave, to know the objects that they do not have
+        # any more
+        self._owners: dict[tuple[str, str], Any] = {}
+        self._received: dict[Any, set[tuple[str, str]]] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=200)
         self._server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
@@ -143,15 +148,20 @@ class StatusWebUI(BaseModule):
 
     def manage_brok(self, brok):
         brok_type = str(brok.type)
+        instance_id = brok.data.get("instance_id")
         now = time.time()
         with self._lock:
             self._last_brok_at = now
             if brok_type in CONFIGURATION_BROKS:
                 self._configured = True
             if brok_type in STATUS_BROKS:
-                self._update_status(brok_type, brok.data, now)
+                self._update_status(brok_type, brok.data, instance_id, now)
+            elif brok_type == "program_status":
+                self._received[instance_id] = set()
+            elif brok_type == "initial_broks_done":
+                self._forget_deleted(instance_id)
 
-    def _update_status(self, brok_type, data, now):
+    def _update_status(self, brok_type, data, instance_id, now):
         kind, is_event = STATUS_BROKS[brok_type]
         public = {field: _json_safe(value) for field, value in data.items()
                   if field in PUBLIC_FIELDS[kind]}
@@ -163,12 +173,26 @@ class StatusWebUI(BaseModule):
             return
         entries = self._hosts if kind == "host" else self._services
         entries.setdefault(name, {}).update(public)
+        self._owners[kind, name] = instance_id
+        if instance_id in self._received:
+            self._received[instance_id].add((kind, name))
         if is_event:
             self._events.append({
                 "type": brok_type,
                 "timestamp": now,
                 "data": {field: public[field] for field in EVENT_FIELDS if field in public},
             })
+
+    def _forget_deleted(self, instance_id):
+        """Remove the objects that a scheduler had, and did not send again."""
+        received = self._received.pop(instance_id, None)
+        if received is None:  # we did not see the beginning
+            return
+        for key in [key for key, owner in self._owners.items()
+                    if owner == instance_id and key not in received]:
+            del self._owners[key]
+            kind, name = key
+            del (self._hosts if kind == "host" else self._services)[name]
 
     def health(self, now=None):
         """Return ``(healthy, reason)`` for the /healthz endpoint.
