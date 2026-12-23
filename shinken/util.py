@@ -24,6 +24,7 @@
 import time
 import re
 import copy
+import itertools
 import sys
 import os
 import json
@@ -38,11 +39,6 @@ else:
     basestring = basestring
     unicode = unicode
     
-try:
-    from ClusterShell.NodeSet import NodeSet, NodeSetParseRangeError
-except ImportError:
-    NodeSet = None
-
 try:
     import resource
 except ImportError:
@@ -506,64 +502,46 @@ def strip_and_uniq(tab):
 
 # ################### Pattern change application (mainly for host) #######
 
-
-def expand_xy_pattern(pattern):
-    ns = NodeSet(str(pattern))
-    if len(ns) > 1:
-        for elem in ns:
-            for a in expand_xy_pattern(elem):
-                yield a
-    else:
-        yield pattern
+# The numbers in brackets of a key, like in "Unit [1-3] Port [01-48,51]". There is
+# at least a - or a comma: [1], [C] or [a-b] are normal characters of a name
+KEY_RANGES = r'\[(?=[\d\s]*[-,])[\d\s,/-]*\]'
 
 
-# This function is used to generate all pattern change as
-# recursive list.
-# for example, for a [(1,3),(1,4),(1,5)] xy_couples,
-# it will generate a 60 item list with:
-# Rule: [1, '[1-5]', [1, '[1-4]', [1, '[1-3]', []]]]
-# Rule: [1, '[1-5]', [1, '[1-4]', [2, '[1-3]', []]]]
-# ...
-def got_generation_rule_pattern_change(xy_couples):
-    res = []
-    xy_cpl = xy_couples
-    if xy_couples == []:
-        return []
-    (x, y) = xy_cpl[0]
-    for i in range(x, y + 1):
-        n = got_generation_rule_pattern_change(xy_cpl[1:])
-        if n != []:
-            for e in n:
-                res.append([i, '[%d-%d]' % (x, y), e])
-        else:
-            res.append([i, '[%d-%d]' % (x, y), []])
-    return res
+def expand_key_ranges(key):
+    """Get the keys of a key that has ranges, in their order.
 
+    A range is 1-10, 01-10 for numbers with two digits, or 1-10/2 for one number
+    in two.
 
-# this function apply a recursive pattern change
-# generate by the got_generation_rule_pattern_change
-# function.
-# It take one entry of this list, and apply
-# recursively the change to s like:
-# s = "Unit [1-3] Port [1-4] Admin [1-5]"
-# rule = [1, '[1-5]', [2, '[1-4]', [3, '[1-3]', []]]]
-# output = Unit 3 Port 2 Admin 1
-def apply_change_recursive_pattern_change(s, rule):
-    # print "Try to change %s" % s, 'with', rule
-    # new_s = s
-    (i, m, t) = rule
-    # print "replace %s by %s" % (r'%s' % m, str(i)), 'in', s
-    s = s.replace(r'%s' % m, str(i))
-    # print "And got", s
-    if t == []:
-        return s
-    return apply_change_recursive_pattern_change(s, t)
+    :param key: for example ``eth[0-1]/[1-2,5]``
+    :return: ``['eth0/1', 'eth0/2', 'eth0/5', 'eth1/1', 'eth1/2', 'eth1/5']``.
+        None if a range is not valid
+    """
+    parts = []
+    last = 0
+    for mat in re.finditer(KEY_RANGES, key):
+        numbers = []
+        for elt in mat.group()[1:-1].split(','):
+            mat_range = re.match(r'(\d+)(?:-(\d+)(?:/(\d+))?)?$', elt.strip())
+            if mat_range is None:
+                return None
+            (first, end, step) = mat_range.groups()
+            (start, stop, step) = (int(first), int(end or first), int(step or 1))
+            if stop < start or step == 0:
+                return None
+            numbers.extend(str(number).zfill(len(first))
+                           for number in range(start, stop + 1, step))
+        parts.extend(([key[last:mat.start()]], numbers))
+        last = mat.end()
+    parts.append([key[last:]])
+    return uniq(''.join(elts) for elts in itertools.product(*parts))
+
 
 # For service generator, get dict from a _custom properties
 # as _disks   C$(80%!90%),D$(80%!90%)$,E$(80%!90%)$
 # return {'C': '80%!90%', 'D': '80%!90%', 'E': '80%!90%'}
 # And if we have a key that look like [X-Y] we will expand it
-# into Y-X+1 keys
+# into Y-X+1 keys, see expand_key_ranges
 GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR = 0
 GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX = 1
 GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT = 2
@@ -575,10 +553,10 @@ def get_key_value_sequence(entry, default_value=None):
     array2 = []
     conf_entry = entry
 
-    # match a key$(value1..n)$
+    # match a key$(value1..n)$. The key ends with a comma, but not one in a range
     keyval_pattern_txt = r"""
-\s*(?P<key>[^,]+?)(?P<values>(\s*\$\(.*?\)\$\s*)*)(?:[,]|$)
-"""
+\s*(?P<key>(?:%(ranges)s|(?!%(ranges)s)[^,])+?)(?P<values>(\s*\$\(.*?\)\$\s*)*)(?:[,]|$)
+""" % {'ranges': KEY_RANGES}
     keyval_pattern = re.compile('(?x)' + keyval_pattern_txt)
     # match a whole sequence of key$(value1..n)$
     all_keyval_pattern = re.compile('(?x)^(' + keyval_pattern_txt + ')+$')
@@ -620,90 +598,11 @@ def get_key_value_sequence(entry, default_value=None):
         r['VALUE'] = r['VALUE1']
 
     # Now create new one but for [X-Y] matchs
-    #  array1 holds the original entries. Some of the keys may contain wildcards
-    #  array2 is filled with originals and inflated wildcards
-
-    if NodeSet is None:
-        # The pattern that will say if we have a [X-Y] key.
-        pat = re.compile(r'\[(\d*)-(\d*)\]')
-
     for r in array1:
-
-        key = r['KEY']
-        orig_key = r['KEY']
-
-        # We have no choice, we cannot use NodeSet, so we use the
-        # simple regexp
-        if NodeSet is None:
-            m = pat.search(key)
-            got_xy = (m is not None)
-        else:  # Try to look with a nodeset check directly
-            try:
-                ns = NodeSet(str(key))
-                # If we have more than 1 element, we have a xy thing
-                got_xy = (len(ns) != 1)
-            except NodeSetParseRangeError:
-                return (None, GET_KEY_VALUE_SEQUENCE_ERROR_NODE)
-                pass  # go in the next key
-
-        # Now we've got our couples of X-Y. If no void,
-        # we were with a "key generator"
-
-        if got_xy:
-            # Ok 2 cases: we have the NodeSet lib or not.
-            # if not, we use the dumb algo (quick, but manage less
-            # cases like /N or , in patterns)
-            if NodeSet is None:  # us the old algo
-                still_loop = True
-                xy_couples = []  # will get all X-Y couples
-                while still_loop:
-                    m = pat.search(key)
-                    if m is not None:  # we've find one X-Y
-                        (x, y) = m.groups()
-                        (x, y) = (int(x), int(y))
-                        xy_couples.append((x, y))
-                        # We must search if we've gotother X-Y, so
-                        # we delete this one, and loop
-                        key = key.replace('[%d-%d]' % (x, y), 'Z' * 10)
-                    else:  # no more X-Y in it
-                        still_loop = False
-
-                # Now we have our xy_couples, we can manage them
-
-                # We search all pattern change rules
-                rules = got_generation_rule_pattern_change(xy_couples)
-
-                # Then we apply them all to get ours final keys
-                for rule in rules:
-                    res = apply_change_recursive_pattern_change(orig_key, rule)
-                    new_r = {}
-                    for key in r:
-                        new_r[key] = r[key]
-                    new_r['KEY'] = res
-                    array2.append(new_r)
-
-            else:
-                # The key was just a generator, we can remove it
-                # keys_to_del.append(orig_key)
-
-                # We search all pattern change rules
-                # rules = got_generation_rule_pattern_change(xy_couples)
-                nodes_set = expand_xy_pattern(orig_key)
-                new_keys = list(nodes_set)
-
-                # Then we apply them all to get ours final keys
-                for new_key in new_keys:
-                    # res = apply_change_recursive_pattern_change(orig_key, rule)
-                    new_r = {}
-                    for key in r:
-                        new_r[key] = r[key]
-                    new_r['KEY'] = new_key
-                    array2.append(new_r)
-        else:
-            # There were no wildcards
-            array2.append(r)
-    # t1 = time.time()
-    # print "***********Diff", t1 -t0
+        keys = expand_key_ranges(r['KEY'])
+        if keys is None:
+            return (None, GET_KEY_VALUE_SEQUENCE_ERROR_NODE)
+        array2.extend(dict(r, KEY=key) for key in keys)
 
     return (array2, GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR)
 

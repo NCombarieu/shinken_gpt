@@ -33,11 +33,6 @@ import time
 import uuid
 import re
 
-try:
-    from ClusterShell.NodeSet import NodeSet, NodeSetParseRangeError
-except ImportError:
-    NodeSet = None
-
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
 
