@@ -186,6 +186,11 @@ class MacroResolver(Borg):
     # This function will look at elements in data (and args if it filled)
     # to replace the macros in c_line with real value.
     def resolve_simple_macros_in_string(self, c_line, data, args=None):
+        return self.resolve_text(c_line, data, args, clean_outputs=True).strip()
+
+    # Same thing for a text that is only displayed: nothing is removed from the
+    # output macros if clean_outputs is False.
+    def resolve_text(self, c_line, data, args=None, clean_outputs=False):
         # Now we prepare the classes for looking at the class.macros
         data.append(self)  # For getting global MACROS
         if hasattr(self, 'conf'):
@@ -221,7 +226,7 @@ class MacroResolver(Borg):
                     cls = macros[macro]['class']
                     for elt in data:
                         if elt is not None and elt.__class__ == cls:
-                            macros[macro]['val'] = self._get_macro_value(elt, macro)
+                            macros[macro]['val'] = self._get_macro_value(elt, macro, clean_outputs)
                 if macros[macro]['type'] == 'CUSTOM':
                     cls_type = macros[macro]['class']
                     val = None
@@ -235,7 +240,7 @@ class MacroResolver(Borg):
                         # host srv-1
                         macros[macro]['type'] = 'ONDEMAND'
                 if macros[macro]['type'] == 'ONDEMAND':
-                    macros[macro]['val'] = self._resolve_ondemand(macro, data)
+                    macros[macro]['val'] = self._resolve_ondemand(macro, data, clean_outputs)
 
             # We resolved all we can, now replace the macro in the command call
             for macro in macros:
@@ -247,10 +252,7 @@ class MacroResolver(Borg):
             if nb_loop > 32:  # too much loop, we exit
                 still_got_macros = False
 
-        c_line = c_line.replace(self.LITERAL_DOLLAR, "$")
-
-        # print "Retuning c_line", c_line.strip()
-        return c_line.strip()
+        return c_line.replace(self.LITERAL_DOLLAR, "$")
 
     # Resolve a command with macro by looking at data classes.macros
     # And get macro from item properties.
@@ -322,7 +324,7 @@ class MacroResolver(Borg):
 
     # Get the value of a macro like HOSTSTATE or _HOSTMAC_ADDRESS from an
     # element. A macro that this element does not know is void.
-    def _get_macro_value(self, elt, macro):
+    def _get_macro_value(self, elt, macro, clean_outputs=True):
         cls = elt.__class__
         if self._is_custom_macro_of(cls, macro):
             return self._get_custom_value(elt, macro) or ''
@@ -332,15 +334,16 @@ class MacroResolver(Borg):
         # An 'output' macro is written by a plugin or a user: delete all special
         # characters that can be dangerous, and never look for macros in it.
         if macro in self.output_macros:
-            value = self._delete_unwanted_caracters(value).replace(self.LITERAL_DOLLAR, '')
-            value = value.replace('$', self.LITERAL_DOLLAR)
+            if clean_outputs:
+                value = self._delete_unwanted_caracters(value)
+            value = value.replace(self.LITERAL_DOLLAR, '').replace('$', self.LITERAL_DOLLAR)
         return value
 
     def _is_custom_macro_of(self, cls, macro):
         return re.match(r'_%s\w' % cls.my_type.upper(), macro) is not None
 
     # Resolve on-demand macro, quite hard in fact
-    def _resolve_ondemand(self, macro, data):
+    def _resolve_ondemand(self, macro, data, clean_outputs=True):
         # Without init() we do not know the other elements
         if not hasattr(self, 'conf'):
             return ''
@@ -356,14 +359,14 @@ class MacroResolver(Borg):
         # Len 3 == service, 2 = all others types...
         if len(elts) == 3:
             s = self.services.find_srv_by_name_and_hostname(elt_name, elts[2])
-            return self._get_macro_value(s, macro_name) if s is not None else ''
+            return '' if s is None else self._get_macro_value(s, macro_name, clean_outputs)
         for items in self.lists_on_demand:
             cls = items.inner_class
             # We search our type by looking at the macro
             if macro_name in cls.macros or self._is_custom_macro_of(cls, macro_name):
                 i = items.find_by_name(elt_name)
                 if i is not None:
-                    return self._get_macro_value(i, macro_name)
+                    return self._get_macro_value(i, macro_name, clean_outputs)
         return ''
 
 
