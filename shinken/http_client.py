@@ -184,14 +184,6 @@ class HTTPClient(object):
         return con
     
     
-    def set_proxy(self, proxy):
-        if proxy:
-            logger.debug('Using a proxy')
-            self.get_con.setopt(pycurl.PROXY, proxy)
-            self.post_con.setopt(pycurl.PROXY, proxy)
-            self.put_con.setopt(pycurl.PROXY, proxy)
-    
-    
     def __perform(self, con):
         """Run the prepared request and return the body of the answer.
 

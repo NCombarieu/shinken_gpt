@@ -1400,17 +1400,6 @@ class SchedulingItem(Item):
                 self.last_problem_id = self.current_problem_id
                 self.current_problem_id = SchedulingItem.current_problem_id
 
-    # Called by scheduler when a notification is
-    # ok to be send (so fully prepared to be send
-    # to reactionner). Here we update the command with
-    # status of now, and we add the contact to set of
-    # contact we notified. And we raise the log entry
-    def prepare_notification_for_sending(self, n):
-        if n.status == 'inpoller':
-            self.update_notification_command(n)
-            self.notified_contacts.add(n.contact)
-            self.raise_notification_log_entry(n)
-
     # Just update the notification command by resolving Macros
     # And because we are just launching the notification, we can say
     # that this contact have been notified
@@ -1994,12 +1983,6 @@ class SchedulingItem(Item):
                     e.notification_options = self.business_rule_host_notification_options
                 if e.my_type == "service" and self.business_rule_service_notification_options:
                     e.notification_options = self.business_rule_service_notification_options
-
-    def rebuild_ref(self):
-        """ Rebuild the possible reference a schedulingitem can have """
-        for g in self.comments, self.downtimes:
-            for o in g:
-                o.ref = self
 
     # Go launch all our triggers
     def eval_triggers(self):

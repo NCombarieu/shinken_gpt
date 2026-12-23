@@ -185,18 +185,6 @@ def jsonify_r(obj):
 
 # ################################## TIME ##################################
 # @memoized
-def get_end_of_day(year, month_id, day):
-    end_time = (year, month_id, day, 23, 59, 59, 0, 0, -1)
-    end_time_epoch = time.mktime(end_time)
-    return end_time_epoch
-
-
-# @memoized
-def print_date(t):
-    return time.asctime(time.localtime(t))
-
-
-# @memoized
 def get_day(t):
     now = time.localtime(t)
     return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday))
@@ -206,12 +194,6 @@ def get_day(t):
 def get_next_day(t):
     now = time.localtime(t)
     return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday + 1))
-
-
-# Same but for week day
-def get_wday(t):
-    t_lt = time.localtime(t)
-    return t_lt.tm_wday
 
 
 # @memoized
@@ -296,30 +278,6 @@ def to_bool(val):
         return False
 
 
-def from_bool_to_string(b):
-    if b:
-        return '1'
-    else:
-        return '0'
-
-
-def from_bool_to_int(b):
-    if b:
-        return 1
-    else:
-        return 0
-
-
-def from_list_to_split(val):
-    val = ','.join(['%s' % v for v in val])
-    return val
-
-
-def from_float_to_int(val):
-    val = int(val)
-    return val
-
-
 # Functions for brok_transformations
 # They take 2 parameters: ref, and a value
 # ref is the item like a service, and value
@@ -367,13 +325,6 @@ def to_svc_hst_distinct_lists(ref, tab):
             name = e.get_dbg_name()
             r['hosts'].append(name)
     return r
-
-
-# Will expand the value with macros from the
-# host/service ref before brok it
-def expand_with_macros(ref, value):
-    from shinken.macroresolver import MacroResolver
-    return MacroResolver().resolve_simple_macros_in_string(value, ref.get_data_for_checks())
 
 
 # Just get the string name of the object
@@ -427,15 +378,6 @@ def unique_value(val):
 
 
 # ##################### Sorting ################
-def scheduler_no_spare_first(x, y):
-    if x.spare and not y.spare:
-        return 1
-    elif x.spare and y.spare:
-        return 0
-    else:
-        return -1
-
-
 # -1 is x first, 0 equal, 1 is y first
 def alive_then_spare_then_deads(x, y):
     # First are alive
@@ -607,29 +549,6 @@ def get_key_value_sequence(entry, default_value=None):
         array2.extend(dict(r, KEY=key) for key in keys)
 
     return (array2, GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR)
-
-
-# ############################## Files management #######################
-# We got a file like /tmp/toto/toto2/bob.png And we want to be sure the dir
-# /tmp/toto/toto2/ will really exists so we can copy it. Try to make if if need
-# and return True/False if succeed
-def expect_file_dirs(root, path):
-    dirs = os.path.normpath(path).split('/')
-    dirs = [d for d in dirs if d != '']
-    # We will create all directory until the last one
-    # so we are doing a mkdir -p .....
-    # TODO: and windows????
-    tmp_dir = root
-    for d in dirs:
-        _d = os.path.join(tmp_dir, d)
-        logger.info('Verify the existence of file %s', _d)
-        if not os.path.exists(_d):
-            try:
-                os.mkdir(_d)
-            except Exception:
-                return False
-        tmp_dir = _d
-    return True
 
 
 # ####################### Services/hosts search filters  #######################
