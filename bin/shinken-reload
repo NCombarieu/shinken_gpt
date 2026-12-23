@@ -6,10 +6,12 @@ start. This command stops it properly, and its container (restart policy) or
 its systemd unit (Restart=always) starts it again. The other daemons go on
 working meanwhile, and receive the new configuration.
 
-With errors in the configuration nothing is stopped, otherwise the arbiter
-would not come back: the errors are printed and the exit code is 1. The files
-checked are the ones that the arbiter was started with. Run by root, the check
-has the account of the arbiter, which may not be able to read all of them.
+When the arbiter could not start again, nothing is stopped: the errors are
+printed and the exit code is 1. They come from the configuration, or from what
+the arbiter needs at its start: its account, its address, its directories, the
+shared secret, the TLS certificate. The check has the command line of the
+running arbiter and, run by root, its account. The warnings of a valid
+configuration are printed too.
 
 Used by the commands reload-shinken and restart-shinken (RELOAD_CONFIG and
 RESTART_PROGRAM, sent by the buttons of Thruk) and by hand, on the machine or
@@ -89,16 +91,37 @@ def find_arbiter(config):
         raise ValueError("The arbiter does not run here (%s): %s" % (pidfile, exp)) from exp
 
 
-def main_files(arguments):
-    """Return the main files that the arbiter reads, those that it will read again."""
+def main_options(arguments):
+    """Return the main files that the arbiter reads, and will read again, and its name.
+
+    Both are empty when unknown.
+    """
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-c", "--config", action="append", default=[])
-    # The options that can be joined to it, as in -dc
+    parser.add_argument("-n", "--name")
+    # The options that can be joined to them, as in -dc
     parser.add_argument("-d", "--daemon", "-r", "--replace", action="store_true")
-    files = parser.parse_known_args(arguments)[0].config
+    options = parser.parse_known_args(arguments)[0]
     # Unknown when setproctitle hides the arguments, or when they depend on a folder
     # that the arbiter left since
-    return files if all(map(os.path.isabs, files)) else []
+    return options.config if all(map(os.path.isabs, options.config)) else [], options.name
+
+
+def secret_variable(pid, proc="/proc"):
+    """Return the variable that gives the shared secret to the arbiter, for our environment.
+
+    In a systemd unit for example. In a container, the entrypoint chooses it at each start.
+    """
+    if in_container():
+        return {}
+    try:
+        with open("%s/%d/environ" % (proc, pid), "rb") as handle:
+            variables = os.fsdecode(handle.read()).split("\0")
+    except OSError:
+        # The one of another account
+        return {}
+    return dict(line.split("=", 1) for line in variables
+                if line.startswith("SHINKEN_SHARED_SECRET_FILE="))
 
 
 def become_user_of(pid, proc="/proc"):
@@ -117,19 +140,18 @@ def become_user_of(pid, proc="/proc"):
                  "command with its account (uid %d) instead of root" % (exp, uid))
 
 
-def configuration_errors(files):
-    """Check the main files, the usual one if there is none.
+def check_configuration(files, options, env):
+    """Check these main files, or the usual one, with these options of the arbiter.
 
-    Return None when they are valid, else the errors to show.
+    Return whether they are valid, and the lines to show: the errors, or the warnings.
     """
     with tempfile.TemporaryDirectory(prefix="shinken-reload-") as folder:
         copy = os.path.join(folder, "config")
-        env = dict(os.environ)
         if in_container():
             # Check what the entrypoint will give to the arbiter: a new copy, since
             # the one in use dates from the last start
             files = [move(path, container_copy(), copy) for path in files]
-            env["SHINKEN_RUNTIME_CONFIG"] = copy
+            env = {**env, "SHINKEN_RUNTIME_CONFIG": copy}
             command = ["shinken-entrypoint", "check"]
         else:
             # The arbiter installed with this script, even when it is not in the PATH
@@ -137,6 +159,7 @@ def configuration_errors(files):
                                    "shinken-arbiter")
             command = [arbiter if os.path.exists(arbiter) else "shinken-arbiter", "-v"]
             files = files or [default_config()]
+        command += options
         for path in files:
             command += ["-c", path]
         try:
@@ -144,15 +167,19 @@ def configuration_errors(files):
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     check=False)
         except OSError as exp:
-            return "cannot run %s: %s" % (command[0], exp)
-    if result.returncode == 0:
-        return None
+            return False, ["cannot run %s: %s" % (command[0], exp)]
     # The files to correct are in the configuration, not in the copy of the entrypoint
     lines = [line.replace(copy, config_folder())
              for line in result.stdout.decode("utf-8", "replace").splitlines()]
-    errors = [line for line in lines if re.search("ERROR|CRITICAL", line)]
-    # No such line when the check itself crashed: the reason is at the end
-    return "\n".join(errors[:MAX_LINES] or lines[-MAX_LINES:])
+    if result.returncode != 0:
+        errors = [line for line in lines if re.search("ERROR|CRITICAL", line)]
+        # No such line when the check itself crashed: the reason is at the end
+        return False, errors[:MAX_LINES] or lines[-MAX_LINES:]
+    # Also the errors that stop nothing
+    warnings = [line for line in lines if re.search(r"\b(WARNING|ERROR|CRITICAL): ", line)]
+    if len(warnings) > MAX_LINES:
+        warnings[MAX_LINES:] = ["... and %d others" % (len(warnings) - MAX_LINES)]
+    return True, warnings
 
 
 def is_restarted(pid, proc="/proc"):
@@ -176,10 +203,13 @@ def main():
     args = parser.parse_args()
 
     given = [os.path.abspath(args.config)] if args.config else []
-    pid, files = None, []
+    pid, files, options, env = None, [], [], dict(os.environ)
     try:
         pid, arguments = find_arbiter(given[0] if given else default_config())
-        files = main_files(arguments)
+        files, name = main_options(arguments)
+        # Also try what it does at its start, since we will have its account
+        options = ["--try-start", *(["-n", name] if name else [])]
+        env.update(secret_variable(pid))
         become_user_of(pid)
     except (OSError, ValueError) as exp:
         problem = exp
@@ -187,18 +217,20 @@ def main():
         sys.exit("The arbiter (pid %d) does not read %s, but %s" % (
             pid, args.config, ", ".join(files)))
 
-    errors = configuration_errors(files or given)
+    valid, lines = check_configuration(files or given, options, env)
     if pid is None:
-        sys.exit("%s\nThe configuration has errors:\n%s" % (problem, errors) if errors
-                 else str(problem))
-    if errors is not None:
-        sys.exit("The configuration has errors, the arbiter keeps the current one:\n" + errors)
+        sys.exit("\n".join([str(problem), *(
+            [] if valid else ["The configuration has errors:"]), *lines]))
+    if not valid:
+        sys.exit("\n".join(["The configuration has errors, the arbiter keeps the current one:",
+                            *lines]))
     if not args.force and not is_restarted(pid):
         sys.exit("The configuration is valid, but the arbiter (pid %d) is not in a systemd "
                  "service: nothing would start it again. Restart it yourself, or use --force "
                  "if another supervisor does it" % pid)
-    # Before the signal: the arbiter may run this command and wait for its output
-    print("The configuration is valid, the arbiter (pid %d) restarts" % pid, flush=True)
+    # Before the signal: the arbiter may run this command, and wait for its output to log it
+    print("\n".join(["The configuration is valid, the arbiter (pid %d) restarts" % pid, *lines]),
+          flush=True)
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError as exp:

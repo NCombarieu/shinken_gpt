@@ -30,6 +30,7 @@ to another scheduler available.
 It also reads orders form users (nagios.cmd) and sends them to schedulers.
 """
 
+import argparse
 import os
 import sys
 
@@ -106,6 +107,9 @@ def main():
                       help="Write the configuration in this JSON file, as the arbiter understood "
                            "it. WARNING: with the passwords it holds (contacts, macros, commands). "
                            "Only you can read the file. Add -v to stop there")
+    # For shinken-reload, see Arbiter.check_start()
+    parser.add_option("--try-start", dest="try_start", action="store_true",
+                      help=argparse.SUPPRESS)
 
     add_logging_options(parser)
     opts, args = parser.parse_args()

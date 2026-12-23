@@ -23,6 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import sys
+import errno
 import os
 import re
 import time
@@ -41,6 +42,7 @@ from shinken.dispatcher import Dispatcher
 from shinken.http_client import abandon_requests_if
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.daemon import Daemon, Interface
+from shinken.http_daemon import InvalidWorkDir
 from shinken.log import logger
 from shinken.stats import statsmgr
 from shinken.brok import Brok
@@ -191,7 +193,7 @@ class Arbiter(Daemon):
 
     def __init__(self, config_files, is_daemon, do_replace, verify_only, debug,
                  debug_file, profile=None, analyse=None, arb_name='',
-                 dump_config_file=None):
+                 dump_config_file=None, try_start=False):
 
         super(Arbiter, self).__init__('arbiter', config_files[0], is_daemon, do_replace,
                                       debug, debug_file)
@@ -200,7 +202,9 @@ class Arbiter(Daemon):
         # The Arbiter has no properties: this is the value until the configuration is loaded
         self.aggressive_memory_management = False
         self.config_files = config_files
-        self.verify_only = verify_only
+        self.verify_only = verify_only or try_start
+        # Verify the configuration, then the start: see check_start()
+        self.try_start = try_start
         self.analyse = analyse
         self.arb_name = arb_name
         self.dump_config_file = dump_config_file
@@ -480,23 +484,6 @@ class Arbiter(Daemon):
         # Clean objects of temporary/unnecessary attributes for live work:
         self.conf.clean()
 
-        if self.dump_config_file:
-            self.dump_config()
-
-        # Exit if we are just here for config checking
-        if self.verify_only:
-            self.warn_about_shared_secret()
-            sys.exit(0)
-
-        if self.analyse:
-            self.launch_analyse()
-            sys.exit(0)
-
-        # Some properties need to be "flatten" (put in strings)
-        # before being send, like realms for hosts for example
-        # BEWARE: after the cutting part, because we stringify some properties
-        self.conf.prepare_for_sending()
-
         # Ok, here we must check if we go on or not.
         # TODO: check OK or not
         self.log_level = self.conf.log_level
@@ -527,7 +514,74 @@ class Arbiter(Daemon):
         self.host = self.me.address
         self.port = self.me.port
 
+        if self.dump_config_file:
+            self.dump_config()
+
+        # Exit if we are just here for config checking
+        if self.verify_only:
+            if self.try_start:
+                self.check_start()
+            else:
+                self.warn_about_shared_secret()
+            sys.exit(0)
+
+        if self.analyse:
+            self.launch_analyse()
+            sys.exit(0)
+
+        # Some properties need to be "flatten" (put in strings)
+        # before being send, like realms for hosts for example
+        # BEWARE: after the cutting part, because we stringify some properties
+        self.conf.prepare_for_sending()
+
         logger.info("Configuration Loaded")
+
+
+    def check_start(self):
+        """Do what the start does with the configuration, to know if it would fail.
+
+        For shinken-reload: it stops the arbiter only if this one can start again, so it runs
+        the check on the same machine with the same account. A problem is logged, with the exit
+        code 2, as at the start. The running arbiter keeps its port, its pid file and its log.
+        """
+        try:
+            self.change_to_workdir()
+        except InvalidWorkDir as exp:
+            logger.error("Cannot use the directory '%s' (workdir): %s", self.workdir, exp)
+            sys.exit(2)
+        self.change_to_user_group()
+        self.setup_pyro_daemon()
+        self.check_address()
+        if self.use_local_log:
+            try:
+                # register_local_log() would also write there the messages of this check
+                open(self.local_log, 'a', encoding='utf-8').close()
+            except OSError as exp:
+                logger.error("Opening the log file '%s' failed with '%s'", self.local_log, exp)
+                sys.exit(2)
+
+
+    def check_address(self):
+        """Exit if our HTTP server could not listen at the address of our definition."""
+        problem = None
+        try:
+            addresses = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM,
+                                           flags=socket.AI_PASSIVE)
+        except OSError as exp:
+            addresses, problem = [], exp
+        for family, kind, proto, _, address in addresses:
+            try:
+                with socket.socket(family, kind, proto) as sock:
+                    sock.bind(address)
+                return
+            except OSError as exp:
+                if exp.errno == errno.EADDRINUSE:
+                    # By the running arbiter, that will leave it
+                    return
+                problem = exp
+        logger.error("The arbiter %s cannot listen at its address %s, port %s: %s",
+                     self.me.get_name(), self.host, self.port, problem)
+        sys.exit(2)
 
 
     def warn_about_shared_secret(self):
