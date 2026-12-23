@@ -346,10 +346,11 @@ def test_data_asked_again_by_a_module_of_the_broker(clock, jump):
     regenerator.from_q = queue.Queue()
     brok = Brok("update_program_status", {"instance_id": 1})
     brok.prepare()
+    regenerator.manage_brok(brok)
     for asked in (1, 2):
         clock.jump(jump)
         regenerator.manage_brok(brok)
-        assert regenerator.from_q.qsize() == asked - 1
+        assert regenerator.from_q.qsize() == asked
         clock.wait(61)
         regenerator.manage_brok(brok)
-        assert regenerator.from_q.qsize() == asked
+        assert regenerator.from_q.qsize() == asked + 1

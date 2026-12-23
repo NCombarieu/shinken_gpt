@@ -155,7 +155,7 @@ def test_results_that_come_back_at_the_end(poller):
     with http_daemon_serving(scheduler) as port:
         add_scheduler(poller, port)
         result = Check("done", "x", None, 0)
-        result.id, result.sched_id = 12, 0
+        result.id, result.sched_id, result.queued_at = 12, 0, 0
         poller.schedulers[0]["actions"][12] = result
         poller.returns_queue.put(result)
         poller.interrupted = True
