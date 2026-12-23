@@ -238,7 +238,6 @@ class ShinkenTest(unittest.TestCase):
         self.conf.is_correct()
         if not self.conf.conf_is_correct:
             print("The conf is not correct, I stop here")
-            self.conf.dump()
             return
         self.conf.clean()
         
