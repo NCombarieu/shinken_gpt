@@ -279,6 +279,21 @@ class TestActionCollection(unittest.TestCase):
         lines = [a.output] + a.long_output.splitlines()
         self.assertEqual(['out %06d %s' % (i, 'x' * 100) for i in range(3000)], lines)
 
+    def test_output_encodings(self):
+        # Written in octal by printf: UTF-8, latin-1, cp1252 quote, both in one output
+        for written, expected in ((r'caf\303\251 25\302\260C | t=1', 'caf\xe9 25\xb0C'),
+                                  (r'caf\351 25\260C | t=1', 'caf\xe9 25\xb0C'),
+                                  (r'd\222arr\352t\351 | t=1', 'd\u2019arr\xeat\xe9'),
+                                  (r'caf\303\251 caf\351 | t=1', 'caf\xe9 caf\xe9')):
+            a = self.run_command("printf '%s'" % written)
+            self.assertEqual(expected, a.output)
+            self.assertEqual('t=1', a.perf_data)
+
+    def test_utf8_character_split_between_two_reads(self):
+        a = self.run_command(r"printf 'caf\303'; sleep 0.5; printf '\251 OK | t=1'")
+        self.assertEqual('caf\xe9 OK', a.output)
+        self.assertEqual('t=1', a.perf_data)
+
     def test_endless_output_is_bounded(self):
         before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         a = self.run_command("sh -c 'echo first line; yes'", timeout=2)

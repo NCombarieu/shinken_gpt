@@ -30,7 +30,7 @@ import subprocess
 import signal
 
 from .log import logger
-from .util import string_decode, bytes_to_unicode
+from .util import string_decode, bytes_to_unicode, decode_command_output
 
 __all__ = ('Action',)
 
@@ -132,7 +132,7 @@ class __Action(object):
         for pipe in (self.process.stdout, self.process.stderr):
             pipe.close()
         del self.process
-        stdoutdata, stderrdata = [bytes_to_unicode(bytes(data)) for data in self._collected]
+        stdoutdata, stderrdata = [decode_command_output(data) for data in self._collected]
         del self._collected
         return stdoutdata, stderrdata
 

@@ -22,6 +22,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import time
+import codecs
 import re
 import copy
 import sys
@@ -1042,6 +1043,23 @@ def bytes_to_unicode(s):
     if PY3 and isinstance(s, bytes):
         return s.decode('utf8', 'ignore')
     return s
+
+
+def _decode_as_cp1252(exp):
+    return exp.object[exp.start:exp.end].decode('cp1252', 'replace'), exp.end
+
+
+codecs.register_error('shinken-cp1252', _decode_as_cp1252)
+
+
+def decode_command_output(data):
+    """Decode the complete output of a command.
+
+    The output is expected in UTF-8. The bytes that are not valid UTF-8 are
+    read as cp1252, the superset of latin-1 written by many old plugins: the
+    accented characters are kept, whatever the encoding.
+    """
+    return data.decode('utf-8', 'shinken-cp1252')
 
 
 # Unicode to bytes
