@@ -936,6 +936,7 @@ class Arbiter(Daemon):
             self.push_external_commands_to_schedulers()
             statsmgr.timing('core.arbiter.push-external-commands', time.time() - _t,
                             'perf')
+            self.external_command.check_admin_command()
 
             # If asked to dump my memory, I will do it
             if self.need_dump_memory:
@@ -943,6 +944,11 @@ class Arbiter(Daemon):
                 self.need_dump_memory = False
 
         self.send_last_commands()
+        # The command that stops us is about to end: log what it says
+        end = time.monotonic() + 1
+        while self.external_command.admin_command is not None and time.monotonic() < end:
+            time.sleep(0.05)
+            self.external_command.check_admin_command()
 
 
     def get_daemons(self, daemon_type):

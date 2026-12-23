@@ -497,6 +497,8 @@ class ExternalCommandManager:
         # Will change for each command read, so if a command need it,
         # it can get it
         self.current_timestamp = 0
+        # The name and the EventHandler of the running command that reloads or restarts Shinken
+        self.admin_command = None
 
     def load_scheduler(self, scheduler):
         self.sched = scheduler
@@ -1857,35 +1859,53 @@ class ExternalCommandManager:
     def REMOVE_SVC_ACKNOWLEDGEMENT(self, service):
         service.unacknowledge_problem()
 
-    @staticmethod
-    def _run_and_wait(command_line):
-        # Ok get an event handler command that will run in 15min max
-        e = EventHandler(command_line, timeout=900)
-        # Ok now run it
-        e.execute()
-        # And wait for the command to finish
-        while e.status not in ('done', 'timeout'):
-            e.check_finished(64000)
-            # Up to 0.1s, or this loop would take a whole core
-            time.sleep(e.wait_time)
-        return e
+    def launch_admin_command(self, name):
+        """Launch the command of the administrator that restarts or reloads Shinken.
 
-    # RESTART_PROGRAM
-    def RESTART_PROGRAM(self):
-        restart_cmd = self.commands.find_by_name('restart-shinken')
-        if not restart_cmd:
-            logger.error("Cannot restart Shinken : missing command named"
-                         " 'restart-shinken'. Please add one")
+        It checks the whole configuration first, which can take minutes, so nobody waits for
+        it here: see :meth:`check_admin_command`. One at a time.
+
+        :param str name: name of the command: ``restart-shinken`` or ``reload-shinken``
+        """
+        if self.admin_command is not None:
+            logger.warning("I do not launch '%s': '%s' is still running", name,
+                           self.admin_command[0])
             return
-        restart_cmd_line = restart_cmd.command_line
-        logger.warning("RESTART command : %s", restart_cmd_line)
-        e = self._run_and_wait(restart_cmd_line)
+        cmd = self.commands.find_by_name(name)
+        if not cmd:
+            logger.error("Cannot restart Shinken: missing command named '%s'. Please add one",
+                         name)
+            return
+        logger.warning("%s command : %s", name.partition('-')[0].upper(), cmd.command_line)
+        # 15min max
+        e = EventHandler(cmd.command_line, timeout=900)
+        e.execute()
+        self.admin_command = (name, e)
+
+    def check_admin_command(self):
+        """Look if the command of the administrator is over, and log its result.
+
+        To be called at each turn of the main loop.
+        """
+        if self.admin_command is None:
+            return
+        name, e = self.admin_command
+        e.check_finished(64000)
+        if e.status not in ('done', 'timeout'):
+            return
+        self.admin_command = None
         if e.status == 'timeout' or e.exit_status != 0:
-            logger.error("Cannot restart Shinken : the 'restart-shinken' command failed with"
-                         " the error code '%d' and the text '%s'.", e.exit_status, e.output)
+            what = 'restart Shinken' if name == 'restart-shinken' \
+                else 'reload Shinken configuration'
+            logger.error("Cannot %s: the '%s' command failed with the error code '%d' and the "
+                         "text '%s'.", what, name, e.exit_status, e.output)
             return
         # Ok here the command succeed, we can now wait our death
         naglog_result('info', "%s" % (e.output))
+
+    # RESTART_PROGRAM
+    def RESTART_PROGRAM(self):
+        self.launch_admin_command('restart-shinken')
 
     # Alias for Thruk's "Restart the Monitoring process" button, which
     # sends this exact command name instead of RESTART_PROGRAM.
@@ -1894,20 +1914,7 @@ class ExternalCommandManager:
 
     # RELOAD_CONFIG
     def RELOAD_CONFIG(self):
-        reload_cmd = self.commands.find_by_name('reload-shinken')
-        if not reload_cmd:
-            logger.error("Cannot restart Shinken : missing command"
-                         " named 'reload-shinken'. Please add one")
-            return
-        reload_cmd_line = reload_cmd.command_line
-        logger.warning("RELOAD command : %s", reload_cmd_line)
-        e = self._run_and_wait(reload_cmd_line)
-        if e.status == 'timeout' or e.exit_status != 0:
-            logger.error("Cannot reload Shinken configuration: the 'reload-shinken' command failed"
-                         " with the error code '%d' and the text '%s'." % (e.exit_status, e.output))
-            return
-        # Ok here the command succeed, we can now wait our death
-        naglog_result('info', "%s" % (e.output))
+        self.launch_admin_command('reload-shinken')
 
     # SAVE_STATE_INFORMATION
     def SAVE_STATE_INFORMATION(self):

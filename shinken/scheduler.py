@@ -107,6 +107,8 @@ class Scheduler(object):
             18: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
             19: ('send_broks_to_modules', self.send_broks_to_modules, 1),
             20: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
+            # A module of the scheduler can also ask for a reload
+            21: ('check_admin_command', self.check_admin_command, 1),
         }
 
         # stats part
@@ -272,6 +274,10 @@ class Scheduler(object):
     # Load the external command
     def load_external_command(self, e):
         self.external_command = e
+
+
+    def check_admin_command(self):
+        self.external_command.check_admin_command()
 
 
     # We've got activity in the fifo, we get and run commands
