@@ -530,8 +530,9 @@ class Regenerator(object):
             return []
         found = []
         for name in names['services']:
-            elts = name.split('/')
-            found.append(self.services.find_srv_by_name_and_hostname(elts[0], elts[1]))
+            # The description can hold a '/' too, like "Disk /var"
+            hname, sdesc = name.split('/', 1)
+            found.append(self.services.find_srv_by_name_and_hostname(hname, sdesc))
         for hname in names['hosts']:
             found.append(self.hosts.find_by_name(hname))
         return [o for o in found if o]

@@ -193,6 +193,31 @@ class TestReload(ReloadTest):
         self.assertEqual([([self.rg.services.find_srv_by_name_and_hostname(
             'test_host_000', 'test_ok_00')], [self.rg.hosts.find_by_name('test_router_0')])], seen)
 
+    def test_links_to_a_service_with_a_slash(self):
+        names = ['Disk /', 'Disk /var/log', 'HTTP']
+        host = self.find_host('test_host_000')
+        services = host.services[:3]
+        for service, name in zip(services, names):
+            self.addCleanup(setattr, service, 'service_description', service.service_description)
+            self.addCleanup(setattr, service, 'source_problems', [])
+            service.service_description = name
+            service.source_problems = [services[0]]
+        self.addCleanup(setattr, host, 'impacts', [])
+        host.impacts = services
+        self.play(self.initial_broks())
+        impacts = [[['test_host_000', name] for name in names]]
+        request = 'GET hosts\nColumns: impacts\nFilter: name = test_host_000\n'
+        self.assertEqual([impacts], self.rows(request))
+
+        self.rg.hosts.find_by_name('test_host_000').impacts = []
+        brok = host.get_update_status_brok()
+        brok.prepare()
+        self.play([brok])
+        self.assertEqual([impacts], self.rows(request))
+        self.assertEqual([[[['test_host_000', 'Disk /']]]] * 3, self.rows(
+            'GET services\nColumns: source_problems\nFilter: host_name = test_host_000\n'
+            'Filter: source_problems != \n'))
+
 
 class TestReloadOfOneInstance(ReloadTest):
     """Two schedulers: the reload of one of them must not disturb the other."""
