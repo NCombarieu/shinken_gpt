@@ -24,7 +24,7 @@
 
 
 from .item import Item, Items
-from shinken.property import StringProp, IntegerProp, BoolProp
+from shinken.property import StringProp, IntegerProp, BoolProp, PythonizeError
 from shinken.autoslots import AutoSlots
 
 
@@ -67,16 +67,23 @@ class Command(Item, metaclass=AutoSlots):
             # Manage customs values
             if key.startswith('_'):
                 self.customs[key.upper()] = params[key]
+            # Our own properties need the good type: the string '0' is true
+            elif key in self.properties and key not in Item.properties:
+                try:
+                    setattr(self, key, self.properties[key].pythonize(params[key]))
+                except (PythonizeError, ValueError) as exp:
+                    self.configuration_errors.append(
+                        "Error while pythonizing parameter '%s': %s" % (key, exp))
             else:
                 setattr(self, key, params[key])
 
         if not hasattr(self, 'timeout'):
-            self.timeout = '-1'
+            self.timeout = -1
 
         if not hasattr(self, 'poller_tag'):
             self.poller_tag = 'None'
         if not hasattr(self, 'enable_environment_macros'):
-            self.enable_environment_macros = 0
+            self.enable_environment_macros = False
         if not hasattr(self, 'reactionner_tag'):
             self.reactionner_tag = 'None'
         if not hasattr(self, 'module_type'):
