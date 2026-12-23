@@ -81,7 +81,8 @@ class LiveStatusRequest:
                 query_cmds.append(line)
                 wait_cmds.append(line)
             elif keyword in ('WaitObject', 'WaitCondition', 'WaitConditionOr',
-                             'WaitConditionAnd', 'WaitTrigger', 'WaitTimeout'):
+                             'WaitConditionAnd', 'WaitConditionNegate', 'WaitTrigger',
+                             'WaitTimeout'):
                 wait_cmds.append(line)
             elif keyword in ('COMMAND',):
                 external_cmds.append(line)
