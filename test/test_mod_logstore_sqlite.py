@@ -263,6 +263,53 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         self.assertEqual([], list(store.get_live_data_log()))
         store.close()
 
+    def test_query_during_the_archiving(self):
+        """Every line comes once, whenever the lines go to the archive."""
+        today = sqlite_mod._local_midnight(time.time())
+
+        def add(store, name, seconds):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%s' % (
+                today + seconds, name)))
+
+        for moment in ('before', 'during', 'after'):
+            with self.subTest(moment=moment):
+                directory = os.path.join(self.tmpdir, moment)
+                os.mkdir(directory)
+                writer = make_store(directory, max_logs_age='0')
+                add(writer, 'archived', -7200)
+                writer.log_db_do_archive()
+                # These ones came too late for the last archiving
+                for name, seconds in (('older', -100000), ('late', -7200), ('later', -60),
+                                      ('today', 0)):
+                    add(writer, name, seconds)
+                writer.commit()
+                reader = make_store(directory, max_logs_age='0')
+                list_archives = reader.list_archives
+
+                def archives():
+                    if moment == 'before':
+                        writer.log_db_do_archive()
+                    result = list_archives()
+                    if moment == 'during':
+                        writer.log_db_do_archive()
+                    return result
+
+                with mock.patch.object(reader, 'list_archives', archives):
+                    lines = [line.plugin_output for line in reader.get_live_data_log()]
+                self.assertEqual({'archived', 'older', 'late', 'later', 'today'}, set(lines))
+                self.assertEqual(5, len(lines))
+                self.assertFalse(reader.dbconn.in_transaction)
+                writer.log_db_do_archive()
+                self.assertEqual(['older', 'archived', 'late', 'later', 'today'], [
+                    line.plugin_output for line in reader.get_live_data_log()])
+                # No line can move any more: no transaction
+                lines = reader.get_live_data_log()
+                next(lines)
+                self.assertFalse(reader.dbconn.in_transaction)
+                lines.close()
+                for store in (writer, reader):
+                    store.close()
+
     def test_damaged_archive(self):
         """The other days are archived, and nothing is lost."""
         store = make_store(self.tmpdir, max_logs_age='0')
