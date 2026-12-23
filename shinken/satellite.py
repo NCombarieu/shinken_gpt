@@ -47,7 +47,7 @@ import threading
 
 import bottle
 
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
 from shinken.http_daemon import decompress
 
 from shinken.imports import Empty
@@ -63,6 +63,9 @@ from shinken.stats import statsmgr
 # An action that has not come back this many seconds after its timeout, while
 # the queue of its worker is empty, is taken again if the scheduler asks for it
 LOST_ACTION_DELAY = 300
+
+# Seconds left to give the last results when we stop. systemd and compose wait for 60 seconds
+LAST_RESULTS_TIME = 10
 
 
 # For the logs: the names and addresses of the daemons only. The links hold
@@ -564,9 +567,36 @@ class Satellite(BaseSatellite):
         w.start()
 
 
+    # The ones that do_loop_turn() could not give, for example because the signal came during a
+    # request. Nobody will have them after us: the schedulers would wait for some minutes
+    # before they launch these checks again
+    def give_last_results(self):
+        if self.passive:
+            return
+        # Its own time: a frozen scheduler may have used the one of the other requests
+        self.end_of_requests = time.monotonic() + LAST_RESULTS_TIME
+        self.get_workers_results()
+        waiting = [(sched_id, sched) for sched_id, sched in self.schedulers.items()
+                   if sched['active'] and sched['wait_homerun']]
+        for sched_id, sched in waiting:
+            if sched['con'] is None:
+                self.pynag_con_init(sched_id)
+        left = sum(len(sched['wait_homerun']) for _, sched in waiting)
+        # In several times if there is a results_batch, but only while they are accepted
+        while left:
+            self.manage_returns()
+            before, left = left, sum(len(sched['wait_homerun']) for _, sched in waiting)
+            if left == before:
+                logger.warning("[%s] %d results are lost: their scheduler does not take them",
+                               self.name, left)
+                break
+
+
     # The main stop of this daemon. Stop all workers
     # modules and sockets
     def do_stop(self):
+        if self.schedulers:
+            self.give_last_results()
         logger.info("[%s] Stopping all workers", self.name)
         for w in self.workers.values():
             try:
@@ -832,6 +862,9 @@ class Satellite(BaseSatellite):
         # We check for new check in each schedulers and put the result in new_checks
         count = 0
         for sched_id in self.schedulers:
+            # A signal came while we were waiting for the previous one: see do_loop_turn
+            if self.interrupted:
+                break
             sched = self.schedulers[sched_id]
             # If sched is not active, I do not try return
             if not sched['active']:
@@ -1295,6 +1328,7 @@ class Satellite(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
 
             self.do_post_daemon_init()
 

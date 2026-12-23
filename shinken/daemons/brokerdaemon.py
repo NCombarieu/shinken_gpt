@@ -38,7 +38,7 @@ from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
 from shinken.external_command import ExternalCommand
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
 from shinken.daemon import Daemon, Interface
 
 
@@ -775,6 +775,7 @@ class Broker(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
 
             self.uri2 = self.http_daemon.register(self.interface)

@@ -94,6 +94,9 @@ UMASK = 0o27
 # Time allowed to load a configuration, on top of what the health checks accept for an
 # ordinary turn of the main loop
 LOADING_TIME = 900
+
+# Seconds left to the request in progress when the daemon has to stop
+REQUEST_GRACE = 5
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""
@@ -271,6 +274,8 @@ class Daemon(object):
         self.debug = debug
         self.debug_file = debug_file
         self.interrupted = False
+        # When we stop, date (of the monotonic clock) after which no request is waited for
+        self.end_of_requests = 0
 
         # Track time
         now = time.time()
@@ -1102,7 +1107,15 @@ class Daemon(object):
         elif sig == signal.SIGUSR2:  # if USR2, ask objects dump
             self.need_objects_dump = True
         else:  # Ok, really ask us to die :)
+            if not self.interrupted:
+                self.end_of_requests = time.monotonic() + REQUEST_GRACE
             self.interrupted = True
+
+
+    # For abandon_requests_if(). The daemon that we ask can be frozen: systemd would kill us
+    # before the end of data_timeout. But an exchange that goes well can still end
+    def must_abandon_requests(self):
+        return self.interrupted and time.monotonic() > self.end_of_requests
 
 
     def set_exit_handler(self):
