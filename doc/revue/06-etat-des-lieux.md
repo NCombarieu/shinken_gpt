@@ -67,7 +67,7 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |
 | Contrôles de `integration/e2e_ha.py` | n'existait pas | 13 avec neuf daemons, puis 6 avec dix daemons sur « deux machines », environ 3 min 30 |
 | Contrôles de `integration/e2e_broker.py` | n'existait pas | 11, avec six daemons, environ 2 min |
-| Contrôles de `integration/e2e_retention.py` | n'existait pas | 15, avec sept daemons dont trois schedulers, environ 2 min 15 |
+| Contrôles de `integration/e2e_retention.py` | n'existait pas | 17, avec sept daemons dont trois schedulers, environ 2 min 15 |
 | Vérification d'une configuration de 1 000 hôtes (`-v`) * | 27,6 s | 5,9 s |
 | Idem, 2 000 hôtes * | 100,3 s | 11,7 s |
 | Configuration envoyée (1 000 hôtes, 5 000 services) * | 2,3 Mo compressés | 0,4 Mo compressés |
@@ -239,6 +239,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 - Un résultat passif reçu juste avant un rechargement ou un arrêt n'est plus perdu.
 - `ADD_SIMPLE_POLLER`, qui permettait d'ajouter un poller à distance, est refusée
   par défaut (`allow_add_simple_poller`).
+- Avec plusieurs schedulers, effacer un commentaire par son numéro n'efface plus celui
+  d'un autre hôte.
 
 **Preuve.** `test_downtime_depth.py`, `test_external_commands_all.py`,
 `test_external_commands_robustness.py`, `test_external_commands_nagios.py`,
@@ -249,7 +251,7 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 `test_retention_changes.py`, `test_retention_program.py`,
 `test_external_commands_refused.py`, `test_passive_dates.py`,
 `test_maintenance_check_failures.py`, `test_other_commands_results.py`,
-`test_freshness_log.py`.
+`test_freshness_log.py`, `test_comment_numbers.py`.
 
 **Reste.**
 
@@ -257,6 +259,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
   après l'avoir exécutée, avant de répondre.
 - Un event handler que le reactionner n'a pas encore pris est perdu au rechargement ou au
   redémarrage du scheduler.
+- Les commentaires posés avant la mise à jour gardent leur petit numéro : deux schedulers
+  peuvent avoir le même, et l'effacement par numéro touche alors les deux.
 
 ## Périodes de temps
 
@@ -391,6 +395,11 @@ scheduler.
 **Maintenant.**
 
 - Le scheduler et l'arbiter de secours prennent la main, puis la rendent.
+- L'arbiter de secours demande au maître s'il travaille encore avant de prendre la main.
+  Avant, un long tour de boucle du maître suffisait à faire diriger les deux arbiters.
+- Quand une machine démarre, l'arbiter attend quelques secondes les daemons dont le port
+  est encore fermé. Avant, un broker en retard d'une fraction de seconde restait sans
+  travail jusqu'au redémarrage de l'arbiter.
 - Quand une machine entière ne répond plus, la seconde reprend tout le travail.
 - Un daemon mort est essayé toutes les 5 secondes. Un daemon lent ou muet ne bloque plus
   l'arbiter ni le broker.
@@ -411,7 +420,8 @@ scheduler.
 bascule, retour, arbiter de secours, nouvelle configuration, daemon muet, mauvais secret,
 arrêt. Puis il gèle une machine sur deux, et vérifie que chaque problème n'est notifié
 qu'une fois. Aussi : `test_arbiter_spare.py`, `test_arbiter_loop.py`,
-`test_dispatcher_failover.py`, `test_arbiter_commands.py`, `test_two_machines.py`.
+`test_dispatcher_failover.py`, `test_arbiter_commands.py`, `test_two_machines.py`,
+`test_main_loop_lock.py`.
 `integration/e2e_retention.py` arrête, tue, retire et remet des schedulers qui ont le même
 fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
 `test_retention_shared.py`.
@@ -419,6 +429,12 @@ fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
 **Reste.**
 
 - L'essai se fait sur une seule machine et sans TLS.
+- Un daemon qui ouvre son port plus de 2 à 3 secondes après le début du travail de
+  l'arbiter laisse sa place à un secours, en général jusqu'au redémarrage de l'arbiter
+  maître.
+- Coupure du réseau dans un seul sens entre les deux machines : les deux arbiters peuvent
+  se prendre un scheduler l'un à l'autre jusqu'à la réparation. Les checks continuent,
+  Livestatus peut être incomplet.
 - Un scheduler de secours, ou un scheduler qui reçoit les hôtes d'un autre, ne retrouve
   les acquittements et les downtimes que si tous ont le même fichier de rétention. Le
   partage par NFS entre deux machines n'a pas été essayé.
@@ -440,7 +456,8 @@ daemons. Un fichier PID laissé par un arrêt brutal empêchait de redémarrer.
 **Maintenant.** Ces options fonctionnent, `log_backup_count` choisit le nombre de
 jours gardés (5 par défaut). Si le changement de fichier de minuit échoue, le journal
 continue dans le même fichier. Le broker et le receiver écrivent chaque ligne une seule
-fois sur la console. Un changement de l'heure du système n'arrête plus le travail des
+fois sur la console. Un poller ou un reactionner dit une fois par minute qu'un scheduler
+est arrêté. Un hôte ou un service inconnu est signalé une fois par heure. Un changement de l'heure du système n'arrête plus le travail des
 daemons.
 
 `shinken-healthcheck` voit aussi un daemon dont la boucle principale est bloquée depuis
@@ -453,7 +470,8 @@ La commande complète reste visible au niveau DEBUG.
 **Preuve.** `test_log_options.py`, `test_log_rotation.py`, `test_statsd.py`,
 `test_pidfile.py`, `test_main_loop_age.py`, `test_logs_without_secrets.py`,
 `test_notification_warning.py`, `test_clock_changes.py`, `test_daemonize.py`,
-`test_console_log_output.py`.
+`test_console_log_output.py`, `test_satellite_actions.py`,
+`test_external_commands_robustness.py`.
 
 **Reste.** Les fichiers des pollers et des reactionners contiennent maintenant le
 niveau INFO : ils grossissent plus vite. Les durées envoyées à statsd sont fausses au
