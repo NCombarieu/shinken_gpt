@@ -131,11 +131,12 @@ class CherootServer(bottle.ServerAdapter):
             daemon_thread_pool_size,
         )
         if self.options["use_ssl"]:
-            server.ssl_adapter = BuiltinSSLAdapter(
-                self.options["ssl_cert"],
-                self.options["ssl_key"],
-                self.options["ca_cert"],
-            )
+            files = [self.options[name] or None for name in ("ssl_cert", "ssl_key", "ca_cert")]
+            try:
+                server.ssl_adapter = BuiltinSSLAdapter(*files)
+            except OSError as exp:
+                raise ValueError("cannot use server_cert %s, server_key %s and ca_cert %s: %s"
+                                 % (*files, exp)) from exp
         return server
 
 

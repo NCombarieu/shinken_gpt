@@ -826,7 +826,8 @@ class Daemon(object):
             ssl_conf = self.conf     # arbiter daemon..
 
         use_ssl = ssl_conf.use_ssl
-        ca_cert = ssl_cert = ssl_key = ''
+        ssl_cert = ssl_key = ''
+        ca_cert = os.path.abspath(ssl_conf.ca_cert) if ssl_conf.ca_cert else ''
         http_backend = self.http_backend
 
         # The SSL part
@@ -836,7 +837,10 @@ class Daemon(object):
                 logger.error('Error : the SSL certificate %s is missing (server_cert).'
                              'Please fix it in your configuration', ssl_cert)
                 sys.exit(2)
-            ca_cert = os.path.abspath(str(ssl_conf.ca_cert))
+            if ca_cert and not os.path.exists(ca_cert):
+                logger.error('Error : the certificate %s of the SSL authority is missing '
+                             '(ca_cert). Please fix it in your configuration', ca_cert)
+                sys.exit(2)
             logger.info("Using ssl ca cert file: %s", ca_cert)
             ssl_key = os.path.abspath(str(ssl_conf.server_key))
             if not os.path.exists(ssl_key):
@@ -860,7 +864,9 @@ class Daemon(object):
                            'secret', self.port)
         elif not shared_secret:
             logger.critical('%s', NO_SECRET)
-        set_client_defaults(shared_secret=shared_secret)
+        # Even without SSL here, the other daemons can use it
+        set_client_defaults(shared_secret=shared_secret,
+                            ca_cert=ca_cert if os.path.exists(ca_cert) else '')
 
         # Let's create the HTTPDaemon, it will be exec after
         self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,

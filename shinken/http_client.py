@@ -59,14 +59,15 @@ HTTPExceptions = HTTPException
 
 # Given to every client that does not choose its own value: the daemon sets them
 # once, before its first connection
-_client_defaults = {'shared_secret': ''}
+_client_defaults = {'shared_secret': '', 'ca_cert': ''}
 
 _refusals = RateLimiter()
+_unverified = RateLimiter(period=24 * 3600)
 
 
-def set_client_defaults(shared_secret=''):
+def set_client_defaults(shared_secret='', ca_cert=''):
     """Set what the clients of this process use to talk to the other daemons."""
-    _client_defaults['shared_secret'] = shared_secret
+    _client_defaults.update(shared_secret=shared_secret, ca_cert=ca_cert)
 
 
 class FileReader:
@@ -80,14 +81,22 @@ class FileReader:
 
 class HTTPClient(object):
     def __init__(self, address='', port=0, use_ssl=False, timeout=3,
-                 data_timeout=120, uri='', strong_ssl=False, proxy='', shared_secret=None):
+                 data_timeout=120, uri='', strong_ssl=False, proxy='', shared_secret=None,
+                 ca_cert=None):
         """
+        :param bool strong_ssl: check that the certificate of the server is
+            valid and carries the name used to reach it
         :param str shared_secret: sent with each request; None for the one of
             this daemon, '' to send none (external host)
+        :param str ca_cert: file of the authority that must have signed the
+            certificate of the server; None for the one of this daemon, '' for
+            the authorities of the system
         """
         self.to_daemon = shared_secret != ''
         if shared_secret is None:
             shared_secret = _client_defaults['shared_secret']
+        if ca_cert is None:
+            ca_cert = _client_defaults['ca_cert']
         self.address = address
         self.port = port
         self.timeout = timeout
@@ -101,12 +110,18 @@ class HTTPClient(object):
         else:
             self.uri = uri
         
-        self.get_con = self.__create_con(proxy, strong_ssl, shared_secret)
-        self.post_con = self.__create_con(proxy, strong_ssl, shared_secret)
-        self.put_con = self.__create_con(proxy, strong_ssl, shared_secret)
+        if self.uri.startswith('https:') and not (strong_ssl or ca_cert) \
+                and _unverified.allows('warning'):
+            logger.warning("The certificate of %s is not verified, nor those of the other "
+                           "daemons: anybody can pretend to be one of them. Set ca_cert to the "
+                           "certificate of your authority", self.uri)
+
+        self.get_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
+        self.post_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
+        self.put_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
     
     
-    def __create_con(self, proxy, strong_ssl, shared_secret):
+    def __create_con(self, proxy, strong_ssl, shared_secret, ca_cert):
         con = pycurl.Curl()
         con.setopt(con.VERBOSE, 0)
         # Remove the Expect: 100-Continue default behavior of pycurl, because swsgiref do not
@@ -126,15 +141,14 @@ class HTTPClient(object):
         # the environment of a daemon must not divert the exchanges between daemons
         con.setopt(pycurl.PROXY, proxy)
         
-        # Also set the SSL options to do not look at the certificates too much
-        # unless the admin asked for it
-        if strong_ssl:
-            con.setopt(pycurl.SSL_VERIFYPEER, 1)
-            con.setopt(pycurl.SSL_VERIFYHOST, 2)
-        else:
-            con.setopt(pycurl.SSL_VERIFYPEER, 0)
-            con.setopt(pycurl.SSL_VERIFYHOST, 0)
-        
+        con.setopt(pycurl.SSLVERSION, pycurl.SSLVERSION_TLSv1_2)
+        if ca_cert:
+            con.setopt(pycurl.CAINFO, ca_cert)
+        # Who signed the certificate is checked as soon as we know who should have;
+        # its name, only if the admin asked for it
+        con.setopt(pycurl.SSL_VERIFYPEER, 1 if strong_ssl or ca_cert else 0)
+        con.setopt(pycurl.SSL_VERIFYHOST, 2 if strong_ssl else 0)
+
         return con
     
     
