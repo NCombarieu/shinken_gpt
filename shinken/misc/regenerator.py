@@ -901,6 +901,20 @@ class Regenerator(object):
         self.update_element(c, data)
 
 
+    # The host or the service that a brok updates, but only if this instance still
+    # has it: when it goes to another scheduler, the previous one can send a last
+    # result. This one must not take the object back, nor give it an old state.
+    def find_updated(self, data):
+        if 'service_description' in data:
+            o = self.services.find_srv_by_name_and_hostname(data['host_name'],
+                                                            data['service_description'])
+        else:
+            o = self.hosts.find_by_name(data['host_name'])
+        if o and data.get('instance_id', o.instance_id) == o.instance_id:
+            return o
+        return None
+
+
     # In fact, an update of a host is like a check return
     def manage_update_host_status_brok(self, b):
         # There are some properties that should not change and are already linked
@@ -921,8 +935,7 @@ class Regenerator(object):
         for prop in clean_prop:
             del data[prop]
 
-        hname = data['host_name']
-        h = self.hosts.find_by_name(hname)
+        h = self.find_updated(data)
 
         if h:
             self.before_after_hook(b, h)
@@ -967,9 +980,7 @@ class Regenerator(object):
         for prop in clean_prop:
             del data[prop]
 
-        hname = data['host_name']
-        sdesc = data['service_description']
-        s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
+        s = self.find_updated(data)
         if s:
             self.before_after_hook(b, s)
 
@@ -1046,9 +1057,7 @@ class Regenerator(object):
 #################
     def manage_host_check_result_brok(self, b):
         data = b.data
-        hname = data['host_name']
-
-        h = self.hosts.find_by_name(hname)
+        h = self.find_updated(data)
         if h:
             self.before_after_hook(b, h)
             self.update_element(h, data)
@@ -1062,9 +1071,7 @@ class Regenerator(object):
     # A service check have just arrived, we UPDATE data info with this
     def manage_service_check_result_brok(self, b):
         data = b.data
-        hname = data['host_name']
-        sdesc = data['service_description']
-        s = self.services.find_srv_by_name_and_hostname(hname, sdesc)
+        s = self.find_updated(data)
         if s:
             self.before_after_hook(b, s)
             self.update_element(s, data)

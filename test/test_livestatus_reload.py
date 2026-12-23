@@ -239,6 +239,36 @@ class TestReloadOfOneInstance(ReloadTest):
             for group in service.servicegroups:
                 self.assertIs(group, self.rg.servicegroups.find_by_name(group.get_name()))
 
+    def test_late_results_of_the_previous_scheduler(self):
+        """A host goes to the scheduler 0, that is the first to have the new configuration."""
+        def is_mine(host_name):
+            return self.odd(host_name) and host_name != 'test_host_003'
+
+        host = self.find_host('test_host_003')
+        service = self.find_service('test_host_003', 'test_ok_00')
+        self.play(self.stream(0, self.odd))
+        self.play(self.stream(1, self.odd))
+        expected = self.answers()
+        self.play(self.stream(0, is_mine))
+        for item in (host, service):
+            for brok in (item.get_check_result_brok(), item.get_next_schedule_brok(),
+                         item.get_update_status_brok()):
+                with self.subTest(brok=brok.type):
+                    brok.instance_id = 1
+                    brok.prepare()
+                    brok.data['output'] = 'late'
+                    self.play([brok])
+                    regenerated = self.rg.find_updated(dict(brok.data, instance_id=0))
+                    self.assertEqual(0, regenerated.instance_id)
+                    self.assertNotEqual('late', regenerated.output)
+                    # The current one is listened to
+                    brok.data['instance_id'] = 0
+                    self.play([brok])
+                    self.assertEqual('late', regenerated.output)
+                    regenerated.output = ''
+        self.play(self.stream(1, is_mine))
+        self.assertEqual(expected, self.answers())
+
     def test_deleted_from_both_instances(self):
         """A shared object is deleted when no instance has it any more."""
         names = {'command': self.rows(OTHERS[2])[0][0], 'hostgroup': 'hostgroup_05'}
