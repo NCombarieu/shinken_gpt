@@ -71,6 +71,10 @@ class LiveStatusQuery(object):
 
     my_type = 'query'
 
+    # Every operator, alone or after a "!"
+    filter_operators = ('=', '>', '>=', '<', '<=', '=~', '~', '~~',
+                        '!=', '!>', '!>=', '!<', '!<=', '!=~', '!~', '!~~')
+
     def __init__(self, datamgr, query_cache, db, pnp_path, return_queue, counters):
         # Runtime data form the global LiveStatus object
         self.datamgr = datamgr
@@ -116,14 +120,30 @@ class LiveStatusQuery(object):
             output += "request %s: %s\n" % (attr, getattr(self, attr))
         return output
 
+    def invalid(self, text):
+        """The error to raise for a header that we cannot understand"""
+        return LiveStatusQueryError(452, text)
+
     def split_command(self, line, splits=1):
         """Create a list from the words of a line"""
         return line.split(' ', splits)
 
     def split_option(self, line, splits=1):
-        """Like split_commands, but converts numbers to int data type"""
-        x = [(i.isdigit() and int(i)) or i for i in [token.strip() for token in re.split(r"[\s]+", line, splits)]]
-        return x
+        """
+        Like split_command, for any kind of space. The arguments are strings:
+        whether 1234 is a number or a name depends on the column.
+        """
+        tokens = re.split(r"\s+", line, maxsplit=splits)
+        if len(tokens) < 2:
+            raise self.invalid('invalid %s header' % line.rstrip(':'))
+        return tokens
+
+    def split_count(self, line):
+        """The number of a header like Limit, And or Or"""
+        keyword, number = self.split_option(line)
+        if not (number.isascii() and number.isdigit()):
+            raise self.invalid('invalid %s header' % keyword.rstrip(':'))
+        return int(number)
 
     def split_option_with_columns(self, line):
         """Split a line in a command and a list of words"""
@@ -179,7 +199,7 @@ class LiveStatusQuery(object):
                 _, columnheaders = self.split_option(line)
                 self.response.columnheaders = columnheaders
             elif keyword == 'Limit':
-                _, self.limit = self.split_option(line)
+                self.limit = self.split_count(line)
             elif keyword == 'AuthUser':
                 if self.table in ['hosts', 'hostgroups', 'services', 'servicegroups', 'hostsbygroup', 'servicesbygroup', 'servicesbyhostgroup']:
                     _, self.authuser = self.split_option(line)
@@ -191,8 +211,8 @@ class LiveStatusQuery(object):
                     try:
                         _, attribute, operator, reference = self.split_option(line, 2) + ['']
                     except ValueError as err:
-                        raise LiveStatusQueryError(452, 'invalid Filter header')
-                if operator in ['=', '>', '>=', '<', '<=', '=~', '~', '~~', '!=', '!>', '!>=', '!<', '!<=', '!=~', '!~', '!~~']:
+                        raise self.invalid('invalid Filter header')
+                if operator in self.filter_operators:
                     # Cut off the table name
                     attribute = self.strip_table_from_column(attribute)
                     # Some operators can simply be negated
@@ -206,10 +226,9 @@ class LiveStatusQuery(object):
                     if self.table == 'log':
                         self.db.add_filter(operator, attribute, reference)
                 else:
-                    logger.warning("[Livestatus Query] Illegal operation: %s" % str(operator))
-                    pass  # illegal operation
+                    raise self.invalid("invalid operator '%s'" % operator)
             elif keyword == 'And':
-                _, andnum = self.split_option(line)
+                andnum = self.split_count(line)
                 # Take the last andnum functions from the stack
                 # Construct a new function which makes a logical and
                 # Put the function back onto the stack
@@ -217,7 +236,7 @@ class LiveStatusQuery(object):
                 if self.table == 'log':
                     self.db.add_filter_and(andnum)
             elif keyword == 'Or':
-                _, ornum = self.split_option(line)
+                ornum = self.split_count(line)
                 # Take the last ornum functions from the stack
                 # Construct a new function which makes a logical or
                 # Put the function back onto the stack
@@ -246,13 +265,16 @@ class LiveStatusQuery(object):
                         # Workaround for thruk-cmds like: Stats: sum latency =
                         attribute, operator = operator, attribute
                         reference = ''
-                except Exception:
-                    _, attribute, operator = self.split_option(line, 3)
+                except ValueError:
+                    try:
+                        _, attribute, operator = self.split_option(line, 3)
+                    except ValueError:
+                        raise self.invalid('invalid Stats header')
                     if attribute in STATS_AGGREGATORS:
                         attribute, operator = operator, attribute
                     reference = ''
                 attribute = self.strip_table_from_column(attribute)
-                if operator in ['=', '>', '>=', '<', '<=', '=~', '~', '~~', '!=', '!>', '!>=', '!<', '!<=', '!=~', '!~', '!~~']:
+                if operator in self.filter_operators:
                     if operator in ['!>', '!>=', '!<', '!<=']:
                         operator = {'!>': '<=', '!>=': '<', '!<': '>=', '!<=': '>'}[operator]
                     self.filtercolumns.append(attribute)
@@ -264,13 +286,12 @@ class LiveStatusQuery(object):
                     self.stats_filter_stack.put_stack(self.make_filter('dummy', attribute, None))
                     self.stats_postprocess_stack.put_stack(self.make_filter(operator, attribute, None))
                 else:
-                    logger.warning("[Livestatus Query] Illegal operation: %s" % str(operator))
-                    pass  # illegal operation
+                    raise self.invalid("invalid operator '%s'" % operator)
             elif keyword == 'StatsAnd':
-                _, andnum = self.split_option(line)
+                andnum = self.split_count(line)
                 self.stats_filter_stack.and_elements(andnum)
             elif keyword == 'StatsOr':
-                _, ornum = self.split_option(line)
+                ornum = self.split_count(line)
                 self.stats_filter_stack.or_elements(ornum)
             elif keyword == 'Separators':
                 separators = [chr(int(sep)) for sep in line.split(' ', 5)[1:]]
@@ -729,7 +750,11 @@ class LiveStatusQuery(object):
             # of the same type), we need to convert the reference to the desired type
             converter = find_filter_converter(self.table, 'lsm_'+attribute)
             if converter:
-                reference = converter(reference)
+                try:
+                    reference = converter(reference)
+                except ValueError:
+                    raise self.invalid("invalid value '%s' for column '%s'"
+                                       % (reference, attribute))
             # Python 3 str is already text; no bytes->unicode decode needed.
         attribute = 'lsm_' + attribute
 

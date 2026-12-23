@@ -207,9 +207,9 @@ class LiveStatusQueryMetainfo(object):
                 self.query_hints['authuser'] = authuser
             elif keyword == 'Filter':
                 try:
-                    _, attribute, operator, reference = re.split(r"[\s]+", line, 3)
-                except Exception:
-                    _, attribute, operator = re.split(r"[\s]+", line, 2)
+                    _, attribute, operator, reference = self.split_option(line, 3)
+                except ValueError:
+                    _, attribute, operator = self.split_option(line, 2)
                     reference = ''
                 attribute = self.strip_table_from_column(attribute)
                 self.metainfo_filter_stack.put_stack((keyword, attribute, operator, reference))
@@ -217,11 +217,11 @@ class LiveStatusQueryMetainfo(object):
             elif keyword == 'And':
                 _, andnum = self.split_option(line)
                 self.structured_data.append((keyword, andnum))
-                self.metainfo_filter_stack.and_elements(andnum)
+                self.metainfo_filter_stack.and_elements(int(andnum))
             elif keyword == 'Or':
                 _, ornum = self.split_option(line)
                 self.structured_data.append((keyword, ornum))
-                self.metainfo_filter_stack.or_elements(ornum)
+                self.metainfo_filter_stack.or_elements(int(ornum))
             elif keyword == 'Negate':
                 self.structured_data.append((keyword,))
                 self.metainfo_filter_stack.not_elements()
@@ -266,9 +266,8 @@ class LiveStatusQueryMetainfo(object):
         return line.split(' ', splits)
 
     def split_option(self, line, splits=1):
-        """Like split_commands, but converts numbers to int data type"""
-        x = [(i.isdigit() and int(i)) or i for i in [token.strip() for token in re.split(r"[\s]+", line, splits)]]
-        return x
+        """Like split_command, for any kind of space. The arguments are strings."""
+        return re.split(r"\s+", line, maxsplit=splits)
 
     def split_option_with_columns(self, line):
         """Split a line in a command and a list of words"""
@@ -294,7 +293,7 @@ class LiveStatusQueryMetainfo(object):
         logline_elements = ['attempt', 'class', 'command_name', 'comment', 'contact_name', 'host_name', 'message', 'options', 'plugin_output', 'service_description', 'state', 'state_type', 'time', 'type']
         logline_elements.extend(['current_host_groups', 'current_service_groups'])
         if self.table == 'log':
-            limits = sorted([(f[2], int(f[3])) for f in self.structured_data if f[0] == 'Filter' and f[1] == 'time'], key=lambda x: x[1])
+            limits = sorted([(f[2], float(f[3])) for f in self.structured_data if f[0] == 'Filter' and f[1] == 'time'], key=lambda x: x[1])
 
             if len(limits) == 2 and limits[1][1] <= int(time.time()) and limits[0][0].startswith('>') and limits[1][0].startswith('<'):
                 if has_not_more_than(self.columns, logline_elements):

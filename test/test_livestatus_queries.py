@@ -56,5 +56,80 @@ class TestStatsAggregators(QueryTest):
         self.assertEqual([[0] * 7], self.stats('Filter: name = nobody\n'))
 
 
+class TestNumericNames(QueryTest):
+    """A name can be made of digits: only the column says what is a number."""
+
+    def setUp(self):
+        super(TestNumericNames, self).setUp()
+        self.host.host_name = self.host.alias = '1234'
+        self.rg.contacts.find_by_name('test_contact').contact_name = '1234'
+        self.rg.hosts.name_to_item['1234'] = self.host
+        self.rg.before_publish()
+
+    def test_filters(self):
+        self.host.state_id = 1
+        for expected, column, operator, value in (
+                (['1234'], 'name', '=', '1234'), (['1234'], 'alias', '=', '1234'),
+                (['1234'], 'alias', '=~', '1234'), (['test_router_0'], 'alias', '!=', '1234'),
+                (['1234'], 'alias', '~', '^1234$'), (['test_router_0'], 'alias', '!~', '12'),
+                (['1234'], 'alias', '=', '1234'), (['1234'], 'alias', '<', '2'),
+                (['1234', 'test_router_0'], 'contacts', '>=', '1234'),
+                (['1234'], 'state', '=', '1'), (['1234'], 'state', '>=', '0.5'),
+                (['1234', 'test_router_0'], 'latency', '<', '10.5')):
+            with self.subTest(column=column, operator=operator, value=value):
+                self.assertEqual(expected, self.names(
+                    'GET hosts\nColumns: name\nFilter: %s %s %s\n' % (column, operator, value)))
+
+    def test_stats(self):
+        self.assertEqual([[1, 1]], self.rows(
+            'GET hosts\nStats: name = 1234\nStats: name != 1234\n'))
+
+    def test_auth_user(self):
+        self.assertEqual(['1234', 'test_router_0'],
+                         self.names('GET hosts\nAuthUser: 1234\nColumns: name\n'))
+
+    def test_wait_object(self):
+        for condition in ('state = 0', 'alias = 1234'):
+            output, _ = self.livestatus_broker.livestatus.handle_request(
+                'GET hosts\nWaitObject: 1234\nWaitCondition: %s\nWaitTimeout: 1000\n'
+                'Columns: name\n' % condition)
+            self.assertEqual([self.host], list(output[0].launch_query()))
+            self.assertEqual(1, output[0].wait_timeout)
+
+
+class TestInvalidHeaders(QueryTest):
+    """What we do not understand is an error: never more rows than wanted."""
+
+    def test_errors(self):
+        for table, header, text in (
+                ('hosts', 'Filter: alias %% x', "invalid operator '%%'"),
+                ('hosts', 'Filter: state = \u00b2', "invalid value '\u00b2' for column 'state'"),
+                ('hosts', 'Filter: state = abc', "invalid value 'abc' for column 'state'"),
+                ('hosts', 'Filter: state =', "invalid value '' for column 'state'"),
+                ('hosts', 'Filter: name', 'invalid Filter header'),
+                ('hosts', 'Filter:', 'invalid Filter header'),
+                ('hosts', 'Stats: name', 'invalid Stats header'),
+                ('hosts', 'Stats: state %% 1', "invalid operator '%%'"),
+                ('hosts', 'And: x', 'invalid And header'),
+                ('hosts', 'Or: \u00b2', 'invalid Or header'),
+                ('hosts', 'Or: -1', 'invalid Or header'),
+                ('hosts', 'StatsAnd: x', 'invalid StatsAnd header'),
+                ('hosts', 'StatsOr:', 'invalid StatsOr header'),
+                ('hosts', 'Limit: many', 'invalid Limit header'),
+                ('log', 'Filter: time >= yesterday', "invalid value 'yesterday' for column 'time'"),
+                ('hosts', 'WaitCondition: alias %% x', "invalid operator '%%'"),
+                ('hosts', 'WaitCondition: state = 0\nWaitConditionAnd: x',
+                 'invalid WaitConditionAnd header'),
+                ('hosts', 'WaitObject: x\nWaitTimeout: long', 'invalid WaitTimeout header')):
+            with self.subTest(header=header):
+                self.assertEqual("Completely invalid GET request '%s'\n" % text,
+                                 self.ask('GET %s\nColumns: name\n%s\n' % (table, header)))
+
+    def test_strange_text_is_a_text(self):
+        self.host.alias = '\u00b2'
+        self.assertEqual(['test_host_0'],
+                         self.names('GET hosts\nColumns: name\nFilter: alias = \u00b2\n'))
+
+
 if __name__ == '__main__':
     unittest.main()

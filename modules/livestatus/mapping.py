@@ -4531,6 +4531,14 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
 
 #print "FINISHED THE ATTRIBUTE MAPPING<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
 
+def string_to_number(string):
+    """An int if possible: a float can be compared with an int column too"""
+    try:
+        return int(string)
+    except ValueError:
+        return float(string)
+
+
 def find_filter_converter(table, attribute, reverse=False):
     """Return a function which converts a string to the attribute's data type"""
 
@@ -4546,7 +4554,7 @@ def find_filter_converter(table, attribute, reverse=False):
         elif datatype == str:
             return None
         elif datatype == int:
-            return int
+            return string_to_number
         elif datatype == float:
             return float
         elif datatype == bool:

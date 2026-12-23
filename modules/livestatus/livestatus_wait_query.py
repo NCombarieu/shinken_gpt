@@ -108,8 +108,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     _, attribute, operator, reference = self.split_option(line, 3)
                 except Exception:
                     _, attribute, operator, reference = self.split_option(line, 2) + ['']
-                if operator in ('=', '>', '>=', '<', '<=', '=~', '~',
-                                '~~', '!=', '!>', '!>=', '!<', '!<='):
+                if operator in self.filter_operators:
                     # We need to set columns, if not columnheaders will be set to "on"
                     self.columns.append(attribute)
                     # Cut off the table name
@@ -125,10 +124,9 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     if self.table == 'log':
                         self.db.add_filter(operator, attribute, reference)
                 else:
-                    logger.warning("[Livestatus Wait Query] Illegal operation: %s", str(operator))
-                    pass  # illegal operation
+                    raise self.invalid("invalid operator '%s'" % operator)
             elif keyword == 'WaitConditionAnd':
-                _, andnum = self.split_option(line)
+                andnum = self.split_count(line)
                 # Take the last andnum functions from the stack
                 # Construct a new function which makes a logical and
                 # Put the function back onto the stack
@@ -136,7 +134,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 if self.table == 'log':
                     self.db.add_filter_and(andnum)
             elif keyword == 'WaitConditionOr':
-                _, ornum = self.split_option(line)
+                ornum = self.split_count(line)
                 # Take the last ornum functions from the stack
                 # Construct a new function which makes a logical or
                 # Put the function back onto the stack
@@ -144,8 +142,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 if self.table == 'log':
                     self.db.add_filter_or(ornum)
             elif keyword == 'WaitTimeout':
-                _, self.wait_timeout = self.split_option(line)
-                self.wait_timeout = int(self.wait_timeout) / 1000
+                self.wait_timeout = self.split_count(line) / 1000
             else:
                 # This line is not valid or not implemented
                 logger.warning("[Livestatus Wait Query] Received a line of input "
