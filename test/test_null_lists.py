@@ -91,6 +91,12 @@ define service{
         service = self.conf.services.find_srv_by_name_and_hostname('h1', 's1')
         self.assertEqual([], service.contacts)
 
+    def test_a_number_has_no_null(self):
+        for prop in ('notification_interval', 'notifications_enabled'):
+            self.load(OBJECTS + "define host{\n use top\n host_name h4\n %s null\n}\n" % prop)
+            self.assert_refused("parameter '%s': null only cancels the inheritance of a name or "
+                                "of a list, write the value" % prop)
+
 
 if __name__ == '__main__':
     unittest.main()

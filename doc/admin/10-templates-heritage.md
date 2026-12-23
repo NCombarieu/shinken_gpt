@@ -103,9 +103,8 @@ une liste :
 ```
 
 - Un nom reprend sa valeur par défaut, une liste devient vide.
-- `null` ne s'applique pas à un nombre : `notification_interval null` est une
-  erreur de configuration (`could not convert string to float: 'null'`).
-  Écrivez la valeur voulue.
+- `null` ne s'applique ni à un nombre, ni à un oui/non : `notification_interval
+  null` est une erreur de configuration. Écrivez la valeur voulue.
 - `contact_groups null` seul ne suffit pas à rendre un service muet : il prend
   alors les contacts de son hôte (voir ci-dessous). Ajoutez `contacts null`,
   ou plus simplement `notifications_enabled 0`.
