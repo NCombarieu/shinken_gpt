@@ -166,7 +166,8 @@ Il est **interne** (appelé dans le processus du daemon) ou **externe**
 ## Couche réseau
 
 - Serveur : `shinken/http_daemon.py` — Bottle sur **Cheroot**, un pool de
-  threads (`daemon_thread_pool_size`), TLS optionnel. Chaque méthode publique
+  threads (`daemon_thread_pool_size`), TLS optionnel. `shinken/http_server.py`
+  empêche un client sans secret d'occuper ces threads. Chaque méthode publique
   des objets « interface » (`Interface`, `IForArbiter`, `IChecks`, `IBroks`…)
   devient une route `/<nom>` (et `/<nom-avec-tirets>`).
 - Client : `shinken/http_client.py` — **pycurl**, connexions persistantes.

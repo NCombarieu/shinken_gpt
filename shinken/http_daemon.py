@@ -33,10 +33,9 @@ import traceback
 import zlib
 
 import bottle
-from cheroot.ssl.builtin import BuiltinSSLAdapter
-from cheroot.wsgi import Server as CherootWSGIServer
 
 from .log import logger
+from shinken.http_server import TRUST_CLIENT, LazySSLAdapter, Server
 from shinken.misc.common import RateLimiter
 from shinken.misc.sharedsecret import HEADER as SECRET_HEADER
 from shinken.safepickle import SafeUnpickler
@@ -66,18 +65,6 @@ class PortNotFree(Exception):
     pass
 
 
-def discard_request_body(environ):
-    """Read and drop, by small blocks, the body of a refused request.
-
-    Closing a connection that still holds unread data resets it, and the client
-    would get a network error instead of the answer. Without this, Cheroot also
-    loads the unread body in memory to keep the connection alive.
-    """
-    body = environ['wsgi.input']
-    while body.read(65536):
-        pass
-
-
 def decompress(data):
     """Decompress a zlib stream of at most MAX_ARGUMENT_SIZE bytes.
 
@@ -105,7 +92,6 @@ def limit_request_size(app):
                      "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
                      environ.get('PATH_INFO'), environ.get('REMOTE_ADDR'), size,
                      MAX_REQUEST_SIZE)
-        discard_request_body(environ)
         answer = b'Request too large'
         start_response('413 Request Entity Too Large',
                        [('Content-Type', 'text/plain'), ('Content-Length', str(len(answer)))])
@@ -113,12 +99,22 @@ def limit_request_size(app):
     return limited_app
 
 
+def error_page(error):
+    """Body of an error, in plain text.
+
+    The page of Bottle repeats the address that was asked. A client without the secret could
+    get a long answer, not read it, and so keep a thread.
+    """
+    bottle.response.content_type = 'text/plain; charset=UTF-8'
+    return 'Not found' if error.status_code == 404 else str(error.body)
+
+
 class CherootServer(bottle.ServerAdapter):
     """Bottle adapter that constructs a maintained Cheroot WSGI server."""
 
     def run(self, handler):  # pragma: no cover
         daemon_thread_pool_size = self.options["daemon_thread_pool_size"]
-        server = CherootWSGIServer(
+        server = Server(
             (self.host, self.port),
             handler,
             numthreads=daemon_thread_pool_size,
@@ -131,7 +127,7 @@ class CherootServer(bottle.ServerAdapter):
         if self.options["use_ssl"]:
             files = [self.options[name] or None for name in ("ssl_cert", "ssl_key", "ca_cert")]
             try:
-                server.ssl_adapter = BuiltinSSLAdapter(*files)
+                server.ssl_adapter = LazySSLAdapter(*files)
             except OSError as exp:
                 raise ValueError("cannot use server_cert %s, server_key %s and ca_cert %s: %s"
                                  % (*files, exp)) from exp
@@ -154,7 +150,9 @@ class CherootBackend:
                 hard_ssl_name_check=hard_ssl_name_check,
                 daemon_thread_pool_size=daemon_thread_pool_size,
             )
-            self.srv = adapter.run(limit_request_size(bottle.default_app()))
+            app = bottle.default_app()
+            app.default_error_handler = error_page
+            self.srv = adapter.run(limit_request_size(app))
         except OSError as exp:
             msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
             raise PortNotFree(msg) from exp
@@ -270,12 +268,17 @@ class HTTPDaemon:
                 pass
 
     def authenticate(self, endpoint):
-        """Refuse the current request with 401 if it does not carry the secret."""
-        if endpoint in self.PUBLIC_ENDPOINTS:
-            return
+        """Refuse the current request with 401 if it does not carry the secret.
+
+        The body is not read. The server drops it: see shinken/http_server.py.
+        """
         # raw(): the bytes of the header as they are, get_header() decodes them as UTF-8
         received = bottle.request.headers.raw(SECRET_HEADER, '').encode('latin-1')
-        if self.shared_secret and hmac.compare_digest(received, self.shared_secret.encode('ascii')):
+        accepted = bool(self.shared_secret) \
+            and hmac.compare_digest(received, self.shared_secret.encode('ascii'))
+        if accepted or self.allow_unauthenticated:
+            bottle.request.environ[TRUST_CLIENT]()
+        if accepted or endpoint in self.PUBLIC_ENDPOINTS:
             return
 
         if not self.shared_secret:
@@ -293,7 +296,6 @@ class HTTPDaemon:
             return
         if may_log:
             logger.warning("HTTP request %s from %s refused (401): %s", endpoint, client, problem)
-        discard_request_body(bottle.request.environ)
         raise bottle.HTTPError(401, "Shared secret required")
 
     def register(self, obj):
