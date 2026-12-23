@@ -27,7 +27,7 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 
-from queue import Queue
+from multiprocessing import Queue
 from shinken.worker import Worker
 from shinken.objects.service import Service
 from shinken.objects.host import Host
@@ -48,14 +48,14 @@ class TestTimeout(ShinkenTest):
 
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
 
-        # This test drives a worker synchronously in-process. Thread queues are
-        # sufficient for the result/control paths and avoid multiprocessing
-        # feeder threads that otherwise make this legacy test timing-sensitive.
+        # These queues connect a poller/reactionner with a worker
+        to_queue = Queue()
         from_queue = Queue()
-        control_queue = Queue()
+        for q in (to_queue, from_queue):
+            self.addCleanup(q.close)
 
         # This testscript plays the role of the reactionner.
-        w = Worker(1, Queue(), from_queue, 1)
+        w = Worker(1, to_queue, from_queue, 1)
         w.id = 1
         w.i_am_dying = False
 
@@ -72,29 +72,30 @@ class TestTimeout(ShinkenTest):
         n.module_type = "fork"
         nn = n.copy_shell()
 
-        # Exercise the same launch/finish path as Worker.work(), but seed the
-        # in-process worker directly instead of relying on queue feeder timing.
-        w.checks = [nn]
+        # Send the job to the worker
+        to_queue.put(Message(id=0, type='Do', data=nn))
+
+        # Now we simulate the Worker's work() routine. We can't call it
+        # as w.work() because it is an endless loop
+        w.checks = []
+        w.s = to_queue
         w.returns_queue = from_queue
-        w.c = control_queue
-        deadline = time.monotonic() + n.timeout + 5
-        while w.checks and time.monotonic() < deadline:
+        launched = False
+        deadline = time.monotonic() + n.timeout + 10
+        while (w.checks or not launched) and time.monotonic() < deadline:
+            w.get_new_checks()
+            launched = launched or bool(w.checks)
             w.launch_new_checks()
             w.manage_finished_checks()
+            time.sleep(0.05)
 
         # The worker should have finished its job now, either correctly or
         # with a timeout.
-        o = from_queue.get(timeout=1)
+        o = from_queue.get(timeout=5)
 
         self.assertEqual('timeout', o.status)
         self.assertEqual(3, o.exit_status)
         self.assertLess(o.execution_time, n.timeout + 1)
-
-        # The legacy scheduler result boundary still normalizes byte payloads.
-        # Preserve that transport representation while this test bypasses the
-        # reactionner process and calls Scheduler.put_results() directly.
-        if isinstance(o.output, str):
-            o.output = o.output.encode('utf8')
 
         # Now look what the scheduler says to all this.
         self.sched.actions[n.id] = n
