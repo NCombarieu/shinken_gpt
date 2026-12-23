@@ -25,8 +25,10 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import os
+import resource
 import shlex
 import sys
+import threading
 import time
 
 from shinken_test import ShinkenTest, unittest, time_hacker
@@ -217,6 +219,82 @@ class TestAction(ShinkenTest):
         a.execute()
         self.wait_finished(a)
         self.assertEqual(a.output, "hooo")
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX only')
+class TestActionCollection(unittest.TestCase):
+    """The output of a command is read without ever blocking the worker."""
+
+    def setUp(self):
+        time_hacker.set_real_time()
+
+    def run_command(self, command, timeout=10, size=8192):
+        a = Action()
+        a.timeout = timeout
+        a.env = {}
+        a.command = command
+        # Longest time spent in one call: the worker runs nothing else meanwhile
+        self.longest_call = 0
+        self.start = time.monotonic()
+        a.execute()
+        while a.status == 'launched' and time.monotonic() - self.start < 30:
+            before = time.monotonic()
+            a.check_finished(size)
+            self.longest_call = max(self.longest_call, time.monotonic() - before)
+            time_hacker.original_time_sleep(a.wait_time)
+        self.duration = time.monotonic() - self.start
+        return a
+
+    def python(self, code):
+        return '%s -c %s' % (shlex.quote(sys.executable), shlex.quote(code))
+
+    def test_background_child_keeping_the_pipes(self):
+        threads = threading.active_count()
+        fds = len(os.listdir('/proc/self/fd'))
+        # The child of the command inherits its stdout and lives much longer
+        a = self.run_command("sh -c 'sleep 8 & echo OK started'")
+        self.assertEqual('done', a.status)
+        self.assertEqual(0, a.exit_status)
+        self.assertEqual('OK started', a.output)
+        self.assertLess(self.duration, 3)
+        self.assertLess(self.longest_call, 1)
+        self.assertEqual(threads, threading.active_count())
+        self.assertEqual(fds, len(os.listdir('/proc/self/fd')))
+
+    def test_timeout_with_a_child_out_of_the_process_group(self):
+        a = self.run_command('setsid sleep 8 & echo partial; sleep 30', timeout=1)
+        self.assertEqual('timeout', a.status)
+        self.assertEqual(3, a.exit_status)
+        self.assertEqual('partial', a.output)
+        self.assertLess(self.duration, 4)
+        self.assertLess(self.longest_call, 1.5)
+
+    def test_output_bigger_than_the_pipes_is_complete(self):
+        code = ("import sys\n"
+                "for i in range(3000):\n"
+                "    sys.stdout.write('out %06d %s\\n' % (i, 'x' * 100))\n"
+                "    sys.stderr.write('err %06d %s\\n' % (i, 'x' * 100))\n")
+        a = self.run_command(self.python(code), size=10 ** 6)
+        self.assertEqual('done', a.status)
+        lines = [a.output] + a.long_output.splitlines()
+        self.assertEqual(['out %06d %s' % (i, 'x' * 100) for i in range(3000)], lines)
+
+    def test_endless_output_is_bounded(self):
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        a = self.run_command("sh -c 'echo first line; yes'", timeout=2)
+        grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+        self.assertEqual('timeout', a.status)
+        self.assertLess(self.duration, 5)
+        self.assertLess(self.longest_call, 1.5)
+        self.assertLess(grown, 50 * 1024, 'memory grown by %d KB' % grown)
+        self.assertEqual('first line', a.output)
+        note = a.long_output.splitlines()[-1]
+        self.assertIn('output truncated', note)
+        self.assertLess(len(a.long_output), 8192 + 100)
+        # Nothing heavy is left on the object that goes back to the scheduler
+        for attribute, value in a.__dict__.items():
+            if isinstance(value, (str, bytes, bytearray)):
+                self.assertLess(len(value), 8192 + 100, attribute)
 
 
 if __name__ == '__main__':
