@@ -105,11 +105,12 @@ class Servicedependencies(Items):
         for hg_name in hg_names:
             hg = hostgroups.find_by_name(hg_name)
             if hg is None:
-                err = "ERROR: the servicedependecy got an unknown hostgroup_name '%s'" % hg_name
-                self.configuration_errors.append(err)
+                self.configuration_errors.append(
+                    "The servicedependency%s got an unknown hostgroup_name '%s'"
+                    % (self.get_source(sd), hg_name))
                 continue
             hnames = []
-            hnames.extend([m.strip() for m in hg.members])
+            hnames.extend([m.strip() for m in hg.get_hosts()])
             for hname in hnames:
                 for dep_sname in dep_snames:
                     for sname in snames:
@@ -131,11 +132,23 @@ class Servicedependencies(Items):
         servicedeps = list(self.items.keys())  # python3
         for id in servicedeps:
             sd = self.items[id]
+            srvdep_to_remove.append(id)
+            # The copies do not have its errors
+            self.report_errors_of(sd)
+            source = self.get_source(sd)
+            missing = [prop for prop in ('dependent_service_description', 'service_description')
+                       if not hasattr(sd, prop)]
+            if not hasattr(sd, 'host_name') and not hasattr(sd, 'hostgroup_name'):
+                missing.append('host_name')
+            if missing:
+                self.configuration_errors.append(
+                    "The servicedependency%s has no %s" % (source, ' nor '.join(missing)))
+                continue
+
             # Have we to explode the hostgroup into many service?
             if bool(getattr(sd, 'explode_hostgroup', 0)) and \
                hasattr(sd, 'hostgroup_name'):
                 self.explode_hostgroup(sd, hostgroups)
-                srvdep_to_remove.append(id)
                 continue
 
             # Get the list of all FATHER hosts and service deps
@@ -146,11 +159,11 @@ class Servicedependencies(Items):
                 for hg_name in hg_names:
                     hg = hostgroups.find_by_name(hg_name)
                     if hg is None:
-                        err = "ERROR: the servicedependecy got an" \
-                              " unknown hostgroup_name '%s'" % hg_name
-                        hg.configuration_errors.append(err)
+                        self.configuration_errors.append(
+                            "The servicedependency%s got an unknown hostgroup_name '%s'"
+                            % (source, hg_name))
                         continue
-                    hnames.extend([m.strip() for m in hg.members])
+                    hnames.extend([m.strip() for m in hg.get_hosts()])
 
             if not hasattr(sd, 'host_name'):
                 sd.host_name = ''
@@ -174,11 +187,11 @@ class Servicedependencies(Items):
                 for hg_name in hg_names:
                     hg = hostgroups.find_by_name(hg_name)
                     if hg is None:
-                        err = "ERROR: the servicedependecy got an " \
-                              "unknown dependent_hostgroup_name '%s'" % hg_name
-                        hg.configuration_errors.append(err)
+                        self.configuration_errors.append(
+                            "The servicedependency%s got an unknown dependent_hostgroup_name '%s'"
+                            % (source, hg_name))
                         continue
-                    dep_hnames.extend([m.strip() for m in hg.members])
+                    dep_hnames.extend([m.strip() for m in hg.get_hosts()])
 
             if not hasattr(sd, 'dependent_host_name'):
                 sd.dependent_host_name = getattr(sd, 'host_name', '')
@@ -191,6 +204,10 @@ class Servicedependencies(Items):
                 for dep_sname in dep_snames:
                     dep_couples.append((dep_hname.strip(), dep_sname.strip()))
 
+            if not dep_couples or not couples:
+                self.configuration_warnings.append(
+                    "The servicedependency%s is ignored, it matches no host" % source)
+
             # Create the new service deps from all of this.
             for (dep_hname, dep_sname) in dep_couples:  # the sons, like HTTP
                 for (hname, sname) in couples:  # the fathers, like MySQL
@@ -200,8 +217,6 @@ class Servicedependencies(Items):
                     new_sd.dependent_host_name = dep_hname
                     new_sd.dependent_service_description = dep_sname
                     self.add_item(new_sd)
-                # Ok so we can remove the old one
-                srvdep_to_remove.append(id)
 
         self.delete_servicesdep_by_id(srvdep_to_remove)
 
@@ -266,6 +281,12 @@ class Servicedependencies(Items):
             try:
                 tp_name = sd.dependency_period
                 tp = timeperiods.find_by_name(tp_name)
+                if tp is None and tp_name:
+                    err = "The servicedependency%s got an unknown dependency_period '%s'" % \
+                          (self.get_source(sd), tp_name)
+                    # The copies of one definition have the same error
+                    if err not in self.configuration_errors:
+                        self.configuration_errors.append(err)
                 sd.dependency_period = tp
             except AttributeError as exp:
                 logger.error("[servicedependency] fail to linkify by timeperiods: %s", exp)

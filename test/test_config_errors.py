@@ -170,5 +170,107 @@ define hostescalation{
         self.assert_refused('[realm::All]', "'default'", "'maybe'")
 
 
+class TestDependenciesErrors(ConfFromText):
+
+    HOSTS = """
+define host{
+    use                 gen-host
+    host_name           h1
+    hostgroups          full
+}
+define host{
+    use                 gen-host
+    host_name           h2
+    hostgroups          full
+}
+define hostgroup{
+    hostgroup_name      full
+}
+define hostgroup{
+    hostgroup_name      empty
+}
+define service{
+    use                 gen-service
+    host_name           h1,h2
+    service_description s1
+}
+define service{
+    use                 gen-service
+    host_name           h1,h2
+    service_description s2
+}
+"""
+
+    def load_dependency(self, kind, **props):
+        """Load a dependency, defined on the first line of test.cfg."""
+        self.load("define %sdependency{\n%s}\n" % (
+            kind, ''.join(" %s %s\n" % item for item in props.items())) + self.HOSTS)
+
+    def load_host(self, **props):
+        self.load_dependency('host', **dict({'host_name': 'h1', 'dependent_host_name': 'h2'},
+                                            **props))
+
+    def load_service(self, without=(), **props):
+        props = dict({'host_name': 'h1', 'service_description': 's1',
+                      'dependent_host_name': 'h2', 'dependent_service_description': 's2'},
+                     **props)
+        self.load_dependency('service', **{prop: value for (prop, value) in props.items()
+                                           if prop not in without})
+
+    def test_correct_dependencies(self):
+        self.load_host(dependency_period='24x7')
+        self.assert_correct()
+        self.assertIn('h1', self.names(
+            dep[0] for dep in self.conf.hosts.find_by_name('h2').act_depend_of))
+        self.load_service(dependency_period='24x7')
+        self.assert_correct()
+        s2 = self.conf.services.find_srv_by_name_and_hostname('h2', 's2')
+        self.assertIn('h1/s1', [dep[0].get_full_name() for dep in s2.act_depend_of])
+
+    def test_unknown_hostgroup(self):
+        for load, kind in ((self.load_host, 'hostdependency'),
+                           (self.load_service, 'servicedependency')):
+            for prop in ('hostgroup_name', 'dependent_hostgroup_name'):
+                load(**{prop: 'nope'})
+                self.assert_refused(kind, 'test.cfg:1', prop, "'nope'")
+        self.load_service(hostgroup_name='nope', explode_hostgroup=1)
+        self.assert_refused('servicedependency', 'test.cfg:1', 'hostgroup_name', "'nope'")
+
+    def test_empty_hostgroup(self):
+        """Not an error: the hosts of a group can come later."""
+        self.load_dependency('host', host_name='h1', dependent_hostgroup_name='empty')
+        self.assert_correct()
+        self.assertIn('matches no host', self.logs())
+        self.load_service(without=['dependent_host_name', 'host_name'], hostgroup_name='empty')
+        self.assert_correct()
+        self.assertIn('matches no host', self.logs())
+
+    def test_missing_fields(self):
+        self.load_dependency('host', host_name='h1')
+        self.assert_refused('hostdependency', 'test.cfg:1', 'no dependent_host_name')
+        self.load_dependency('host', dependent_host_name='h1')
+        self.assert_refused('hostdependency', 'test.cfg:1', 'no host_name')
+        for prop in ('service_description', 'dependent_service_description', 'host_name'):
+            self.load_service(without=[prop])
+            self.assert_refused('servicedependency', 'test.cfg:1', 'no ' + prop)
+
+    def test_missing_dependent_host(self):
+        """The service depends on another one of the same host."""
+        self.load_service(without=['dependent_host_name'], host_name='h1,h2')
+        self.assert_correct()
+
+    def test_wrong_values(self):
+        for load, kind in ((self.load_host, 'hostdependency'),
+                           (self.load_service, 'servicedependency')):
+            load(dependency_period='nope')
+            self.assert_refused(kind, 'test.cfg:1', 'dependency_period', "'nope'")
+            load(inherits_parent='maybe')
+            self.assert_refused(kind, 'test.cfg:1', 'inherits_parent', "'maybe'")
+
+    def test_unknown_host(self):
+        self.load_host(host_name='nope')
+        self.assert_refused('host dependency', 'test.cfg:1', 'host_name', "'nope'")
+
+
 if __name__ == '__main__':
     unittest.main()
