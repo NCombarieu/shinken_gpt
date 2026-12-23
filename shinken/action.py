@@ -57,6 +57,9 @@ MAX_KEPT_OUTPUT = 1024 * 1024
 # output open: "exec > >(tee log)" in bash gives the last lines to a tee that
 # ends some milliseconds after the command
 OUTPUT_GRACE = 1
+# The machine or the poller has no more descriptors, processes or memory: these errors tell
+# nothing about the command
+SHORTAGES = (errno.EMFILE, errno.ENFILE, errno.EAGAIN, errno.ENOMEM)
 
 
 class __Action(object):
@@ -307,13 +310,16 @@ if os.name != 'nt':
                 if exp.errno == errno.ENOEXEC and not force_shell:
                     # A script without a shebang: a shell can run it
                     return self.execute__(True)
+                if exp.errno in SHORTAGES:
+                    logger.debug("Cannot launch the command of the action %s now: %s",
+                                 self.id, exp)
+                    self.abort(str(exp))
+                    return 'shortage'
                 # The error gives the name of the program. The arguments can be
                 # passwords: not for everybody who reads the logs
                 logger.error("Fail launching the command of the action %s: %s", self.id, exp)
                 logger.debug("The command of the action %s is: %s", self.id, self.command)
                 self.abort(str(exp), exit_status=2)
-                if exp.errno == 24:
-                    return 'toomanyopenfiles'
             except ValueError as exp:
                 # NUL byte or lone surrogate in the command or its environment
                 logger.error("Fail launching the command of the action %s: %s", self.id, exp)

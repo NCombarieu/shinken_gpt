@@ -118,7 +118,12 @@ class TestLogsWithoutSecrets(unittest.TestCase):
         worker.checks = [a]
         with mock.patch('shinken.action.subprocess.Popen',
                         side_effect=OSError(24, 'Too many open files')):
+            # It tries again later, then gives up
             worker.launch_new_checks()
+            self.assertFalse(worker.i_am_dying)
+            with mock.patch('shinken.worker.MAX_SHORTAGE', 0):
+                worker.last_try -= 1
+                worker.launch_new_checks()
         self.assertTrue(worker.i_am_dying)
         self.assertIn('Too many open files, action 13', self.records.text())
         self.assertNotIn(PASSWORD, self.records.text(logging.INFO))
