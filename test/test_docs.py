@@ -58,8 +58,6 @@ KNOWN_USES = {
     "vrml_image": {"objects/hostextinfo.py"},
     # Changed by duplicate_foreach, then nothing reads it
     "aggregation": {"objects/service.py"},
-    # Only written in the log
-    "min_workers": {"shinken/satellite.py"},
     # The options below are only read for some of the daemons
     "manage_arbiters": {
         "daemons/arbiterdaemon.py", "shinken/dispatcher.py", "objects/config.py"},

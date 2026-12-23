@@ -301,7 +301,7 @@ class TestMaintenanceConfiguration(MaintenanceTest):
                 self.load_with(directives, directives)
                 for name in ('host::h', 'service::h/s'):
                     self.assertRegex(self.logs(), r'WARNING.*\[%s\] maintenance_checks_enabled '
-                                                  r'is set without a valid' % name)
+                                                  r'is ignored without' % name)
                 self.sched.schedule()
                 for item in self.items:
                     self.assertTrue(item.is_in_checking())

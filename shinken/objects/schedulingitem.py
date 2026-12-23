@@ -1467,15 +1467,11 @@ class SchedulingItem(Item):
         self.set_maintenance_state(False)
 
     def warn_maintenance_check_problems(self):
-        """Say, when the configuration is checked, what is missing for the maintenance checks."""
-        if not self.maintenance_checks_enabled:
-            return
-        command = self.maintenance_check_command
-        if not command or not command.is_valid():
-            logger.warning("[%s::%s] maintenance_checks_enabled is set without a valid "
-                           "maintenance_check_command: there is no maintenance check",
-                           self.my_type, self.get_full_name())
-        elif self.maintenance_check_interval <= 0:
+        """Say, when the configuration is checked, what is missing for the maintenance checks.
+
+        Items.linkify_optional_commands already told of a missing command, and disabled them.
+        """
+        if self.maintenance_checks_enabled and self.maintenance_check_interval <= 0:
             logger.warning("[%s::%s] maintenance_check_interval is not set: "
                            "the maintenance check is launched every 5 minutes",
                            self.my_type, self.get_full_name())
