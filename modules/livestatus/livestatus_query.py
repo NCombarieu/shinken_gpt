@@ -150,9 +150,9 @@ class LiveStatusQuery(object):
         to say service_state instead of state"""
         bygroupmatch = re.compile(r'(\w+)by.*group').search(self.table)
         if bygroupmatch:
-            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, count=1)
         else:
-            return re.sub(re.sub('s$', '', self.table) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', self.table) + '_', '', column, count=1)
 
     def parse_input(self, data):
         """Parse the lines of a livestatus request.

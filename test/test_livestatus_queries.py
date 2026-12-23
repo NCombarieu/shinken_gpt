@@ -15,6 +15,7 @@ import itertools
 import json
 import re
 import time
+import warnings
 from unittest import mock
 
 from shinken_modules import LivestatusTest
@@ -226,6 +227,13 @@ class TestAnswers(QueryTest):
         for permutation in itertools.permutations(headers):
             self.assertEqual('name\ntest_host_0\n',
                              self.ask('GET hosts\n%s\n' % '\n'.join(permutation)))
+
+    def test_name_of_the_table_in_a_column(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', DeprecationWarning)
+            for table in ('hosts', 'hostsbygroup'):
+                self.assertIn('test_host_0', self.names(
+                    'GET %s\nColumns: host_name\nFilter: host_state = 0\n' % table))
 
     def test_separators(self):
         self.assertEqual('test_host_0,0|test_router_0,0\n', self.ask(

@@ -261,9 +261,9 @@ class LiveStatusQueryMetainfo(object):
         to say service_state instead of state"""
         bygroupmatch = re.compile(r'(\w+)by.*group').search(self.table)
         if bygroupmatch:
-            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, count=1)
         else:
-            return re.sub(re.sub('s$', '', self.table) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', self.table) + '_', '', column, count=1)
 
     def is_a_closed_chapter(self):
         """Whether the query only asks for log lines of the past."""
