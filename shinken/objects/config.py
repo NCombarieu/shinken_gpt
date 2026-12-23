@@ -2303,8 +2303,8 @@ class Config(Item):
         nb_elements_all_realms = 0
         for r in self.realms:
             # print "Load balancing realm", r.get_name()
-            no_spare_schedulers = [s for s in r.schedulers if not s.spare]
-            nb_schedulers = len(no_spare_schedulers)
+            nominal_schedulers = r.get_nominal_schedulers()
+            nb_schedulers = len(nominal_schedulers)
 
             # Maybe there is no scheduler in the realm, it's can be a
             # big problem if there are elements in packs
@@ -2322,7 +2322,7 @@ class Config(Item):
                 r.packs = []  # Dumb pack
                 continue
 
-            r.packs = self.spread_packs(r, no_spare_schedulers)
+            r.packs = self.spread_packs(r, nominal_schedulers)
         logger.info("Total number of hosts : %d",
                     nb_elements_all_realms)
         if len(self.hosts) != nb_elements_all_realms:

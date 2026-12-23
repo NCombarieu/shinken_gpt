@@ -89,6 +89,11 @@ class Dispatcher:
             # if a satellite already got it or not :)
             cfg.push_flavor = 0
 
+        # Configuration id -> the scheduler that it was made for: its weight, its retention
+        self.nominal_schedulers = {}
+        for r in self.realms:
+            self.nominal_schedulers.update(zip(sorted(r.confs), r.get_nominal_schedulers()))
+
         # Add satellites in the good lists
         self.elements.extend(self.schedulers)
 
@@ -469,6 +474,7 @@ class Dispatcher:
     def sort_schedulers_for_conf(self, scheds, conf):
         keep_spares = self.arbiter is not None and self.arbiter.spare
         scheds.sort(key=lambda s: (keep_spares or not s.spare, conf.id in s.managed_confs,
+                                   s is self.nominal_schedulers.get(conf.id),
                                    not s.managed_confs))
 
 
@@ -479,6 +485,14 @@ class Dispatcher:
         return any(cfg.id in sched.managed_confs and cfg is not conf and not cfg.is_assigned
                    and sched in self.get_scheduler_ordered_list(r)
                    for r in self.realms for cfg in r.confs.values())
+
+
+    # The order in which the configurations look for a scheduler: first the ones whose own
+    # scheduler is there, then the ones that nobody runs
+    def sort_confs_to_dispatch(self, confs):
+        confs.sort(key=lambda conf: (
+            not self.nominal_schedulers[conf.id].is_available(),
+            any(conf.id in s.managed_confs for s in self.schedulers)))
 
 
     # Another scheduler runs this configuration, like a spare that is not needed any
@@ -540,9 +554,7 @@ class Dispatcher:
 
             for r in self.realms:
                 conf_to_dispatch = [cfg for cfg in r.confs.values() if not cfg.is_assigned]
-                # The free schedulers are first for the ones that nobody runs
-                conf_to_dispatch.sort(key=lambda cfg: any(cfg.id in s.managed_confs
-                                                          for s in self.schedulers))
+                self.sort_confs_to_dispatch(conf_to_dispatch)
                 nb_conf = len(conf_to_dispatch)
                 if nb_conf > 0:
                     log_attempt("Dispatching Realm %s", r.get_name())

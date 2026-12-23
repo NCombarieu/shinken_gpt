@@ -19,7 +19,7 @@
 
 import unittest
 
-from fake_satellites import (ARBITERS, CONTACT, REFUSED, SATELLITES, TIMEOUT, FakeDaemon,
+from fake_satellites import (ARBITERS, CONTACT, HOSTS, REFUSED, SATELLITES, TIMEOUT, FakeDaemon,
                              FakeSatellitesTest, daemon)
 
 from shinken.dispatcher import Dispatcher
@@ -292,10 +292,38 @@ class TestConfigurationsThatRun(FakeSatellitesTest):
                 ([2, 1, 0, '-', '-'], [2, 1, 0, '-', '-'])):
             self.check('arbiter-master', before, after)
 
+    def test_all_the_machines_restart(self):
+        """One of them does not come back. Each scheduler can have its own retention file: the
+        other ones need the hosts that they had"""
+        self.tick(5)
+        before = [next(iter(self.daemons[name].managed), None) for name in self.names]
+        self.assertEqual([0, 1, 2], sorted(before[:3]))
+        for dead in range(3):
+            for arbiter in ('arbiter-master', 'arbiter-spare'):
+                managed = ['-'] * 3 + [None] * 2
+                managed[dead] = None
+                after = [cfg_id if i != dead and i < 3 else '-' for i, cfg_id in enumerate(before)]
+                self.check(arbiter, managed, after)
+
     def test_scheduler_that_refuses_its_configuration(self):
         """The others must not lose theirs"""
         self.daemons['scheduler-2'].answers['put_conf'] = HTTPException('error 500')
         self.check('arbiter-master', [0, 1, 2, None, None], [0, 1, 2, '-', '-'])
+
+
+class TestWeightOfSchedulers(FakeSatellitesTest):
+
+    objects = (HOSTS + CONTACT + ARBITERS + SATELLITES
+               + ''.join(daemon('scheduler', 'scheduler-%d' % i, 7768, weight=weight)
+                         for i, weight in enumerate((0, 1, 3))))
+
+    def test_each_one_has_the_hosts_of_its_weight(self):
+        self.tick(3)
+        for start in (lambda: None, lambda: self.start_arbiter('arbiter-master')):
+            start()
+            self.tick(3)
+            self.assertEqual([0, 1, 3], [len(self.link('scheduler-%d' % i).conf.hosts)
+                                         for i in range(3)])
 
 
 class TestSpareSchedulerOfSeveralRealms(FakeSatellitesTest):
