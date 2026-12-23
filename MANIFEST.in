@@ -19,4 +19,4 @@ recursive-include test *.py *.cfg *.txt *.json *.ini *.sh
 prune etc/certs
 prune etc/ssh_keys
 include etc/certs/README.md etc/ssh_keys/README.md
-global-exclude *.py[cod] __pycache__ *~ *.pid *.key *.pem
+global-exclude *.py[cod] __pycache__ *~ *.pid *.key *.pem shared_secret

@@ -98,7 +98,7 @@ jobs:
         run: docker run --rm -i docker.io/hadolint/hadolint:v2.12.0 < Containerfile
       - name: Lint shell scripts
         run: >-
-          shellcheck -S warning containers/entrypoint.sh integration/podman-lab.sh
+          shellcheck -S warning containers/entrypoint.sh integration/podman-lab.sh deploy/gen-certs.sh
           plugins-local/check_example.sh integration/e2e/plugins/check_state.sh
 
   compatibility-tests:
@@ -197,14 +197,16 @@ jobs:
           python -m pip install .
       - name: Run the end-to-end smoke test
         run: python integration/e2e_smoke.py --installed --workdir "$RUNNER_TEMP/e2e"
+      - name: Run it again over TLS
+        run: python integration/e2e_smoke.py --installed --tls --workdir "$RUNNER_TEMP/e2e-tls"
       - name: Upload e2e logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs-${{ matrix.python-version }}
           path: |
-            ${{ runner.temp }}/e2e/log
-            ${{ runner.temp }}/e2e/out
-            ${{ runner.temp }}/e2e/etc
+            ${{ runner.temp }}/e2e*/log
+            ${{ runner.temp }}/e2e*/out
+            ${{ runner.temp }}/e2e*/etc
           if-no-files-found: warn
           retention-days: 7

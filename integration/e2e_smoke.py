@@ -32,6 +32,7 @@ import os
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -65,6 +66,7 @@ class Smoke:
         self.procs: dict[str, subprocess.Popen] = {}
         self.results: list[tuple[str, bool, str]] = []
         self.sink = None
+        self.tls: ssl.SSLContext | None = None
 
     # ------------------------------------------------------------------ setup
     def render(self):
@@ -77,7 +79,18 @@ class Smoke:
             "@LIBEXEC@": str(ROOT / "libexec"),
             "@PLUGINS@": str(E2E / "plugins"),
             "@SMTP_PORT@": str(self.sink.port),
+            "@TLS@": "use_ssl=0",
+            "@USE_SSL@": "1" if self.args.tls else "0",
         }
+        if self.args.tls:
+            certs = self.work / "certs"
+            certs.mkdir()
+            subprocess.run([str(ROOT / "deploy" / "gen-certs.sh"), "-d", str(certs)],
+                           check=True, stdout=subprocess.DEVNULL)
+            self.tls = ssl.create_default_context(cafile=str(certs / "ca.pem"))
+            values["@TLS@"] = "\n".join([
+                "use_ssl=1", "ca_cert=%s/ca.pem" % certs, "server_cert=%s/server.cert" % certs,
+                "server_key=%s/server.key" % certs])
         for name, port in self.ports.items():
             values["@PORT_%s@" % name.upper()] = str(port)
 
@@ -174,17 +187,19 @@ class Smoke:
             time.sleep(interval)
         return last
 
+    def url(self, role, path):
+        return "%s://127.0.0.1:%d/%s" % ("https" if self.tls else "http", self.ports[role], path)
+
     def ping(self, role):
-        url = "http://127.0.0.1:%d/ping" % self.ports[role]
-        with urllib.request.urlopen(url, timeout=3) as resp:
+        with urllib.request.urlopen(self.url(role, "ping"), timeout=3, context=self.tls) as resp:
             return b"pong" in resp.read()
 
     def http_status(self, role, path, secret=None):
-        request = urllib.request.Request("http://127.0.0.1:%d/%s" % (self.ports[role], path))
+        request = urllib.request.Request(self.url(role, path))
         if secret:
             request.add_header("X-Shinken-Token", secret)
         try:
-            with urllib.request.urlopen(request, timeout=10) as resp:
+            with urllib.request.urlopen(request, timeout=10, context=self.tls) as resp:
                 return resp.status
         except urllib.error.HTTPError as exp:
             return exp.code
@@ -408,6 +423,9 @@ def main(argv=None):
     parser.add_argument("--modules-dir", help="Shinken modules directory (default: modules/)")
     parser.add_argument("--installed", action="store_true",
                         help="Run the shinken-* commands from PATH instead of bin/")
+    parser.add_argument("--tls", action="store_true",
+                        help="The daemons talk over HTTPS, with certificates made by "
+                             "deploy/gen-certs.sh and fully verified")
     parser.add_argument("--timeout", type=int, default=90,
                         help="Timeout of each wait, in seconds (default 90)")
     parser.add_argument("--keep", action="store_true", help="Keep the workdir on success")
