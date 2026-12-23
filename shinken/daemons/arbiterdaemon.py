@@ -762,15 +762,24 @@ class Arbiter(Daemon):
         self.last_master_speack = time.monotonic()
         logger.info("I'll wait master for %d seconds", self.get_master_timeout())
 
+        now = time.monotonic()
         while not self.interrupted:
+            last_turn = now
             self.handleRequests(1.0)
             if self.new_conf:
                 self.setup_new_conf()
 
             self.show_waiting()
 
+            # Maybe we were frozen, with our machine for example: we could not hear the master,
+            # and it takes some time before it calls us again
+            now = time.monotonic()
+            if now - last_turn > 2:
+                absence = now - last_turn - 1
+                self.last_master_speack = min(now, self.last_master_speack + absence)
+
             # Now check if master is dead or not. It calls do_not_run while it leads
-            if time.monotonic() - self.last_master_speack > self.get_master_timeout():
+            if now - self.last_master_speack > self.get_master_timeout():
                 logger.info("Arbiter Master is dead. The arbiter %s take the lead",
                             self.me.get_name())
                 for arb in self.conf.arbiters:

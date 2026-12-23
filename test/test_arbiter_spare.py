@@ -132,6 +132,35 @@ class TestArbiterSpare(FakeSatellitesTest):
         speaks = [(date, spare.interface.do_not_run) for date in range(10, 101, 10)]
         self.assertEqual(130, self.wait_master(spare, *speaks))
 
+    def test_spare_that_was_frozen(self):
+        """With its machine for example. It could not hear the master, that works"""
+        for freeze in (10, 29, 45, 600):
+            for back in (1, 25):
+                with self.subTest(freeze=freeze, back=back):
+                    spare = self.get_waiting_spare()
+                    wakes_up = 20 + freeze
+                    speaks = [(date, spare.interface.do_not_run)
+                              for date in (*range(1, 20), wakes_up + back, wakes_up + back + 20)]
+                    self.assertAlmostEqual(wakes_up + back + 20 + 30, self.wait_master(
+                        spare, (20, lambda f=freeze: time_hacker.time_warp(f)), *speaks), delta=2)
+
+    def test_master_that_dies_while_the_spare_is_frozen(self):
+        spare = self.get_waiting_spare()
+
+        def wake_up():
+            time_hacker.time_warp(100)
+            # Its last request was in the queue
+            spare.interface.do_not_run()
+        for event in (wake_up, lambda: time_hacker.time_warp(100)):
+            self.assertAlmostEqual(20 + 100 + 30, self.wait_master(
+                spare, (19, spare.interface.do_not_run), (20, event)), delta=2)
+
+    def test_slow_machine(self):
+        """It can still replace the master"""
+        spare = self.get_waiting_spare()
+        slow = [(date, lambda: time_hacker.time_warp(2)) for date in range(0, 600, 4)]
+        self.assertLessEqual(self.wait_master(spare, *slow), 95)
+
     def test_delays_of_the_new_configuration(self):
         for arb in self.arbiter_conf.arbiters:
             arb.check_interval = 60
