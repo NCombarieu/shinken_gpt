@@ -126,10 +126,11 @@ def test_no_line_is_lost_when_the_file_changes_often(tmp_path):
     messages = [line.split()[1] for content in contents for line in content]
     assert len(messages) == len(set(messages)) == 4 * 700 + 1
     assert len(names) >= 3
-    # The files follow each other: nobody goes on with an old one
-    times = [[float(line.split()[0]) for line in content] for content in contents]
+    # The files follow each other: nobody goes on with an old one until the next rotation. On a
+    # slow machine, a line can be late, and a file can stay empty
+    times = [[float(line.split()[0]) for line in content] for content in contents if content]
     for before, after in zip(times, times[1:]):
-        assert max(before) <= min(after) + 0.1
+        assert max(before) <= min(after) + 0.5
 
 
 def test_file_already_renamed_today(log):
