@@ -15,7 +15,7 @@ renotifiés.
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | résultat des checks en cours d'exécution ; le suivant vient à l'heure normale, un intervalle plus tard au maximum |
 | acquittements, commentaires, downtimes des hôtes et services | event handlers que le reactionner n'a pas encore pris (ils ne sont pas lancés) |
 | downtimes des contacts | |
-| historique de flapping, notifications en cours | |
+| historique de flapping, notifications en cours. Un message confié au reactionner dans les deux secondes avant l'arrêt du scheduler part une seconde fois, une minute après son retour | |
 | réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
 | réglages globaux changés par une commande externe : `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS`… (voir ci-dessous) | |
 
