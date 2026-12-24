@@ -179,8 +179,10 @@ class Connection(HTTPConnection):
             return self.drop_input()
         except _NOT_YET:
             return time.monotonic() < self.deadline
-        except ssl.SSLEOFError:
-            pass  # It has left, like a port scanner or a TCP probe
+        except (ssl.SSLEOFError, ssl.SSLZeroReturnError):
+            # It has left, like a port scanner or a TCP probe. Python 3.11.2 (Debian 12) raises
+            # the second error for both ways to leave: with a TLS goodbye, or without
+            pass
         except ssl.SSLError as exp:
             self.server.log_refused_handshake(self.remote_addr, exp.reason)
         except OSError:
