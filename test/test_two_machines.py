@@ -175,6 +175,18 @@ class TestSilentSchedulers(FakeSatellitesTest):
         self.tick(65)
         self.assertTrue(self.dispatcher.can_give_all_confs())
 
+    def test_realm_without_hosts(self):
+        """Nobody needs its scheduler"""
+        realms = "define realm{\n realm_name %s\n%s}\n"
+        self.reload(self.objects + realms % ('All', ' default 1\n realm_members Empty\n')
+                    + realms % ('Empty', '')
+                    + daemon('scheduler', 'scheduler-5', 7768, realm='Empty'))
+        for name in ('scheduler-4', 'scheduler-5'):
+            self.daemons[name].error = TIMEOUT
+        self.tick(65)
+        self.assertNotIn(None, [self.link('scheduler-%d' % i).conf for i in (1, 2, 3)])
+        self.assertTrue(self.dispatcher.can_give_all_confs())
+
     def test_first_dispatch_does_not_wait_for_ever(self):
         """Each silent scheduler is only asked once before it"""
         for name in ('scheduler-1', 'scheduler-2', 'scheduler-3'):

@@ -330,7 +330,7 @@ Shinken ChangeLog
         Fix: l'arbiter de secours ne prend plus la main pendant un long tour de boucle du
              maître : il lui demande d'abord s'il travaille encore (appel HTTP /is_leading).
              Il doit donc joindre le port de l'arbiter maître. Il prend quand même la main si
-             le maître ne joint plus aucun scheduler pour une partie des hôtes.
+             le maître ne joint ni lui, ni aucun scheduler pour une partie des hôtes.
         Fix: quand une machine entière ne répond plus, la seconde reprend tout le travail.
         Enh: un daemon qui refuse le secret partagé de l'arbiter est déclaré mort, et son
              secours prend sa place.

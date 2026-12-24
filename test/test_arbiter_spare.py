@@ -24,7 +24,8 @@ import time
 import unittest
 from unittest import mock
 
-from fake_satellites import REFUSED, TIMEOUT, FakeSatellitesTest
+from fake_satellites import (ARBITERS, CONTACT, HOSTS, REFUSED, SATELLITES, TIMEOUT,
+                             FakeSatellitesTest, daemon)
 from shinken_test import time_hacker
 
 from shinken.daemons.arbiterdaemon import Arbiter
@@ -229,6 +230,7 @@ class TestArbiterSpare(FakeSatellitesTest):
         master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
         self.log.load_obj(self.sched)
         master.is_master = True
+        master.conf = self.arbiter_conf
         master.dispatcher = self.dispatcher
 
         def leads():
@@ -494,6 +496,104 @@ class TestArbiterSpare(FakeSatellitesTest):
                 self.shift = 600
                 time_hacker.time_warp(600)
             self.assertEqual(630, self.wait_master(spare, (20, set_time)))
+
+
+class TestLongTurnOfTheMaster(FakeSatellitesTest):
+    """scheduler-1 takes its configuration slowly. The scheduler of another site has been lost for
+    days, and nobody can replace it: this is not a reason for the spare arbiter to lead"""
+
+    objects = (HOSTS + CONTACT + ARBITERS + SATELLITES + daemon('scheduler', 'scheduler-1', 7768)
+               + daemon('scheduler', 'scheduler-2', 7768, realm='Site2') + '''
+define realm{
+    realm_name      All
+    realm_members   Site2
+    default         1
+}
+define realm{
+    realm_name      Site2
+}
+define host{
+    use             gen-host
+    host_name       far
+    realm           Site2
+}
+''')
+
+    def setUp(self):
+        super().setUp()
+        for link in self.links():
+            link.check_interval, link.max_check_attempts = 10, 3
+        self.master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        self.log.load_obj(self.sched)
+        self.master.is_master = True
+        self.master.conf = self.arbiter_conf
+        self.master.modules_manager = mock.Mock(instances=[])
+        self.master.modules_manager.get_external_from_queues.return_value = []
+        # The last time when the spare arbiter heard the master, and the answers that it got
+        self.heard = time.time()
+        self.answers = []
+        self.slow_down('scheduler-2', 3, error=TIMEOUT)
+
+    def wait(self, seconds):
+        for _ in range(seconds):
+            time_hacker.time_warp(1)
+            if time.time() - self.heard > 30:
+                self.answers.append(self.master.interface.is_leading())
+                self.heard = time.time()
+
+    def slow_down(self, name, seconds, slow_path=None, error=None):
+        """This daemon needs some seconds for this request, or for all of them"""
+        real = self.daemons[name].answer
+
+        def answer(path, args):
+            if slow_path in (None, path):
+                self.wait(seconds)
+            if error:
+                raise error
+            if path == 'do_not_run':
+                self.heard = time.time()
+            return real(path, args)
+        self.daemons[name].answer = answer
+
+    def run_master(self):
+        """40 turns. scheduler-1 restarts in the middle"""
+        turns = []
+        handle_requests = self.master.handleRequests
+
+        def wait_requests(timeout, socks=None):
+            self.wait(1)
+            turns.append(1)
+            if len(turns) == 20:
+                self.daemons['scheduler-1'].managed = {}
+            self.master.interrupted = len(turns) == 40
+            return handle_requests(0)
+        with mock.patch.object(self.master, 'handleRequests', wait_requests):
+            self.master.run()
+        self.assertEqual(2, len(self.daemons['scheduler-1'].confs))
+
+    def test_slow_scheduler(self):
+        """The delay of the spare arbiter can also end just after the long turn: the master checks
+        the daemons again before it calls it"""
+        for seconds in (*range(26, 33), 50, 100):
+            with self.subTest(seconds=seconds):
+                self.setUp()
+                self.slow_down('arbiter-spare', 0)
+                self.slow_down('scheduler-1', seconds, 'put_conf')
+                self.run_master()
+                self.assertEqual({True}, set(self.answers))
+
+    def test_slow_spare_arbiter(self):
+        """It gets the new configuration after the reload of the master"""
+        self.heard -= 20
+        self.slow_down('arbiter-spare', 20, 'put_conf')
+        self.run_master()
+        self.assertEqual({True}, set(self.answers))
+
+    def test_spare_arbiter_that_the_master_does_not_reach(self):
+        """The master is maybe cut from scheduler-2 too"""
+        self.slow_down('arbiter-spare', 3, error=TIMEOUT)
+        self.run_master()
+        self.assertFalse(self.answers[0])
 
 
 if __name__ == '__main__':
