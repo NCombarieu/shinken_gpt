@@ -274,13 +274,16 @@ Shinken ChangeLog
         Fix: un résultat passif daté dans le futur ne bloque plus les suivants ; les
              résultats reçus juste avant un rechargement ou un arrêt ne sont plus perdus.
         Fix: plusieurs résultats passifs du même objet, reçus avant que le scheduler ne les
-             lise, sont tous traités. Seul le dernier l'était : un service volatil perdait des
-             événements, et une panne suivie aussitôt de sa fin ne laissait aucune trace.
+             lise, sont tous traités, ceux des hôtes d'abord, avant l'envoi des messages. Seul le
+             dernier l'était : un service volatil perdait des événements, et une panne suivie
+             aussitôt de sa fin ne laissait aucune trace.
+        Fix: un hôte seulement passif n'est plus jamais vérifié par le poller quand l'un de ses
+             services est en panne. Il pouvait passer DOWN à tort.
         Fix: un résultat passif n'est plus remplacé par celui du poller arrivé au même moment ;
              un check forcé juste après un résultat passif est lancé ; PROCESS_SERVICE_OUTPUT et
              PROCESS_HOST_OUTPUT gardent l'état du résultat qui précède.
         Fix: les commandes écrites dans nagios.cmd pendant l'arrêt ou le rechargement de
-             l'arbiter ne sont plus perdues.
+             l'arbiter ne sont plus perdues, même une rafale de plusieurs milliers.
         Fix: un check prévu trop loin par une machine dont l'horloge était fausse est planifié
              de nouveau au chargement de la rétention. Avant, plus aucun check ne partait jusqu'à
              cette date. Un check planifié à la main au-delà d'un intervalle est donc lancé plus
