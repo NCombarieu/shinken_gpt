@@ -195,6 +195,20 @@ casse). Plusieurs `Filter:` se combinent en ET ; `Or: 2` combine les deux
 derniers en OU, `And: 2` en ET, `Negate:` inverse le dernier. `StatsAnd`,
 `StatsOr` et `StatsNegate` font la même chose avec les `Stats:`.
 
+Pour une colonne qui est une liste (`contacts`, `groups`, `parents`…), `>=` veut dire
+« contient », `<` « ne contient pas », et `=` sans valeur « liste vide ».
+
+Pour chercher une variable personnalisée, donnez son nom en majuscules et sans `_`, puis la
+valeur. Une variable absente compte comme vide :
+
+```
+GET hosts
+Columns: name
+Filter: custom_variables = SITE Lyon
+```
+
+(`host_custom_variables` dans la table `services`.)
+
 Une expression régulière est limitée à 2 048 caractères. Dans l'image, une
 requête s'arrête aussi après 10 secondes de recherche. Hors conteneur, cette
 seconde limite demande le paquet Python `regex`
@@ -210,6 +224,8 @@ la commande à lancer.
 - `Limit: 0` ne renvoie aucune ligne. Pour les avoir toutes, n'envoyez pas `Limit:`.
 - Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur : des clients
   comme Multisite en demandent, et ont besoin des autres colonnes.
+- En JSON, `custom_variables` est une liste de paires `["SITE", "Lyon"]` ; d'autres moteurs
+  donnent un objet. `custom_variable_names` et `custom_variable_values` sont les mêmes partout.
 - Une attente (`WaitCondition`) sans `WaitTimeout` s'arrête, sans réponse, dès
   que le client ferme son envoi, ce que fait `nc -N`. Ajoutez
   `WaitTimeout: <millisecondes>`.

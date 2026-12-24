@@ -702,7 +702,9 @@ class LiveStatusQuery(object):
         condition. A "!" before the operator negates it.
         """
         column = self.get_column(attribute)
-        if column.datatype == list:
+        if attribute.endswith('custom_variables'):
+            matches = self.make_custom_variable_matcher(operator.lstrip('!'), attribute, reference)
+        elif column.datatype == list:
             matches = self.make_list_matcher(operator.lstrip('!'), reference)
         else:
             matches = self.make_value_matcher(operator.lstrip('!'), attribute, reference)
@@ -715,6 +717,18 @@ class LiveStatusQuery(object):
                 # The value has not the type of the column
                 return matches(column.default) != negated
         return accept
+
+    def make_custom_variable_matcher(self, operator, attribute, reference):
+        """The reference is "NAME value". A variable that an object does not have is empty."""
+        name, _, reference = reference.partition(' ')
+        matches = self.make_value_matcher(operator, attribute, reference)
+        separator = self.response.separators.pipe
+
+        def variable_matches(variables):
+            pairs = (variable.split(separator, 1) if isinstance(variable, str) else variable
+                     for variable in variables)
+            return matches(next((str(value) for key, value in pairs if key == name), ''))
+        return variable_matches
 
     def make_value_matcher(self, operator, attribute, reference):
         if operator in ('~', '~~'):

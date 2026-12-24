@@ -188,6 +188,27 @@ class TestThruk(ClientsTest):
             'GET services\nColumns: host_name service_description custom_variable_names '
             'custom_variable_values\nFilter: host_name = test_host_0\n'))
 
+    def test_search_a_custom_variable(self):
+        conditions = {
+            '= OSTYPE gnulinux': 1, '= OSTYPE GnuLinux': 0, '=~ OSTYPE GnuLinux': 1,
+            '~ OSTYPE ^gnu': 1, '~ OSTYPE ^linux': 0, '~~ OSTYPE ^GNU.*X$': 1,
+            '~ OSLICENSE linux': 0, '= ostype gnulinux': 0, '= OTHER gnulinux': 0,
+            '!= OSTYPE gnulinux': 0, '!= OSTYPE windows': 1, '!~~ OSTYPE GNU': 0,
+            '!= OSTYPE': 1, '= OSTYPE': 0, '= OTHER': 1, '~~ OTHER ^$': 1}
+        for condition, count in conditions.items():
+            for table, column in (('hosts', 'custom_variables'),
+                                  ('hostsbygroup', 'custom_variables'),
+                                  ('services', 'host_custom_variables')):
+                for output in ('csv', 'json', 'python'):
+                    with self.subTest(table=table, condition=condition, output=output):
+                        answer = self.ask('GET %s\nFilter: host_name = test_host_0\nFilter: %s %s\n'
+                                          'Columns: host_name\nOutputFormat: %s\n'
+                                          % (table, column, condition, output))
+                        self.assertEqual(count, min(1, answer.count('test_host_0')), answer)
+        for value, names in (('custvalue', [['test_ok_0']]), ('other', [])):
+            self.assertEqual(names, self.rows('GET services\nColumns: description\n'
+                                              'Filter: custom_variables = CUSTNAME %s\n' % value))
+
     def test_empty_stats(self):
         self.assertEqual('0;0;0\n', self.ask(
             'GET hosts\nFilter: has_been_checked = 10\nFilter: check_type = 10\n'
@@ -232,8 +253,8 @@ class TestNagVis(ClientsTest):
                     item.check_interval = interval
                     item.last_chk = int(time.time()) - age
                 for table in ('hosts', 'services'):
-                    value = self.rows('GET %s\nColumns: staleness\nFilter: host_name = test_host_0\n'
-                                      % table)[0][0]
+                    value = self.rows('GET %s\nColumns: staleness\n'
+                                      'Filter: host_name = test_host_0\n' % table)[0][0]
                     self.assertAlmostEqual(staleness, value, delta=0.1)
                 counts = [0, 1] if staleness > 1.5 else [1, 0]
                 self.assertIn(['up'] + counts, self.counts(
