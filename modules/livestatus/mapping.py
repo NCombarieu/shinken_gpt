@@ -193,6 +193,20 @@ def get_livestatus_full_name(item, req):
             return item.host_name
         pass
 
+
+def get_next_notification(item, req):
+    """The last notification of the current problem + the interval, 0 if none must follow.
+
+    An approximation: the broker does not know what the scheduler really planned.
+    """
+    if not (item.state_id and item.last_notification and item.notification_interval):
+        return 0
+    # The same for all the schedulers. The class of the item only has it in a scheduler
+    conf = next(iter(req.datamgr.rg.configs.values()), None)
+    return int(item.last_notification
+               + item.notification_interval * getattr(conf, 'interval_length', 60))
+
+
 # description (optional): no need to explain this
 # prop (optional): the property of the object. If this is missing, the key is the property
 # type (mandatory): int, float, string, list
@@ -561,7 +575,7 @@ livestatus_attribute_map = {
         },
         'next_notification': {
             'description': 'Time of the next notification (Unix timestamp)',
-            'function': lambda item, req: int(item.last_notification + item.notification_interval * item.__class__.interval_length),  # CONTROLME
+            'function': get_next_notification,
             'datatype': int,
         },
         'notes': {
@@ -1414,7 +1428,7 @@ livestatus_attribute_map = {
         },
         'next_notification': {
             'description': 'The time of the next notification (Unix timestamp)',
-            'function': lambda item, req: int(item.last_notification + item.notification_interval * item.__class__.interval_length),  # CONTROLME
+            'function': get_next_notification,
             'datatype': int,
         },
         'notes': {

@@ -452,6 +452,32 @@ class TestLivestatusTables(SmallConfigTest):
         self.assertEqual([[['TEAM', 'night']], ['TEAM'], ['night']],
                          self.values('contacts', columns, 'test_contact'))
 
+    def test_next_notification(self):
+        def dates():
+            return [self.rows('GET %s\nColumns: last_notification next_notification\n'
+                              'Filter: host_name = test_host_0\nLimit: 1\n' % table)[0]
+                    for table in ('hosts', 'hostsbygroup', 'services')]
+        # Only the scheduler has the global parameters in its classes, a real broker does not
+        for item in (self.host, self.svc):
+            cls = item.__class__
+            self.addCleanup(setattr, cls, 'interval_length', cls.interval_length)
+        self.checks(1, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        self.assertEqual([[0, 0]] * 3, dates())
+        self.checks(3, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        for item in (self.host, self.svc):
+            item.notification_interval = 30
+            del item.__class__.interval_length
+        self.host.last_notification = self.svc.last_notification = 1000000000
+        self.sched.get_and_register_status_brok(self.host)
+        self.sched.get_and_register_status_brok(self.svc)
+        self.update_broker()
+        self.assertEqual([[1000000000, 1000001800]] * 3, dates())
+        for item in (self.host, self.svc):
+            item.notification_interval = 0  # once
+            self.sched.get_and_register_status_brok(item)
+        self.update_broker()
+        self.assertEqual([[1000000000, 0]] * 3, dates())
+
     def test_type_of_the_acknowledgement(self):
         def types():
             return [self.rows('GET %s\nColumns: %sacknowledged %sacknowledgement_type\n'
