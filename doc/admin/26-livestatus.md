@@ -108,7 +108,7 @@ sur la même connexion, ajoutez `KeepAlive: on` à chaque requête.
 | Table | Contenu |
 |---|---|
 | `hosts` | hôtes : `name`, `address`, `state` (0 UP, 1 DOWN, 2 UNREACHABLE), `plugin_output`, `last_check`… |
-| `services` | services : `host_name`, `description`, `state` (0 à 3), `state_type` (0 SOFT, 1 HARD), `acknowledged`, `scheduled_downtime_depth`, `latency`… |
+| `services` | services : `host_name`, `description`, `state` (0 à 3), `state_type` (0 SOFT, 1 HARD), `acknowledged`, `acknowledgement_type` (0 aucun, 1 normal, 2 *sticky*), `scheduled_downtime_depth`, `latency`… |
 | `hostgroups`, `servicegroups`, `contacts`, `contactgroups`, `commands`, `timeperiods` | objets de configuration |
 | `downtimes`, `comments` | downtimes et commentaires en cours |
 | `log` | historique (nécessite `logstore-sqlite`) |

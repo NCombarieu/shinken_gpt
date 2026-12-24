@@ -221,7 +221,8 @@ livestatus_attribute_map = {
         },
         'acknowledgement_type': {
             'description': 'Type of acknowledgement (0: none, 1: normal, 2: stick)',
-            'function': lambda item, req: item.acknowledgement_type,
+            'function': lambda item, req: (
+                item.acknowledgement_type if item.problem_has_been_acknowledged else 0),
             'datatype': int,
         },
         'action_url': {
@@ -786,7 +787,8 @@ livestatus_attribute_map = {
         },
         'acknowledgement_type': {
             'description': 'The type of the acknownledgement (0: none, 1: normal, 2: sticky)',
-            'function': lambda item, req: item.acknowledgement_type,
+            'function': lambda item, req: (
+                item.acknowledgement_type if item.problem_has_been_acknowledged else 0),
             'datatype': int,
         },
         'action_url': {

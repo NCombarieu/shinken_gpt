@@ -535,6 +535,7 @@ Like temporary attributes such as "imported_from", etc.. """
                 sticky = False
             a = Acknowledge(self, sticky, notify, persistent, author, comment, end_time=end_time)
             self.acknowledgement = a
+            self.acknowledgement_type = 2 if sticky else 1  # for Livestatus
             if self.my_type == 'host':
                 comment_type = 1
             else:

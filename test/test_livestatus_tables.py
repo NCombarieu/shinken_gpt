@@ -444,6 +444,22 @@ class TestLivestatusTables(SmallConfigTest):
         self.checks(2, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
         self.assertEqual(([1, 1, 1, 1, 1], [2, 2, 1, 2]), states())
 
+    def test_type_of_the_acknowledgement(self):
+        def types():
+            return [self.rows('GET %s\nColumns: %sacknowledged %sacknowledgement_type\n'
+                              'Filter: host_name = test_host_0\n' % (table, prefix, prefix))[0]
+                    for table, prefix in (('hosts', ''), ('services', ''), ('services', 'host_'))]
+        self.checks(3, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        self.assertEqual([[0, 0]] * 3, types())
+        self.command('[1] ACKNOWLEDGE_HOST_PROBLEM;test_host_0;2;0;1;me;sticky')
+        self.command('[1] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;0;0;me;normal')
+        self.checks(1)
+        self.assertEqual([[1, 2], [1, 1], [1, 2]], types())
+        self.command('[1] REMOVE_HOST_ACKNOWLEDGEMENT;test_host_0')
+        self.command('[1] REMOVE_SVC_ACKNOWLEDGEMENT;test_host_0;test_ok_0')
+        self.checks(1)
+        self.assertEqual([[0, 0]] * 3, types())
+
     def test_columns_without_a_value_before(self):
         self.checks(1, (self.svc, 1, 'BAD'))
         host = self.rg.hosts.find_by_name('test_host_0')
