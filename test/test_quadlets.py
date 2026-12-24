@@ -91,6 +91,15 @@ def test_selinux_lets_the_containers_share_their_files(units, role):
 
 
 @pytest.mark.parametrize("role", ROLES)
+def test_apparmor_lets_a_container_stop(units, role):
+    # As root, no-new-privileges and the profile of Podman forbid together the signals
+    # inside a container: tini cannot stop the daemon, that saves nothing
+    command = units["shinken-" + role]
+    assert "--security-opt=no-new-privileges" in command
+    assert "apparmor=unconfined" in options(command, "--security-opt")
+
+
+@pytest.mark.parametrize("role", ROLES)
 def test_systemd_leaves_the_time_of_a_clean_stop(units, role):
     text = (QUADLETS / ("shinken-%s.container" % role)).read_text(encoding="utf-8")
     systemd = int(text.partition("\nTimeoutStopSec=")[2].split()[0])

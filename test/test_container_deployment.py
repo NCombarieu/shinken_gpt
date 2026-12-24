@@ -45,6 +45,14 @@ def test_selinux_lets_the_containers_share_their_files():
     assert "\n    - label=level:s0\n" in common.partition("  security_opt:")[2]
 
 
+def test_apparmor_lets_the_containers_stop():
+    # As in the quadlets: see test_quadlets.py
+    common = compose_blocks()[0]["x-shinken"]
+    security = re.search(r"(?m)^  security_opt:\n((?:    .*\n)+)", common).group(1)
+    assert {"    - no-new-privileges:true", "    - apparmor=unconfined"} <= set(
+        security.splitlines())
+
+
 def test_ping_is_allowed_to_the_group_of_the_image_only():
     # Without root a user has 65536 group numbers: the kernel refuses a wider range
     # (EINVAL), and the poller never starts

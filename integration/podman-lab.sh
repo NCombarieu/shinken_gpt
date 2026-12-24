@@ -141,6 +141,7 @@ done
 common_args=(
     --network "$NETWORK"
     --security-opt no-new-privileges
+    --security-opt apparmor=unconfined
     --cap-drop ALL
     --read-only
     --tmpfs /tmp:mode=1777
