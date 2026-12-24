@@ -363,6 +363,7 @@ class Scheduler(object):
         self.checks[c.id] = c
         # A new check means the host/service changes its next_check
         # need to be refreshed
+        self.add_waiting_broks(c.ref)
         b = c.ref.get_next_schedule_brok()
         self.add(b)
 
@@ -384,8 +385,7 @@ class Scheduler(object):
 
     def add_Comment(self, comment):
         self.comments[comment.id] = comment
-        b = comment.ref.get_update_status_brok()
-        self.add(b)
+        self.get_and_register_status_brok(comment.ref)
 
 
     # Ok one of our modules send us a command? just run it!
@@ -540,9 +540,21 @@ class Scheduler(object):
             tp.clean_cache()
 
 
-    # Ask item (host or service) an update_status
+    # Take the broks that wait in a host or in a service. Each one is a copy of the state at
+    # its date: they must go to the queue before a newer one, or the brokers would come back to
+    # the older state. Nothing waits in a contact.
+    def add_waiting_broks(self, item):
+        broks = getattr(item, 'broks', None)
+        if broks:
+            item.broks = []
+            for b in broks:
+                self.add(b)
+
+
+    # Ask item (host, service or contact) an update_status
     # and add it to our broks queue
     def get_and_register_status_brok(self, item):
+        self.add_waiting_broks(item)
         b = item.get_update_status_brok()
         self.add(b)
 
@@ -550,6 +562,7 @@ class Scheduler(object):
     # Ask item (host or service) a check_result_brok
     # and add it to our broks queue
     def get_and_register_check_result_brok(self, item):
+        self.add_waiting_broks(item)
         b = item.get_check_result_brok()
         self.add(b)
 
@@ -1649,7 +1662,6 @@ class Scheduler(object):
     # Check for downtimes start and stop, and register
     # them if needed
     def update_downtimes_and_comments(self):
-        broks = []
         # Necessary to floor time value because miliseconds may result in
         # too early downtimes expiration.
         now = int(time.time())
@@ -1686,14 +1698,14 @@ class Scheduler(object):
             if dt.can_be_deleted is True:
                 ref = dt.ref
                 self.del_downtime(dt.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # Same for contact downtimes:
         for dt in list(self.contact_downtimes.values()):
             if dt.can_be_deleted is True:
                 ref = dt.ref
                 self.del_contact_downtime(dt.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # Downtimes are usually accompanied by a comment.
         # An exiting downtime also invalidates it's comment.
@@ -1701,13 +1713,10 @@ class Scheduler(object):
             if c.can_be_deleted is True:
                 ref = c.ref
                 self.del_comment(c.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # If downtimes were previously deleted, cleanup in_maintenance
         self.cleanup_maintenance_downtimes()
-
-        for b in broks:
-            self.add(b)
 
 
     # Main schedule function to make the regular scheduling
@@ -1733,10 +1742,7 @@ class Scheduler(object):
         # ask for service and hosts their broks waiting
         # be eaten
         for elt in self.iter_hosts_and_services():
-            for b in elt.broks:
-                self.add(b)
-            # We take all, we can clear it
-            elt.broks = []
+            self.add_waiting_broks(elt)
 
 
     # Raises checks for no fresh states for services and hosts
