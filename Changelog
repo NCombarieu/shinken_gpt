@@ -408,6 +408,9 @@ Shinken ChangeLog
              host_worst_service_hard_state et celles des downtimes ne sont plus vides ; un
              service dont le nom contient « / » garde ses liens.
         Fix: Livestatus montre tout de suite ce que changent les commandes CHANGE_*.
+        Fix: Livestatus montre le dernier état d'un hôte ou d'un service qui reçoit deux
+             commandes à la fois. Après un acquittement, les notifications coupées restaient
+             affichées actives, et un commentaire ajouté n'apparaissait pas.
         Fix: les alertes et les notifications levées pendant un arrêt du broker arrivent dans
              l'historique à son retour (10 000 lignes par scheduler, ou 5 par hôte et
              service si c'est plus).
@@ -427,6 +430,9 @@ Shinken ChangeLog
              maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
              de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours.
              Les schedulers n'enregistrent plus tous à la même minute.
+        Fix: pendant une mise à jour machine par machine, un scheduler récent enregistre sa
+             rétention même si l'arbiter est encore ancien. Les acquittements, commentaires et
+             downtimes de cette période étaient perdus, et des problèmes notifiés deux fois.
         Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
              notifications en cours avec ceux d'un autre hôte.
         Fix: avec plusieurs schedulers, effacer un commentaire ou un downtime n'efface plus
