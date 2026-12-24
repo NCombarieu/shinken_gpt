@@ -1841,6 +1841,12 @@ class ExternalCommandManager:
         if check_time is None:
             return
 
+        # launch_check() gives the check in progress. If it holds a result that the main loop did
+        # not read yet, the new one would replace it: an event of a volatile service would be lost
+        for chk in item.get_checks_in_progress():
+            if chk.status == 'waitconsume':
+                item.consume_result(chk)
+
         i = item.launch_check(time.time(), force=True)
         c = None
         for chk in item.checks_in_progress:
