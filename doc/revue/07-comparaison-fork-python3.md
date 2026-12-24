@@ -19,7 +19,7 @@ bout n'ont pas été relancés ici, et les résultats de sa CI n'ont pas été c
 
 | Votre besoin | Le mieux placé aujourd'hui |
 |---|---|
-| Thruk vérifié automatiquement de bout en bout | **le fork** : essai avec un vrai Thruk à chaque envoi de code |
+| Thruk vérifié automatiquement de bout en bout | **les deux** : essai avec un vrai Thruk dans la CI |
 | Paquets signés, avec preuve d'origine | **le fork** (cosign, SLSA) |
 | RHEL et équivalents en version 8 ou 9 | **le fork** : rpm AlmaLinux 8, 9 et 10 dans sa CI |
 | Conteneurs Podman, compose, démarrage par quadlets | **cette version** : le fork n'a que des conteneurs d'essai |
@@ -48,7 +48,7 @@ diffère. On choisit l'une ou l'autre pour toute l'installation. La configuratio
 | Compte des daemons | `shinken` | `nagios` |
 | Unités systemd | `Type=exec`, isolées sauf poller et reactionner | `Type=forking`, sans isolation |
 | Rotation des journaux | par Shinken | par Shinken et `logrotate` |
-| Essais avec de vrais daemons dans la CI | six daemons (HTTP et TLS), haute disponibilité avec la perte d'une machine, rétention commune à plusieurs schedulers, Livestatus et page d'état | supervision complète avec un vrai Thruk, sur les paquets rpm |
+| Essais avec de vrais daemons dans la CI | six daemons (HTTP et TLS), haute disponibilité avec la perte d'une machine, rétention commune à plusieurs schedulers, Livestatus et page d'état, supervision avec un vrai Thruk | supervision complète avec un vrai Thruk, sur les paquets rpm |
 | Couverture minimale imposée par la CI | 80 % de `shinken/` | aucune |
 | Modules fournis | Livestatus, logstore-sqlite, retention-pickle, named-pipe, status-webui | exemples `dummy_*` ; Livestatus et logstore-sqlite dans des dépôts à part |
 | `nagios.cmd` | module `named-pipe` | ouvert par l'arbiter lui-même |

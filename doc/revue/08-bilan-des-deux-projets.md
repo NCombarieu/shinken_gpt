@@ -186,7 +186,7 @@ Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
 | Tests (Python 3.13) | 829 passés, dont 164 faux | 2 871 passés ; même résultat sur 3.11, 3.12 et 3.14 |
 | Part de `shinken/` parcourue par les tests | non mesurée | 86 %, plancher de 80 % dans la CI |
-| Essais avec de vrais daemons | un scénario | quatre : ensemble (avec ou sans TLS), haute disponibilité, rétention, broker. Tous sont dans la CI |
+| Essais avec de vrais daemons | un scénario | cinq : ensemble (avec ou sans TLS), haute disponibilité, rétention, broker, et un vrai Thruk. Tous sont dans la CI |
 | Perte d'une machine sur deux (simulée) | pas de reprise en 90 s | reprise en 30 s environ, une seule notification par problème |
 | Vérification de 1 000 hôtes (`shinken-arbiter -v`) | 27,6 s | 5,9 s (mesuré au commit `94388b85c`) |
 | Installation | conteneurs | conteneurs, deb, rpm |
@@ -207,7 +207,10 @@ développement :
 | Suite de tests, Python 3.11 à 3.14 | 2 871 passés, 2 ignorés (IPv6 absent) |
 | Essais avec de vrais daemons : HTTP, TLS, haute disponibilité, rétention, broker | tous réussis |
 | Image, puis les six daemons dans des conteneurs Podman | tous réussis |
-| Paquets deb pour Debian 12 et 13, sous systemd : installation, checks, mise à jour, suppression | tous réussis |
+| Paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), sous systemd : installation, checks, mise à jour, suppression | tous réussis |
+| Paquets rpm sur une vraie machine AlmaLinux 10, SELinux en mode *enforcing* | réussi, sans refus de SELinux |
+| Un vrai Thruk 3.30 et un vrai NagVis 1.9.47 | toutes les pages essayées, aucune requête refusée |
+| CI de GitHub sur la pull request | tous les travaux réussis |
 | Quadlets | acceptés par le générateur de Podman, pas démarrés |
 
 **Avant la production, essayez-la sur une copie de votre configuration.** Commencez par
@@ -229,16 +232,12 @@ Les autres limites sont dans l'[état des lieux](06-etat-des-lieux.md).
 
 **Ce que rien ici ne prouve :**
 
-- le fonctionnement avec un vrai Thruk ou un vrai NagVis ;
 - la haute disponibilité entre deux machines réelles, avec une rétention partagée par NFS ;
-- les quadlets sous un vrai systemd, et SELinux en mode *enforcing* ;
-- les paquets rpm : essayés avant les dernières corrections, sur AlmaLinux 10 seulement ;
-- la CI de GitHub sur cette branche : elle ne tourne que sur `master`,
-  `modernize/podman-python3` et les pull requests.
+- les quadlets sous un vrai systemd ;
+- les paquets rpm ailleurs que sur AlmaLinux 10.
 
-**Où `Guillaume001` reste devant :** l'essai automatique avec un vrai Thruk, les paquets
-signés, les rpm pour AlmaLinux 8 et 9, et des listes plus strictes de ce que chaque échange
-entre daemons peut contenir.
+**Où `Guillaume001` reste devant :** les paquets signés, les rpm pour AlmaLinux 8 et 9, et
+des listes plus strictes de ce que chaque échange entre daemons peut contenir.
 
 **À décider par le propriétaire du projet :**
 

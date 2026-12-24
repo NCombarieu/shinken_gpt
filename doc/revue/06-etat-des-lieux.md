@@ -33,17 +33,13 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 **Ce qui n'est pas prouvé ou manque**, par ordre d'importance :
 
-1. aucun essai avec un vrai Thruk ou un vrai NagVis ;
-2. aucun essai de plusieurs machines réelles (elles sont simulées sur une seule), ni de
+1. aucun essai de plusieurs machines réelles (elles sont simulées sur une seule), ni de
    haute disponibilité en TLS ;
-3. le résultat de l'intégration continue (CI) sur GitHub n'a pas été relevé pour ce
-   commit ;
-4. les quadlets n'ont jamais été démarrés par un vrai systemd, seulement
+2. les quadlets n'ont jamais été démarrés par un vrai systemd, seulement
    vérifiés par le générateur de Podman ;
-5. le paquet rpm n'a été construit que sur AlmaLinux 10, avec des outils de
-   remplacement ; SELinux en mode *enforcing* n'a pas été essayé ;
-6. les images et les paquets ne sont pas signés ;
-7. Livestatus n'a pas d'authentification : l'en-tête `AuthUser` est une simple
+3. le paquet rpm n'a été essayé que sur AlmaLinux 10 ;
+4. les images et les paquets ne sont pas signés ;
+5. Livestatus n'a pas d'authentification : l'en-tête `AuthUser` est une simple
    déclaration du client.
 
 ## Chiffres
@@ -108,9 +104,14 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
    de plusieurs schedulers : la règle a fini par être réécrite, plus simple. Tous les
    points sont corrigés, ou écrits plus bas dans un « Reste ».
 
-   La dernière correction, sur ce même fichier, n'a pas été relue par un autre relecteur.
-   Elle a un test, un essai avec de vrais daemons, et une simulation : 150 suites
-   d'événements au hasard par disposition n'ont montré que les limites écrites plus bas.
+   La dernière correction, sur ce même fichier, a été relue par un autre relecteur. Il a
+   trouvé une régression : deux schedulers morts, et un secours qui prend la configuration
+   de l'un puis de l'autre. Elle est corrigée, avec un test et un essai avec de vrais
+   daemons. Une simulation, 150 suites d'événements au hasard par disposition, n'a montré
+   que les limites écrites plus bas.
+5. **Essais sur du vrai**, chacun contrôlé par une autre personne que son auteur : un vrai
+   Thruk et un vrai NagVis, le Python de Debian 12, une machine AlmaLinux 10 avec SELinux
+   actif.
 
 Les rapports 01 à 05 et la [synthèse du 31/10/2026](SYNTHESE.md) décrivent un état
 plus ancien. Ils ne sont plus à jour.
@@ -238,7 +239,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 - La configuration gagne sur la rétention, sauf si une commande externe avait
   modifié ce réglage. Ce que les commandes externes ont changé survit à un redémarrage,
   réglages globaux compris ; le scheduler rappelle ces derniers dans son journal.
-- `DISABLE_HOST_CHECK` ne remet plus UP un hôte DOWN.
+- `DISABLE_HOST_CHECK` ne remet plus UP un hôte DOWN, et un résultat passif d'hôte avec le
+  code 1 le met DOWN, comme dans Nagios.
 - `check_external_commands=0` refuse vraiment les commandes.
 - `RELOAD_CONFIG` et `RESTART_PROGRAM` ne bloquent plus l'arbiter.
 - Un résultat passif reçu juste avant un rechargement ou un arrêt n'est plus perdu.
@@ -374,20 +376,25 @@ accents étaient coupées. `Stats: avg` donnait la somme. Le socket Unix était 
 - `allow_commands=0` donne un accès en lecture seule. D'autres options limitent les
   connexions, la taille des requêtes et les attentes.
 - La connexion est fermée après la réponse, sauf avec `KeepAlive: on`.
+- Un vrai Thruk 3.30 (environ 200 pages et toutes ses commandes) et un vrai NagVis 1.9.47
+  fonctionnent, avec 2 000 hôtes et 10 000 services.
 - Une base d'historique endommagée est mise de côté (`.corrupt-<date>`).
 
 **Preuve.** `test_livestatus_protocol.py`, `test_livestatus_listener.py`,
 `test_livestatus_commands.py`, `test_livestatus_reload.py`,
 `test_livestatus_queries.py`, `test_livestatus_authuser.py`,
 `test_livestatus_wait.py`, `test_logstore_sqlite_robustness.py`,
-`test_scheduler_broks.py`, `test_status_broks_order.py`, `test_broker_loop.py`, et
-`integration/e2e_broker.py`.
+`test_scheduler_broks.py`, `test_status_broks_order.py`, `test_broker_loop.py`,
+`test_livestatus_clients.py`, `test_livestatus_tables.py`, `integration/e2e_broker.py`, et
+`integration/thruk-lab.sh`, avec un vrai Thruk.
 
 **Reste.** Pas d'authentification, pas de `Sort` ni d'`Offset`. Sans le paquet
 Python `regex` (présent dans l'image, extra `livestatus` ailleurs), une expression
 régulière mal choisie peut bloquer le module. Quelques colonnes gardent toujours
-leur valeur par défaut, comme `check_options` ou `poller_tag`, et les variables
-personnalisées des contacts sont toujours vides. Les dernières lignes de journal d'un
+leur valeur par défaut, comme `check_options` ou `poller_tag`. Dans Thruk, une page qui
+montre 10 000 services dépasse 40 s et son serveur web la coupe : filtrez, ou activez LMD.
+Le paquet NagVis de Debian 12 ne fonctionne pas avec son propre PHP : prenez celui de
+Debian 13. Les dernières lignes de journal d'un
 scheduler qui s'arrête manquent dans l'historique. Avec deux brokers actifs, celles
 levées juste après un rechargement ne vont qu'à l'un des deux. Les tables
 `servicesbygroup` et `hostsbygroup` sont lentes sur un gros site : 4,4 s pour 20 000
@@ -476,6 +483,10 @@ fois sur la console. Un poller ou un reactionner dit une fois par minute qu'un s
 est arrêté. Un hôte ou un service inconnu est signalé une fois par heure. Un changement de
 l'heure du système n'arrête plus le travail des daemons.
 
+Au passage à l'heure d'hiver, chaque journal garde le nom du bon jour. Sur Debian 12, celui
+d'une journée entière pouvait être effacé : c'est corrigé, et essayé avec le poller du
+paquet.
+
 `shinken-healthcheck` voit aussi un daemon dont la boucle principale est bloquée depuis
 180 s, et un daemon sans secret partagé. Celui de l'arbiter échoue quand un autre daemon
 refuse son secret depuis 5 minutes.
@@ -556,12 +567,14 @@ unités systemd, le compte `shinken` et la création du secret. Voir
 
 **Preuve.** `integration/packages-lab.sh` installe les paquets dans un conteneur
 avec systemd, lance de vrais checks, met à jour, revient en arrière et supprime.
-Passé sur Debian 12 et 13. `test_packaging.py` contrôle les fichiers.
+Passé sur Debian 12, Debian 13 et AlmaLinux 10. `test_packaging.py` contrôle les fichiers.
 
-**Reste.** Le rpm n'a été construit et installé que sur AlmaLinux 10, avec des
-substituts de `rpmbuild` et des paquets EPEL, faute d'accès à leur miroir.
-AlmaLinux 9 n'est pas essayé. AlmaLinux 8 est impossible (systemd trop ancien). Le
-poller et le reactionner ne sont pas isolés du système, à cause des plugins.
+Le rpm a aussi été essayé sur une vraie machine AlmaLinux 10, avec SELinux en mode
+*enforcing* : checks, notification, rechargement et redémarrage complet, sans refus de
+SELinux.
+
+**Reste.** AlmaLinux 9 n'est pas essayé. AlmaLinux 8 est impossible (systemd trop ancien).
+Le poller et le reactionner ne sont pas isolés du système, à cause des plugins.
 
 ## Tests et CI
 
@@ -573,8 +586,7 @@ plusieurs pannes étaient donc invisibles.
 
 **Maintenant.** La suite donne le même résultat en un processus, dans n'importe quel
 ordre. Un test ignoré pour une raison inconnue est un échec. La CI lance les tests
-sur quatre versions de Python, `ruff` et `mypy` sur tout le dépôt, l'image, les
-quadlets, les paquets et les trois tests de bout en bout, dont ceux de la haute
-disponibilité et du broker. Elle impose que les tests parcourent 80 % de `shinken/`.
-
-**Reste.** Le résultat de la CI sur GitHub n'a pas été relevé.
+sur quatre versions de Python et avec celui de Debian 12 (3.11.2), `ruff` et `mypy` sur
+tout le dépôt, l'image, les quadlets, les paquets, les quatre tests de bout en bout et un
+essai avec un vrai Thruk. Elle impose que les tests parcourent 80 % de `shinken/`. Tous ses
+travaux réussissent sur GitHub.
