@@ -205,6 +205,10 @@ class LogFileHandler(TimedRotatingFileHandler):
         elif not locked and multiprocessing.parent_process() is not None:
             # Two processes could rename it at the same time: leave this to the daemon
             return False
+        elif self.when == 'MIDNIGHT' and os.path.exists(self.rotation_filename(None)):
+            # Already renamed today. The parent class of Python 3.11.2, the one of Debian 12,
+            # would remove that file, with all the lines of yesterday
+            return True
         else:
             # The parent class closes our file before it knows whether it can open a new one
             self.stream = None

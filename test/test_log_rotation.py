@@ -6,6 +6,7 @@ import logging
 import multiprocessing
 import os
 import time
+from logging.handlers import TimedRotatingFileHandler
 from unittest import mock
 
 import pytest
@@ -134,8 +135,18 @@ def test_no_line_is_lost_when_the_file_changes_often(tmp_path):
         assert max(before) <= min(after) + 0.5
 
 
-def test_file_already_renamed_today(log):
+def remove_first(handler, do_rollover=TimedRotatingFileHandler.doRollover):
+    """Python 3.11.2, the one of Debian 12, removes the file that already has the name."""
+    name = handler.rotation_filename(None)
+    if os.path.exists(name):
+        os.unlink(name)
+    do_rollover(handler)
+
+
+@pytest.mark.parametrize("do_rollover", [TimedRotatingFileHandler.doRollover, remove_first])
+def test_file_already_renamed_today(log, monkeypatch, do_rollover):
     """After a change of the clock for example: neither lost lines, nor a try at each line."""
+    monkeypatch.setattr(TimedRotatingFileHandler, "doRollover", do_rollover)
     path, log, handler = log
     old = path.parent / yesterday(path)
     old.write_text("old\n")
@@ -146,8 +157,10 @@ def test_file_already_renamed_today(log):
 
 
 @pytest.mark.parametrize("sunday", [(2026, 10, 25), (2027, 3, 28)])
-def test_first_line_after_the_change_of_hour(tmp_path, monkeypatch, sunday):
-    """A daemon that writes little: nothing on this Sunday before four o'clock."""
+@pytest.mark.parametrize("hours, restarted", [((4, 12), False), ((1, 23), True)])
+def test_change_of_hour(tmp_path, monkeypatch, sunday, hours, restarted):
+    """A daemon that writes nothing on this Sunday before four o'clock, or that is restarted
+    before each line."""
     def at(day, hour):
         return time.mktime((*sunday[:2], sunday[2] + day, hour, 0, 0, 0, 0, -1))
 
@@ -158,9 +171,13 @@ def test_first_line_after_the_change_of_hour(tmp_path, monkeypatch, sunday):
     try:
         os.utime(path, (at(-2, 12), at(-2, 12)))
         handler = LogFileHandler(str(path))
-        for day, hour in ((-2, 12), (-1, 12), (0, 4), (0, 12), (1, 12)):
+        for day, hour in ((-2, 12), (-1, 12), *[(0, hour) for hour in hours], (1, 12)):
             with mock.patch("time.time", return_value=at(day, hour)):
+                if restarted:
+                    handler.close()
+                    handler = LogFileHandler(str(path))
                 handler.handle(logging.makeLogRecord({"msg": "%d %d" % (day, hour)}))
+            os.utime(path, (at(day, hour), at(day, hour)))
         handler.close()
     finally:
         monkeypatch.undo()
@@ -169,7 +186,7 @@ def test_first_line_after_the_change_of_hour(tmp_path, monkeypatch, sunday):
     assert {name: (tmp_path / name).read_text().splitlines() for name in files(path)} == {
         "daemon.log.%s" % (day - datetime.timedelta(days=2)): ["-2 12"],
         "daemon.log.%s" % (day - datetime.timedelta(days=1)): ["-1 12"],
-        "daemon.log.%s" % day: ["0 4", "0 12"], "daemon.log": ["1 12"]}
+        "daemon.log.%s" % day: ["0 %d" % hour for hour in hours], "daemon.log": ["1 12"]}
 
 
 def test_file_removed_by_someone(log):
