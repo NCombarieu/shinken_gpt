@@ -251,7 +251,7 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 `test_retention_changes.py`, `test_retention_program.py`,
 `test_external_commands_refused.py`, `test_passive_dates.py`,
 `test_maintenance_check_failures.py`, `test_other_commands_results.py`,
-`test_freshness_log.py`, `test_comment_numbers.py`.
+`test_freshness_log.py`, `test_comment_numbers.py`, `test_conf_of_older_arbiter.py`.
 
 **Reste.**
 
@@ -361,6 +361,8 @@ accents étaient coupées. `Stats: avg` donnait la somme. Le socket Unix était 
   ([comment](../exploitation/07-surveiller-shinken.md)).
 - Les alertes levées pendant un arrêt du broker arrivent dans l'historique à son retour.
 - Les valeurs changées par les commandes `CHANGE_*` sont visibles tout de suite.
+- Deux commandes envoyées ensemble pour le même hôte ou service sont toutes les deux
+  visibles.
 - La configuration fournie écoute sur `127.0.0.1`. En conteneur, l'adresse est
   `0.0.0.0` dans le réseau privé et le port n'est publié que sur `127.0.0.1`.
 - Chaque commande reçue est tracée au niveau INFO dans `brokerd.log`.
@@ -373,7 +375,8 @@ accents étaient coupées. `Stats: avg` donnait la somme. Le socket Unix était 
 `test_livestatus_commands.py`, `test_livestatus_reload.py`,
 `test_livestatus_queries.py`, `test_livestatus_authuser.py`,
 `test_livestatus_wait.py`, `test_logstore_sqlite_robustness.py`,
-`test_scheduler_broks.py`, `test_broker_loop.py`, et `integration/e2e_broker.py`.
+`test_scheduler_broks.py`, `test_status_broks_order.py`, `test_broker_loop.py`, et
+`integration/e2e_broker.py`.
 
 **Reste.** Pas d'authentification, pas de `Sort` ni d'`Offset`. Sans le paquet
 Python `regex` (présent dans l'image, extra `livestatus` ailleurs), une expression

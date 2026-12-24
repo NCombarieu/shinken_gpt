@@ -156,7 +156,9 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 - **Situation.** Un pickle de Python 2 ne se relit pas sans risque en Python 3, et les
   échanges ont de nouveaux champs.
 - **Choix.** Pas de mélange avec Shinken 2.4 (choix d'octobre 2026). Entre deux
-  versions Python 3, un mélange n'est pas essayé.
+  versions Python 3, un seul mélange a été essayé : une
+  [mise à jour machine par machine](../exploitation/06-mise-a-jour-retour-arriere.md#mettre-à-jour-machine-par-machine),
+  l'arbiter en dernier.
 - **Conséquence.** Une seule bascule. Le [guide de
   migration](../migration-depuis-shinken-master.md) la décrit.
 
