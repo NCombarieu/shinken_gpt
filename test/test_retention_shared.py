@@ -775,6 +775,24 @@ class TestSharedRetentionFile(unittest.TestCase):
         master.save()
         self.assert_saved('by the master')
 
+    def test_spare_ahead_that_gives_the_hosts_back(self):
+        """The first scheduler gets the states of the spare one, whatever the clocks say"""
+        for schedulers in 1, 2:
+            for hours in 2, 24 * 365:
+                with self.subTest(schedulers=schedulers, hours=hours):
+                    self.replace(schedulers)
+                    with self.days_ago(-hours / 24):
+                        spare = FakeScheduler(self.path, ['a', 'b'], schedulers, 1, name='spare')
+                        spare.change('by the spare')
+                        spare.give_back()
+                    master = FakeScheduler(self.path, ['a', 'b'], schedulers, 1)
+                    self.assertTrue(master.load())
+                    self.assertEqual({'by the spare'}, set(master.states.values()))
+                    master.change('by the master')
+                    master.save()
+                    self.assertEqual({'by the master'}, {self.states()[name] for name in 'ab'})
+                    os.unlink(self.path)
+
     def test_clock_that_was_ahead(self):
         """At the start of the machine, before the time was set. The scheduler is then restarted,
         or its spare one replaces it. They are right against one that did not stop"""

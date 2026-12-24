@@ -365,7 +365,9 @@ class PickleRetentionFile(BaseModule):
         last, schedulers = self.last_save(data), data.get('schedulers', ())
         interval, forgotten = conf.retention_update_interval, set()
         for host, saver in data.get('savers', {}).items():
-            _, _, name, made_for, moved = saver
+            received, saved, name, made_for, moved = saver
+            # The clock of the other machine was maybe ahead
+            saver = (received, min(saved, time.time()), name, made_for, moved)
             elsewhere = name != made_for and made_for not in schedulers
             if moved and (elsewhere or moved == GIVEN_BACK and name == made_for):
                 recent = self.is_recent(saver, max(interval, 60), time.time())
