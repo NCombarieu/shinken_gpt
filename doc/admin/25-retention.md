@@ -103,6 +103,7 @@ des recréations de conteneurs. Il fait partie de la
 | `retention.dat.bak` | sauvegarde précédente |
 | `retention.dat.corrupt-<date>` | fichier dont le contenu est illisible, mis de côté |
 | `retention.dat.unreadable-<date>` | fichier que le daemon n'a pas pu ouvrir (droits, disque), mis de côté |
+| `.retention.dat.<lettres>.tmp` | enregistrement en cours. Un arrêt brutal, ou une panne du serveur de fichiers, peut en laisser un : supprimez-le s'il a plus d'une heure. |
 | `retention.dat.lock` | verrou, toujours vide, présent seulement avec [plusieurs schedulers](#plusieurs-schedulers). Ne le supprimez pas pendant qu'ils tournent. |
 
 Quand `retention.dat` est inutilisable, le scheduler le renomme, écrit une
@@ -208,6 +209,10 @@ conseillées, aucune avec un montage `hard`. Tout reprend seul au retour du serv
 ```
 [PickleRetention] Retention file /mnt/shinken/retention/retention.dat creation failed: [Errno 110] The file system does not answer: …
 ```
+
+Si le serveur tombe **pendant** un enregistrement, ce qui est rare, le scheduler attend plus
+longtemps : 3 à 4 minutes avec ces options et un fichier d'une centaine de Mo, jusqu'au retour du
+serveur avec un montage `hard`.
 
 | Pendant la panne du serveur | L'état |
 |---|---|
