@@ -393,8 +393,10 @@ class PickleRetentionFile(BaseModule):
                     continue
                 if moved != LEFT and owner[1] not in self.other_schedulers(conf):
                     saver = (received, min(now, self.received), *owner, LEFT)
-                elif not moved and owner[0] == conf.instance_name:
-                    # A spare one that was stopped while it worked, and works for another one now
+                elif (not moved and owner[0] == conf.instance_name
+                      and owner[1] not in others.get('schedulers', ())):
+                    # A spare one that was stopped while it worked, and works for another one now.
+                    # With a common file, the host waits for its scheduler, that is maybe dead too
                     saver = (received, saved, *owner, GIVEN_BACK)
             kept[name] = saver
         if newer:

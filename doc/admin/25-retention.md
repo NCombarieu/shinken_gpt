@@ -161,8 +161,9 @@ Chaque scheduler y remplace l'état de **ses** hôtes et garde celui des autres.
 
 1 h 15, c'est `retention_update_interval` (60 minutes) plus un quart.
 
-Cas rare : un scheduler reçoit un hôte et meurt avant son premier enregistrement. Si l'hôte
-passe alors à un scheduler qui est seul à se servir du fichier, son état est perdu.
+Cas rare : un scheduler reçoit les hôtes d'un autre et meurt avant son premier enregistrement,
+qui a lieu dans l'heure. Leur état peut alors n'attendre que 1 h 15, même si tout est arrêté.
+Si un hôte passe à un scheduler qui est seul à se servir du fichier, son état est perdu.
 
 Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
 le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
