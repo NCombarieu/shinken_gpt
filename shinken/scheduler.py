@@ -100,7 +100,7 @@ class Scheduler(object):
             1: ('schedule', self.schedule, 1),  # just schedule
             # The results of the commands too, before a message leaves: the one of a service must
             # know the state of its host
-            2: ('get_new_results', self.queue_new_actions, 1),
+            2: ('get_new_results', self.get_new_actions, 1),
             3: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
 
             # now get the news actions (checks, notif) raised
@@ -1590,12 +1590,12 @@ class Scheduler(object):
 
         # Then we consume them
         # print "**********Consume*********"
-        for c in self.checks.values():
+        # A service needs the last state of its host
+        for c in sorted(self.checks.values(), key=lambda c: c.ref.my_type != 'host'):
             if c.status == 'waitconsume':
                 item = c.ref
                 item.consume_result(c)
-
-        self.consume_next_passive_results()
+                self.consume_next_passive_results(item)
 
         # All 'finished' checks (no more dep) raise checks they depends on
         for c in self.checks.values():
@@ -1613,19 +1613,15 @@ class Scheduler(object):
                 item.consume_result(c)
 
 
-    def consume_next_passive_results(self):
-        """Read the other results of the objects that received several ones since the last turn."""
-        results, self.next_passive_results = self.next_passive_results, {}
-        # A service needs the state of its host
-        for item in sorted(results, key=lambda item: item.my_type != 'host'):
-            for number, result in enumerate(results[item]):
-                if item.has_unread_passive_result():
-                    self.next_passive_results[item] = results[item][number:]
-                    break
-                # A planned check was for the first result: if there is one now, it is a forced one
-                c = self.external_command.set_passive_result(item, *result, reuse=False)
-                if c is not None:
-                    item.consume_result(c)
+    def consume_next_passive_results(self, item):
+        """Read the other results of an object that received several ones since the last turn."""
+        if item.has_unread_passive_result():
+            return
+        for result in self.next_passive_results.pop(item, []):
+            # A planned check was for the first result: if there is one now, it is a forced one
+            c = self.external_command.set_passive_result(item, *result, reuse=False)
+            if c is not None:
+                item.consume_result(c)
 
 
     # Called every 1sec to delete all checks in a zombie state
@@ -1789,10 +1785,6 @@ class Scheduler(object):
     # notification and event handler from hosts and services
     def get_new_actions(self):
         self.hook_point('get_new_actions')
-        self.queue_new_actions()
-
-
-    def queue_new_actions(self):
         # ask for service and hosts their next check
         for elt in self.iter_hosts_and_services():
             for a in elt.actions:
