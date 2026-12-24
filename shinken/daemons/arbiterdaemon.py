@@ -937,6 +937,9 @@ class Arbiter(Daemon):
     # We stop, for a reload most of the time, or someone else leads now. The commands of the
     # last turn were not sent, as the requests are abandoned when we have to stop
     def send_last_commands(self):
+        if self.interrupted:
+            # Or they would take other commands after this moment, that nobody would have
+            self.terminate_modules()
         self.end_of_last_requests = time.monotonic() + self.LAST_COMMANDS_TIME
         self.get_objects_from_from_queues()
         # The batch whose answer did not come, then the other commands

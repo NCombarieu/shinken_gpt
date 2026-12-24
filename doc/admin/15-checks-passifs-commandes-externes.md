@@ -62,6 +62,10 @@ podman-compose exec arbiter sh -c \
 - Seuls l'utilisateur et le groupe `shinken` peuvent y écrire (droits `0660`).
 - Un script qui supprime ou remplace le tube ne l'arrête plus : le module le
   rouvre et l'écrit dans le journal de l'arbiter.
+- Un rechargement arrête l'arbiter quelques secondes, et le tube disparaît. Les commandes
+  déjà écrites ne sont pas perdues. Avant d'écrire, un script teste donc `[ -p nagios.cmd ]`
+  et recommence plus tard : sinon `>` crée un fichier ordinaire, que l'arbiter efface en
+  démarrant.
 
 ### Vérifier qu'une commande est arrivée
 

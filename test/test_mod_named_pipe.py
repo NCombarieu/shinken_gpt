@@ -258,9 +258,12 @@ class TestNamedPipe(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
 
     def test_stop_removes_the_fifo(self):
+        """What was already in the pipe is not lost: its writer saw no error."""
         self.module.open()
+        self.write(b'[1] LAST\n')
         self.module.do_stop()
         self.assertFalse(os.path.exists(self.path))
+        self.assertEqual('[1] LAST', self.module.from_q.get_nowait().cmd_line)
 
 
 class TestNamedPipeProcess(unittest.TestCase):

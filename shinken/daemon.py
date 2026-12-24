@@ -1040,6 +1040,19 @@ class Daemon(object):
         self.modules_manager.try_to_restart_deads()
 
 
+    # We stop: ask the external modules to end, and let them give the last objects that they
+    # received. Their queues stay. They have some more time to stop well: see do_stop()
+    def terminate_modules(self):
+        processes = [inst.process for inst in self.modules_manager.instances
+                     if inst.is_external and inst.process]
+        for process in processes:
+            process.terminate()
+        # A module that waits for something looks at our signal once per second
+        end = time.monotonic() + 2
+        for process in processes:
+            process.join(max(0, end - time.monotonic()))
+
+
     # Just give the uid of a user by looking at it's name
     def find_uid_from_name(self):
         try:
