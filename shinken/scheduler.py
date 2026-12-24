@@ -86,6 +86,10 @@ class Scheduler(object):
         # and to not wait for them, we put them here and
         # use them later
 
+        # For each host or service, its passive results that came while another one was not read:
+        # their dates, exit statuses and outputs
+        self.next_passive_results = {}
+
         # Every N seconds we call functions like consume, del zombies
         # etc. All of theses functions are in recurrent_works with the
         # every tick to run. So must be an integer > 0
@@ -94,40 +98,43 @@ class Scheduler(object):
         self.recurrent_works = {
             0: ('update_downtimes_and_comments', self.update_downtimes_and_comments, 1),
             1: ('schedule', self.schedule, 1),  # just schedule
-            2: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
+            # The results of the commands too, before a message leaves: the one of a service must
+            # know the state of its host
+            2: ('get_new_results', self.queue_new_actions, 1),
+            3: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
 
             # now get the news actions (checks, notif) raised
-            3: ('get_new_actions', self.get_new_actions, 1),
-            4: ('get_new_broks', self.get_new_broks, 1),  # and broks
-            5: ('scatter_master_notifications', self.scatter_master_notifications, 1),
-            6: ('delete_zombie_checks', self.delete_zombie_checks, 1),
-            7: ('delete_zombie_actions', self.delete_zombie_actions, 1),
+            4: ('get_new_actions', self.get_new_actions, 1),
+            5: ('get_new_broks', self.get_new_broks, 1),  # and broks
+            6: ('scatter_master_notifications', self.scatter_master_notifications, 1),
+            7: ('delete_zombie_checks', self.delete_zombie_checks, 1),
+            8: ('delete_zombie_actions', self.delete_zombie_actions, 1),
             # 3: (self.delete_unwanted_notifications, 1),
-            8: ('check_freshness', self.check_freshness, 10),
-            9: ('clean_caches', self.clean_caches, 1),
-            10: ('update_retention_file', self.update_retention_file, 3600),
-            11: ('check_orphaned', self.check_orphaned, 60),
+            9: ('check_freshness', self.check_freshness, 10),
+            10: ('clean_caches', self.clean_caches, 1),
+            11: ('update_retention_file', self.update_retention_file, 3600),
+            12: ('check_orphaned', self.check_orphaned, 60),
             # For NagVis like tools: update our status every 10s
-            12: ('get_and_register_update_program_status_brok',
+            13: ('get_and_register_update_program_status_brok',
                  self.get_and_register_update_program_status_brok, 10),
             # Check for system time change. And AFTER get new checks
             # so they are changed too.
-            13: ('check_for_system_time_change', self.sched_daemon.check_for_system_time_change, 1),
+            14: ('check_for_system_time_change', self.sched_daemon.check_for_system_time_change, 1),
             # launch if need all internal checks
-            14: ('manage_internal_checks', self.manage_internal_checks, 1),
+            15: ('manage_internal_checks', self.manage_internal_checks, 1),
             # clean some times possible overridden Queues, to do not explode in memory usage
             # every 1/4 of hour
-            15: ('clean_queues', self.clean_queues, 1),
+            16: ('clean_queues', self.clean_queues, 1),
             # Look for new business_impact change by modulation every minute
-            16: ('update_business_values', self.update_business_values, 60),
+            17: ('update_business_values', self.update_business_values, 60),
             # Reset the topology change flag if need
-            17: ('reset_topology_change_flag', self.reset_topology_change_flag, 1),
-            18: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
-            19: ('send_broks_to_modules', self.send_broks_to_modules, 1),
-            20: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
+            18: ('reset_topology_change_flag', self.reset_topology_change_flag, 1),
+            19: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
+            20: ('send_broks_to_modules', self.send_broks_to_modules, 1),
+            21: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
             # A module of the scheduler can also ask for a reload
-            21: ('check_admin_command', self.check_admin_command, 1),
-            22: ('look_for_blocked_problems', self.look_for_blocked_problems, 10),
+            22: ('check_admin_command', self.check_admin_command, 1),
+            23: ('look_for_blocked_problems', self.look_for_blocked_problems, 10),
         }
 
         # stats part
@@ -706,8 +713,12 @@ class Scheduler(object):
     def get_to_run_checks(self, do_checks=False, do_actions=False,
                           poller_tags=['None'], reactionner_tags=['None'],
                           worker_name='none', module_types=['fork'],
-                          max_actions=None
+                          max_actions=None, sent=True
                           ):
+        """Return copies of the checks and the actions to run now, and keep them for this worker.
+
+        :param bool sent: False if they may be refused: remember_told_contacts() is for the caller
+        """
         res = []
         now = time.time()
 
@@ -762,18 +773,25 @@ class Scheduler(object):
                     if not is_master:
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
-                        if a.is_a == 'notification' and a.type == 'PROBLEM':
-                            # The recovery is for the contacts who are told of the problem. If
-                            # it comes before this moment, it cancels this message. The one of
-                            # a message from the retention is only a copy
-                            contact = self.contacts.find_by_name(a.contact.get_name())
-                            if contact is not None:
-                                a.ref.notified_contacts.add(contact)
                         a.worker = worker_name
                         a.polled_at = now
+                        if sent:
+                            self.remember_told_contacts(a)
                         new_a = a.copy_shell()
                         res.append(new_a)
         return res
+
+
+    def remember_told_contacts(self, action):
+        """The recovery is for the contacts who are told of the problem.
+
+        If it comes before the reactionner takes the message, it cancels this message.
+        """
+        if action.is_a == 'notification' and action.type == 'PROBLEM':
+            # The one of a message from the retention is only a copy
+            contact = self.contacts.find_by_name(action.contact.get_name())
+            if contact is not None:
+                action.ref.notified_contacts.add(contact)
 
 
     # Called by poller and reactionner to send result
@@ -981,7 +999,7 @@ class Scheduler(object):
             if time.monotonic() < p.get('refuses_until', 0):
                 continue
             lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
-                                         worker_name=p['name'])
+                                         worker_name=p['name'], sent=False)
             self.push_actions(p, 'reactionner', lst, self.actions)
 
 
@@ -990,11 +1008,13 @@ class Scheduler(object):
         if not lst:
             return
         logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
+        refused = False
         try:
             p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id,
                                            'push_flavor': self.push_flavor})
         except (HTTPExceptions, KeyError) as exp:
             if isinstance(exp, HTTPNotReady):
+                refused = True
                 # Said once: a spare one that waits for the death of the others is not a problem
                 if 'refuses_until' not in p:
                     logger.info("The %s %s takes no action for now: it is a spare, it has just "
@@ -1013,6 +1033,11 @@ class Scheduler(object):
             self.nb_checks_send += len(lst)
             if p.pop('refuses_until', None) is not None:
                 logger.info("The %s %s takes our actions now", kind, p['name'])
+        # After another failure, nobody knows: it can have the messages
+        if not refused:
+            for a in lst:
+                if a.id in queue:
+                    self.remember_told_contacts(queue[a.id])
 
 
     def get_actions_from_passives_satellites(self):
@@ -1567,6 +1592,7 @@ class Scheduler(object):
                 item = c.ref
                 item.consume_result(c)
 
+        self.consume_next_passive_results()
 
         # All 'finished' checks (no more dep) raise checks they depends on
         for c in self.checks.values():
@@ -1582,6 +1608,21 @@ class Scheduler(object):
             if c.status == 'waitdep' and len(c.depend_on) == 0:
                 item = c.ref
                 item.consume_result(c)
+
+
+    def consume_next_passive_results(self):
+        """Read the other results of the objects that received several ones since the last turn."""
+        results, self.next_passive_results = self.next_passive_results, {}
+        # A service needs the state of its host
+        for item in sorted(results, key=lambda item: item.my_type != 'host'):
+            for number, result in enumerate(results[item]):
+                if item.has_unread_passive_result():
+                    self.next_passive_results[item] = results[item][number:]
+                    break
+                # A planned check was for the first result: if there is one now, it is a forced one
+                c = self.external_command.set_passive_result(item, *result, reuse=False)
+                if c is not None:
+                    item.consume_result(c)
 
 
     # Called every 1sec to delete all checks in a zombie state
@@ -1745,6 +1786,10 @@ class Scheduler(object):
     # notification and event handler from hosts and services
     def get_new_actions(self):
         self.hook_point('get_new_actions')
+        self.queue_new_actions()
+
+
+    def queue_new_actions(self):
         # ask for service and hosts their next check
         for elt in self.iter_hosts_and_services():
             for a in elt.actions:
