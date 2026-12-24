@@ -54,6 +54,9 @@ class GoodScheduler(SchedulerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def have_conf(self, i):
         return True
 
@@ -77,6 +80,9 @@ class GoodPoller(PollerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def put_conf(self, conf):
         return True
 
@@ -94,6 +100,9 @@ class GoodReactionner(ReactionnerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def put_conf(self, conf):
         return True
 
@@ -110,6 +119,9 @@ class GoodBroker(BrokerLink):
     def ping(self):
         print("Dummy OK for", self.get_name())
         self.set_alive()
+
+    def update_managed_list(self):
+        pass
 
     def put_conf(self, conf):
         return True
