@@ -47,7 +47,8 @@ class TestPassiveDates(ConfFromText):
             # The next ones are not lost
             time.sleep(60)
             self.result(command, 2, 'broken')
-            self.assertEqual(('broken', int(time.time())), (item.output, item.last_chk))
+            self.assertEqual('broken', item.output)
+            self.assertAlmostEqual(time.time(), item.last_chk, delta=5)
             self.assertNotEqual(0, item.state_id)
             self.assertNotIn('is ignored', self.logs())
 

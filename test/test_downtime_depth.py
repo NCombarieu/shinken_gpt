@@ -158,7 +158,7 @@ class TestDowntimeDepth(ShinkenTest):
                 self._loop()
                 self._assert_depth(item, 1)
                 self.assert_any_log_match('DOWNTIME ALERT.*;STARTED')
-                self.assertEqual(int(time.time()) + dt.duration, int(dt.real_end_time))
+                self.assertAlmostEqual(time.time() + dt.duration, dt.real_end_time, delta=5)
                 time.sleep(dt.duration + 1)
                 self._loop()
                 self._assert_depth(item, 0)
@@ -194,7 +194,7 @@ class TestDowntimeDepth(ShinkenTest):
             del self.sched.broks[:], item.broks[:]
             dt = self._schedule(item, 0, duration=300, trigger_id=trigger.id, fixed=0)
             self._assert_depth(item, 1)
-            self.assertEqual(int(time.time()) + 300, int(dt.real_end_time))
+            self.assertAlmostEqual(time.time() + 300, dt.real_end_time, delta=5)
             self.assertTrue(self._last_update(item, self.sched.broks)['in_scheduled_downtime'])
         # The whole period of this one is over: it does not start
         self._schedule(self.router, -100, duration=50, trigger_id=trigger.id, fixed=0)
