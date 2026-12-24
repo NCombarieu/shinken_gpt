@@ -249,6 +249,16 @@ jobs:
       - name: Deploy Shinken and execute real checks
         run: bash integration/podman-lab.sh
 
+  thruk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use a real Thruk with Shinken
+        run: bash integration/thruk-lab.sh
+
   native-packages:
     # deb and rpm packages: built, then installed in a container with systemd
     runs-on: ubuntu-latest

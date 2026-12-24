@@ -102,6 +102,7 @@ python integration/e2e_ha.py                    # environ 4 minutes
 python integration/e2e_retention.py             # environ 2 minutes et demie
 python integration/e2e_broker.py                # environ 2 minutes
 bash integration/podman-lab.sh                  # construit l'image et lance six conteneurs
+bash integration/thruk-lab.sh                   # la même image, avec un vrai Thruk
 ```
 
 `e2e_smoke.py` prend les ports habituels : si un Shinken tourne déjà sur la machine,

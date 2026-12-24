@@ -189,10 +189,14 @@ def test_accents():
 | `python integration/e2e_broker.py` | six daemons : Livestatus et la page d'état quand un scheduler tombe, revient ou disparaît de la configuration | deux minutes |
 | `python integration/e2e_retention.py` | sept daemons : trois schedulers avec le même fichier de rétention ; arrêts, secours, hôtes déplacés, rien n'est perdu ; un commentaire effacé par son numéro | deux à trois minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
+| `bash integration/thruk-lab.sh` | l'image et un vrai Thruk, configuré avec les exemples de [doc/thruk](doc/thruk/README.md) : pages, recherches, commandes et leur effet, droits d'un contact, rechargement | trois minutes, après la construction et le téléchargement de Thruk (1,4 Go) |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 
 - `e2e_smoke.py` prend les ports habituels. Si un Shinken tourne déjà sur la machine,
   ajouter `--port-offset 10000`.
+- `thruk-lab.sh` : à lancer après une modification de Livestatus ou des commandes externes. L'image
+  de Thruk est donnée par son empreinte. Pour essayer une version plus récente, changer
+  `THRUK_IMAGE`.
 - `--keep` garde le dossier de travail, avec les journaux. Il est toujours gardé après
   un échec.
 - Lancer `e2e_ha.py` après une modification du dispatcher, de la rétention ou des liens
@@ -289,6 +293,7 @@ Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 | `documentation` | liens, pages de référence |
 | `compatibility-tests`, `legacy-suite` | les tests ; Python 3.11 à 3.14. Avec 3.13, ils doivent parcourir 80 % du code de `shinken/` |
 | `container`, `distributed-integration` | image, puis `podman-lab.sh` |
+| `thruk` | `thruk-lab.sh` : l'image avec un vrai Thruk |
 | `native-packages` | paquets de Debian 12, Debian 13 et AlmaLinux 10 |
 | `quadlets` | générateur de quadlets de Podman 5 |
 | `e2e` | `e2e_smoke.py`, sans et avec TLS, puis `e2e_ha.py`, `e2e_retention.py` et `e2e_broker.py` ; Python 3.13 et 3.14 |
