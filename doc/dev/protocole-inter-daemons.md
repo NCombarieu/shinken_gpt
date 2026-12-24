@@ -99,7 +99,7 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/get_external_commands` | GET | scheduler, satellites | commandes externes reçues par ce daemon |
 | `/run_external_commands` | POST | scheduler | commandes à appliquer (`cmds`, `batch_id`, `push_flavor`) |
 | `/push_host_names` | POST | receiver | hôtes de chaque scheduler, pour `direct_routing` ; renvoyés après chaque `/put_conf` |
-| `/do_not_run` | GET | arbiter de secours | « je dirige, attends » |
+| `/do_not_run` | GET | arbiter de secours | « je dirige, attends », à chaque tour de boucle du maître. Tant que des hôtes n'ont pas de scheduler, chaque appel ouvre une nouvelle connexion : celle qui est ouverte continue malgré un DNS en panne ou une nouvelle règle de pare-feu |
 | `/is_leading` | GET | arbiter maître | demandée par l'arbiter de secours avant de prendre la main : le maître travaille-t-il encore, et chaque configuration qui a des hôtes a-t-elle un scheduler qui lui répond ? S'il manque un scheduler, le maître essaie `/do_not_run` avant de répondre non : le secours attend s'il l'a reçu. La réponse n'attend pas la fin du tour de boucle |
 
 `sched_id` est le numéro de la configuration, pas le rang du scheduler.

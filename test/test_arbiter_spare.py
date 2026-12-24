@@ -681,5 +681,50 @@ define host{
                     self.assertLessEqual(set(self.answers), {True})
 
 
+class TestConnectionsThatStayOpen(MasterAndSpare):
+    """A new rule of a firewall, or the end of the DNS: the master can not open a new connection to
+    the other machine, but the ones that are open go on"""
+
+    def no_answer(self, path, args={}, wait='short'):
+        self.wait(3)
+        raise TIMEOUT
+
+    def cut(self):
+        connect = self.connect
+        blocked = mock.Mock(get=self.no_answer, post=self.no_answer)
+        self.connect = lambda address, **options: (
+            blocked if address.endswith('-spare') else connect(address, **options))
+        # The requests with data have their own connection
+        self.daemons['scheduler-spare'].post = self.no_answer
+
+    def test_the_spare_arbiter_leads(self):
+        """If the master has no scheduler any more, after a minute"""
+        def kill():
+            # Until then the master has all that it needs, and the spare arbiter hears it
+            self.assertLess(time.time() - self.called, 3)
+            self.assertEqual([], self.answers)
+            self.kill('scheduler-master')
+            self.killed = time.time()
+        self.run_master(100, {20: self.cut, 60: kill})
+        self.assertEqual({False}, set(self.answers))
+        self.assertLess(self.called - self.killed, 30)
+
+    def test_new_connections(self):
+        """One per turn, only while some hosts have no scheduler"""
+        self.connect = mock.Mock(side_effect=self.connect)
+
+        def count(expected=None):
+            nb_calls = len([call for call in self.connect.mock_calls
+                            if call[2]['address'] == 'arbiter-spare'])
+            self.connect.reset_mock()
+            self.assertIn(expected, (nb_calls, None))
+        self.run_master(100, {
+            50: lambda: count(1), 51: lambda: self.kill('scheduler-spare'),
+            71: lambda: (count(0), self.kill('scheduler-master')),
+            85: count, 95: lambda: (count(10), self.start('scheduler-master')),
+            97: count, 99: lambda: count(0)})
+        self.assertEqual([], self.answers)
+
+
 if __name__ == '__main__':
     unittest.main()

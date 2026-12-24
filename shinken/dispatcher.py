@@ -240,6 +240,11 @@ class Dispatcher:
             if arb != self.arbiter and self.arbiter and not self.arbiter.spare:
                 if not arb.is_available():
                     continue
+                # A connection that is open goes on after a new rule of a firewall, or without the
+                # DNS. The spare arbiter would hear us, and never lead, although we can not reach
+                # its machine any more: only a new connection tells
+                if not self.can_give_all_confs():
+                    arb.con = None
                 have_conf = arb.have_conf(self.conf.magic_hash)
                 if have_conf is None:
                     # It did not answer, it is not the time to give it something
