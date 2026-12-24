@@ -2416,6 +2416,7 @@ class Config(Item):
             cur_conf.nb_instances = nb_parts
             # The retention modules look for the ones that may have the same file, spares included
             cur_conf.nb_schedulers = len(self.schedulers)
+            cur_conf.scheduler_names = [s.get_name() for s in self.schedulers if not s.spare]
             cur_conf.commands = self.commands
             cur_conf.timeperiods = self.timeperiods
             # Create hostgroups with just the name and same id, but no members

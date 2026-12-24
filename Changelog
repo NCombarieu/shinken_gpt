@@ -432,7 +432,8 @@ Shinken ChangeLog
              pile de conteneurs. À l'arrêt, chacun effaçait l'état des hôtes des autres :
              acquittements et downtimes perdus, notifications renvoyées. Chacun garde
              maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
-             de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours.
+             de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours,
+             ceux qui changent de scheduler attendent le nouveau 1 h 15.
              Les schedulers n'enregistrent plus tous à la même minute.
         Fix: pendant une mise à jour machine par machine, un scheduler récent enregistre sa
              rétention même si l'arbiter est encore ancien. Les acquittements, commentaires et
