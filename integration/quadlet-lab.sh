@@ -145,6 +145,10 @@ if [[ $2 == install ]]; then
     # No udev in a container: the device keeps the permissions of the host
     echo 'z /dev/net/tun 0666 - - -' >/etc/tmpfiles.d/tun.conf
     systemd-tmpfiles --create tun.conf
+    # The AppArmor profile that a host has for /usr/bin/pasta applies here too, and refuses
+    # the signal of a Podman in a container: the last unit of the network ends badly.
+    # Podman looks in this directory first, that no profile names.
+    install -D --target-directory=/usr/local/libexec/podman /usr/bin/pasta*
     # As doc/exploitation/01-installation.md says for a rootless Podman: the pings, and
     # the target that each unit waits for, 90 seconds when nothing starts it
     echo 'net.ipv4.ping_group_range = 0 2147483647' >/etc/sysctl.d/60-ping.conf
