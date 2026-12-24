@@ -82,8 +82,9 @@ seconde, plugins compris.
 
 La mémoire du scheduler et du broker monte à chaque rechargement, puis se stabilise après
 une dizaine : comptez jusqu'à trois fois celle du départ pour le scheduler, et deux fois
-pour le broker. `aggressive_memory_management=1` dans `schedulerd.ini` réduit celle du
-scheduler d'un cinquième.
+pour le broker. Ce n'est pas une fuite : la bibliothèque C garde de la mémoire libre pour
+chaque thread. Pour la limiter, donnez la variable d'environnement `MALLOC_ARENA_MAX=2` au
+scheduler : avec 200 hôtes, 126 Mo au lieu de 220 après 12 rechargements.
 
 ## Mesurer
 
