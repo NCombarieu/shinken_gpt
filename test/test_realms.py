@@ -111,6 +111,10 @@ class TestRealms(ShinkenTest):
         for i, conf in confs.items():
             self.assertEqual({name: j for j in names if j != i for name in names[j]},
                              conf.other_elements)
+        # The names do not change when a scheduler is added
+        self.assertEqual({i: sched.get_name() for i, sched
+                          in self.dispatcher.nominal_schedulers.items()},
+                         {i: conf.made_for for i, conf in confs.items()})
 
         def sent_by_the_scheduler():
             brok = self.sched.get_program_status_brok()

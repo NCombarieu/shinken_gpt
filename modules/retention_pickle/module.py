@@ -227,6 +227,8 @@ class PickleRetentionFile(BaseModule):
         self.path = getattr(modconf, 'path', DEFAULT_PATH) or DEFAULT_PATH
         # There is an instance for each configuration that the scheduler receives
         self.since = time.time()
+        # The same date, but later than the ones of the file. See load_retention_objects()
+        self.received = self.since
         # Who saved each host, in the file that we read or wrote the last. See merge()
         self.savers = {}
         try:
@@ -306,9 +308,12 @@ class PickleRetentionFile(BaseModule):
 
     @staticmethod
     def is_mine(saver, conf):
-        """This scheduler saved this, or one that had its part of the configuration: a spare one"""
-        _, _, name, part, _ = saver
-        return name == conf.instance_name or part == conf.instance_id
+        """This scheduler saved this, or a spare one that replaced it.
+
+        The number of its configuration is not enough: it changes with the list of schedulers.
+        """
+        _, _, name, made_for, _ = saver
+        return name == conf.instance_name or made_for == getattr(conf, 'made_for', None)
 
     @staticmethod
     def is_recent(saver, conf):
@@ -332,9 +337,12 @@ class PickleRetentionFile(BaseModule):
         for long.
 
         ``savers`` has, for each host, when its scheduler received its configuration, when it
-        saved the host, its name, the number of its configuration, and True if the host left it:
-        it saved again without this host. A single scheduler and the older versions do not write
-        it, and ignore it.
+        saved the host, its name, the one of the scheduler that it replaces if it is a spare one,
+        and True if the host left it: it saved again without this host. A single scheduler and
+        the older versions do not write it, and ignore it.
+
+        The hosts that left are apart, in ``left``. The older versions ignore it too: after a
+        rollback, a scheduler that gets these hosts back must not find their old states.
 
         :param dict data: what this scheduler saves, see ``Scheduler.get_retention_data()``
         :param conf: its configuration, that names the hosts of the other schedulers
@@ -342,9 +350,11 @@ class PickleRetentionFile(BaseModule):
         """
         others = self.read_last_good_file() or {'hosts': {}, 'services': {}}
         now = time.time()
-        me = conf.instance_name, conf.instance_id
+        me = conf.instance_name, conf.made_for
         savers = others.get('savers', {})
-        savers = {name: savers.get(name, (0, now, *me, False)) for name in others['hosts']}
+        # Without savers, the file is the one that we read when we received our configuration
+        savers = {name: savers.get(name, (0, min(now, self.since), *me, False))
+                  for name in others['hosts']}
         oldest = min(now, max([saver[1] for saver in savers.values()], default=now)) - MAX_AGE
         kept, newer = {}, 0
         for name, saver in savers.items():
@@ -356,8 +366,8 @@ class PickleRetentionFile(BaseModule):
                     saver = (received, saved, *owner, True)
             else:
                 # The date alone is not enough: the main loop may have been blocked for long
-                keep = received > self.since and (saver != self.savers.get(name) or
-                                                  self.is_recent(saver, conf))
+                keep = received > self.received and (saver != self.savers.get(name) or
+                                                     self.is_recent(saver, conf))
                 newer += keep
             if keep:
                 kept[name] = saver
@@ -372,7 +382,17 @@ class PickleRetentionFile(BaseModule):
                               if key[0] not in kept}
         merged['services'].update((key, service) for key, service in others['services'].items()
                                   if key[0] in kept)
+        left = self.take_hosts(merged, {name for name, saver in kept.items() if saver[-1]})
+        if left['hosts']:
+            merged['left'] = left
         return merged
+
+    @staticmethod
+    def take_hosts(data, names):
+        """Remove these hosts and their services from ``data``, and return them."""
+        return {'hosts': {name: data['hosts'].pop(name) for name in names & set(data['hosts'])},
+                'services': {key: data['services'].pop(key) for key in list(data['services'])
+                             if key[0] in names}}
 
     def update_retention_objects(self, sched):
         """Save ``sched.get_retention_data()``; return True on success."""
@@ -384,7 +404,7 @@ class PickleRetentionFile(BaseModule):
                 if shared:
                     given_back = self.gave_its_configuration_back(sched)
                     self.saved_hosts[self.path] = () if given_back else set(all_data['hosts'])
-                    since = 0 if given_back else self.since
+                    since = 0 if given_back else self.received
                     try:
                         all_data = self.merge(all_data, sched.conf, since)
                     except Exception as exp:
@@ -413,6 +433,9 @@ class PickleRetentionFile(BaseModule):
         if not isinstance(data, dict) or not isinstance(data.get('hosts'), dict) \
                 or not isinstance(data.get('services'), dict):
             raise ValueError("unexpected format")
+        # The hosts that left their scheduler, see merge()
+        for key, objects in data.pop('left', {}).items():
+            data[key].update(objects)
         return data
 
     def read_last_good_file(self):
@@ -460,17 +483,14 @@ class PickleRetentionFile(BaseModule):
 
     def forget_hosts_that_left(self, data, conf):
         """Remove the hosts that this scheduler had, but not when it saved for the last time, if
-        only itself and its spare one save in this file.
+        only itself and its spare one have hosts in this file.
 
         The scheduler that had them meanwhile has another file. What this one says is old: maybe
         the acknowledgement of a problem that was solved since, and that came back.
         """
-        if not all(self.is_mine(saver, conf) for saver in self.savers.values()):
+        if not all(saver[-1] or self.is_mine(saver, conf) for saver in self.savers.values()):
             return
-        left = {name for name, saver in self.savers.items() if saver[-1]}
-        data['hosts'] = {name: host for name, host in data['hosts'].items() if name not in left}
-        data['services'] = {key: service for key, service in data['services'].items()
-                            if key[0] not in left}
+        self.take_hosts(data, {name for name, saver in self.savers.items() if saver[-1]})
 
     def load_retention_objects(self, sched):
         """Load the retention file into ``sched``; return True on success."""
@@ -487,6 +507,11 @@ class PickleRetentionFile(BaseModule):
 
         self.savers = all_data.get('savers', {})
         if self.savers:
+            last = max([self.savers[host.host_name][0] for host in sched.hosts
+                        if host.host_name in self.savers], default=0)
+            if last > time.time():
+                # The clock was ahead. We received our hosts after the scheduler that saved them
+                self.received = last + 1
             self.forget_hosts_that_left(all_data, sched.conf)
         sched.restore_retention_data(all_data)
         logger.info("[PickleRetention] Retention data loaded from %s (%d hosts, %d services)",

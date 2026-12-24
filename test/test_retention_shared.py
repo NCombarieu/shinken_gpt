@@ -48,12 +48,13 @@ class FakeScheduler:
     """A scheduler that has just received its configuration, with the states that the test gives,
     and its module. The other schedulers have the other hosts of ALL_HOSTS."""
 
-    def __init__(self, path, hosts, schedulers=2, spares=0, name=None):
+    def __init__(self, path, hosts, schedulers=2, spares=0, name=None, made_for=None):
         self.module = make_module(path)
         parts = {host: number for number, host in enumerate(ALL_HOSTS)}
+        made_for = made_for or 'scheduler of ' + hosts[0]
         self.conf = SimpleNamespace(
             nb_instances=schedulers, nb_schedulers=schedulers + spares,
-            instance_name=name or 'scheduler of ' + hosts[0], instance_id=parts.get(hosts[0]),
+            instance_name=name or made_for, instance_id=parts.get(hosts[0]), made_for=made_for,
             other_elements={host: parts[host] for host in ALL_HOSTS if host not in hosts},
             retention_update_interval=60)
         self.sched_daemon = SimpleNamespace(cur_conf=self.conf)
@@ -228,7 +229,28 @@ class TestSharedRetentionFile(unittest.TestCase):
             del content['contacts'], content['program']
             pickle.dump(content, handle, 2)
         FakeScheduler(self.path, ['b']).save()
+        one = FakeScheduler(self.path, ['a'])
+        one.load()
+        self.assertEqual({'a': 'new'}, one.states)
+        one.save()
         self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+
+    def test_older_versions_do_not_see_the_hosts_that_left(self):
+        """After a rollback the hosts are shared as before, and they do not know the savers"""
+        FakeScheduler(self.path, ['a', 'c']).save()
+        one = FakeScheduler(self.path, ['a'])
+        for days in 0, 1, 29:
+            with self.days_ago(-days):
+                one.save()
+            self.assertEqual({'a': 'new'}, self.states())
+            self.assertEqual({'hosts': {'c': {'state': 'new'}},
+                              'services': {('c', 'ping'): {'state': 'new'}}},
+                             self.content()['left'])
+        with self.days_ago(-31):
+            one.save()
+            one.save()
+        self.assertEqual({'a'}, set(self.content()['savers']))
+        self.assertNotIn('left', self.content())
 
     # ------------------------------------------------------------------ what is forgotten
     def test_removed_host(self):
@@ -287,18 +309,42 @@ class TestSharedRetentionFile(unittest.TestCase):
                                       'b': None if path == other_path else 'acknowledged'},
                                      one.states)
 
+    def save_like_an_older_version(self, hosts):
+        """Or like the only scheduler of a configuration, before another one is added"""
+        FakeScheduler(self.path, hosts, schedulers=1).save()
+        self.assertNotIn('savers', self.content())
+
     def test_host_that_comes_back_in_an_old_file(self):
-        """An older version saved some hosts in the file of this scheduler"""
-        FakeScheduler(self.path, ['a', 'c']).save()
-        content = self.content()
-        del content['savers']
-        with open(self.path, 'wb') as handle:
-            pickle.dump(content, handle, 2)
-        for hosts in 'ab', 'a':
-            FakeScheduler(self.path, hosts).save()
-        sched = FakeScheduler(self.path, ['a', 'b', 'c'])
-        sched.load()
-        self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+        """Its scheduler had other hosts only once, with one save or more"""
+        for configurations in ['a'], ['ab'], ['ab', 'a']:
+            for saves in 1, 3:
+                with self.subTest(configurations, saves=saves):
+                    self.save_like_an_older_version(['a', 'c', 'removed'])
+                    for hosts in configurations:
+                        sched = FakeScheduler(self.path, hosts)
+                        sched.load()
+                        for _ in range(saves):
+                            sched.save()
+                        self.assertNotIn('removed', self.states())
+                    sched = FakeScheduler(self.path, ['a', 'b', 'c', 'removed'])
+                    sched.load()
+                    self.assertEqual({'a': 'new', 'b': None, 'c': None, 'removed': None},
+                                     sched.states)
+                    os.unlink(self.path)
+
+    def test_old_file_of_several_schedulers(self):
+        """The first one that saves does not know if the others have this file too: they do"""
+        self.save_like_an_older_version(['a', 'b'])
+        one = FakeScheduler(self.path, ['a'])
+        for _ in range(2):
+            one.save()
+            two = FakeScheduler(self.path, ['b'])
+            two.load()
+            self.assertEqual({'b': 'new'}, two.states)
+        two.save()
+        one = FakeScheduler(self.path, ['a', 'b'])
+        one.load()
+        self.assertEqual({'a': 'new', 'b': 'new'}, one.states)
 
     def test_host_that_comes_back_when_the_spare_works(self):
         """The active scheduler and its spare one have a file, the other scheduler has another"""
@@ -310,6 +356,25 @@ class TestSharedRetentionFile(unittest.TestCase):
                     sched = FakeScheduler(self.path, 'abc', name=name)
                     sched.load()
                     self.assertEqual({'a': 'new', 'b': None, 'c': None}, sched.states)
+
+    def test_host_that_comes_back_when_a_scheduler_was_added(self):
+        """It was saved by the spare one, with another number of configuration"""
+        FakeScheduler(self.path, ['a', 'c'], name='spare').save()
+        for hosts, expected in (['a'], {'a': 'new'}), (['a', 'c'], {'a': 'new', 'c': None}):
+            sched = FakeScheduler(self.path, hosts)
+            sched.conf.instance_id = 5
+            sched.load()
+            self.assertEqual(expected, sched.states)
+            sched.save()
+
+    def test_host_that_comes_back_when_its_scheduler_was_renamed(self):
+        for hosts in ['a', 'c'], ['a']:
+            FakeScheduler(self.path, hosts).save()
+        for hosts, expected in (['a'], {'a': 'new'}), (['a', 'c'], {'a': 'new', 'c': None}):
+            sched = FakeScheduler(self.path, hosts, made_for='renamed')
+            sched.load()
+            self.assertEqual(expected, sched.states)
+            sched.save()
 
     def test_host_that_comes_back_from_a_dead_scheduler(self):
         """The configuration changed while this one was dead: it never had the host"""
@@ -489,6 +554,26 @@ class TestSharedRetentionFile(unittest.TestCase):
         self.assertEqual({'by the spare'}, set(self.states().values()))
         master.save()
         self.assert_saved('by the master')
+
+    def test_clock_that_was_ahead(self):
+        """At the start of the machine, before the time was set. The scheduler is then restarted,
+        or its spare one replaces it. They are right against one that did not stop"""
+        for hours in 1, 24 * 365:
+            for name in None, 'spare':
+                with self.subTest(hours, name=name):
+                    with self.days_ago(-hours / 24):
+                        first = FakeScheduler(self.path, ['a', 'b'], 1, 1)
+                        first.save()
+                    first.save()
+                    for state in 'second', 'third':
+                        sched = FakeScheduler(self.path, ['a', 'b'], 1, 1, name=name)
+                        sched.load()
+                        sched.change(state)
+                        sched.save()
+                        self.assertEqual({'a': state, 'b': state}, self.states())
+                        first.save()
+                        self.assertEqual({'a': state, 'b': state}, self.states())
+                    os.unlink(self.path)
 
     def test_host_that_left_a_scheduler(self):
         """Its last save comes late: the other one already saved what it did with this host"""
