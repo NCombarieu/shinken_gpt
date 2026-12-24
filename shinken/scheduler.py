@@ -820,13 +820,18 @@ class Scheduler(object):
                 logger.warning('put_results:: get bad notification : %s ', str(exp))
         elif c.is_a == 'check':
             try:
+                check = self.checks[c.id]
+                # A passive result, or a command, ended this check while the poller ran it. One
+                # turn later, it is not even in our list
+                if check.status in ('waitconsume', 'havetoresolvedep', 'zombie'):
+                    return
                 if c.status == 'timeout':
                     c.output = "(%s Check Timed Out)" %\
-                               self.checks[c.id].ref.__class__.my_type.capitalize()
+                               check.ref.__class__.my_type.capitalize()
                     c.long_output = c.output
                     c.exit_status = self.conf.timeout_exit_status
-                self.checks[c.id].get_return_from(c)
-                self.checks[c.id].status = 'waitconsume'
+                check.get_return_from(c)
+                check.status = 'waitconsume'
             except KeyError as exp:
                 pass
 

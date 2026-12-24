@@ -136,6 +136,23 @@ class TestPassiveBurst(ConfFromText):
         self.turn(0)
         self.assertEqual(['RECOVERY'], self.taken())
 
+    def test_active_result_of_the_same_turn(self):
+        """The answer of the poller replaced the event, that was lost."""
+        service = self.sched.services.find_srv_by_name_and_hostname('h', 'trap')
+        for traps in (1, 2):
+            service.launch_check(time.time(), force=True)
+            self.sched.get_new_actions()
+            running, = [c for c in self.sched.get_to_run_checks(True, False)
+                        if self.sched.checks[c.id].ref is service]
+            running.exit_status, running.check_time, running.status = 0, time.time(), 'done'
+            running.get_outputs('active', 1000)
+            self.sched.waiting_results.append(running)
+            self.assertEqual(
+                ['h;trap;CRITICAL;HARD;1;door'] * traps,
+                self.results('PROCESS_SERVICE_CHECK_RESULT;h;trap', *[(2, 'door')] * traps))
+            self.assertEqual('CRITICAL', service.state)
+            self.clear_logs()
+
 
 if __name__ == '__main__':
     unittest.main()
