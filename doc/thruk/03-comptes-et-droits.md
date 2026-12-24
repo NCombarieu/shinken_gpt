@@ -34,7 +34,8 @@ podman exec -it omd-thruk su - demo -c 'set_admin_password'
 > diagnostiquer (« mot de passe refusé » sans changement apparent). Pour
 > des comptes durables, **faites-les créer par le playbook drop-in** (voir
 > [le conteneur](01-conteneur.md#démarrage--ce-que-fait-limage)), à partir
-> de mots de passe stockés en secret, avec `htpasswd -B -b`.
+> de mots de passe stockés en secret :
+> `su - demo -c 'htpasswd -B -i etc/htpasswd alice' < /run/secrets/thruk_alice`.
 
 Pour une authentification centralisée (LDAP, Kerberos, OIDC), Thruk peut
 déléguer à Apache ou à un reverse proxy authentifiant : voir la

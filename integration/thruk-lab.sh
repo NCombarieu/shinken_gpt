@@ -55,7 +55,9 @@ fi
 podman pull -q "$THRUK_IMAGE"
 podman network create "$NAME" >/dev/null
 podman volume create "$NAME-data" >/dev/null
-password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+# With what a shell could change: the example must give Thruk exactly this password
+# shellcheck disable=SC2016
+password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')'$HOME"`id`\ x'
 printf '%s' "$password" | podman secret create "$NAME" - >/dev/null
 
 # As doc/thruk/01-conteneur.md, but on another port

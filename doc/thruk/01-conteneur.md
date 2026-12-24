@@ -76,8 +76,9 @@ Exemple de playbook drop-in :
     # Pas de moteur local : Thruk ne sert qu'à afficher Shinken
     - shell: su - {{ SITENAME }} -c 'omd config set CORE none'
 
-    # Mot de passe de l'administrateur OMD (lu dans un secret, jamais en clair ici)
-    - shell: su - {{ SITENAME }} -c "set_admin_password \"$(cat /run/secrets/thruk_admin)\""
+    # Mot de passe de l'administrateur OMD (lu dans un secret, jamais en clair ici).
+    # Gardez ces apostrophes : sans elles, un $ ou un " du mot de passe serait interprété
+    - shell: su - {{ SITENAME }} -c 'set_admin_password "$(cat)"' < /run/secrets/thruk_admin
 
     # Administrateurs Thruk nominatifs
     - lineinfile:
