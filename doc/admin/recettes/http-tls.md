@@ -82,8 +82,9 @@ refusé rend CRITICAL :
   a cette variable, et `check_http` ne la lit pas. Podman la copie de la machine dans
   les conteneurs. Pour un site interne, mettez son nom dans `no_proxy`.
 - **`check_curl` absent** : il est dans l'image et dans le paquet
-  `monitoring-plugins-basic` de Debian. Avec une autre distribution, vérifiez qu'il est
-  dans le dossier des plugins avant d'utiliser ces deux commandes.
+  `monitoring-plugins-basic` de Debian, mais **pas dans EPEL** (AlmaLinux et
+  équivalents). Avec une autre distribution, vérifiez qu'il est dans le dossier des
+  plugins avant d'utiliser ces deux commandes.
 
 ## 4. Aller plus loin
 

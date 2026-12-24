@@ -21,7 +21,7 @@
 #   /usr/lib/shinken/venv             Shinken and its Python dependencies, in a virtual
 #                                     environment on the Python of the distribution
 #   /usr/lib/shinken/{modules,libexec,cli}
-#   /usr/bin/shinken*                 links to the commands of the environment
+#   /usr/bin/shinken*                 commands, run by the Python of this environment
 #   /etc/shinken                      etc/ of the sources, adapted to these paths
 #   /usr/lib/{systemd,sysusers.d,tmpfiles.d}, /usr/share/man, /var
 # The content of each package is in debian/*.install, for the rpm too.
@@ -141,8 +141,13 @@ if (( with_python )); then
         "$venv/lib" "$root$LIB/modules" "$root$LIB/cli"
 fi
 mkdir -p "$root/usr/bin"
+# Files, not links to the ones of the environment: SELinux reads the label of the file.
+# In /usr/lib it is the one of a library: the daemons would stay in the domain of systemd,
+# which cannot connect to them. -P: the other files of /usr/bin are not Python modules.
 for command in "$SRC"/bin/shinken*; do
-    ln -sf "../lib/shinken/venv/bin/${command##*/}" "$root/usr/bin/"
+    sed "1s|.*|#!$LIB/venv/bin/python3 -P|" "$command" >"$root/usr/bin/${command##*/}"
+    chmod 755 "$root/usr/bin/${command##*/}"
+    rm -f "$venv/bin/${command##*/}"
 done
 
 # --- Configuration -----------------------------------------------------------

@@ -224,7 +224,13 @@ class TestStagedFiles:
         commands = {path.name for path in (ROOT / "bin").glob("shinken*")}
         assert {path.name for path in (staged / "usr/bin").iterdir()} == commands
         for name in commands:
-            assert os.readlink(staged / "usr/bin" / name) == "../lib/shinken/venv/bin/" + name
+            # SELinux would keep the daemons in the domain of systemd with a link to /usr/lib
+            path = staged / "usr/bin" / name
+            assert path.is_file() and not path.is_symlink()
+            assert path.stat().st_mode & 0o777 == 0o755
+            first, rest = path.read_text(encoding="utf-8").split("\n", 1)
+            assert first == "#!/usr/lib/shinken/venv/bin/python3 -P"
+            assert rest == read("bin/" + name).split("\n", 1)[1]
 
     def test_neither_secret_nor_example_module(self, staged):
         names = files_of(staged)
