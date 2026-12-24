@@ -62,7 +62,8 @@ class TestSatelliteHTTP(unittest.TestCase):
         for action in actions:
             action.t_to_go = 0
         self.scheduler = types.SimpleNamespace(
-            checks={c.id: c for c in checks}, actions={a.id: a for a in actions}, nb_checks_send=0)
+            checks={c.id: c for c in checks}, actions={a.id: a for a in actions}, nb_checks_send=0,
+            remember_told_contacts=lambda action: None)
         self.scheduler.get_to_run_checks = types.MethodType(Scheduler.get_to_run_checks,
                                                             self.scheduler)
         client = self.serve(IChecks(self.scheduler))

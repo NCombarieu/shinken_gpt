@@ -4,8 +4,10 @@
 
 import pickle
 import time
+from unittest import mock
 
 from conf_from_text import ConfFromText, unittest
+from shinken.http_client import HTTPException, HTTPNotReady
 from shinken.objects.trigger import Trigger
 
 OBJECTS = """
@@ -255,6 +257,22 @@ class TestPassiveBurst(ConfFromText):
         self.assertEqual(('CRITICAL', '10 s ago'),
                          (self.service('s').state, self.service('s').output))
         self.assert_any_log_match("'h/s' is ignored: its date .* is before the last check")
+
+    def test_reactionner_that_refuses_the_message(self):
+        """Nobody was told of the problem: the recovery was sent alone."""
+        for (failure, last) in ((HTTPNotReady('error 503'), []),
+                                (HTTPException('cut'), ['RECOVERY']),
+                                (None, ['RECOVERY'])):
+            con = mock.Mock()
+            con.post.side_effect = failure
+            link = {'name': 'r', 'passive': True, 'con': con, 'reactionner_tags': ['None'],
+                    'poller_tags': ['None'], 'active': True, 'last_connection': 0}
+            self.sched.reactionners = {0: link}
+            self.turn(2)
+            self.sched.push_actions_to_passives_satellites()
+            con.post.assert_called()
+            self.turn(0)
+            self.assertEqual(last, self.taken())
 
     def test_output_after_a_result(self):
         """It gave the state from before the result: the problem was over at once."""

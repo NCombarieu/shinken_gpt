@@ -713,8 +713,12 @@ class Scheduler(object):
     def get_to_run_checks(self, do_checks=False, do_actions=False,
                           poller_tags=['None'], reactionner_tags=['None'],
                           worker_name='none', module_types=['fork'],
-                          max_actions=None
+                          max_actions=None, sent=True
                           ):
+        """Return copies of the checks and the actions to run now, and keep them for this worker.
+
+        :param bool sent: False if they may be refused: remember_told_contacts() is for the caller
+        """
         res = []
         now = time.time()
 
@@ -769,18 +773,25 @@ class Scheduler(object):
                     if not is_master:
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
-                        if a.is_a == 'notification' and a.type == 'PROBLEM':
-                            # The recovery is for the contacts who are told of the problem. If
-                            # it comes before this moment, it cancels this message. The one of
-                            # a message from the retention is only a copy
-                            contact = self.contacts.find_by_name(a.contact.get_name())
-                            if contact is not None:
-                                a.ref.notified_contacts.add(contact)
                         a.worker = worker_name
                         a.polled_at = now
+                        if sent:
+                            self.remember_told_contacts(a)
                         new_a = a.copy_shell()
                         res.append(new_a)
         return res
+
+
+    def remember_told_contacts(self, action):
+        """The recovery is for the contacts who are told of the problem.
+
+        If it comes before the reactionner takes the message, it cancels this message.
+        """
+        if action.is_a == 'notification' and action.type == 'PROBLEM':
+            # The one of a message from the retention is only a copy
+            contact = self.contacts.find_by_name(action.contact.get_name())
+            if contact is not None:
+                action.ref.notified_contacts.add(contact)
 
 
     # Called by poller and reactionner to send result
@@ -988,7 +999,7 @@ class Scheduler(object):
             if time.monotonic() < p.get('refuses_until', 0):
                 continue
             lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
-                                         worker_name=p['name'])
+                                         worker_name=p['name'], sent=False)
             self.push_actions(p, 'reactionner', lst, self.actions)
 
 
@@ -997,11 +1008,13 @@ class Scheduler(object):
         if not lst:
             return
         logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
+        refused = False
         try:
             p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id,
                                            'push_flavor': self.push_flavor})
         except (HTTPExceptions, KeyError) as exp:
             if isinstance(exp, HTTPNotReady):
+                refused = True
                 # Said once: a spare one that waits for the death of the others is not a problem
                 if 'refuses_until' not in p:
                     logger.info("The %s %s takes no action for now: it is a spare, it has just "
@@ -1020,6 +1033,12 @@ class Scheduler(object):
             self.nb_checks_send += len(lst)
             if p.pop('refuses_until', None) is not None:
                 logger.info("The %s %s takes our actions now", kind, p['name'])
+        # After another failure, nobody knows: it can have the messages
+        if not refused:
+            for a in lst:
+                if a.id in queue:
+                    self.remember_told_contacts(queue[a.id])
+
 
     def get_actions_from_passives_satellites(self):
         """Fetch the results of the actions run by passive satellites.
