@@ -431,8 +431,8 @@ livestatus_attribute_map = {
             'function': lambda item, req: MacroResolver().resolve_simple_macros_in_string(item.icon_image, item.get_data_for_checks()),
         },
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.impacts],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'List of what the source impact (list of host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },
         'in_check_period': {
@@ -718,8 +718,8 @@ livestatus_attribute_map = {
             'datatype': list,
         },
         'source_problems': {
-            'description': 'The name of the source problems (host or service)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.source_problems],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'The name of the source problems (host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
         },
         'state': {
@@ -1282,8 +1282,8 @@ livestatus_attribute_map = {
             'function': lambda item, req: MacroResolver().resolve_simple_macros_in_string(item.icon_image, item.get_data_for_checks()),
         },
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.impacts],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'List of what the source impact (list of host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },
         'in_check_period': {
@@ -1498,9 +1498,8 @@ livestatus_attribute_map = {
             'datatype': int,
         },
         'source_problems': {
-            'description': 'The name of the source problems (host or service)',
-            'function': lambda item, req: [
-                get_livestatus_full_name(i, req) for i in item.source_problems],
+            'description': 'The name of the source problems (host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
         },
         'state': {
@@ -1960,7 +1959,7 @@ livestatus_attribute_map = {
     },
     'Problem': {
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
+            'description': 'List of what the source impact (list of host or host/service)',
             'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },

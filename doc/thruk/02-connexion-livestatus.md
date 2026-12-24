@@ -169,6 +169,26 @@ Les commandes partent du broker vers l'arbiter puis le scheduler : voir
 [comment un check est exécuté](../admin/05-execution-des-checks.md#le-check-passif).
 Il faut une à quelques secondes avant que leur effet soit visible.
 
+## Pages propres à Shinken
+
+Thruk a des pages pour les moteurs Shinken : problèmes racines et leur nombre d'impacts
+(*Root Problems*), vue métier par criticité (*Business View*), lien *View Impacts* sur un
+hôte ou un service en panne. OMD ne les active pas avec un moteur distant. Dans un fichier
+de `thruk_local.d/` :
+
+```
+enable_shinken_features = 1
+```
+
+et dans le playbook drop-in, une fois le site créé :
+
+```yaml
+    - shell: su - {{ SITENAME }} -c 'thruk plugin enable shinken_features || true'
+```
+
+Le nombre d'impacts vient des colonnes `impacts` et `source_problems` de Livestatus, où un
+service s'écrit `<hôte>/<service>`.
+
 ## Plusieurs Shinken, un seul Thruk
 
 Thruk sait agréger plusieurs backends : déclarez un `<peer>` par instance

@@ -507,9 +507,15 @@ class TestLivestatusTables(SmallConfigTest):
         self.assertEqual(('DOWN', 'HARD'), (self.router.state, self.router.state_type))
         self.assertLines('test_router_0;0;\ntest_host_0;1;test_router_0\n',
                          self.ask('GET hosts\nColumns: host_name is_impact source_problems\n'))
-        self.assertLines('test_router_0;1;test_host_0,test_host_0|test_ok_0\ntest_host_0;0;\n',
-                         self.ask('GET hosts\nColumns: host_name is_problem impacts\n')
-                         .replace('test_host_0/', 'test_host_0|'))
+        self.assertLines('test_router_0;1;test_host_0,test_host_0/test_ok_0\ntest_host_0;0;\n',
+                         self.ask('GET hosts\nColumns: host_name is_problem impacts\n'))
+        # Thruk counts the services with the slash, and filters on the same text
+        self.assertEqual([[['test_host_0', 'test_host_0/test_ok_0']]], [
+            [sorted(row[0])] for row in self.rows(
+                'GET hosts\nColumns: impacts\nFilter: impacts >= test_host_0/test_ok_0\n')])
+        self.assertEqual([['test_ok_0', ['test_router_0']]], self.rows(
+            'GET services\nColumns: description source_problems\n'
+            'Filter: source_problems >= test_router_0\n'))
 
     def test_hostgroup_alias(self):
         self.assertEqual(self.sched.hostgroups.find_by_name('hostgroup_01').alias,
