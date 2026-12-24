@@ -103,7 +103,7 @@ ssh -L 8444:127.0.0.1:8444 serveur-supervision
 
 | Symptôme | Cause probable | Vérification / correction |
 |---|---|---|
-| Thruk s'affiche mais **ne montre aucun hôte** | login sans contact Shinken du même nom | [comptes et droits](03-comptes-et-droits.md#2-visibilité--le-login-doit-être-un-contact-shinken) ; requête `AuthUser` |
+| Thruk s'affiche mais **ne montre aucun hôte** | login sans contact Shinken du même nom | [comptes et droits](03-comptes-et-droits.md#2-visibilité--le-login-doit-être-un-contact-shinken) ; [requête de vérification](03-comptes-et-droits.md#vérifier-un-compte) |
 | `failed to connect` dans les pages, toutes vides | broker arrêté, mauvais réseau, mauvais `peer`, ou `allowed_hosts` qui refuse Thruk | `thruk -l` dans le conteneur ; tests de [connexion](02-connexion-livestatus.md#3-tester-du-plus-bas-au-plus-haut) |
 | `Name or service not known` depuis Thruk | Thruk n'est pas sur le réseau des conteneurs Shinken | recréer le conteneur Thruk avec le bon `--network` |
 | Un second backend en erreur | moteur local d'OMD encore déclaré | `omd config set CORE none`, retirer le backend local |

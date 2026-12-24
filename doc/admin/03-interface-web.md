@@ -93,7 +93,7 @@ généralement pas être ajouté après coup.
 Thruk gère ses propres comptes (fichier `htpasswd` de Thruk). Deux règles :
 
 1. **Le login Thruk doit être identique à un `contact_name` Shinken.**
-   Livestatus ne montre à un utilisateur que les hôtes et services dont il
+   Thruk ne montre à un utilisateur que les hôtes et services dont il
    est contact (directement ou par un groupe). Un login sans contact
    correspondant voit une interface **vide**, sans message d'erreur.
 2. Les droits d'administration de Thruk (envoyer des commandes, voir la

@@ -19,7 +19,7 @@ module `livestatus` du broker.
 | `socket_mode` | droits du socket Unix | `0660` |
 | `allowed_hosts` | adresses et réseaux autorisés en TCP (IPv4 ou IPv6, pas de nom), séparés par des virgules ; vide = tous | vide |
 | `allow_commands` | `0` refuse les commandes externes : lecture seule | `1` |
-| `require_authuser` | `1` refuse les requêtes sans en-tête `AuthUser` | `0` |
+| `require_authuser` | `1` refuse les requêtes sans en-tête `AuthUser`. Pas avec Thruk, qui ne l'envoie pas : il n'afficherait plus rien | `0` |
 | `service_authorization` | `strict` : un contact ne voit que ses propres services ; `loose` : aussi tous ceux des hôtes qu'il voit | `loose` |
 | `group_authorization` | `strict` : un contact voit un groupe s'il en voit tous les membres ; `loose` : un seul suffit | `strict` |
 | `modules` | sous-module de stockage de l'historique | `logstore-sqlite` dans le fichier fourni |
@@ -260,11 +260,14 @@ première ligne donne alors un code et la longueur de la réponse.
 ### Restreindre à un utilisateur
 
 `AuthUser: <contact_name>` limite la réponse aux objets dont ce contact est
-destinataire : c'est ce que fait Thruk pour chaque utilisateur connecté. La
-limite s'applique aux hôtes, services, groupes, commentaires, downtimes et à
-l'historique, **pas** aux contacts, commandes et périodes.
+destinataire. La limite s'applique aux hôtes, services, groupes, commentaires,
+downtimes et à l'historique, **pas** aux contacts, commandes et périodes.
+`service_authorization` et `group_authorization` n'agissent que sur ces requêtes.
 
-`AuthUser` est écrit par le client : ce n'est pas une authentification.
+`AuthUser` est écrit par le client : ce n'est pas une authentification. NagVis
+l'envoie avec `only_permitted_objects=1`. Thruk 3 ne l'envoie jamais : il filtre
+lui-même, avec `Filter: contacts >= <login>` (voir
+[comptes et droits](../thruk/03-comptes-et-droits.md#2-visibilité--le-login-doit-être-un-contact-shinken)).
 
 ## NagVis
 
@@ -305,7 +308,8 @@ printf 'COMMAND [%s] ADD_HOST_COMMENT;hote-inconnu;0;essai;essai\nResponseHeader
 ```
 
 Chaque commande est écrite dans le journal du broker
-(`/var/log/shinken/brokerd.log`) avec l'adresse du client et son `AuthUser`.
+(`/var/log/shinken/brokerd.log`) avec l'adresse du client et son `AuthUser`, `none` s'il
+n'en donne pas. C'est le cas de Thruk, qui écrit l'auteur dans son propre `thruk.log`.
 
 > **Attention** — Livestatus n'a pas d'authentification : tout client qui
 > joint le port peut lire toute la supervision et envoyer n'importe quelle

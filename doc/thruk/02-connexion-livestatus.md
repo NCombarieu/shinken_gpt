@@ -166,7 +166,7 @@ compte qui n'est pas contact voit une interface **vide**, sans erreur.
 
 | Thruk fait… | Requête Livestatus |
 |---|---|
-| afficher les hôtes, services, problèmes | `GET hosts`, `GET services` avec `AuthUser: <login>` |
+| afficher les hôtes, services, problèmes | `GET hosts`, `GET services`, avec `Filter: contacts >= <login>` pour un compte sans rôle |
 | afficher l'historique, les rapports de disponibilité | `GET log` (module `logstore-sqlite`, voir [Livestatus](../admin/26-livestatus.md#historique--logstore-sqlite)) |
 | forcer un check, acquitter, poser un downtime | `COMMAND [horodatage] …` (commande externe) |
 | *Restart the monitoring process* | `COMMAND … RESTART_PROCESS` → l'arbiter exécute `restart-shinken`, qui vérifie d'abord la configuration. Si elle a des erreurs, il ne redémarre pas et les écrit dans son journal. |

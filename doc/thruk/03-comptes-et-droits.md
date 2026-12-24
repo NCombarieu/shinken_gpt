@@ -45,9 +45,9 @@ correspondre à un contact Shinken.
 
 ## 2. Visibilité : le login doit être un contact Shinken
 
-Livestatus filtre chaque requête de Thruk par l'utilisateur connecté
-(`AuthUser: <login>`) : il ne renvoie que les hôtes et services dont ce
-login est **contact**, directement ou via un groupe de contacts.
+Thruk ne montre à un utilisateur que les hôtes et les services dont son login est
+**contact**, directement ou via un groupe de contacts. Il fait ce filtre lui-même : il
+ajoute `Filter: contacts >= <login>` à ses requêtes.
 
 ```
 # etc/contacts/alice.cfg
@@ -67,17 +67,22 @@ define contact {
 | login **sans** contact correspondant | **rien**, sans message d'erreur |
 | login avec le rôle `authorized_for_all_hosts` / `_services` | tout, même sans être contact |
 
-Avec `AuthUser`, l'historique, les commentaires et les downtimes sont filtrés de la même
-façon. **Les contacts, les groupes de contacts, les commandes et les périodes ne le sont
-pas** : Livestatus les donne en entier. C'est Thruk qui en réserve la lecture au rôle
-`authorized_for_configuration_information`.
+L'historique, les commentaires et les downtimes sont filtrés de la même façon. **Les
+contacts, les groupes de contacts, les commandes et les périodes ne le sont pas** : Thruk en
+réserve la lecture au rôle `authorized_for_configuration_information`.
 
-> **Attention** — `AuthUser` est une déclaration du client, pas une authentification. Qui
-> joint le port 50000 sans passer par Thruk peut donner le nom qu'il veut, ou aucun, et
-> voit alors tout. `require_authuser 1`, dans `etc/modules/livestatus.cfg`, refuse les
-> requêtes sans nom (erreur 403). Il ne convient pas à Thruk, qui n'envoie pas de nom pour
-> les comptes autorisés à tout voir. Ne l'activez qu'avec une interface qui en envoie
-> toujours un.
+Le contact d'un hôte voit tous les services de cet hôte. Pour qu'il ne voie que les services
+dont il est contact, dans un fichier de `thruk_local.d/` :
+
+```
+use_strict_host_authorization = 1
+```
+
+> **Attention** — Livestatus n'a pas d'authentification : qui joint le port 50000 sans
+> passer par Thruk voit tout. Les réglages `service_authorization`, `group_authorization` et
+> `require_authuser` de `etc/modules/livestatus.cfg` portent sur l'en-tête `AuthUser`, que
+> Thruk n'envoie jamais. Les deux premiers ne changent rien dans Thruk. N'activez pas
+> `require_authuser 1` : Thruk n'afficherait plus rien, pour aucun compte.
 
 Pour qu'un utilisateur voie sans recevoir de notifications, créez un
 contact sans notification (modèle `etc/contacts/guest.cfg` :
@@ -143,7 +148,7 @@ secrets dans des fichiers (voir [checks à distance](../admin/06-checks-a-distan
 
    ```bash
    podman exec omd-thruk timeout 5 bash -c \
-     'exec 3<>/dev/tcp/broker/50000; printf "GET hosts\nColumns: name\nAuthUser: alice\n\n" >&3; cat <&3'
+     'exec 3<>/dev/tcp/broker/50000; printf "GET hosts\nColumns: name\nFilter: contacts >= alice\n\n" >&3; cat <&3'
    ```
 
    La commande affiche la liste des hôtes que voit `alice`, vide si elle

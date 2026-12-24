@@ -915,7 +915,8 @@ MODULES = [
             ('group_authorization', '`strict`', "`strict` = un groupe n'est montré qu'à un contact "
                                                 "de tous ses membres. `loose` = un seul membre "
                                                 "suffit."),
-            ('require_authuser', '`0`', "1 = refuser une requête sans en-tête `AuthUser`."),
+            ('require_authuser', '`0`', "1 = refuser une requête sans en-tête `AuthUser`. Pas "
+                                        "avec Thruk, qui ne l'envoie pas."),
             ('query_cache', '`0`', "1 = garder le résultat des requêtes répétées."),
             ('pnp_path', '', "Dossier des graphiques PNP4Nagios, pour la colonne "
                              "`pnpgraph_present`."),
