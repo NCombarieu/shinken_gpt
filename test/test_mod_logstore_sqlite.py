@@ -10,10 +10,12 @@
 
 """Tests of the logstore-sqlite Livestatus sub-module."""
 
+import contextlib
 import datetime
 import json
 import os
 import queue
+import resource
 import shutil
 import sqlite3
 import sys
@@ -348,6 +350,51 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
             os.remove(path)
         store.log_db_do_archive(now)
         self.assertEqual([1, 1, 1, 1], [self.count(path) for path in archives.values()])
+        store.close()
+
+    @contextlib.contextmanager
+    def small_files(self, size):
+        """No file can grow above this size: SQLite sees an error as with a full disk."""
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (size, limits[1]))
+        try:
+            with mock.patch.object(sqlite_mod.logger, 'error') as error:
+                yield error
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+    def test_archiving_without_space(self):
+        """There was enough space to remove the lines, not to write the archive: all the day
+        was lost, without a word."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for n in range(1000):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d %s' % (
+                days_ago(now, 1), n, 'x' * 300)))
+        store.commit()
+        store.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        for kbytes in (0, 100, 200, 300, 400, 500):
+            with self.subTest(kbytes=kbytes):
+                with self.small_files(kbytes * 1024) as error:
+                    store.log_db_do_archive(now)
+                self.assertIn('Archiving failed', error.call_args[0][0])
+                self.assertEqual([(1000,)], store.execute('SELECT COUNT(*) FROM logs'))
+        store.log_db_do_archive(now)
+        self.assertEqual([(0,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual([1000], [self.count(path) for _, path in store.list_archives()])
+        store.close()
+
+    def test_lines_without_space(self):
+        """SQLite gives up the lines: it is an error, and the next ones are stored."""
+        store = make_store(self.tmpdir)
+        store.commit_and_rotate_log_db()
+        for text in ('lost', 'stored'):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%s' % (time.time(), text)))
+            store.next_log_db_commit = 0
+            with self.small_files(0 if text == 'lost' else 10 ** 9) as error:
+                store.commit_and_rotate_log_db()
+            self.assertEqual(text == 'lost', error.called)
+        self.assertEqual([('stored',)], store.execute('SELECT plugin_output FROM logs'))
         store.close()
 
     def test_reads_python2_database_with_latin1_text(self):

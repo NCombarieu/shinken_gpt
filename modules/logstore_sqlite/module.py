@@ -422,15 +422,18 @@ class LiveStatusLogStoreSqlite(BaseModule):
             logger.error("[Logstore SQLite] SQL error on %s: %s", cmd, err)
             raise LiveStatusLogStoreError(err)
 
-    def commit(self):
+    def commit(self, conn=None):
         """Commit, retrying for up to 60s while the database is locked."""
+        conn = conn or self.dbconn
         start = time.monotonic()
         while True:
             try:
-                self.dbconn.commit()
+                conn.commit()
                 return
             except sqlite3.OperationalError:
-                if time.monotonic() - start > 60:
+                # Full disk: SQLite has already given up the transaction, and a second commit
+                # would succeed without its lines
+                if not conn.in_transaction or time.monotonic() - start > 60:
                     raise
                 time.sleep(.01)
 
@@ -504,7 +507,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
         if self.read_only or self.dbconn is None:
             return
         if self.next_log_db_commit <= time.monotonic():
-            self.commit()
+            try:
+                self.commit()
+            except sqlite3.OperationalError as err:
+                if self.dbconn.in_transaction:
+                    raise
+                logger.error("[Logstore SQLite] The last lines of the history are lost, %s "
+                             "cannot be written: %s", self.database_file, err)
             self.next_log_db_commit = time.monotonic() + 1
         now = time.time()
         # More than one day later, it was computed while the clock was wrong
@@ -547,21 +556,24 @@ class LiveStatusLogStoreSqlite(BaseModule):
         return result
 
     def _move_to_archive(self, archive, start, stop):
-        """Move the lines of a day to its archive; return their number."""
-        self.dbconn.execute("ATTACH DATABASE ? AS archive", (archive,))
+        """Move the lines of a day to its archive; return their number.
+
+        The archive is the main database of the connection, because SQLite writes this one
+        first. In the other order a full disk loses the day: the lines are already removed
+        when the archive cannot be written.
+        """
+        conn = self._connect(archive)
         try:
-            self._create_table(self.dbconn, 'archive')
-            self.dbconn.execute("INSERT INTO archive.logs SELECT * FROM logs "
-                                "WHERE time >= ? AND time < ?", (start, stop))
-            moved = self.dbconn.execute("DELETE FROM logs WHERE time >= ? AND time < ?",
-                                        (start, stop)).rowcount
-            self.commit()
+            conn.execute("ATTACH DATABASE ? AS live", (self.database_file,))
+            self._create_table(conn)
+            conn.execute("INSERT INTO main.logs SELECT * FROM live.logs "
+                         "WHERE time >= ? AND time < ?", (start, stop))
+            moved = conn.execute("DELETE FROM live.logs WHERE time >= ? AND time < ?",
+                                 (start, stop)).rowcount
+            self.commit(conn)
             return moved
-        except Exception:
-            self.dbconn.rollback()
-            raise
         finally:
-            self.dbconn.execute("DETACH DATABASE archive")
+            conn.close()
 
     def log_db_do_archive(self, now=None):
         """Move the lines of the previous days to daily archives and purge.
