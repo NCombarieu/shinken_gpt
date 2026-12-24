@@ -26,6 +26,10 @@ import signal
 import subprocess
 import sys
 import unittest
+from multiprocessing.managers import SyncManager
+
+from shinken.daemons.brokerdaemon import Broker
+from shinken.modulesmanager import ModulesManager
 
 SCRIPT = '''
 import signal
@@ -85,6 +89,20 @@ class TestDaemonUnrecoverable(unittest.TestCase):
         except ProcessLookupError:
             pass
         proc.communicate()
+
+    def test_killed_manager(self):
+        """The kernel killed the process of the queues, alone: the broker went on without
+        Livestatus, that it could not start again."""
+        daemon = Broker(None, False, False, False, None)
+        daemon.modules_manager = ModulesManager('broker', '', [])
+        daemon.manager = SyncManager(('127.0.0.1', 0))
+        daemon.manager.start()
+        self.addCleanup(daemon.manager.shutdown)
+        daemon.check_and_del_zombie_modules()
+        daemon.manager._process.kill()
+        daemon.manager._process.join()
+        with self.assertRaisesRegex(RuntimeError, 'was killed'):
+            daemon.check_and_del_zombie_modules()
 
 
 if __name__ == '__main__':

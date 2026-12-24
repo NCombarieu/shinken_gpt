@@ -312,6 +312,9 @@ class NamedPipe(BaseModule):
             # Not the one of the process that replaces us
             if self.fifo is not None and not self.is_replaced():
                 os.unlink(self.pipe_path)
+                # Written since our last turn
+                for command in self.get():
+                    self.from_q.put(command)
         except OSError:
             pass
         self.close()

@@ -203,19 +203,31 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         return time.time() - start
 
     def test_reload_of_the_arbiter(self):
-        """The commands of its last turn, and the ones that its modules have just read"""
+        """The commands of its last turn, and the ones that its modules have just read, until
+        they stop: they went on after our last look at their queues"""
         lines = [self.command()]
-        queue = Queue()
-        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [queue])
-        lines.append('[2] DISABLE_HOST_CHECK;host-2')
+        lines += ['[%d] DISABLE_HOST_CHECK;host-2' % n for n in (2, 3)]
+        queue, module = Queue(), mock.Mock(is_external=True)
+        module.process.join = lambda timeout: queue.put(ExternalCommand(lines[2]))
+        self.arbiter.modules_manager = mock.Mock(
+            get_external_from_queues=lambda: [queue], instances=[module])
         queue.put(ExternalCommand(lines[1]))
         self.stop()
         self.assertEqual(lines, self.master.applied)
         self.assert_no_log_match('lost')
 
+    def test_modules_of_a_spare_that_gives_the_lead(self):
+        """It goes on, and so do they"""
+        module = mock.Mock(is_external=True)
+        self.arbiter.modules_manager = mock.Mock(
+            get_external_from_queues=lambda: [], instances=[module])
+        self.arbiter.send_last_commands()
+        module.process.terminate.assert_not_called()
+
     def test_stop_with_a_frozen_scheduler(self):
         self.command()
-        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [])
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [],
+                                                 instances=[])
         self.master.error = TIMEOUT
         self.assertLessEqual(self.stop(), 6)
         self.assert_any_log_match('WARNING.* 1 external commands are lost')

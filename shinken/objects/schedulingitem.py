@@ -598,6 +598,9 @@ class SchedulingItem(Item):
     #
     # TODO: should all check types be forced ?
     def schedule(self, force=False, force_time=None):
+        if force:
+            # launch_check() uses the check in progress, but nobody runs one that has its result
+            self.consume_waiting_results()
         self.schedule_state_check(force, force_time)
         types = [t for t in self.check_variants if t != self.default_check_variant]
         for check_variant in types:
@@ -867,6 +870,16 @@ class SchedulingItem(Item):
             check_variant = self.default_check_variant
         return [c for c in self.checks_in_progress
                 if c.check_variant == check_variant]
+
+
+    def consume_waiting_results(self):
+        """Read now the results that wait for the main loop of the scheduler.
+
+        For the commands of the same turn that would replace them, or that use the state.
+        """
+        for c in self.get_checks_in_progress():
+            if c.status == 'waitconsume':
+                self.consume_result(c)
 
 
     # Del just a notification that is returned
@@ -1953,11 +1966,6 @@ class SchedulingItem(Item):
                     self.notifications_in_progress[child_n.id] = child_n
                     childnotifications.append(child_n)
 
-                    if n.type == 'PROBLEM':
-                        # Remember the contacts. We might need them later in the
-                        # recovery code some lines above
-                        self.notified_contacts.add(contact)
-
         return childnotifications
 
     # return a check to check the host/service
@@ -1988,6 +1996,14 @@ class SchedulingItem(Item):
         # Dependency check, we have to create a new check that will be launched only once (now)
         # Otherwise it will delay the next real check. this can lead to an infinite SOFT state.
         if not force and in_checking and ref_check is not None:
+            # Another problem of this turn has just asked for one, that no poller has yet: it is
+            # enough for both. If this host is down, each check gives an alert
+            for asked in self.actions:
+                if asked.is_a == 'check' and asked.status == 'scheduled' and \
+                        asked.t_to_go <= t and asked.check_variant == check_variant:
+                    asked.depend_on_me.append(ref_check)
+                    return asked.id
+
             c_in_progress = self.get_checks_in_progress(check_variant)[0]  # 0 is OK because in_checking is True
 
             # c_in_progress has almost everything we need but we cant copy.deepcopy() it

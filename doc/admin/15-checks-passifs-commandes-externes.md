@@ -34,6 +34,11 @@ printf 'COMMAND [%s] SCHEDULE_FORCED_SVC_CHECK;srv-web-01;HTTP;%s\n\n' \
 > version de `nc` installée, l'option change : voir
 > [interroger à la main](26-livestatus.md#interroger-à-la-main).
 
+Pour envoyer beaucoup de commandes, ouvrez **une seule** connexion et écrivez-les l'une
+après l'autre, chacune suivie d'une ligne vide. Une connexion neuve coûte environ 45 ms à sa
+première commande. Essai sur une machine de 4 cœurs virtuels : 5 000 résultats passifs
+envoyés en 1 s dans une connexion, tous traités 6 s après. Par `nagios.cmd`, 5 s.
+
 ### Activer `nagios.cmd`
 
 Le tube nommé est fourni par le module `named-pipe`, chargé par l'arbiter. Le
@@ -57,6 +62,10 @@ podman-compose exec arbiter sh -c \
 - Seuls l'utilisateur et le groupe `shinken` peuvent y écrire (droits `0660`).
 - Un script qui supprime ou remplace le tube ne l'arrête plus : le module le
   rouvre et l'écrit dans le journal de l'arbiter.
+- Un rechargement arrête l'arbiter quelques secondes, et le tube disparaît. Les commandes
+  déjà écrites ne sont pas perdues. Avant d'écrire, un script teste donc `[ -p nagios.cmd ]`
+  et recommence plus tard : sinon `>` crée un fichier ordinaire, que l'arbiter efface en
+  démarrant.
 
 ### Vérifier qu'une commande est arrivée
 

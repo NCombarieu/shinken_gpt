@@ -1030,10 +1030,27 @@ class Daemon(object):
         # need to be restarted
         if self.interrupted:
             return
+        # The kernel can kill it when the memory is short. Our queues were in it: without it no
+        # module can be started again. A new start of the daemon repairs all
+        if self.manager is not None and not self.manager._process.is_alive():
+            raise RuntimeError("The process that holds the queues of the modules was killed")
         # Active children make a join with every one, useful :)
         self.modules_manager.check_alive_instances()
         # and try to restart previous dead :)
         self.modules_manager.try_to_restart_deads()
+
+
+    # We stop: ask the external modules to end, and let them give the last objects that they
+    # received. Their queues stay. They have some more time to stop well: see do_stop()
+    def terminate_modules(self):
+        processes = [inst.process for inst in self.modules_manager.instances
+                     if inst.is_external and inst.process]
+        for process in processes:
+            process.terminate()
+        # A module that waits for something looks at our signal once per second
+        end = time.monotonic() + 2
+        for process in processes:
+            process.join(max(0, end - time.monotonic()))
 
 
     # Just give the uid of a user by looking at it's name

@@ -1841,6 +1841,10 @@ class ExternalCommandManager:
         if check_time is None:
             return
 
+        # launch_check() gives the check in progress. If it holds a result that the main loop did
+        # not read yet, the new one would replace it: an event of a volatile service would be lost
+        item.consume_waiting_results()
+
         i = item.launch_check(time.time(), force=True)
         c = None
         for chk in item.checks_in_progress:
@@ -1877,6 +1881,7 @@ class ExternalCommandManager:
 
     # PROCESS_HOST_OUTPUT;<host_name>;<plugin_output>
     def PROCESS_HOST_OUTPUT(self, host, plugin_output):
+        host.consume_waiting_results()
         self.PROCESS_HOST_CHECK_RESULT(host, host.get_current_exit_status(), plugin_output)
 
     # PROCESS_SERVICE_CHECK_RESULT;<host_name>;<service_description>;<return_code>;<plugin_output>
@@ -1891,6 +1896,7 @@ class ExternalCommandManager:
 
     # PROCESS_SERVICE_CHECK_RESULT;<host_name>;<service_description>;<plugin_output>
     def PROCESS_SERVICE_OUTPUT(self, service, plugin_output):
+        service.consume_waiting_results()
         self.PROCESS_SERVICE_CHECK_RESULT(service, service.get_current_exit_status(), plugin_output)
 
     # REMOVE_HOST_ACKNOWLEDGEMENT;<host_name>

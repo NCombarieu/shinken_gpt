@@ -136,6 +136,11 @@ class TestUnits:
         assert service["RuntimeDirectory"] == "shinken"
         assert service["RuntimeDirectoryPreserve"] == "yes"
 
+    def test_memory_of_the_scheduler(self):
+        """Without it, its memory grew sixfold in 32 reloads."""
+        service = unit("shinken-scheduler.service")["Service"]
+        assert service["Environment"] == "MALLOC_ARENA_MAX=2"
+
     def test_arbiter_starts_after_the_other_daemons(self):
         text = (UNITS / "shinken-arbiter.service").read_text(encoding="utf-8")
         after = " ".join(re.findall(r"(?m)^After=(.*)$", text)).split()

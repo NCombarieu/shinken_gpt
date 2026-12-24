@@ -73,6 +73,10 @@ donne au broker quand il revient : l'historique n'a pas de trou. Deux limites :
   2 000. Au-delà, les plus anciennes sont perdues ;
 - ces lignes sont en mémoire : un scheduler qui s'arrête les perd.
 
+Quand le disque est plein, Livestatus répond toujours, mais l'historique de ce moment est
+perdu. `brokerd.log` le dit : `The last lines of the history are lost`. L'archivage des
+jours passés, à 0 h 05, attend alors le jour suivant (`Archiving failed`), sans rien perdre.
+
 Les autres paramètres sont dans la
 [référence des modules](reference/parametres-modules.md). Une base endommagée est mise
 de côté sous le nom `<database_file>.corrupt-AAAAMMJJ-HHMMSS`, et une base neuve est

@@ -338,13 +338,7 @@ class BaseSatellite(Daemon):
     def give_last_commands(self):
         if not getattr(self, 'modules_manager', None):
             return
-        # They have some more time to stop well: see do_stop()
-        processes = [inst.process for inst in self.modules_manager.instances
-                     if inst.is_external and inst.process]
-        for process in processes:
-            process.terminate()
-        for process in processes:
-            process.join(1)
+        self.terminate_modules()
         self.get_objects_from_from_queues()
         self.end_of_requests = time.monotonic() + LAST_COMMANDS_TIME
         self.route_last_commands()
