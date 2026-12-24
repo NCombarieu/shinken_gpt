@@ -37,8 +37,10 @@ LogDriver=journald
 Volume=%h/shinken/plugins-local:/usr/local/lib/shinken/plugins-local:ro,z
 # check_icmp (socket brute) et ping (sockets ICMP non privilégiées)
 AddCapability=NET_RAW
+# 10001 est le groupe des daemons dans l'image. Sans root, le noyau refuse une plage
+# plus large que les numéros prêtés au compte, et le poller ne démarre pas.
 # Guillemets obligatoires : sans eux, la valeur est coupée à l'espace
-Sysctl="net.ipv4.ping_group_range=0 2147483647"
+Sysctl="net.ipv4.ping_group_range=10001 10001"
 # HEALTHCHECK de l'image (le daemon répond sur son port) ; l'unité n'est
 # considérée démarrée qu'une fois le conteneur sain.
 Notify=healthy

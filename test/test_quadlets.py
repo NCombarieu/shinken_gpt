@@ -57,7 +57,7 @@ def test_container_is_reachable_by_its_role(units, role):
 def test_poller_sysctl_is_one_argument(units):
     # Split on the space, podman refuses the command and no check ever runs
     assert options(units["shinken-poller"], "--sysctl") == [
-        "net.ipv4.ping_group_range=0 2147483647"]
+        "net.ipv4.ping_group_range=10001 10001"]
 
 
 @pytest.mark.parametrize("role", ROLES)

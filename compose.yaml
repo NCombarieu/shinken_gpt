@@ -107,11 +107,13 @@ services:
       - shinken-logs:/var/log/shinken:z
       - *plugins-local
     # check_icmp ouvre une socket brute (NET_RAW) ; ping/check_ping utilisent
-    # les sockets ICMP non privilégiées autorisées par ping_group_range.
+    # les sockets ICMP non privilégiées autorisées par ping_group_range. 10001 est
+    # le groupe des daemons dans l'image : sans root, le noyau refuse une plage plus
+    # large que les numéros prêtés au compte, et le poller ne démarre pas.
     cap_add:
       - NET_RAW
     sysctls:
-      net.ipv4.ping_group_range: "0 2147483647"
+      net.ipv4.ping_group_range: "10001 10001"
 
   reactionner:
     <<: *shinken

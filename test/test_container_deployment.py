@@ -38,6 +38,17 @@ def test_compose_limits_the_output_of_the_containers():
     assert re.search(r"(?m)^      max-size: \S+", logging)
 
 
+def test_ping_is_allowed_to_the_group_of_the_image_only():
+    # Without root a user has 65536 group numbers: the kernel refuses a wider range
+    # (EINVAL), and the poller never starts
+    group = re.search(r"groupadd --gid (\d+) shinken",
+                      (ROOT / "Containerfile").read_text(encoding="utf-8")).group(1)
+    quadlet = ROOT / "deploy" / "quadlet" / "shinken-poller.container"
+    for path in (ROOT / "compose.yaml", quadlet):
+        assert re.findall(r'(?m)^[^#]*ping_group_range[=:]\W*(\d+ \d+)"$',
+                          path.read_text(encoding="utf-8")) == ["%s %s" % (group, group)]
+
+
 def test_env_example_gives_the_defaults_of_compose():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     example = dict(re.findall(r"(?m)^(\w+)=(.*)$",
