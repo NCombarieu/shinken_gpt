@@ -201,13 +201,14 @@ s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement pré
 
 Un hôte qui change de scheduler repart alors sans état, même s'il revient plus tard : ce que
 le premier scheduler sait de lui est dépassé. Un ancien acquittement ne revient que si l'hôte
-est de retour en moins de 1 h 15.
+est de retour en moins de 2 h 15 : 1 h 15, et le temps jusqu'à l'enregistrement suivant.
 
 - Donnez au scheduler de secours le fichier de celui qu'il remplace. S'il en remplace
   plusieurs, il n'a l'état que des hôtes de l'un d'eux.
-- Avant de remettre en service un scheduler que vous aviez retiré, ou qu'un secours a
-  remplacé avec un autre fichier, supprimez son fichier. Sinon, un ancien acquittement peut
-  faire taire un nouveau problème.
+- Avant de remettre en service un scheduler arrêté, mort ou retiré, supprimez son fichier si
+  un autre a eu ses hôtes depuis, avec un autre fichier. C'est vrai aussi pour un secours qui
+  s'est arrêté pendant qu'il travaillait. Sinon, un ancien acquittement peut faire taire un
+  nouveau problème.
 - Quand vous séparez un fichier commun, partez de fichiers vides, ou ne changez pas la
   répartition des hôtes pendant 30 jours, pour la même raison.
 

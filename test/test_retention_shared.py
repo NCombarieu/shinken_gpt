@@ -111,7 +111,7 @@ class TestSharedRetentionFile(unittest.TestCase):
         self.tmpdir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
         self.path = os.path.join(self.tmpdir, 'retention.dat')
-        self.spares = 1
+        self.spares, self.interval = 1, 60
         self.lock_timeout = retention_mod.LOCK_TIMEOUT
         for name, value in {'MOVE_DELAY': 0, 'LOCK_TIMEOUT': 10}.items():
             patcher = mock.patch.object(retention_mod, name, value)
@@ -414,6 +414,7 @@ class TestSharedRetentionFile(unittest.TestCase):
         sched = FakeScheduler(path or self.path, parts[name], len(parts), self.spares, by or name,
                               name)
         sched.conf.scheduler_names = list(parts)
+        sched.conf.retention_update_interval = self.interval
         sched.conf.other_elements = [host for other in parts if other != name
                                      for host in parts[other]]
         sched.load()
@@ -459,6 +460,37 @@ class TestSharedRetentionFile(unittest.TestCase):
                         with self.days_ago(save):
                             self.receive(parts, 'one').save()
                     self.assertEqual({'b': None}, self.receive(parts, 'two', by='spare').states)
+
+    def test_spare_of_two_schedulers_that_works_again_soon(self):
+        """The first one saves each hour in its file, whatever the minute"""
+        parts = {'one': 'a', 'two': 'b'}
+        for minutes in 60, 74:
+            with self.subTest(minutes):
+                one = self.receive(parts, 'one')
+                self.acknowledge(parts, 'two', by='spare').give_back()
+                with self.minutes_later(minutes):
+                    one.save()
+                with self.minutes_later(minutes + 45):
+                    self.assertEqual({'b': None}, self.receive(parts, 'two', by='spare').states)
+
+    def test_schedulers_that_have_their_own_files(self):
+        """Two machines without a shared disk. A scheduler gives its hosts back, and saves nothing
+        until it has them again: its acknowledgement is maybe the one of an older problem"""
+        parts = {'one': 'a'}
+        for self.interval, by in itertools.product((0, 1, 60), ('spare', None)):
+            with self.subTest(by, interval=self.interval):
+                self.acknowledge(parts, 'one', by=by).give_back()
+                for minutes, expected in (70, 'acknowledged'), (80, None):
+                    with self.minutes_later(minutes):
+                        self.assertEqual({'a': expected}, self.receive(parts, 'one', by=by).states)
+                os.unlink(self.path)
+
+    def test_power_cut_after_the_return_of_the_first_scheduler(self):
+        """One file. Everything is killed before it saves what the spare one gave back"""
+        self.receive({'one': 'a'}, 'one').save()
+        self.acknowledge({'one': 'a'}, 'one', by='spare').give_back()
+        with self.days_ago(-7):
+            self.assertEqual({'a': 'acknowledged'}, self.receive({'one': 'a'}, 'one').states)
 
     def test_host_that_comes_back_when_the_spare_replaced_the_other(self):
         """Separate files, the spare one has the file of the first scheduler"""

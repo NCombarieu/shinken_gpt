@@ -306,12 +306,12 @@ class PickleRetentionFile(BaseModule):
         return FileLock(self.path + '.lock') if needed else contextlib.nullcontext()
 
     @staticmethod
-    def is_recent(saver, conf, date):
+    def is_recent(saver, interval, date):
         """The scheduler that saved this had no reason to save again before this date.
 
         A turn of its main loop, that should last a second, is often a bit longer.
         """
-        return abs(date - saver[1]) < conf.retention_update_interval * 60 * 1.25 + 60
+        return abs(date - saver[1]) < interval * 60 * 1.25 + 60
 
     @staticmethod
     def other_schedulers(conf):
@@ -327,11 +327,24 @@ class PickleRetentionFile(BaseModule):
     def out_of_date(self, data, conf):
         """Return the hosts that went to a scheduler with another file: it should have saved them
         here since. A spare one had some of them for a scheduler that never saves here.
+
+        This is counted up to the last save of the file: everything was maybe stopped since. But
+        a scheduler that gives its hosts back does not save any more, and is maybe alone here:
+        then count up to now, and leave an hour to the other one to receive and load them. It is
+        not alone if it is a spare one, and if the scheduler that it replaced saves here.
         """
         last, schedulers = self.last_save(data), data.get('schedulers', ())
-        return {host for host, saver in data.get('savers', {}).items()
-                if (saver[4] or saver[2] != saver[3] and saver[3] not in schedulers)
-                and not self.is_recent(saver, conf, last)}
+        interval, forgotten = conf.retention_update_interval, set()
+        for host, saver in data.get('savers', {}).items():
+            _, _, name, made_for, moved = saver
+            elsewhere = name != made_for and made_for not in schedulers
+            if moved == GIVEN_BACK and (elsewhere or name == made_for):
+                recent = self.is_recent(saver, max(interval, 60), time.time())
+            else:
+                recent = not (moved or elsewhere) or self.is_recent(saver, interval, last)
+            if not recent:
+                forgotten.add(host)
+        return forgotten
 
     def merge(self, data, others, conf, given_back):
         """Return ``data`` with the states that the file has for the hosts of other schedulers.
@@ -369,7 +382,8 @@ class PickleRetentionFile(BaseModule):
             if name in data['hosts']:
                 # The date alone is not enough: the main loop may have been blocked for long
                 if (received <= self.received or moved == GIVEN_BACK or saver ==
-                        self.savers.get(name) and not self.is_recent(saver, conf, now)):
+                        self.savers.get(name) and
+                        not self.is_recent(saver, conf.retention_update_interval, now)):
                     continue
                 newer += 1
             elif saved < oldest:
