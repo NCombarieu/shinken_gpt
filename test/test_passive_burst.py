@@ -153,6 +153,22 @@ class TestPassiveBurst(ConfFromText):
             self.assertEqual('CRITICAL', service.state)
             self.clear_logs()
 
+    def test_forced_check(self):
+        """It did nothing: the check in progress was the one that held the passive result."""
+        for (name, forced) in (('trap', 'SCHEDULE_FORCED_SVC_CHECK;h;trap;%d'),
+                               (None, 'SCHEDULE_FORCED_HOST_CHECK;h;%d')):
+            item = self.host
+            if name:
+                item = self.sched.services.find_srv_by_name_and_hostname('h', name)
+                self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;1;passive')
+            else:
+                self.command('PROCESS_HOST_CHECK_RESULT;h;2;passive')
+            self.command(forced % time.time())
+            self.sched.get_new_actions()
+            self.assertIn(item, [self.sched.checks[c.id].ref
+                                 for c in self.sched.get_to_run_checks(True, False)])
+            self.assertEqual('passive', item.output)
+
 
 if __name__ == '__main__':
     unittest.main()

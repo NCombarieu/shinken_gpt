@@ -598,6 +598,9 @@ class SchedulingItem(Item):
     #
     # TODO: should all check types be forced ?
     def schedule(self, force=False, force_time=None):
+        if force:
+            # launch_check() uses the check in progress, but nobody runs one that has its result
+            self.consume_waiting_results()
         self.schedule_state_check(force, force_time)
         types = [t for t in self.check_variants if t != self.default_check_variant]
         for check_variant in types:
@@ -867,6 +870,16 @@ class SchedulingItem(Item):
             check_variant = self.default_check_variant
         return [c for c in self.checks_in_progress
                 if c.check_variant == check_variant]
+
+
+    def consume_waiting_results(self):
+        """Read now the results that wait for the main loop of the scheduler.
+
+        For the commands of the same turn that would replace them, or that use the state.
+        """
+        for c in self.get_checks_in_progress():
+            if c.status == 'waitconsume':
+                self.consume_result(c)
 
 
     # Del just a notification that is returned
