@@ -197,6 +197,33 @@ s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement pré
 [PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …
 ```
 
+### Quand le serveur de fichiers ne répond plus
+
+Avec plusieurs schedulers et un partage NFS arrêté ou injoignable, les checks et les
+notifications continuent, mais plus rien n'est enregistré. À l'enregistrement suivant, le
+scheduler attend la réponse 45 secondes au plus, et les checks prennent ce retard. Il essaie de
+nouveau à chaque enregistrement : 15 secondes de plus chaque fois avec les options de montage
+conseillées, aucune avec un montage `hard`. Tout reprend seul au retour du serveur.
+
+```
+[PickleRetention] Retention file /mnt/shinken/retention/retention.dat creation failed: [Errno 110] The file system does not answer: …
+```
+
+| Pendant la panne du serveur | L'état |
+|---|---|
+| rechargement de la configuration | gardé : le scheduler reprend celui qu'il a en mémoire, et écrit `The last save failed: the states of my hosts come from the memory of the scheduler` |
+| arrêt ou mort du scheduler | ce qui a changé depuis le dernier enregistrement est perdu |
+| démarrage d'un scheduler, ou reprise par un secours | il attend le serveur 2 minutes au plus, puis démarre **sans aucun état** : les problèmes connus sont notifiés de nouveau, les acquittements et les downtimes n'existent plus |
+
+Tant que le serveur est en panne, **ne redémarrez donc pas les schedulers**. Si l'un d'eux a
+démarré sans état, l'ancien fichier est encore entier au retour du serveur, jusqu'au premier
+enregistrement. Il reste ensuite dans `retention.dat.bak`, jusqu'au deuxième.
+
+Comment monter un partage NFS :
+[haute disponibilité](../exploitation/15-haute-disponibilite.md#la-rétention-sur-nfs). Un
+scheduler seul, sans secours, n'en a pas besoin : gardez-lui un fichier local, car rien ne le
+protège d'un serveur muet.
+
 ### Fichiers séparés
 
 Un hôte qui change de scheduler repart alors sans état, même s'il revient plus tard : ce que

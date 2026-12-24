@@ -901,6 +901,52 @@ class TestSharedRetentionFile(unittest.TestCase):
         self.assertEqual({'a': 'new'}, self.states())
         self.assertEqual(1, len(self.warnings()))
 
+    def test_network_file_system_that_hangs(self):
+        """The machine that has the file is down: the scheduler must go on, and wait only once"""
+        other, sched = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        other.save()
+        answer = threading.Event()
+        self.addCleanup(answer.set)
+        # Not the opening of the lock: a client of NFS may do it without its server
+        with mock.patch.object(retention_mod.os, 'statvfs', side_effect=lambda _: answer.wait()), \
+                mock.patch.object(retention_mod, 'LOCK_TIMEOUT', 0.1), \
+                mock.patch.object(retention_mod, 'LOAD_TIMEOUT', 0.2):
+            with mock.patch.object(sched.module, 'write_retention_file') as write:
+                self.assertFalse(sched.module.update_retention_objects(sched))
+                self.assertFalse(sched.load())
+                retention_mod.LOCK_TIMEOUT = 60
+                start = time.monotonic()
+                self.assertFalse(sched.module.update_retention_objects(sched))
+                self.assertLess(time.monotonic() - start, 5)
+                write.assert_not_called()
+            self.assertIn('The file system does not answer',
+                          str(self.logger.error.call_args.args[2]))
+            # A spare one needs the states: it waits more, until the server forgets a dead machine
+            retention_mod.LOCK_TIMEOUT, retention_mod.LOAD_TIMEOUT = 0.1, 60
+            timer = threading.Timer(0.5, answer.set)
+            timer.start()
+            other.change(None)
+            self.assertTrue(other.load())
+            self.assertEqual({'a': 'new'}, other.states)
+            timer.join()
+        retention_mod.FileLock.waiting[self.path + '.lock'].join(60)
+        sched.save()
+        self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+        self.assertEqual([], self.warnings())
+
+    def test_network_file_system_with_an_error(self):
+        """The option "soft" of NFS: each request ends after a delay, one by save is enough"""
+        for number in errno.EIO, errno.ENODEV:
+            sched = FakeScheduler(self.path, ['a'])
+            with mock.patch.object(retention_mod.os, 'statvfs',
+                                   side_effect=OSError(number, os.strerror(number))), \
+                    mock.patch.object(sched.module, 'write_retention_file') as write, \
+                    mock.patch.object(sched.module, 'read_retention_file') as read:
+                self.assertFalse(sched.module.update_retention_objects(sched))
+                self.assertFalse(sched.load())
+            write.assert_not_called()
+            read.assert_not_called()
+
     def test_file_system_without_lock(self):
         FakeScheduler(self.path, ['a']).save()
         with mock.patch.object(retention_mod.fcntl, 'flock',
@@ -1038,6 +1084,31 @@ class TestRealSchedulers(FakeSatellitesTest):
         self.assertEqual({self.problem('one')}, set(self.look('one').values()))
         self.assertEqual({'retention.dat', 'retention.dat.bak'},
                          set(os.listdir(os.path.dirname(self.path))))
+
+    def test_new_configuration_while_the_file_cannot_be_written(self):
+        """The states come from the memory, and the file is good again after that"""
+        def command(line):
+            return lambda: self.apps['one'].interface.run_external_commands(
+                ['[%d] %s' % (time.time(), line)])
+
+        def new_configuration():
+            command('ENABLE_NOTIFICATIONS')()
+            self.apps['one'].interface.put_conf(
+                pickle.loads(pickle.dumps(self.daemons['one'].confs[-1])))
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        for spares in {}, {'spare': 1}:
+            with self.subTest(spares):
+                self.configure(one=0, **spares)
+                self.start_scheduler('one')
+                self.run_scheduler('one', command('DISABLE_NOTIFICATIONS'), self.stop('one'))
+                self.start_scheduler('one')
+                with mock.patch.object(retention_mod.tempfile, 'mkstemp', side_effect=full):
+                    self.make_problems('one', new_configuration)
+                self.run_scheduler('one', lambda: None, self.stop('one'))
+                self.assertTrue(self.apps['one'].sched.conf.enable_notifications)
+                self.assertEqual({}, retention_mod.PickleRetentionFile.unsaved)
+                self.assertEqual({self.problem('one')}, set(self.look('one').values()))
+                os.unlink(self.path)
 
     def test_spare_that_replaces_one_of_two(self):
         self.configure(one=0, two=0, spare=1)
