@@ -8,8 +8,9 @@ deux portages de Shinken en Python 3, ce qui a été réuni et où on en est.
 - **`Guillaume001`** : le fork `Guillaume001/shinken`, branche `python3`, commit
   `9e174bd37` (22/12/2026).
 
-État au 23/12/2026, commit `599741e8b` de la branche `claude/fervent-johnson-xa0igg`.
-**Le travail n'est pas fini** : voir [où on en est](#où-on-en-est).
+État au 24/12/2026, commit `acee338da` de la branche `claude/fervent-johnson-xa0igg`.
+Le travail est fini et validé ici. Il reste à l'essayer chez vous : voir
+[où on en est](#où-on-en-est).
 
 ## En bref
 
@@ -117,7 +118,12 @@ Ils viennent de Shinken 2.4. Il fallait donc des corrections originales.
 6. **Troisième revue**, avec de vrais daemons : aucune régression trouvée, 10 points, dont
    2 graves, presque tous anciens. Tous sont corrigés, sauf un : l'état perdu après une
    coupure du réseau est une limite documentée.
-7. **Quatrième revue**, en cours : @@REVIEW4@@.
+7. **Quatrième revue**, avec de vrais daemons : 5 points, dont 2 graves. Trois étaient des
+   régressions de ce travail.
+8. **Contrôles des dernières corrections**, jusqu'à ce qu'il ne reste rien de grave :
+   32 points, dont 2 graves. Beaucoup touchaient le fichier de rétention de plusieurs
+   schedulers. Sa règle a été réécrite, plus simple. Tous les points sont corrigés ou
+   documentés.
 
 ### Ce qui vient de `Guillaume001`
 
@@ -158,6 +164,8 @@ Les autres refus et leurs raisons :
   Les périodes de temps sont recalculées et comparées à un calcul minute par minute.
 - **Haute disponibilité** : les daemons de secours prennent la main, puis la rendent.
   Quand une machine sur deux se tait, l'autre fait tout le travail.
+- **Rétention** : plusieurs schedulers peuvent avoir le même fichier. Avant, le dernier
+  arrêté effaçait les acquittements et les downtimes des autres.
 - **Livestatus** : les réponses restent complètes pendant un rechargement. Les hôtes d'un
   scheduler en panne restent visibles, avec leur dernier état.
 - **Réseau** : un client sans le secret ne peut plus remplir la mémoire ni bloquer un daemon.
@@ -171,18 +179,18 @@ Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md
 
 ## 4. Avant et après
 
-| Sujet | Au départ (`66101cc01`) | Maintenant (`599741e8b`) |
+| Sujet | Au départ (`66101cc01`) | Maintenant (`acee338da`) |
 |---|---|---|
 | Configuration envoyée aux daemons | bloquée au-delà d'environ 100 Ko | jusqu'à 1 Gio par envoi |
 | Requête sans secret | acceptée | refusée, sauf quatre pages sans donnée de supervision |
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
-| Tests (Python 3.13) | 829 passés, dont 164 faux | @@TESTS@@ |
-| Part de `shinken/` parcourue par les tests | non mesurée | @@COVERAGE@@, plancher de 80 % dans la CI |
-| Essais avec de vrais daemons | un scénario | trois : ensemble (avec ou sans TLS), haute disponibilité, broker. Tous sont dans la CI |
+| Tests (Python 3.13) | 829 passés, dont 164 faux | 2 871 passés ; même résultat sur 3.11, 3.12 et 3.14 |
+| Part de `shinken/` parcourue par les tests | non mesurée | 86 %, plancher de 80 % dans la CI |
+| Essais avec de vrais daemons | un scénario | quatre : ensemble (avec ou sans TLS), haute disponibilité, rétention, broker. Tous sont dans la CI |
 | Perte d'une machine sur deux (simulée) | pas de reprise en 90 s | reprise en 30 s environ, une seule notification par problème |
 | Vérification de 1 000 hôtes (`shinken-arbiter -v`) | 27,6 s | 5,9 s (mesuré au commit `94388b85c`) |
 | Installation | conteneurs | conteneurs, deb, rpm |
-| Volume du travail | | 514 commits sans les fusions, 714 fichiers, +57 381 / −19 977 lignes |
+| Volume du travail | | 576 commits sans les fusions, 722 fichiers, +62 290 / −20 073 lignes |
 
 Les temps de reprise sont mesurés avec des délais raccourcis. Avec les valeurs fournies,
 une reprise est plus longue : voir
@@ -190,17 +198,33 @@ une reprise est plus longue : voir
 
 ## Où on en est
 
-**Attendez encore pour déployer cette branche.** Les défauts critiques et graves trouvés
-par les trois premières revues sont corrigés, sauf la limite décrite plus bas. Deux étapes
-ne sont pas finies :
+**Les défauts critiques et graves trouvés par les revues sont corrigés**, sauf la limite
+décrite plus bas. Ce qui a été vérifié sur la version finale, sur une machine de
+développement :
 
-- la quatrième revue ;
-- la validation complète : Python 3.11 à 3.14, image, conteneurs, paquets.
+| Vérification | Résultat |
+|---|---|
+| Suite de tests, Python 3.11 à 3.14 | 2 871 passés, 2 ignorés (IPv6 absent) |
+| Essais avec de vrais daemons : HTTP, TLS, haute disponibilité, rétention, broker | tous réussis |
+| Image, puis les six daemons dans des conteneurs Podman | tous réussis |
+| Paquets deb pour Debian 12 et 13, sous systemd : installation, checks, mise à jour, suppression | tous réussis |
+| Quadlets | acceptés par le générateur de Podman, pas démarrés |
+
+**Avant la production, essayez-la sur une copie de votre configuration.** Commencez par
+« À LIRE AVANT UNE MISE À JOUR » dans le [Changelog](../../Changelog), puis suivez le
+[guide de mise à jour](../exploitation/06-mise-a-jour-retour-arriere.md). Attendez-vous à
+plus d'alertes les premiers jours : des problèmes qui restaient sans message sont
+maintenant notifiés.
 
 **Une limite reste, par choix.** Après une coupure du réseau entre deux machines, un seul
 des deux états est gardé. Les acquittements et les downtimes posés sur le secours sont
 perdus. Pendant la coupure, un problème est notifié deux fois. Le guide dit
 [comment garder l'état du secours](../exploitation/15-haute-disponibilite.md#coupure-du-réseau-ou-machine-gelée).
+
+**Avec plusieurs schedulers, donnez-leur le même fichier de rétention.** Avec un fichier
+chacun, un ancien acquittement peut revenir et faire taire un nouveau problème
+([règles](../admin/25-retention.md#plusieurs-schedulers)).
+
 Les autres limites sont dans l'[état des lieux](06-etat-des-lieux.md).
 
 **Ce que rien ici ne prouve :**
@@ -208,7 +232,9 @@ Les autres limites sont dans l'[état des lieux](06-etat-des-lieux.md).
 - le fonctionnement avec un vrai Thruk ou un vrai NagVis ;
 - la haute disponibilité entre deux machines réelles, avec une rétention partagée par NFS ;
 - les quadlets sous un vrai systemd, et SELinux en mode *enforcing* ;
-- les paquets rpm ailleurs que sur AlmaLinux 10.
+- les paquets rpm : essayés avant les dernières corrections, sur AlmaLinux 10 seulement ;
+- la CI de GitHub sur cette branche : elle ne tourne que sur `master`,
+  `modernize/podman-python3` et les pull requests.
 
 **Où `Guillaume001` reste devant :** l'essai automatique avec un vrai Thruk, les paquets
 signés, les rpm pour AlmaLinux 8 et 9, et des listes plus strictes de ce que chaque échange

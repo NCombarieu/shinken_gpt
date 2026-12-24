@@ -6,7 +6,7 @@ qui veut savoir d'où vient une correction.
 Les deux projets portent Shinken 2.4 en Python 3 et partent du même commit du
 projet d'origine, `62039bef9` (26/04/2024). Ils ont ensuite avancé séparément.
 
-- **Cette version** : état du 23/12/2026, commit `599741e8b`.
+- **Cette version** : état du 24/12/2026, commit `acee338da`.
 - **Le fork** : branche `python3`, commit `9e174bd37` du 22/12/2026, version
   `3.0.0rc1`, avec ses modules publiés à part : `mod-livestatus` (`678052c`) et
   `mod-logstore-sqlite` (`2bfda04`).
@@ -48,7 +48,7 @@ diffère. On choisit l'une ou l'autre pour toute l'installation. La configuratio
 | Compte des daemons | `shinken` | `nagios` |
 | Unités systemd | `Type=exec`, isolées sauf poller et reactionner | `Type=forking`, sans isolation |
 | Rotation des journaux | par Shinken | par Shinken et `logrotate` |
-| Essais avec de vrais daemons dans la CI | six daemons (HTTP et TLS), haute disponibilité avec la perte d'une machine, Livestatus et page d'état | supervision complète avec un vrai Thruk, sur les paquets rpm |
+| Essais avec de vrais daemons dans la CI | six daemons (HTTP et TLS), haute disponibilité avec la perte d'une machine, rétention commune à plusieurs schedulers, Livestatus et page d'état | supervision complète avec un vrai Thruk, sur les paquets rpm |
 | Couverture minimale imposée par la CI | 80 % de `shinken/` | aucune |
 | Modules fournis | Livestatus, logstore-sqlite, retention-pickle, named-pipe, status-webui | exemples `dummy_*` ; Livestatus et logstore-sqlite dans des dépôts à part |
 | `nagios.cmd` | module `named-pipe` | ouvert par l'arbiter lui-même |

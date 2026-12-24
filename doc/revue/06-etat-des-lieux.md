@@ -23,10 +23,9 @@ un Shinken en production :
 - l'arbiter de secours plantait en recevant la configuration.
 
 **Maintenant**, tout cela est corrigé, et chacun de ces points a un test. La suite
-complète est prévue pour Python 3.11 à 3.14 : son résultat est dans les
-[chiffres](#chiffres). Des tests de bout en bout lancent les vrais daemons : en HTTP, en
-HTTPS, en haute disponibilité, et avec la perte d'une machine entière. Shinken s'installe
-aussi sans conteneur, par paquets deb ou rpm.
+complète passe sur Python 3.11 à 3.14 ([chiffres](#chiffres)). Des tests de bout en bout
+lancent les vrais daemons : en HTTP, en HTTPS, en haute disponibilité, et avec la perte
+d'une machine entière. Shinken s'installe aussi sans conteneur, par paquets deb ou rpm.
 
 **Avant de mettre à jour**, lisez « À LIRE AVANT UNE MISE À JOUR » dans le
 [Changelog](../../Changelog) : un secret partagé est obligatoire entre les
@@ -49,21 +48,21 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 ## Chiffres
 
-**Tous les chiffres qui changent sont ici.** Relevé du 23/12/2026, au commit
-`599741e8b`. Les mesures de durée viennent d'une machine de développement de
+**Tous les chiffres qui changent sont ici.** Relevé du 24/12/2026, au commit
+`acee338da`. Les mesures de durée viennent d'une machine de développement de
 quatre processeurs : seul le rapport avant/après compte. Celles qui portent un
 astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 
-| Sujet | Avant (`66101cc01`) | Après (`599741e8b`) |
+| Sujet | Avant (`66101cc01`) | Après (`acee338da`) |
 |---|---|---|
 | Version annoncée | 2.4.3 | 2.4.3 (à choisir, voir [décisions](../dev/decisions.md)) |
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
-| Commits entre les deux | | 545, dont 31 fusions |
-| Fichiers modifiés | | 714 (+57 381 / −19 977 lignes) |
-| Fichiers de tests (`test/test_*.py`) | 188 | 312 |
-| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | @@TESTS@@ |
+| Commits entre les deux | | 618, dont 42 fusions |
+| Fichiers modifiés | | 722 (+62 290 / −20 073 lignes) |
+| Fichiers de tests (`test/test_*.py`) | 188 | 317 |
+| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 2 871 passés, 2 ignorés (IPv6 absent), sur Python 3.11, 3.12, 3.13 et 3.14 (machine de développement) |
 | Faux tests, comptés parmi les passés | 164 | 0 |
-| Couverture (lignes et branches) | non mesurée | @@COVERAGE@@, plancher de 80 % dans la CI |
+| Couverture (lignes et branches) | non mesurée | 86 % de `shinken/`, plancher de 80 % dans la CI |
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |
 | Contrôles de `integration/e2e_ha.py` | n'existait pas | 13 avec neuf daemons, puis 6 avec dix daemons sur « deux machines », environ 3 min 30 |
 | Contrôles de `integration/e2e_broker.py` | n'existait pas | 11, avec six daemons, environ 2 min |
@@ -92,20 +91,26 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
    bas), 4 étaient déjà réglés. Les 14 derniers portaient sur la documentation.
    Vingt défauts trouvés en cours de route ont aussi été traités.
 4. **Revues croisées** du résultat, par des relecteurs qui n'avaient pas écrit le
-   code relu. Il y a eu quatre tours :
+   code relu. Il y a eu quatre tours, puis des contrôles des seules dernières
+   corrections :
 
    | Tour | Points trouvés | Dont critiques et graves | Dont régressions de ce travail |
    |---|---|---|---|
    | 1 | 95 | 1 critique, 16 graves | 13 : la critique, 4 graves, 8 moyennes ou mineures |
    | 2, sur les corrections du premier | 15 | 2 graves | 8 : les 2 graves, 6 moyennes ou mineures |
    | 3, avec de vrais daemons | 10 | 2 graves | 0 |
-   | 4 | @@REVIEW4@@ | | |
+   | 4, avec de vrais daemons | 5 | 2 graves | 3 : 1 grave, 2 moyennes |
+   | Contrôles des corrections suivantes | 32 | 2 graves | 13 : les 2 graves, 11 moyennes ou mineures |
 
-   **Les deux premiers tours ont trouvé des défauts que les corrections avaient
-   ajoutés.** La régression critique : quand une machine sur deux tombait, l'autre
-   n'exécutait plus aucun check. Le deuxième tour a trouvé des régressions dans les
-   corrections du premier. Les points des trois premiers tours sont corrigés, ou écrits
-   plus bas dans un « Reste ».
+   **Plusieurs tours ont trouvé des défauts que les corrections avaient ajoutés.** La
+   régression critique : quand une machine sur deux tombait, l'autre n'exécutait plus
+   aucun check. La plupart des dernières touchaient un seul sujet, le fichier de rétention
+   de plusieurs schedulers : la règle a fini par être réécrite, plus simple. Tous les
+   points sont corrigés, ou écrits plus bas dans un « Reste ».
+
+   La dernière correction, sur ce même fichier, n'a pas été relue par un autre relecteur.
+   Elle a un test, un essai avec de vrais daemons, et une simulation : 150 suites
+   d'événements au hasard par disposition n'ont montré que les limites écrites plus bas.
 
 Les rapports 01 à 05 et la [synthèse du 31/10/2026](SYNTHESE.md) décrivent un état
 plus ancien. Ils ne sont plus à jour.
@@ -399,7 +404,9 @@ scheduler.
 
 - Le scheduler et l'arbiter de secours prennent la main, puis la rendent.
 - L'arbiter de secours demande au maître s'il travaille encore avant de prendre la main.
-  Avant, un long tour de boucle du maître suffisait à faire diriger les deux arbiters.
+  S'il manque un scheduler, le maître l'appelle aussitôt : le secours n'attend que s'il
+  l'entend. Avant, un long tour de boucle du maître suffisait à faire diriger les deux
+  arbiters.
 - Quand une machine démarre, l'arbiter attend quelques secondes les daemons dont le port
   est encore fermé. Avant, un broker en retard d'une fraction de seconde restait sans
   travail jusqu'au redémarrage de l'arbiter.
@@ -411,7 +418,8 @@ scheduler.
   autre, quand une machine ne revient pas après un arrêt complet, et quand un scheduler
   est ajouté ou retiré dans un autre realm.
 - Plusieurs schedulers peuvent avoir le même fichier de rétention : chacun n'y remplace
-  que ses hôtes. Avant, le dernier arrêté effaçait l'état des hôtes des autres.
+  que ses hôtes. Avant, le dernier arrêté effaçait l'état des hôtes des autres. L'état d'un
+  hôte qui change de scheduler y attend le nouveau 1 h 15.
 - Avec `direct_routing 1`, un receiver ne donne plus une commande à un scheduler qui n'a
   pas l'hôte, même pendant un rechargement qui change la répartition.
 - Les commandes externes destinées à un scheduler arrêté attendent (10 000 au plus par
@@ -441,6 +449,11 @@ fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
 - Un scheduler de secours, ou un scheduler qui reçoit les hôtes d'un autre, ne retrouve
   les acquittements et les downtimes que si tous ont le même fichier de rétention. Le
   partage par NFS entre deux machines n'a pas été essayé.
+- Un hôte donné à un scheduler qui ne démarre pas dans les 1 h 15 perd ses acquittements
+  et ses downtimes, même avec un fichier de rétention commun.
+- Avec un fichier de rétention par scheduler, un ancien acquittement peut revenir et faire
+  taire un nouveau problème. Le guide dit
+  [quand supprimer un fichier](../admin/25-retention.md#fichiers-séparés).
 - Quand quatre satellites sont muets, une commande écrite dans `nagios.cmd` apparaît dans
   Livestatus après 8 secondes environ (12 au plus dans nos mesures), au lieu de 3. Cela
   dure jusqu'à ce qu'ils soient déclarés morts, environ trois minutes avec les réglages
@@ -460,8 +473,8 @@ daemons. Un fichier PID laissé par un arrêt brutal empêchait de redémarrer.
 jours gardés (5 par défaut). Si le changement de fichier de minuit échoue, le journal
 continue dans le même fichier. Le broker et le receiver écrivent chaque ligne une seule
 fois sur la console. Un poller ou un reactionner dit une fois par minute qu'un scheduler
-est arrêté. Un hôte ou un service inconnu est signalé une fois par heure. Un changement de l'heure du système n'arrête plus le travail des
-daemons.
+est arrêté. Un hôte ou un service inconnu est signalé une fois par heure. Un changement de
+l'heure du système n'arrête plus le travail des daemons.
 
 `shinken-healthcheck` voit aussi un daemon dont la boucle principale est bloquée depuis
 180 s, et un daemon sans secret partagé. Celui de l'arbiter échoue quand un autre daemon
