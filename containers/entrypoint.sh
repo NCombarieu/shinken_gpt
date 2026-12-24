@@ -297,6 +297,15 @@ EOF
 }
 
 case "$role" in
+  arbiter|scheduler|broker|poller|reactionner|receiver)
+    # The daemons would work and be healthy, but save nothing
+    if [ -d "$data_root" ] && [ ! -w "$data_root" ]; then
+      echo "shinken-entrypoint: WARNING: the user $(id -u):$(id -g) cannot write in" \
+        "${data_root}, chown it: the states and the history will be lost" >&2
+    fi
+    ;;
+esac
+case "$role" in
   arbiter|scheduler|broker|poller|reactionner|receiver|check) provide_shared_secret ;;
 esac
 prepare_container_config

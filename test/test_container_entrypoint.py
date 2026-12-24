@@ -320,6 +320,25 @@ def test_closed_configuration_is_reported(container, mode):
         container.etc.chmod(0o755)
 
 
+@not_root
+def test_data_directory_that_cannot_be_written_is_reported(container, tmp_path):
+    # As "podman volume import" leaves it: the daemons are healthy, but save nothing
+    data = tmp_path / "data"
+    data.mkdir()
+    env = {"SHINKEN_DATA_DIR": str(data)}
+    assert container.run("scheduler", **env).stderr == ""
+    data.chmod(0o555)
+    try:
+        result = container.run("scheduler", **env)
+        assert result.stdout.startswith("shinken-scheduler ")
+        assert result.stderr == (
+            "shinken-entrypoint: WARNING: the user %d:%d cannot write in %s, chown it: the "
+            "states and the history will be lost\n" % (os.getuid(), os.getgid(), data))
+        assert container.run("check", **env).stderr == ""
+    finally:
+        data.chmod(0o755)
+
+
 def test_a_full_disk_stops_the_container(container):
     container.write("objects/a.cfg", "x" * 100000)
     result = subprocess.run(["sh", "-c", 'ulimit -f 10; exec sh "$0" arbiter', ENTRYPOINT],
