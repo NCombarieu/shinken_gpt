@@ -192,7 +192,7 @@ processus**, même si le module est externe. Le scheduler se passe lui-même en 
 | `hook_save_retention` | scheduler | toutes les `retention_update_interval` minutes, avant une nouvelle configuration et à l'arrêt |
 | `hook_save_retention` | autres daemons | à l'arrêt |
 | `hook_pre_scheduler_mod_start` | scheduler | avant le démarrage des modules externes |
-| `hook_get_new_actions` | scheduler | chaque seconde, avant de prendre les nouvelles actions |
+| `hook_get_new_actions` | scheduler | deux fois par seconde, avant de prendre les nouvelles actions : les checks planifiés, puis les notifications |
 | `hook_tick` | arbiter, broker, poller, reactionner | à chaque tour de boucle |
 
 Autres méthodes cherchées par un daemon :

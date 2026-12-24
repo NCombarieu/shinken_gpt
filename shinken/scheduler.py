@@ -100,7 +100,7 @@ class Scheduler(object):
             1: ('schedule', self.schedule, 1),  # just schedule
             # The results of the commands too, before a message leaves: the one of a service must
             # know the state of its host
-            2: ('get_new_results', self.queue_new_actions, 1),
+            2: ('get_new_results', self.get_new_actions, 1),
             3: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
 
             # now get the news actions (checks, notif) raised
@@ -683,9 +683,10 @@ class Scheduler(object):
                         elif a.options & Notification.INCREMENT:
                             item.set_notification_number(a.notif_nb)
 
-                    # The problem is over, sent or not: the next one is for everybody
+                    # The problem is over, sent or not: the next one is for everybody. But until
+                    # the reactionner takes this message, a new problem can cancel it
                     if a.type == 'RECOVERY':
-                        item.notified_contacts.clear()
+                        item.notified_contacts = {c.contact for c in childnotifications}
 
                     # A problem that nobody got is tried again, and with a notification_interval
                     # the others are repeated. Leave the master in the actions list, it will be
@@ -787,10 +788,12 @@ class Scheduler(object):
 
         If it comes before the reactionner takes the message, it cancels this message.
         """
-        if action.is_a == 'notification' and action.type == 'PROBLEM':
+        if action.is_a == 'notification' and action.type in ('PROBLEM', 'RECOVERY'):
             # The one of a message from the retention is only a copy
             contact = self.contacts.find_by_name(action.contact.get_name())
-            if contact is not None:
+            if action.type == 'RECOVERY':
+                action.ref.notified_contacts.discard(contact)
+            elif contact is not None:
                 action.ref.notified_contacts.add(contact)
 
 
@@ -1587,12 +1590,12 @@ class Scheduler(object):
 
         # Then we consume them
         # print "**********Consume*********"
-        for c in self.checks.values():
+        # A service needs the last state of its host
+        for c in sorted(self.checks.values(), key=lambda c: c.ref.my_type != 'host'):
             if c.status == 'waitconsume':
                 item = c.ref
                 item.consume_result(c)
-
-        self.consume_next_passive_results()
+                self.consume_next_passive_results(item)
 
         # All 'finished' checks (no more dep) raise checks they depends on
         for c in self.checks.values():
@@ -1610,19 +1613,15 @@ class Scheduler(object):
                 item.consume_result(c)
 
 
-    def consume_next_passive_results(self):
-        """Read the other results of the objects that received several ones since the last turn."""
-        results, self.next_passive_results = self.next_passive_results, {}
-        # A service needs the state of its host
-        for item in sorted(results, key=lambda item: item.my_type != 'host'):
-            for number, result in enumerate(results[item]):
-                if item.has_unread_passive_result():
-                    self.next_passive_results[item] = results[item][number:]
-                    break
-                # A planned check was for the first result: if there is one now, it is a forced one
-                c = self.external_command.set_passive_result(item, *result, reuse=False)
-                if c is not None:
-                    item.consume_result(c)
+    def consume_next_passive_results(self, item):
+        """Read the other results of an object that received several ones since the last turn."""
+        if item.has_unread_passive_result():
+            return
+        for result in self.next_passive_results.pop(item, []):
+            # A planned check was for the first result: if there is one now, it is a forced one
+            c = self.external_command.set_passive_result(item, *result, reuse=False)
+            if c is not None:
+                item.consume_result(c)
 
 
     # Called every 1sec to delete all checks in a zombie state
@@ -1786,10 +1785,6 @@ class Scheduler(object):
     # notification and event handler from hosts and services
     def get_new_actions(self):
         self.hook_point('get_new_actions')
-        self.queue_new_actions()
-
-
-    def queue_new_actions(self):
         # ask for service and hosts their next check
         for elt in self.iter_hosts_and_services():
             for a in elt.actions:

@@ -105,9 +105,9 @@ class CommandBuffer(object):
         """Tell if the end of a line did not come since ``timeout`` seconds."""
         return self.pending and time.monotonic() - self.last_data >= timeout
 
-    def flush(self):
+    def flush(self, force=False):
         """Return the line without a newline, in a list, if nothing follows it."""
-        if not self.is_late(LINE_TIMEOUT):
+        if not self.pending or not (force or self.is_late(LINE_TIMEOUT)):
             return []
         line, self.pending = decode_command(self.pending), b''
         if not re.match(r'\[\d+\] ', line):
@@ -306,6 +306,17 @@ class NamedPipe(BaseModule):
                 continue
             self.do_loop_turn()
 
+    def get_unfinished_line(self):
+        """Return the last command, in a list, if its writer closed the pipe without a newline."""
+        os.close(self._keepalive_fd)
+        self._keepalive_fd = None
+        try:
+            lines = self.buffer.feed(os.read(self.fifo, READ_SIZE))
+        except BlockingIOError:
+            # Somebody still writes it, and will get an error
+            return []
+        return [ExternalCommand(line) for line in lines + self.buffer.flush(force=True)]
+
     def do_stop(self):
         """Close and remove the FIFO so that writers fail instead of blocking."""
         try:
@@ -313,7 +324,10 @@ class NamedPipe(BaseModule):
             if self.fifo is not None and not self.is_replaced():
                 os.unlink(self.pipe_path)
                 # Written since our last turn
-                for command in self.get():
+                commands = self.get()
+                if self.buffer.pending:
+                    commands += self.get_unfinished_line()
+                for command in commands:
                     self.from_q.put(command)
         except OSError:
             pass

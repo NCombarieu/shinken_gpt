@@ -98,11 +98,16 @@ class TestDaemonUnrecoverable(unittest.TestCase):
         daemon.manager = SyncManager(('127.0.0.1', 0))
         daemon.manager.start()
         self.addCleanup(daemon.manager.shutdown)
+        daemon.modules_manager.load_manager(daemon.manager)
         daemon.check_and_del_zombie_modules()
         daemon.manager._process.kill()
         daemon.manager._process.join()
         with self.assertRaisesRegex(RuntimeError, 'was killed'):
             daemon.check_and_del_zombie_modules()
+        # The queues of the modules of the arbiter are not there. A spare one died as it took the
+        # lead: nothing looks at this before
+        daemon.modules_manager.load_manager(None)
+        daemon.check_and_del_zombie_modules()
 
 
 if __name__ == '__main__':

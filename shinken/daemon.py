@@ -1031,8 +1031,10 @@ class Daemon(object):
         if self.interrupted:
             return
         # The kernel can kill it when the memory is short. Our queues were in it: without it no
-        # module can be started again. A new start of the daemon repairs all
-        if self.manager is not None and not self.manager._process.is_alive():
+        # module can be started again. A new start of the daemon repairs all. Not the arbiter: it
+        # loads its modules before it has a manager, their queues are elsewhere
+        manager = self.modules_manager.manager
+        if manager is not None and not manager._process.is_alive():
             raise RuntimeError("The process that holds the queues of the modules was killed")
         # Active children make a join with every one, useful :)
         self.modules_manager.check_alive_instances()
@@ -1049,8 +1051,11 @@ class Daemon(object):
             process.terminate()
         # A module that waits for something looks at our signal once per second
         end = time.monotonic() + 2
-        for process in processes:
-            process.join(max(0, end - time.monotonic()))
+        while any(process.is_alive() for process in processes) and time.monotonic() < end:
+            # Without a manager (the arbiter), a process cannot end while its queue is full
+            self.get_objects_from_from_queues()
+            for process in processes:
+                process.join(0.01)
 
 
     # Just give the uid of a user by looking at it's name

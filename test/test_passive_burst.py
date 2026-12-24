@@ -4,6 +4,7 @@
 
 import pickle
 import time
+from types import SimpleNamespace
 from unittest import mock
 
 from conf_from_text import ConfFromText, unittest
@@ -133,6 +134,32 @@ class TestPassiveBurst(ConfFromText):
             self.turn(0)
             self.assertEqual(['RECOVERY'] if problem else [], self.taken())
 
+    def test_reactionner_away_after_the_message(self):
+        """The next problem cancelled the recovery, and nobody was told of the second one."""
+        self.turn(2)
+        self.assertEqual(['PROBLEM'], self.taken())
+        for status in (0, 2, 0):
+            self.turn(status)
+        self.assertEqual(['RECOVERY'], self.taken())
+        # He knows that it is over
+        self.turn(2)
+        self.turn(0)
+        self.assertEqual([], self.taken())
+
+    def test_hook_of_the_modules(self):
+        """It sees all the actions, once."""
+        self.host.active_checks_enabled = True
+        seen = []
+
+        def hook(sched):
+            seen.extend(a.id for item in sched.iter_hosts_and_services() for a in item.actions)
+        self.sched.sched_daemon.modules_manager = mock.Mock(
+            instances=[SimpleNamespace(get_name=str, hook_get_new_actions=hook)])
+        self.turn(2)
+        self.assertEqual(sorted(set(seen)), sorted(seen))
+        self.assertLessEqual({c.id for c in self.host.checks_in_progress}, set(seen))
+        self.assertTrue(self.host.checks_in_progress)
+
     def test_message_after_a_restart(self):
         """The reactionner takes it from the next scheduler, that read it in the retention."""
         self.turn(2)
@@ -211,6 +238,13 @@ class TestPassiveBurst(ConfFromText):
         self.assertEqual(['RECOVERY h', 'RECOVERY h/trap'],
                          self.told(host % 0, trap % 0, trap % 0))
 
+        # The host was DOWN when the service was read: its message waited for 30 minutes
+        self.assertEqual(['PROBLEM h/trap'], self.told(host % 2, host % 0, trap % 2))
+        self.assertEqual(['RECOVERY h/trap'], self.told(trap % 0))
+        self.clear_logs()
+        self.assertEqual(['PROBLEM h'], self.told(trap % 0, trap % 2, host % 0, host % 2))
+        self.assertRegex(self.logs(), '(?s)HOST ALERT: h;DOWN.*SERVICE ALERT: h;trap;CRITICAL')
+
     def test_passive_host_is_not_checked(self):
         """Nobody can: that is why it is passive. Its check gave a false DOWN."""
         for in_checking in (False, True):
@@ -276,6 +310,7 @@ class TestPassiveBurst(ConfFromText):
 
     def test_output_after_a_result(self):
         """It gave the state from before the result: the problem was over at once."""
+        self.command('PROCESS_SERVICE_CHECK_RESULT;h;s;0;good')
         self.command('PROCESS_SERVICE_CHECK_RESULT;h;s;2;bad')
         self.command('PROCESS_SERVICE_OUTPUT;h;s;disk 2 is dead')
         self.command('PROCESS_SERVICE_OUTPUT;h;s;disk 3 is dead')
