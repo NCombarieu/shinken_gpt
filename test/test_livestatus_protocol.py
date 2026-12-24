@@ -115,6 +115,8 @@ class TestAnswers(lib.LivestatusTest):
 
     def test_fixed16_length_is_in_bytes(self):
         broker = self.make_accented_broker()
+        # The table status counts the requests: the two answers would differ
+        broker.livestatus.counters.increment = lambda counter: None
         accented = set()
         for table in sorted(table for table in table_class_map if table):
             for outputformat in ('csv', 'json', 'python'):

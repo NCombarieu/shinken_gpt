@@ -112,7 +112,7 @@ sur la même connexion, ajoutez `KeepAlive: on` à chaque requête.
 | `hostgroups`, `servicegroups`, `contacts`, `contactgroups`, `commands`, `timeperiods` | objets de configuration |
 | `downtimes`, `comments` | downtimes et commentaires en cours |
 | `log` | historique (nécessite `logstore-sqlite`) |
-| `status` | état global du moteur |
+| `status` | état global du moteur. `connections` et `requests` comptent les clients de Livestatus ; `forks`, `neb_callbacks`, `log_messages`, `host_checks` et `service_checks` restent à 0 |
 | `schedulers`, `pollers`, `reactionners`, `brokers` | daemons et leur état (`alive`) |
 | `problems` | problèmes et leurs impacts |
 | `columns` | toutes les colonnes de toutes les tables, avec leur description |

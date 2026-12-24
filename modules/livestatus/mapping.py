@@ -3553,12 +3553,12 @@ livestatus_attribute_map = {
         },
         'connections': {
             'description': 'The number of client connections to Livestatus since program start',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('connections'),
             'datatype': int,
         },
         'connections_rate': {
             'description': 'The averaged number of new client connections to Livestatus per second',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('connections_rate'),
             'datatype': float,
         },
         'enable_event_handlers': {
@@ -3696,12 +3696,12 @@ livestatus_attribute_map = {
         },
         'requests': {
             'description': 'The number of requests to Livestatus since program start',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('requests'),
             'datatype': int,
         },
         'requests_rate': {
             'description': 'The averaged number of request to Livestatus per second',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('requests_rate'),
             'datatype': float,
         },
         'service_checks': {

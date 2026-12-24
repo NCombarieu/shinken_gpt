@@ -104,6 +104,7 @@ class LiveStatus(object):
                                     self.pnp_path, self.return_queue, self.counters,
                                     self.allow_commands, self.client)
         request.parse_input(data)
+        self.count_event('requests')
         # sort alphabetically on the query type :
         queries = sorted(request.queries, key=lambda q: q.my_type)
         # have to tuple it for testing with 'in' in _is_valid_queries() just after:

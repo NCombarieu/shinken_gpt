@@ -11,6 +11,7 @@
 """The listening side of the Livestatus module: sockets, access, limits, stop."""
 
 import errno
+import json
 import os
 import re
 import runpy
@@ -134,6 +135,33 @@ class TestHealthCheck(ListenerTest):
             self.assertIn('nonsense', self.check_livestatus(port))
             self.assertIn('incomplete', self.check_livestatus(port))
             thread.join(10)
+
+
+class TestTraffic(ListenerTest):
+    """Performance Info of Thruk shows them."""
+
+    def test_connections_and_requests(self):
+        broker = self.make_broker(host='127.0.0.1', port=str(lib.free_port()))
+        self.run_broker(broker)
+        request = (b'GET status\nColumns: connections requests connections_rate requests_rate\n'
+                   b'OutputFormat: json\nKeepAlive: on\nResponseHeader: fixed16\n\n')
+        counters = broker.livestatus.counters
+        rows = []
+        for clients in (1, 2):
+            sock = self.client(broker)
+            self.assertTrue(lib.wait_until(lambda: counters.count('connections') == clients))
+            for _ in range(2):
+                sock.sendall(request)
+                size = int(lib.read_exactly(sock, 16)[4:])
+                rows += json.loads(lib.read_exactly(sock, size))
+        self.assertEqual([[1, 1], [1, 2], [2, 3], [2, 4]], [row[:2] for row in rows])
+        counters.last_update -= 100
+        counters.calc_rate()
+        sock.sendall(request)
+        size = int(lib.read_exactly(sock, 16)[4:])
+        (row,) = json.loads(lib.read_exactly(sock, size))
+        self.assertGreater(row[3], row[2])
+        self.assertGreater(row[2], 0)
 
 
 class TestListeningThread(ListenerTest):
