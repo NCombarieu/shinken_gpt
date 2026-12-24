@@ -166,6 +166,8 @@ Les autres refus et leurs raisons :
   Quand une machine sur deux se tait, l'autre fait tout le travail.
 - **Rétention** : plusieurs schedulers peuvent avoir le même fichier. Avant, le dernier
   arrêté effaçait les acquittements et les downtimes des autres.
+- **Résultats passifs** : une rafale est traitée en entier. Avant, seul le dernier résultat
+  d'un service comptait.
 - **Livestatus** : les réponses restent complètes pendant un rechargement. Les hôtes d'un
   scheduler en panne restent visibles, avec leur dernier état.
 - **Réseau** : un client sans le secret ne peut plus remplir la mémoire ni bloquer un daemon.
@@ -189,6 +191,7 @@ Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md
 | Essais avec de vrais daemons | un scénario | cinq : ensemble (avec ou sans TLS), haute disponibilité, rétention, broker, et un vrai Thruk. Tous sont dans la CI |
 | Perte d'une machine sur deux (simulée) | pas de reprise en 90 s | reprise en 30 s environ, une seule notification par problème |
 | Vérification de 1 000 hôtes (`shinken-arbiter -v`) | 27,6 s | 5,9 s (mesuré au commit `94388b85c`) |
+| 1 000 hôtes et 10 000 services, un check par minute, soit 167 par seconde | 76 à 118 checks par seconde, 60 s de latence | 168 à 170 checks par seconde, 2,2 s de latence |
 | Installation | conteneurs | conteneurs, deb, rpm |
 | Volume du travail | | 576 commits sans les fusions, 722 fichiers, +62 290 / −20 073 lignes |
 
@@ -210,8 +213,10 @@ développement :
 | Paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), sous systemd : installation, checks, mise à jour, suppression | tous réussis |
 | Paquets rpm sur une vraie machine AlmaLinux 10, SELinux en mode *enforcing* | réussi, sans refus de SELinux |
 | Un vrai Thruk 3.30 et un vrai NagVis 1.9.47 | toutes les pages essayées, aucune requête refusée |
+| Quadlets sous systemd : Debian 13 (sans root, puis root avec AppArmor) et AlmaLinux 10 (SELinux) | réussi, après correction de plusieurs défauts |
+| Deux machines virtuelles Debian 13 : paquets, TLS, rétention sur NFS, coupures et pannes | réussi, après correction de plusieurs défauts |
+| Endurance, 1 000 hôtes : 2 h, puis 45 min deux fois, 32 rechargements et 21 arrêts | une notification de trop, aucune perdue loin des arrêts |
 | CI de GitHub sur la pull request | tous les travaux réussis |
-| Quadlets | acceptés par le générateur de Podman, pas démarrés |
 
 **Avant la production, essayez-la sur une copie de votre configuration.** Commencez par
 « À LIRE AVANT UNE MISE À JOUR » dans le [Changelog](../../Changelog), puis suivez le
@@ -232,8 +237,8 @@ Les autres limites sont dans l'[état des lieux](06-etat-des-lieux.md).
 
 **Ce que rien ici ne prouve :**
 
-- la haute disponibilité entre deux machines réelles, avec une rétention partagée par NFS ;
-- les quadlets sous un vrai systemd ;
+- la haute disponibilité sur du vrai matériel, ou avec plus de deux machines ;
+- plus de 1 000 hôtes et 10 000 services, ou plus de deux heures sans arrêt ;
 - les paquets rpm ailleurs que sur AlmaLinux 10.
 
 **Où `Guillaume001` reste devant :** les paquets signés, les rpm pour AlmaLinux 8 et 9, et

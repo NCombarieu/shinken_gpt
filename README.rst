@@ -82,8 +82,8 @@ Statut du projet
 - Livestatus n'a pas d'authentification, et sans TLS les échanges entre
   daemons passent en clair : gardez-les sur un réseau privé (voir `sécurité
   <doc/exploitation/09-securite.md>`_).
-- Pas encore essayé avec un vrai Thruk ni entre plusieurs machines réelles. Voir
-  l'`état des lieux <doc/revue/06-etat-des-lieux.md>`_.
+- Essayé avec un vrai Thruk et entre deux machines virtuelles, pas encore sur un vrai
+  parc. Voir l'`état des lieux <doc/revue/06-etat-des-lieux.md>`_.
 
 Contribuer
 ==========

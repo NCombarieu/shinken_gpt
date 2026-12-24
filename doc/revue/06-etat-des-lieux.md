@@ -33,11 +33,12 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 **Ce qui n'est pas prouvé ou manque**, par ordre d'importance :
 
-1. aucun essai de plusieurs machines réelles (elles sont simulées sur une seule), ni de
-   haute disponibilité en TLS ;
-2. les quadlets n'ont jamais été démarrés par un vrai systemd, seulement
-   vérifiés par le générateur de Podman ;
-3. le paquet rpm n'a été essayé que sur AlmaLinux 10 ;
+1. la haute disponibilité a été essayée à la main sur deux machines virtuelles Debian 13
+   (paquets deb, TLS, rétention sur NFS), pas sur du vrai matériel, ni avec plus de deux
+   machines, ni avec les rpm ;
+2. le paquet rpm n'a été essayé que sur AlmaLinux 10 ;
+3. la charge a été mesurée jusqu'à 1 000 hôtes et 10 000 services, et l'endurance pendant
+   deux heures ;
 4. les images et les paquets ne sont pas signés ;
 5. Livestatus n'a pas d'authentification : l'en-tête `AuthUser` est une simple
    déclaration du client.
@@ -48,6 +49,8 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 `acee338da`. Les mesures de durée viennent d'une machine de développement de
 quatre processeurs : seul le rapport avant/après compte. Celles qui portent un
 astérisque datent du commit `94388b85c` et n'ont pas été refaites.
+Pour l'essai de charge, l'ancienne version a eu besoin d'une ligne ajoutée : elle refusait
+une configuration de cette taille.
 
 | Sujet | Avant (`66101cc01`) | Après (`acee338da`) |
 |---|---|---|
@@ -66,6 +69,7 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 | Vérification d'une configuration de 1 000 hôtes (`-v`) * | 27,6 s | 5,9 s |
 | Idem, 2 000 hôtes * | 100,3 s | 11,7 s |
 | Configuration envoyée (1 000 hôtes, 5 000 services) * | 2,3 Mo compressés | 0,4 Mo compressés |
+| 1 000 hôtes et 10 000 services, un check par minute avec `/bin/true` (167 par seconde), quatre processeurs partagés | 76 à 118 checks par seconde, 60 s de latence | 168 à 170 checks par seconde, 2,2 s de latence |
 | Processeur pour lancer 200 checks rapides * | 0,8 s | 0,1 s |
 | Reprise par le scheduler de secours après un arrêt brutal, avec les délais courts de `e2e_ha.py` | | 3,6 à 4,9 s |
 | Bottle / Cheroot / PycURL | | ≥ 0.13.4 / ≥ 11.1.2 / ≥ 7.45.2, figés dans `requirements.lock` |
@@ -109,9 +113,17 @@ astérisque datent du commit `94388b85c` et n'ont pas été refaites.
    de l'un puis de l'autre. Elle est corrigée, avec un test et un essai avec de vrais
    daemons. Une simulation, 150 suites d'événements au hasard par disposition, n'a montré
    que les limites écrites plus bas.
-5. **Essais sur du vrai**, chacun contrôlé par une autre personne que son auteur : un vrai
+5. **Essais sur du vrai**, chacun contrôlé par un autre relecteur que son auteur : un vrai
    Thruk et un vrai NagVis, le Python de Debian 12, une machine AlmaLinux 10 avec SELinux
-   actif.
+   actif, les quadlets sous un vrai systemd, deux machines avec TLS et NFS, et la charge.
+   Ils ont trouvé des défauts graves que les tests ne montraient pas, presque tous anciens :
+   le poller qui ne démarrait pas sans root, un serveur NFS muet qui arrêtait tous les
+   checks, les états perdus à chaque arrêt sous AppArmor, une journée d'historique perdue
+   avec un disque plein, des résultats passifs ignorés.
+6. **Endurance** : 2 h, puis 45 min deux fois, avec 1 000 hôtes. 32 rechargements et
+   21 arrêts, brutaux pour la plupart. Loin de ces arrêts, aucune notification n'a manqué. Une
+   seule était de trop, après un rechargement. Autour d'un arrêt brutal, une notification
+   peut manquer ou partir deux fois.
 
 Les rapports 01 à 05 et la [synthèse du 31/10/2026](SYNTHESE.md) décrivent un état
 plus ancien. Ils ne sont plus à jour.
@@ -183,6 +195,10 @@ actions étaient perdues. Un poller marqué `dmz2` recevait les checks de `dmz`.
   d'abord ses derniers résultats.
 - Les tags de poller et de reactionner sont comparés exactement.
 - Une sortie qui n'est pas en UTF-8 est lue en Windows-1252 : les accents restent.
+- Si le noyau tue le processus des files d'attente d'un daemon, ce daemon s'arrête pour
+  être relancé. Tout revient en 25 à 33 s.
+- La mémoire du scheduler est stable après une quinzaine de rechargements
+  (`MALLOC_ARENA_MAX=2`, en conteneur et avec les paquets).
 
 **Preuve.** `test_action.py`, `test_satellite_actions.py`,
 `test_satellite_http.py`, `test_worker_orphans.py`, `test_garbage_after_fork.py`,
@@ -210,13 +226,16 @@ contact était comparée à l'heure du dernier check, et non à celle de l'envoi
 - Un service encore en panne après le retour de l'hôte ou du service dont il dépend est
   notifié.
 - Le passage de WARNING à CRITICAL est notifié, même avec `notification_interval 0`.
+- Le retour à la normale n'est annoncé qu'aux contacts dont le message du problème est parti.
 
-**Preuve.** `test_notification_rules.py`, et `test_notification_random.py` : des vies
-d'objets tirées au hasard, comparées à la règle écrite.
+**Preuve.** `test_notification_rules.py`, `test_passive_burst.py`, et
+`test_notification_random.py` : des vies d'objets tirées au hasard, comparées à la règle
+écrite.
 
 **Reste.** `inherits_parent` d'une dépendance ne vaut que pour les checks, pas pour les
 notifications. Un problème notifié à un seul contact est considéré comme notifié : un
-autre contact, absent à ce moment, n'a que le rappel suivant.
+autre contact, absent à ce moment, n'a que le rappel suivant. Un problème fini avant l'envoi
+de son message reste dans l'historique comme notifié, mais rien n'est envoyé.
 
 ## Planification et commandes externes
 
@@ -244,6 +263,9 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 - `check_external_commands=0` refuse vraiment les commandes.
 - `RELOAD_CONFIG` et `RESTART_PROGRAM` ne bloquent plus l'arbiter.
 - Un résultat passif reçu juste avant un rechargement ou un arrêt n'est plus perdu.
+  Une commande écrite dans `nagios.cmd` pendant l'arrêt de l'arbiter non plus.
+- Plusieurs résultats passifs du même objet dans la même seconde sont tous lus, ceux des
+  hôtes d'abord, avant l'envoi des messages. Une rafale ne vérifie l'hôte qu'une fois.
 - `ADD_SIMPLE_POLLER`, qui permettait d'ajouter un poller à distance, est refusée
   par défaut (`allow_add_simple_poller`).
 - Avec plusieurs schedulers, effacer un commentaire par son numéro n'efface plus celui
@@ -258,7 +280,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 `test_retention_changes.py`, `test_retention_program.py`,
 `test_external_commands_refused.py`, `test_passive_dates.py`,
 `test_maintenance_check_failures.py`, `test_other_commands_results.py`,
-`test_freshness_log.py`, `test_comment_numbers.py`, `test_conf_of_older_arbiter.py`.
+`test_freshness_log.py`, `test_comment_numbers.py`, `test_conf_of_older_arbiter.py`,
+`test_passive_burst.py`, `test_arbiter_commands.py`.
 
 **Reste.**
 
@@ -266,6 +289,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
   après l'avoir exécutée, avant de répondre.
 - Un event handler que le reactionner n'a pas encore pris est perdu au rechargement ou au
   redémarrage du scheduler.
+- Le résultat d'un check en cours au moment d'un rechargement est perdu ; le suivant vient
+  un intervalle plus tard au maximum.
 - Les commentaires posés avant la mise à jour gardent leur petit numéro : deux schedulers
   peuvent avoir le même, et l'effacement par numéro touche alors les deux.
 
@@ -379,11 +404,13 @@ accents étaient coupées. `Stats: avg` donnait la somme. Le socket Unix était 
 - Un vrai Thruk 3.30 (environ 200 pages et toutes ses commandes) et un vrai NagVis 1.9.47
   fonctionnent, avec 2 000 hôtes et 10 000 services.
 - Une base d'historique endommagée est mise de côté (`.corrupt-<date>`).
+- Ni un disque plein ni un arrêt brutal pendant l'archivage quotidien ne perdent une
+  journée. Le journal du broker dit quand des lignes d'historique sont perdues.
 
 **Preuve.** `test_livestatus_protocol.py`, `test_livestatus_listener.py`,
 `test_livestatus_commands.py`, `test_livestatus_reload.py`,
 `test_livestatus_queries.py`, `test_livestatus_authuser.py`,
-`test_livestatus_wait.py`, `test_logstore_sqlite_robustness.py`,
+`test_livestatus_wait.py`, `test_logstore_sqlite_robustness.py`, `test_mod_logstore_sqlite.py`,
 `test_scheduler_broks.py`, `test_status_broks_order.py`, `test_broker_loop.py`,
 `test_livestatus_clients.py`, `test_livestatus_tables.py`, `integration/e2e_broker.py`, et
 `integration/thruk-lab.sh`, avec un vrai Thruk.
@@ -427,6 +454,9 @@ scheduler.
 - Plusieurs schedulers peuvent avoir le même fichier de rétention : chacun n'y remplace
   que ses hôtes. Avant, le dernier arrêté effaçait l'état des hôtes des autres. L'état d'un
   hôte qui change de scheduler y attend le nouveau 1 h 15.
+- Ce fichier peut être sur NFS. Si le serveur ne répond plus, les checks et les
+  notifications continuent. Une horloge fausse sur l'une des machines n'arrête plus les
+  checks et ne fait plus perdre d'état.
 - Avec `direct_routing 1`, un receiver ne donne plus une commande à un scheduler qui n'a
   pas l'hôte, même pendant un rechargement qui change la répartition.
 - Les commandes externes destinées à un scheduler arrêté attendent (10 000 au plus par
@@ -443,10 +473,18 @@ qu'une fois. Aussi : `test_arbiter_spare.py`, `test_arbiter_loop.py`,
 `integration/e2e_retention.py` arrête, tue, retire et remet des schedulers qui ont le même
 fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
 `test_retention_shared.py`.
+Deux machines virtuelles Debian 13 ont aussi été essayées à la main, avec les paquets, TLS et
+la rétention sur NFS 4.2 : arrêt et mort de chaque daemon, coupure de courant, câble
+débranché, machine gelée, serveur NFS arrêté, muet ou plein, horloges décalées, mise à jour
+machine par machine et retour arrière.
 
 **Reste.**
 
-- L'essai se fait sur une seule machine et sans TLS.
+- L'essai de la CI se fait sur une seule machine et sans TLS.
+- Un scheduler seul dont la rétention est sur NFS n'est pas protégé d'un serveur muet. Un
+  scheduler qui démarre pendant une panne du serveur de plus de deux minutes repart sans état.
+- Une panne du serveur NFS qui commence pendant un enregistrement bloque le scheduler 3 à
+  4 minutes avec un fichier d'une centaine de Mo, et peut laisser un fichier temporaire.
 - Un daemon qui ouvre son port plus de 2 à 3 secondes après le début du travail de
   l'arbiter laisse sa place à un secours, en général jusqu'au redémarrage de l'arbiter
   maître.
@@ -454,8 +492,7 @@ fichier de rétention : aucun acquittement ni downtime n'est perdu. Aussi :
   se prendre un scheduler l'un à l'autre jusqu'à la réparation. Les checks continuent,
   Livestatus peut être incomplet.
 - Un scheduler de secours, ou un scheduler qui reçoit les hôtes d'un autre, ne retrouve
-  les acquittements et les downtimes que si tous ont le même fichier de rétention. Le
-  partage par NFS entre deux machines n'a pas été essayé.
+  les acquittements et les downtimes que si tous ont le même fichier de rétention.
 - Un hôte donné à un scheduler qui ne démarre pas dans les 1 h 15 perd ses acquittements
   et ses downtimes, même avec un fichier de rétention commun.
 - Avec un fichier de rétention par scheduler, un ancien acquittement peut revenir et faire
@@ -547,13 +584,20 @@ la mémoire.
   pour le poller et le reactionner). Ces valeurs se règlent dans `.env`.
 - L'image de base est désignée par son empreinte, les bibliothèques Python sont
   vérifiées par sha256.
+- Le poller démarre avec un Podman sans root. Avant, il ne démarrait jamais.
+- Lancés par root sur une machine avec AppArmor, les conteneurs s'arrêtent proprement. Avant,
+  chaque arrêt perdait l'état du scheduler.
 
 **Preuve.** `test_quadlets.py`, `test_container_deployment.py`,
 `test_container_entrypoint.py`, `test_shinken_reload.py`,
-`test_requirements_lock.py`, et `integration/podman-lab.sh`.
+`test_requirements_lock.py`, et deux laboratoires, lancés par la CI :
+`integration/podman-lab.sh`, puis `integration/quadlet-lab.sh`, qui installe les quadlets
+sur une machine avec systemd et Podman 5.
+La pile complète a aussi été essayée à la main sur Debian 13 (Podman 5.4), sans root puis par
+root avec AppArmor, et sur AlmaLinux 10 (Podman 6.1) sans root, avec SELinux *enforcing*.
 
-**Reste.** Quadlets jamais démarrés par un vrai systemd. SELinux *enforcing* non
-essayé. Les paquets Debian de l'image ne sont pas figés : deux constructions à des
+**Reste.** Lancés par root, les conteneurs n'ont pas de profil AppArmor. Ubuntu n'a pas été
+essayé en root. Les paquets Debian de l'image ne sont pas figés : deux constructions à des
 dates différentes peuvent différer. `shinken-reload` accepte un nouveau port d'arbiter
 déjà pris par un autre programme : l'arbiter ne redémarre alors pas.
 
@@ -587,6 +631,6 @@ plusieurs pannes étaient donc invisibles.
 **Maintenant.** La suite donne le même résultat en un processus, dans n'importe quel
 ordre. Un test ignoré pour une raison inconnue est un échec. La CI lance les tests
 sur quatre versions de Python et avec celui de Debian 12 (3.11.2), `ruff` et `mypy` sur
-tout le dépôt, l'image, les quadlets, les paquets, les quatre tests de bout en bout et un
-essai avec un vrai Thruk. Elle impose que les tests parcourent 80 % de `shinken/`. Tous ses
+tout le dépôt, l'image, les quadlets avec un vrai systemd, les paquets, les quatre tests de
+bout en bout et un essai avec un vrai Thruk. Elle impose que les tests parcourent 80 % de `shinken/`. Tous ses
 travaux réussissent sur GitHub.

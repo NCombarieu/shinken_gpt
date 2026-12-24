@@ -108,6 +108,11 @@ Shinken ChangeLog
         - Les conteneurs sont en lecture seule, limités à 4 Go et 1024 processus
              (8192 pour le poller et le reactionner) : voir .env.example. Ils repartent
              tous au démarrage de la machine si podman-restart.service est activé.
+        - Quadlets et compose.yaml : recopiez les fichiers fournis, ou reportez leurs
+             changements dans les vôtres. L'ancien poller ne démarre pas avec un Podman sans
+             root. Lancés par root sur une machine avec AppArmor, les anciens conteneurs
+             n'enregistrent rien à l'arrêt : avant la mise à jour, faites enregistrer le
+             scheduler. La commande est dans la page de mise à jour.
         - Le test de santé échoue si un daemon est bloqué depuis 180 s
              (SHINKEN_MAX_LOOP_AGE, 0 pour l'éviter), s'il n'a pas de secret partagé, ou
              si d'autres refusent celui de l'arbiter depuis 5 minutes.
@@ -192,6 +197,13 @@ Shinken ChangeLog
              --replace ne tue plus le daemon qui démarre, arrête proprement l'ancien
              (rétention comprise) et attend sa fin, 60 secondes au plus. Un daemon bloqué est
              ensuite tué avec ses processus.
+        Fix: un daemon dont le processus des files d'attente des modules est tué (manque de
+             mémoire) s'arrête avec une erreur claire, pour être relancé. Avant, Livestatus ne
+             revenait jamais.
+        Enh: le conteneur et l'unité systemd du scheduler ont MALLOC_ARENA_MAX=2 : sa mémoire
+             ne grossit plus à chaque rechargement (290 Mo au lieu de 1 Go après
+             32 rechargements, avec 1 000 hôtes et 4 500 services). Si vous le lancez
+             autrement, donnez-lui cette variable.
         Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
              décimales, et le receiver envoie ses files d'attente.
         Fix: --profile fonctionne dans les six daemons.
@@ -225,6 +237,8 @@ Shinken ChangeLog
              SOFT. Il est aussi respecté sans notification_period.
         Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
              pendant que l'objet est de nouveau en panne.
+        Fix: quand un problème finit avant l'envoi de son message, ni le problème ni le
+             retour à la normale ne sont envoyés. Seul le second pouvait partir.
         Fix: une notification_period changée s'applique aussi aux problèmes en attente.
         Fix: la date de la dernière notification ne vient plus de l'horloge du reactionner,
              qui peut être fausse.
@@ -259,6 +273,18 @@ Shinken ChangeLog
              commande.
         Fix: un résultat passif daté dans le futur ne bloque plus les suivants ; les
              résultats reçus juste avant un rechargement ou un arrêt ne sont plus perdus.
+        Fix: plusieurs résultats passifs du même objet, reçus avant que le scheduler ne les
+             lise, sont tous traités. Seul le dernier l'était : un service volatil perdait des
+             événements, et une panne suivie aussitôt de sa fin ne laissait aucune trace.
+        Fix: un résultat passif n'est plus remplacé par celui du poller arrivé au même moment ;
+             un check forcé juste après un résultat passif est lancé ; PROCESS_SERVICE_OUTPUT et
+             PROCESS_HOST_OUTPUT gardent l'état du résultat qui précède.
+        Fix: les commandes écrites dans nagios.cmd pendant l'arrêt ou le rechargement de
+             l'arbiter ne sont plus perdues.
+        Fix: un check prévu trop loin par une machine dont l'horloge était fausse est planifié
+             de nouveau au chargement de la rétention. Avant, plus aucun check ne partait jusqu'à
+             cette date. Un check planifié à la main au-delà d'un intervalle est donc lancé plus
+             tôt après un rechargement.
         Fix: maintenance_check_command : une commande impossible à lancer ne met plus l'objet
              en maintenance ; une commande absente n'arrête plus le scheduler ; la
              maintenance se termine quand plus aucun check ne la confirme.
@@ -375,6 +401,8 @@ Shinken ChangeLog
              le port est encore fermé. Il donnait leur travail à un secours, qui le gardait.
         Fix: un broker prend sa nouvelle configuration à la fin de sa boucle en cours. Il
              pouvait faire attendre l'arbiter 10 secondes ou plus.
+        Fix: Livestatus ne montre plus, pendant quelques secondes après un rechargement ou une
+             bascule, les problèmes acquittés comme non acquittés.
         Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
              envoyées à lui ou à son secours. Un rechargement ou un arrêt ne perd plus les
              dernières commandes de l'arbiter, du receiver et du broker, sauf si personne
@@ -450,6 +478,8 @@ Shinken ChangeLog
              service si c'est plus).
         Fix: une requête sur l'historique pendant l'archivage quotidien ne perd plus de
              journée et ne double plus de ligne.
+        Fix: un disque plein ou un broker tué pendant l'archivage quotidien ne font plus
+             perdre la journée. brokerd.log dit quand des lignes n'ont pas pu être écrites.
         Enh: Livestatus : AuthUser beaucoup plus rapide sur un grand groupe, nombreux clients
              en même temps, avertissement si le paquet Python regex manque.
         Fix: un poller, un reactionner ou un receiver muet ne retarde plus Livestatus.
@@ -466,6 +496,12 @@ Shinken ChangeLog
              ceux qui changent de scheduler attendent le nouveau 1 h 15. Un secours qui
              remplace deux schedulers l'un après l'autre garde l'état des hôtes des deux.
              Les schedulers n'enregistrent plus tous à la même minute.
+        Fix: un serveur NFS arrêté ou muet ne bloque plus le scheduler qui y a sa rétention :
+             les checks et les notifications continuent, et un rechargement garde l'état. Il
+             faut plusieurs schedulers, secours compris. Au démarrage, le scheduler attend le
+             serveur 2 minutes. Voir doc/admin/25-retention.md.
+        Fix: un scheduler de secours dont l'horloge avance ne fait plus perdre les acquittements
+             et les downtimes quand le premier scheduler revient.
         Fix: pendant une mise à jour machine par machine, un scheduler récent enregistre sa
              rétention même si l'arbiter est encore ancien. Les acquittements, commentaires et
              downtimes de cette période étaient perdus, et des problèmes notifiés deux fois.
@@ -513,8 +549,26 @@ Shinken ChangeLog
              adapté dans tous les fichiers .cfg et .ini.
         Fix: quadlets : un daemon arrêté est relancé après 5 secondes, et systemd n'abandonne
              plus l'arbiter après cinq échecs rapides.
+        Fix: le poller démarre avec un Podman sans root (compose.yaml et quadlet) : la plage
+             net.ipv4.ping_group_range est limitée au groupe de l'image.
+        Fix: conteneurs lancés par root sur une machine avec AppArmor (Debian 13) : un arrêt
+             enregistre de nouveau l'état du scheduler, et shinken-reload marche. compose.yaml
+             et les quadlets demandent apparmor=unconfined.
+        Fix: SELinux : les six conteneurs ont le même niveau (SecurityLabelLevel=s0,
+             label=level:s0) et lisent les fichiers créés par les autres, comme le secret
+             partagé.
+        Fix: conteneur du broker : le port 50000 est réservé, une connexion sortante ne peut
+             plus empêcher Livestatus de démarrer.
+        Fix: première installation : la configuration est vérifiée avec podman run.
+             podman-compose, avant la version 1.4, refusait la commande de la page.
         Fix: restauration à chaud : la page explique de supprimer l'ancien
              livestatus.db-wal, qui abîmait la base restaurée.
+        Fix: restauration avec Podman 5 : la page crée le volume avec les droits du compte
+             shinken. Avant, les daemons ne pouvaient plus rien enregistrer. L'image avertit si
+             le dossier de données n'est pas accessible en écriture.
+        Fix: page de restauration : l'image est rechargée avant l'étape qui s'en sert.
+        Enh: image : la bibliothèque standard de Python est compilée, chaque commande démarre
+             plus vite.
         Fix: quadlets lus correctement à partir de Podman 5.0 ; shinken-healthcheck suit
              l'adresse, le port et le TLS du daemon.
         Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
@@ -538,6 +592,8 @@ Shinken ChangeLog
         Add: documentation française complète dans doc/ : administrateur (simple, avancé,
              expert), recettes, référence générée depuis le code, exploitation, Thruk,
              migration, développeur, journal des décisions.
+        Add: mesures de référence avec 1 000 hôtes et 10 000 services :
+             doc/admin/24-performances.md.
         Fix: documentation de Thruk, essayée avec un vrai Thruk 3.30. Il n'envoie jamais
              AuthUser : require_authuser 1 vide toutes ses pages et service_authorization n'y
              change rien. Utilisez son option use_strict_host_authorization.
@@ -552,6 +608,8 @@ Shinken ChangeLog
              même résultat dans n'importe quel ordre ; un test ignoré sans raison connue est
              un échec. Les tests ne dépendent plus de l'heure ni du changement d'heure.
         Add: integration/thruk-lab.sh : Shinken avec un vrai Thruk 3.30, à chaque pull request.
+        Add: integration/quadlet-lab.sh : installe les quadlets sur une machine avec systemd et
+             Podman 5, puis les essaie, à chaque pull request.
         Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
              (haute disponibilité, neuf puis dix daemons, perte d'une machine),
              integration/e2e_broker.py (Livestatus et page d'état),
@@ -567,9 +625,12 @@ Shinken ChangeLog
           Limitez l'accès à son port. Sort et Offset n'existent pas.
         - Le secret partagé ne chiffre rien : sans TLS, gardez les daemons sur un réseau
           privé.
-        - Pas d'essai avec un vrai Thruk ou NagVis, ni de TLS ou de haute disponibilité
-          entre plusieurs vraies machines. Un scheduler et son secours doivent partager
-          leur fichier de rétention.
+        - Un scheduler et son secours doivent partager leur fichier de rétention. Un
+          scheduler seul dont la rétention est sur NFS n'est pas protégé d'un serveur muet :
+          gardez-lui un fichier local. Un scheduler qui démarre pendant une panne du serveur
+          NFS de plus de 2 minutes repart sans état.
+        - La haute disponibilité et TLS ont été essayés entre deux machines virtuelles Debian,
+          pas sur du vrai matériel ni avec plus de deux machines.
         - Pendant une coupure du réseau entre deux machines, un problème est notifié deux
           fois. Au retour, l'état d'un seul des deux schedulers est gardé. Voir
           doc/exploitation/15-haute-disponibilite.md.
@@ -578,6 +639,9 @@ Shinken ChangeLog
           deux fois si un scheduler meurt juste après l'avoir exécutée.
         - Un event handler que le reactionner n'a pas encore pris est perdu au
           rechargement.
+        - Un rechargement perd le résultat des checks en cours : le suivant vient à l'heure
+          normale. Un problème fini avant l'envoi de son message reste dans l'historique
+          comme notifié, mais rien n'est envoyé.
         - Images et paquets non signés ; rpm non essayé sur AlmaLinux 9.
 
 
