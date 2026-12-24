@@ -24,6 +24,7 @@
 
 import os
 import re
+import time
 
 from shinken.bin import VERSION
 from shinken.macroresolver import MacroResolver
@@ -193,6 +194,28 @@ def get_livestatus_full_name(item, req):
             return item.host_name
         pass
 
+
+def get_interval_length(req):
+    """The same for all the schedulers. The class of the items only has it in a scheduler"""
+    conf = next(iter(req.datamgr.rg.configs.values()), None)
+    return getattr(conf, 'interval_length', 60)
+
+
+def get_next_notification(item, req):
+    """The last notification of the current problem + the interval, 0 if none must follow.
+
+    An approximation: the broker does not know what the scheduler really planned.
+    """
+    if not (item.state_id and item.last_notification and item.notification_interval):
+        return 0
+    return int(item.last_notification + item.notification_interval * get_interval_length(req))
+
+
+def get_staleness(item, req):
+    """The age of the last result, in check intervals, or in time units without an interval"""
+    return (time.time() - item.last_chk) / ((item.check_interval or 1) * get_interval_length(req))
+
+
 # description (optional): no need to explain this
 # prop (optional): the property of the object. If this is missing, the key is the property
 # type (mandatory): int, float, string, list
@@ -221,7 +244,8 @@ livestatus_attribute_map = {
         },
         'acknowledgement_type': {
             'description': 'Type of acknowledgement (0: none, 1: normal, 2: stick)',
-            'function': lambda item, req: item.acknowledgement_type,
+            'function': lambda item, req: (
+                item.acknowledgement_type if item.problem_has_been_acknowledged else 0),
             'datatype': int,
         },
         'action_url': {
@@ -431,8 +455,8 @@ livestatus_attribute_map = {
             'function': lambda item, req: MacroResolver().resolve_simple_macros_in_string(item.icon_image, item.get_data_for_checks()),
         },
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.impacts],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'List of what the source impact (list of host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },
         'in_check_period': {
@@ -560,7 +584,7 @@ livestatus_attribute_map = {
         },
         'next_notification': {
             'description': 'Time of the next notification (Unix timestamp)',
-            'function': lambda item, req: int(item.last_notification + item.notification_interval * item.__class__.interval_length),  # CONTROLME
+            'function': get_next_notification,
             'datatype': int,
         },
         'notes': {
@@ -718,9 +742,14 @@ livestatus_attribute_map = {
             'datatype': list,
         },
         'source_problems': {
-            'description': 'The name of the source problems (host or service)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.source_problems],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'The name of the source problems (host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
+        },
+        'staleness': {
+            'description': 'Age of the last check result, in check intervals: more than 1 is late',
+            'function': get_staleness,
+            'datatype': float,
         },
         'state': {
             'description': 'The current state of the host (0: up, 1: down, 2: unreachable)',
@@ -786,7 +815,8 @@ livestatus_attribute_map = {
         },
         'acknowledgement_type': {
             'description': 'The type of the acknownledgement (0: none, 1: normal, 2: sticky)',
-            'function': lambda item, req: item.acknowledgement_type,
+            'function': lambda item, req: (
+                item.acknowledgement_type if item.problem_has_been_acknowledged else 0),
             'datatype': int,
         },
         'action_url': {
@@ -1282,8 +1312,8 @@ livestatus_attribute_map = {
             'function': lambda item, req: MacroResolver().resolve_simple_macros_in_string(item.icon_image, item.get_data_for_checks()),
         },
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
-            'function': lambda item, req: [get_livestatus_full_name(i, req) for i in item.impacts],  # REPAIRME MAYBE (separators in python and csv)
+            'description': 'List of what the source impact (list of host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },
         'in_check_period': {
@@ -1412,7 +1442,7 @@ livestatus_attribute_map = {
         },
         'next_notification': {
             'description': 'The time of the next notification (Unix timestamp)',
-            'function': lambda item, req: int(item.last_notification + item.notification_interval * item.__class__.interval_length),  # CONTROLME
+            'function': get_next_notification,
             'datatype': int,
         },
         'notes': {
@@ -1498,10 +1528,14 @@ livestatus_attribute_map = {
             'datatype': int,
         },
         'source_problems': {
-            'description': 'The name of the source problems (host or service)',
-            'function': lambda item, req: [
-                get_livestatus_full_name(i, req) for i in item.source_problems],
+            'description': 'The name of the source problems (host or host/service)',
+            'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
+        },
+        'staleness': {
+            'description': 'Age of the last check result, in check intervals: more than 1 is late',
+            'function': get_staleness,
+            'datatype': float,
         },
         'state': {
             'description': 'The current state of the service (0: OK, 1: WARN, 2: CRITICAL, 3: UNKNOWN)',
@@ -1960,7 +1994,7 @@ livestatus_attribute_map = {
     },
     'Problem': {
         'impacts': {
-            'description': 'List of what the source impact (list of hosts and services)',
+            'description': 'List of what the source impact (list of host or host/service)',
             'function': lambda item, req: from_svc_hst_distinct_lists(item.impacts),
             'datatype': list,
         },
@@ -3552,12 +3586,12 @@ livestatus_attribute_map = {
         },
         'connections': {
             'description': 'The number of client connections to Livestatus since program start',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('connections'),
             'datatype': int,
         },
         'connections_rate': {
             'description': 'The averaged number of new client connections to Livestatus per second',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('connections_rate'),
             'datatype': float,
         },
         'enable_event_handlers': {
@@ -3695,12 +3729,12 @@ livestatus_attribute_map = {
         },
         'requests': {
             'description': 'The number of requests to Livestatus since program start',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('requests'),
             'datatype': int,
         },
         'requests_rate': {
             'description': 'The averaged number of request to Livestatus per second',
-            'function': lambda item, req: 0,  # REPAIRME
+            'function': lambda item, req: req.counters.count('requests_rate'),
             'datatype': float,
         },
         'service_checks': {

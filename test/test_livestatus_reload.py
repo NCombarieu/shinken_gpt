@@ -218,7 +218,7 @@ class TestReload(ReloadTest):
         self.addCleanup(setattr, host, 'impacts', [])
         host.impacts = services
         self.play(self.initial_broks())
-        impacts = [[['test_host_000', name] for name in names]]
+        impacts = [['test_host_000/' + name for name in names]]
         request = 'GET hosts\nColumns: impacts\nFilter: name = test_host_000\n'
         self.assertEqual([impacts], self.rows(request))
 
@@ -227,7 +227,7 @@ class TestReload(ReloadTest):
         brok.prepare()
         self.play([brok])
         self.assertEqual([impacts], self.rows(request))
-        self.assertEqual([[[['test_host_000', 'Disk /']]]] * 3, self.rows(
+        self.assertEqual([[['test_host_000/Disk /']]] * 3, self.rows(
             'GET services\nColumns: source_problems\nFilter: host_name = test_host_000\n'
             'Filter: source_problems != \n'))
 

@@ -182,9 +182,10 @@ printf 'COMMAND [%s] PROCESS_SERVICE_CHECK_RESULT;srv-bdd-01;Sauvegarde nocturne
 (À lancer sur le serveur Shinken ; depuis une autre machine, voir plus bas.)
 
 Format : `PROCESS_SERVICE_CHECK_RESULT;<hôte>;<service>;<code 0-3>;<sortie>|<perfdata>`.
-Pour un hôte : `PROCESS_HOST_CHECK_RESULT;<hôte>;<code>;<sortie>` ; le code
-est interprété comme celui d'un plugin de check d'hôte : 0 = UP, 2 ou 3 =
-DOWN (1 est traité comme UP).
+Pour un hôte : `PROCESS_HOST_CHECK_RESULT;<hôte>;<code>;<sortie>` ; le code est
+un état, comme dans Nagios et dans le formulaire de Thruk : 0 = UP, tout autre
+code = DOWN. Attention avec le code retour d'un plugin : 1 y veut dire WARNING,
+qui est UP pour un check actif d'hôte. Envoyez alors 0.
 
 Gardez les horloges à l'heure (NTP), car l'horodatage compte :
 

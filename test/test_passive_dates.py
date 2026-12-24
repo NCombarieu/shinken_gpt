@@ -37,6 +37,18 @@ class TestPassiveDates(ConfFromText):
             '[%d] %s;%d;%s' % (time.time() + delay, command, status, output))
         self.scheduler_loop(2, [])
 
+    def test_code_1_is_down_for_a_host(self):
+        """What the form of Thruk sends for DOWN: it is not the return code of a plugin."""
+        for status, state in ((0, 'UP'), (1, 'DOWN'), (0, 'UP'), (2, 'DOWN'), (3, 'DOWN')):
+            time.sleep(60)
+            self.result('PROCESS_HOST_CHECK_RESULT;h', status, 'result %d' % status)
+            self.assertEqual((state, 'result %d' % status), (self.host.state, self.host.output))
+            self.assertIn('PASSIVE HOST CHECK: h;%d;result' % status, self.logs())
+        # An active check keeps the meaning of the plugins
+        time.sleep(60)
+        self.scheduler_loop(1, [[self.host, 1, 'slow']])
+        self.assertEqual(('UP', 'slow'), (self.host.state, self.host.output))
+
     def test_date_in_the_future(self):
         for item, command in self.items:
             self.result(command, 0, 'fine', 10 * 24 * 3600)

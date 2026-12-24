@@ -32,6 +32,7 @@ class LiveStatusCounters:  # (LiveStatus):
         self.counters = {
             'neb_callbacks': 0,
             'connections': 0,
+            'requests': 0,
             'service_checks': 0,
             'host_checks': 0,
             'forks': 0,
@@ -41,6 +42,7 @@ class LiveStatusCounters:  # (LiveStatus):
         self.last_counters = {
             'neb_callbacks': 0,
             'connections': 0,
+            'requests': 0,
             'service_checks': 0,
             'host_checks': 0,
             'forks': 0,
@@ -50,6 +52,7 @@ class LiveStatusCounters:  # (LiveStatus):
         self.rate = {
             'neb_callbacks': 0.0,
             'connections': 0.0,
+            'requests': 0.0,
             'service_checks': 0.0,
             'host_checks': 0.0,
             'forks': 0.0,

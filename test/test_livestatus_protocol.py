@@ -17,6 +17,7 @@ import resource
 import socket
 import time
 import unittest
+from unittest import mock
 
 import livestatus_testlib as lib
 
@@ -115,6 +116,11 @@ class TestAnswers(lib.LivestatusTest):
 
     def test_fixed16_length_is_in_bytes(self):
         broker = self.make_accented_broker()
+        # The table status counts the requests, and staleness is an age: the two answers would differ
+        broker.livestatus.counters.increment = lambda counter: None
+        clock = mock.patch('livestatus.mapping.time', mock.Mock(time=lambda: 1000000000))
+        clock.start()
+        self.addCleanup(clock.stop)
         accented = set()
         for table in sorted(table for table in table_class_map if table):
             for outputformat in ('csv', 'json', 'python'):

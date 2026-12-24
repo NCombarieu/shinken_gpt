@@ -7,7 +7,8 @@ Shinken n'a pas d'interface web complète. On lui adjoint
 l'état et envoie les commandes par le protocole **Livestatus**, servi par
 le module `livestatus` du broker. Cette partie décrit une installation de
 Thruk **en conteneur**, à côté des conteneurs Shinken, telle qu'elle est
-utilisée en production avec ce fork.
+utilisée en production avec ce fork. Elle est essayée avec Thruk 3.30 (OMD 5.80) à chaque
+modification de Shinken : `integration/thruk-lab.sh`.
 
 ```
  navigateur ──HTTPS──► reverse proxy (Caddy, nginx…)

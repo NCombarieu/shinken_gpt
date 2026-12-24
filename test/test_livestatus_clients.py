@@ -8,7 +8,7 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-"""What Thruk and Multisite ask (from test_livestatus.py of mod-livestatus)."""
+"""What Thruk, Multisite and NagVis ask (from test_livestatus.py of mod-livestatus)."""
 
 import json
 import os
@@ -188,6 +188,45 @@ class TestThruk(ClientsTest):
             'GET services\nColumns: host_name service_description custom_variable_names '
             'custom_variable_values\nFilter: host_name = test_host_0\n'))
 
+    def test_search_a_custom_variable(self):
+        conditions = {
+            '= OSTYPE gnulinux': 1, '= OSTYPE GnuLinux': 0, '=~ OSTYPE GnuLinux': 1,
+            '~ OSTYPE ^gnu': 1, '~ OSTYPE ^linux': 0, '~~ OSTYPE ^GNU.*X$': 1,
+            '~ OSLICENSE linux': 0, '= ostype gnulinux': 0, '= OTHER gnulinux': 0,
+            '!= OSTYPE gnulinux': 0, '!= OSTYPE windows': 1, '!~~ OSTYPE GNU': 0,
+            '!= OSTYPE': 1, '= OSTYPE': 0, '= OTHER': 1, '~~ OTHER ^$': 1}
+        for condition, count in conditions.items():
+            for table, column in (('hosts', 'custom_variables'),
+                                  ('hostsbygroup', 'custom_variables'),
+                                  ('services', 'host_custom_variables')):
+                for output in ('csv', 'json', 'python'):
+                    with self.subTest(table=table, condition=condition, output=output):
+                        answer = self.ask('GET %s\nFilter: host_name = test_host_0\nFilter: %s %s\n'
+                                          'Columns: host_name\nOutputFormat: %s\n'
+                                          % (table, column, condition, output))
+                        self.assertEqual(count, min(1, answer.count('test_host_0')), answer)
+        for value, names in (('custvalue', [['test_ok_0']]), ('other', [])):
+            self.assertEqual(names, self.rows('GET services\nColumns: description\n'
+                                              'Filter: custom_variables = CUSTNAME %s\n' % value))
+
+    def test_separators_after_the_filter(self):
+        # The order of the headers of a request does not matter
+        self.run_checks(1, 0, 0, 0)
+        separators = 'Separators: 10 59 44 47\n'
+        for table, condition in (
+                ('hosts', 'custom_variables = OSTYPE gnulinux'),
+                ('hosts', 'custom_variables ~ OSTYPE ^gnu'),
+                ('services', 'host_custom_variables = OSTYPE gnulinux'),
+                ('hosts', 'services_with_state >= test_ok_0/0/1')):
+            for output in ('csv', 'json'):
+                with self.subTest(table=table, condition=condition, output=output):
+                    request = 'GET %s\nColumns: host_name\nOutputFormat: %s\n' % (table, output)
+                    line = 'Filter: %s\n' % condition
+                    answers = {self.ask(request + separators + line),
+                               self.ask(request + line + separators)}
+                    self.assertEqual({'test_host_0\n' if output == 'csv' else '[["test_host_0"]]\n'},
+                                     answers)
+
     def test_empty_stats(self):
         self.assertEqual('0;0;0\n', self.ask(
             'GET hosts\nFilter: has_been_checked = 10\nFilter: check_type = 10\n'
@@ -206,6 +245,42 @@ class TestThruk(ClientsTest):
             open(os.path.join(pnp_path, 'test_host_0', name), 'w').close()
         self.assertEqual('test_host_0;test_ok_0;1\n', self.ask(services))
         self.assertLines('test_router_0;0\ntest_host_0;1\n', self.ask(hosts))
+
+
+class TestNagVis(ClientsTest):
+    """The livestatus backend of NagVis 1.9 counts the fresh and the stale states of a group."""
+
+    def counts(self, table, state, end):
+        request = 'GET %s\n' % table
+        for freshness in ('< 1.5', '>= 1.5'):
+            request += ('Stats: state = %d\nStats: has_been_checked != 0\n'
+                        'Stats: scheduled_downtime_depth = 0\nStats: staleness %s\n'
+                        'StatsAnd: 4\n' % (state, freshness))
+        return self.rows(request + end)
+
+    def test_staleness(self):
+        self.run_checks(1, 0, 0, 2)
+        # Only the scheduler has the global parameters in its classes, a real broker does not
+        for item in (self.host, self.svc):
+            self.addCleanup(setattr, item.__class__, 'interval_length', 60)
+            del item.__class__.interval_length
+        host = self.livestatus_broker.rg.hosts.find_by_name('test_host_0')
+        for interval, age, staleness in ((5, 0, 0), (5, 300, 1), (5, 600, 2), (0, 180, 3)):
+            with self.subTest(interval=interval, age=age):
+                for item in [host] + host.services:
+                    item.check_interval = interval
+                    item.last_chk = int(time.time()) - age
+                for table in ('hosts', 'services'):
+                    value = self.rows('GET %s\nColumns: staleness\n'
+                                      'Filter: host_name = test_host_0\n' % table)[0][0]
+                    self.assertAlmostEqual(staleness, value, delta=0.1)
+                counts = [0, 1] if staleness > 1.5 else [1, 0]
+                self.assertIn(['up'] + counts, self.counts(
+                    'hostsbygroup', 0, 'Filter: groups >= up\nColumns: hostgroup_name\n'))
+                self.assertIn(['ok'] + counts, self.counts(
+                    'servicesbygroup', 2, 'Filter: groups >= ok\nColumns: servicegroup_name\n'))
+                self.assertEqual([['test_host_0'] + counts], self.counts(
+                    'services', 2, 'Filter: host_groups >= up\nColumns: host_name\n'))
 
 
 class TestThrukLogs(ClientsTest):

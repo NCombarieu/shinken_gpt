@@ -444,6 +444,56 @@ class TestLivestatusTables(SmallConfigTest):
         self.checks(2, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
         self.assertEqual(([1, 1, 1, 1, 1], [2, 2, 1, 2]), states())
 
+    def test_custom_variables_of_a_contact(self):
+        columns = ['custom_variables', 'custom_variable_names', 'custom_variable_values']
+        self.assertEqual([[], [], []], self.values('contacts', columns, 'test_contact'))
+        self.command('[1] CHANGE_CUSTOM_CONTACT_VAR;test_contact;_TEAM;night')
+        self.checks(1)
+        self.assertEqual([[['TEAM', 'night']], ['TEAM'], ['night']],
+                         self.values('contacts', columns, 'test_contact'))
+
+    def test_next_notification(self):
+        def dates():
+            return [self.rows('GET %s\nColumns: last_notification next_notification\n'
+                              'Filter: host_name = test_host_0\nLimit: 1\n' % table)[0]
+                    for table in ('hosts', 'hostsbygroup', 'services')]
+        # Only the scheduler has the global parameters in its classes, a real broker does not
+        for item in (self.host, self.svc):
+            cls = item.__class__
+            self.addCleanup(setattr, cls, 'interval_length', cls.interval_length)
+        self.checks(1, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        self.assertEqual([[0, 0]] * 3, dates())
+        self.checks(3, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        for item in (self.host, self.svc):
+            item.notification_interval = 30
+            del item.__class__.interval_length
+        self.host.last_notification = self.svc.last_notification = 1000000000
+        self.sched.get_and_register_status_brok(self.host)
+        self.sched.get_and_register_status_brok(self.svc)
+        self.update_broker()
+        self.assertEqual([[1000000000, 1000001800]] * 3, dates())
+        for item in (self.host, self.svc):
+            item.notification_interval = 0  # once
+            self.sched.get_and_register_status_brok(item)
+        self.update_broker()
+        self.assertEqual([[1000000000, 0]] * 3, dates())
+
+    def test_type_of_the_acknowledgement(self):
+        def types():
+            return [self.rows('GET %s\nColumns: %sacknowledged %sacknowledgement_type\n'
+                              'Filter: host_name = test_host_0\n' % (table, prefix, prefix))[0]
+                    for table, prefix in (('hosts', ''), ('services', ''), ('services', 'host_'))]
+        self.checks(3, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
+        self.assertEqual([[0, 0]] * 3, types())
+        self.command('[1] ACKNOWLEDGE_HOST_PROBLEM;test_host_0;2;0;1;me;sticky')
+        self.command('[1] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;0;0;me;normal')
+        self.checks(1)
+        self.assertEqual([[1, 2], [1, 1], [1, 2]], types())
+        self.command('[1] REMOVE_HOST_ACKNOWLEDGEMENT;test_host_0')
+        self.command('[1] REMOVE_SVC_ACKNOWLEDGEMENT;test_host_0;test_ok_0')
+        self.checks(1)
+        self.assertEqual([[0, 0]] * 3, types())
+
     def test_columns_without_a_value_before(self):
         self.checks(1, (self.svc, 1, 'BAD'))
         host = self.rg.hosts.find_by_name('test_host_0')
@@ -507,9 +557,15 @@ class TestLivestatusTables(SmallConfigTest):
         self.assertEqual(('DOWN', 'HARD'), (self.router.state, self.router.state_type))
         self.assertLines('test_router_0;0;\ntest_host_0;1;test_router_0\n',
                          self.ask('GET hosts\nColumns: host_name is_impact source_problems\n'))
-        self.assertLines('test_router_0;1;test_host_0,test_host_0|test_ok_0\ntest_host_0;0;\n',
-                         self.ask('GET hosts\nColumns: host_name is_problem impacts\n')
-                         .replace('test_host_0/', 'test_host_0|'))
+        self.assertLines('test_router_0;1;test_host_0,test_host_0/test_ok_0\ntest_host_0;0;\n',
+                         self.ask('GET hosts\nColumns: host_name is_problem impacts\n'))
+        # Thruk counts the services with the slash, and filters on the same text
+        self.assertEqual([[['test_host_0', 'test_host_0/test_ok_0']]], [
+            [sorted(row[0])] for row in self.rows(
+                'GET hosts\nColumns: impacts\nFilter: impacts >= test_host_0/test_ok_0\n')])
+        self.assertEqual([['test_ok_0', ['test_router_0']]], self.rows(
+            'GET services\nColumns: description source_problems\n'
+            'Filter: source_problems >= test_router_0\n'))
 
     def test_hostgroup_alias(self):
         self.assertEqual(self.sched.hostgroups.find_by_name('hostgroup_01').alias,

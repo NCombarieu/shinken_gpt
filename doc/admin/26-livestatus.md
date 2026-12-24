@@ -19,7 +19,7 @@ module `livestatus` du broker.
 | `socket_mode` | droits du socket Unix | `0660` |
 | `allowed_hosts` | adresses et réseaux autorisés en TCP (IPv4 ou IPv6, pas de nom), séparés par des virgules ; vide = tous | vide |
 | `allow_commands` | `0` refuse les commandes externes : lecture seule | `1` |
-| `require_authuser` | `1` refuse les requêtes sans en-tête `AuthUser` | `0` |
+| `require_authuser` | `1` refuse les requêtes sans en-tête `AuthUser`. Pas avec Thruk, qui ne l'envoie pas : il n'afficherait plus rien | `0` |
 | `service_authorization` | `strict` : un contact ne voit que ses propres services ; `loose` : aussi tous ceux des hôtes qu'il voit | `loose` |
 | `group_authorization` | `strict` : un contact voit un groupe s'il en voit tous les membres ; `loose` : un seul suffit | `strict` |
 | `modules` | sous-module de stockage de l'historique | `logstore-sqlite` dans le fichier fourni |
@@ -29,8 +29,11 @@ module `livestatus` du broker.
 | `max_wait_time` | durée maximale, en secondes, d'une attente (`WaitCondition`) sans `WaitTimeout` | `3600` |
 | `max_regex_length` | longueur maximale d'une expression régulière | `2048` |
 
-Après un changement, redémarrez le broker **puis** l'arbiter : le broker ne
-charge ses modules qu'une fois.
+Après un changement, rechargez la configuration (`shinken-reload`), **puis** redémarrez le
+broker. Il ne charge ses modules qu'une fois, avec les paramètres que l'arbiter lui donne : dans
+l'autre ordre, il peut garder les anciens, et rien ne le dit. Livestatus répond de nouveau en une
+minute environ. Pour vérifier `allow_commands 0`, voir
+[envoyer une commande](#envoyer-une-commande).
 
 ### Dans les conteneurs
 
@@ -108,11 +111,11 @@ sur la même connexion, ajoutez `KeepAlive: on` à chaque requête.
 | Table | Contenu |
 |---|---|
 | `hosts` | hôtes : `name`, `address`, `state` (0 UP, 1 DOWN, 2 UNREACHABLE), `plugin_output`, `last_check`… |
-| `services` | services : `host_name`, `description`, `state` (0 à 3), `state_type` (0 SOFT, 1 HARD), `acknowledged`, `scheduled_downtime_depth`, `latency`… |
+| `services` | services : `host_name`, `description`, `state` (0 à 3), `state_type` (0 SOFT, 1 HARD), `acknowledged`, `acknowledgement_type` (0 aucun, 1 normal, 2 *sticky*), `scheduled_downtime_depth`, `latency`… |
 | `hostgroups`, `servicegroups`, `contacts`, `contactgroups`, `commands`, `timeperiods` | objets de configuration |
 | `downtimes`, `comments` | downtimes et commentaires en cours |
 | `log` | historique (nécessite `logstore-sqlite`) |
-| `status` | état global du moteur |
+| `status` | état global du moteur. `connections` et `requests` comptent les clients de Livestatus ; `forks`, `neb_callbacks`, `log_messages`, `host_checks` et `service_checks` restent à 0 |
 | `schedulers`, `pollers`, `reactionners`, `brokers` | daemons et leur état (`alive`) |
 | `problems` | problèmes et leurs impacts |
 | `columns` | toutes les colonnes de toutes les tables, avec leur description |
@@ -195,6 +198,20 @@ casse). Plusieurs `Filter:` se combinent en ET ; `Or: 2` combine les deux
 derniers en OU, `And: 2` en ET, `Negate:` inverse le dernier. `StatsAnd`,
 `StatsOr` et `StatsNegate` font la même chose avec les `Stats:`.
 
+Pour une colonne qui est une liste (`contacts`, `groups`, `parents`…), `>=` veut dire
+« contient », `<` « ne contient pas », et `=` sans valeur « liste vide ».
+
+Pour chercher une variable personnalisée, donnez son nom en majuscules et sans `_`, puis la
+valeur. Une variable absente compte comme vide :
+
+```
+GET hosts
+Columns: name
+Filter: custom_variables = SITE Lyon
+```
+
+(`host_custom_variables` dans la table `services`.)
+
 Une expression régulière est limitée à 2 048 caractères. Dans l'image, une
 requête s'arrête aussi après 10 secondes de recherche. Hors conteneur, cette
 seconde limite demande le paquet Python `regex`
@@ -210,11 +227,15 @@ la commande à lancer.
 - `Limit: 0` ne renvoie aucune ligne. Pour les avoir toutes, n'envoyez pas `Limit:`.
 - Une colonne inconnue dans `Columns:` donne une valeur vide, sans erreur : des clients
   comme Multisite en demandent, et ont besoin des autres colonnes.
+- En JSON, `custom_variables` est une liste de paires `["SITE", "Lyon"]` ; d'autres moteurs
+  donnent un objet. `custom_variable_names` et `custom_variable_values` sont les mêmes partout.
 - Une attente (`WaitCondition`) sans `WaitTimeout` s'arrête, sans réponse, dès
   que le client ferme son envoi, ce que fait `nc -N`. Ajoutez
   `WaitTimeout: <millisecondes>`.
 - `next_check` vaut 0 quand aucun check n'est prévu (checks actifs désactivés,
   période sans heure valide).
+- `staleness` est l'âge du dernier résultat, en nombre de `check_interval` (en minutes si
+  `check_interval` vaut 0) : au-dessus de 1, l'hôte ou le service est en retard.
 - Quand un scheduler est mort et que personne ne le remplace, ses hôtes et services
   restent dans les réponses, avec leur dernier état. `GET schedulers` donne `alive` à 0
   pour lui, et le `last_check` des objets ne change plus.
@@ -239,11 +260,38 @@ première ligne donne alors un code et la longueur de la réponse.
 ### Restreindre à un utilisateur
 
 `AuthUser: <contact_name>` limite la réponse aux objets dont ce contact est
-destinataire : c'est ce que fait Thruk pour chaque utilisateur connecté. La
-limite s'applique aux hôtes, services, groupes, commentaires, downtimes et à
-l'historique, **pas** aux contacts, commandes et périodes.
+destinataire. La limite s'applique aux hôtes, services, groupes, commentaires,
+downtimes et à l'historique, **pas** aux contacts, commandes et périodes.
+`service_authorization` et `group_authorization` n'agissent que sur ces requêtes.
 
-`AuthUser` est écrit par le client : ce n'est pas une authentification.
+`AuthUser` est écrit par le client : ce n'est pas une authentification. NagVis
+l'envoie avec `only_permitted_objects=1`. Thruk 3 ne l'envoie jamais : il filtre
+lui-même, avec `Filter: contacts >= <login>` (voir
+[comptes et droits](../thruk/03-comptes-et-droits.md#2-visibilité--le-login-doit-être-un-contact-shinken)).
+
+## NagVis
+
+[NagVis](https://www.nagvis.org/) affiche l'état des hôtes et des services sur des cartes.
+Son backend `mklivestatus` lit Shinken. Utilisez le paquet `nagvis` de Debian 13 : celui de
+Debian 12 (1.9.34) ne marche pas avec le PHP 8.2 de Debian 12, chaque page affiche `Creation of
+dynamic property GlobalMainCfg::$PUCACHE is deprecated`.
+
+La section du backend existe déjà dans `/etc/nagvis/nagvis.ini.php`. Remplacez sa ligne
+`socket=`, qui donne le socket d'Icinga :
+
+```ini
+[backend_live_1]
+backendtype="mklivestatus"
+socket="tcp:127.0.0.1:50000"
+```
+
+Pour un socket Unix du module : `socket="unix:/chemin/du/socket"`. Dans un conteneur du
+réseau de Shinken : `tcp:broker:50000`.
+
+Essayé avec NagVis 1.9.47 : hôtes, services, groupes d'hôtes et de services, groupes
+dynamiques, carte des parents (`sources=automap`), acquittements, downtimes, états HARD
+seuls. NagVis pâlit un objet dont la colonne `staleness` dépasse 1,5
+(`staleness_threshold`) : c'est normal pour un service passif qui ne reçoit rien.
 
 ## Envoyer une commande
 
@@ -255,10 +303,17 @@ Une commande n'a pas de réponse. Pour savoir si Livestatus l'a acceptée,
 ajoutez la ligne `ResponseHeader: fixed16` : code 200, ou 403 si
 `allow_commands` vaut 0. Cela ne dit pas si la commande a eu un effet : voir
 [vérifier qu'une commande est arrivée](15-checks-passifs-commandes-externes.md#vérifier-quune-commande-est-arrivée)
-et la [liste des commandes](reference/commandes-externes.md).
+et la [liste des commandes](reference/commandes-externes.md). Un essai sans effet, car cet hôte
+n'existe pas :
+
+```bash
+printf 'COMMAND [%s] ADD_HOST_COMMENT;hote-inconnu;0;essai;essai\nResponseHeader: fixed16\n\n' \
+    "$(date +%s)" | nc -N 127.0.0.1 50000
+```
 
 Chaque commande est écrite dans le journal du broker
-(`/var/log/shinken/brokerd.log`) avec l'adresse du client et son `AuthUser`.
+(`/var/log/shinken/brokerd.log`) avec l'adresse du client et son `AuthUser`, `none` s'il
+n'en donne pas. C'est le cas de Thruk, qui écrit l'auteur dans son propre `thruk.log`.
 
 > **Attention** — Livestatus n'a pas d'authentification : tout client qui
 > joint le port peut lire toute la supervision et envoyer n'importe quelle

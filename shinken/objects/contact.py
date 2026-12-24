@@ -94,6 +94,7 @@ class Contact(Item):
         'modified_service_attributes':
             IntegerProp(default=0, fill_brok=['full_status'], retention=True),
         'downtimes': StringProp(default=[], fill_brok=['full_status'], retention=True),
+        'customs': StringProp(default={}, fill_brok=['full_status']),
     })
 
     # This tab is used to transform old parameters name into new ones
@@ -231,6 +232,9 @@ class Contact(Item):
         # Set display_name if need
         if getattr(self, 'display_name', '') == '':
             self.display_name = self.get_name()
+        # Thruk writes the alias as the author of the commands
+        if getattr(self, 'alias', 'none') in ('', 'none'):
+            self.alias = self.get_name()
 
         return state
 
