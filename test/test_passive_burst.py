@@ -39,10 +39,12 @@ class TestPassiveBurst(ConfFromText):
         self.scheduler_loop(1, [[self.host, 0, 'UP']])
         self.clear_logs()
 
+    def command(self, text):
+        self.sched.run_external_command('[%d] %s' % (time.time(), text))
+
     def results(self, command, *results):
         for (status, output) in results:
-            self.sched.run_external_command(
-                '[%d] %s;%d;%s' % (time.time(), command, status, output))
+            self.command('%s;%d;%s' % (command, status, output))
         self.scheduler_loop(2, [])
         return [line.split('ALERT: ')[1] for line in self.logs().splitlines() if 'ALERT: ' in line]
 
@@ -67,6 +69,35 @@ class TestPassiveBurst(ConfFromText):
         for item in self.sched.iter_hosts_and_services():
             self.assertEqual([], item.checks_in_progress)
         self.assertEqual({}, self.sched.checks)
+
+    def test_one_host_check(self):
+        """Each event checked the host again: with a host that is down, each check gave an alert
+        of the host and launched its event handler."""
+        self.host.active_checks_enabled = True
+        for in_checking in (True, False):
+            with self.subTest(in_checking=in_checking):
+                self.host.checks_in_progress = []
+                self.host.state = 'UP'
+                self.clear_logs()
+                if in_checking:
+                    self.host.launch_check(time.time() + 300)
+                    self.sched.get_new_actions()
+                for i in range(21):
+                    self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;2;trap %d' % i)
+                # The last one waits for the next turn
+                for (turn, waiting) in ((1, 20), (2, 1)):
+                    self.sched.consume_results()
+                    self.sched.get_new_actions()
+                    asked, = [self.sched.checks[c.id]
+                              for c in self.sched.get_to_run_checks(True, False)]
+                    self.assertIs(self.host, asked.ref)
+                    self.assertEqual(waiting, len(asked.depend_on_me))
+                    events = list(asked.depend_on_me)
+                    asked.exit_status, asked.check_time = 2, time.time()
+                    asked.status = 'waitconsume'
+                    self.sched.consume_results()
+                    self.assertEqual([[]] * waiting, [event.depend_on for event in events])
+                    self.assertEqual(turn, self.logs().count('HOST ALERT: h;DOWN'))
 
 
 if __name__ == '__main__':

@@ -1988,6 +1988,14 @@ class SchedulingItem(Item):
         # Dependency check, we have to create a new check that will be launched only once (now)
         # Otherwise it will delay the next real check. this can lead to an infinite SOFT state.
         if not force and in_checking and ref_check is not None:
+            # Another problem of this turn has just asked for one, that no poller has yet: it is
+            # enough for both. If this host is down, each check gives an alert
+            for asked in self.actions:
+                if asked.is_a == 'check' and asked.status == 'scheduled' and \
+                        asked.t_to_go <= t and asked.check_variant == check_variant:
+                    asked.depend_on_me.append(ref_check)
+                    return asked.id
+
             c_in_progress = self.get_checks_in_progress(check_variant)[0]  # 0 is OK because in_checking is True
 
             # c_in_progress has almost everything we need but we cant copy.deepcopy() it
