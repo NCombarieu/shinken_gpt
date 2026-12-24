@@ -43,6 +43,28 @@ def staged(tmp_path_factory):
     return root
 
 
+def test_pings_of_the_rpm_run_without_privileges(tmp_path, staged):
+    """EPEL lets root and the group nagios only run check_icmp: every host was DOWN."""
+    assert "--without-check-icmp" in read("packaging/rpm/shinken.spec")
+    subprocess.run([PACKAGING / "stage.sh", "--root", tmp_path, "--without-python",
+                    "--without-check-icmp"], check=True, timeout=120)
+
+    def lines(root):
+        commands = root / "etc/shinken/commands"
+        return [re.search(r"(?m)^ +command_line +(.*)$", (commands / name).read_text("utf-8"))[1]
+                for name in ("check_host_alive.cfg", "check_ping.cfg")]
+
+    start = "$NAGIOSPLUGINSDIR$/%s -H $HOSTADDRESS$ -w "
+    icmp, ping = start % "check_icmp", start % "check_ping"
+    assert lines(staged) == [icmp + "1000,100% -c 3000,100% -n 2",
+                             icmp + "3000,100% -c 5000,100% -n 10"]
+    assert lines(tmp_path) == [ping + "1000,100% -c 3000,100% -p 2",
+                               ping + "3000,100% -c 5000,100% -p 5"]
+    # Nor does a comment, or another command, send the administrator there
+    for path in (tmp_path / "etc/shinken").rglob("*.cfg"):
+        assert "check_icmp" not in path.read_text("utf-8"), path
+
+
 def files_of(root):
     return {path.relative_to(root).as_posix() for path in root.rglob("*")
             if path.is_symlink() or not path.is_dir()}

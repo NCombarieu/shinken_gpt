@@ -3,6 +3,7 @@
 #
 # Usage: packaging/stage.sh --root DIR [--python BIN] [--version VERSION]
 #                           [--plugins-dir DIR] [--unit-dir DIR] [--without-python]
+#                           [--without-check-icmp]
 #
 #   --root DIR          where to install, as if it were /
 #   --python BIN        Python of the distribution, 3.11 or more (default: python3).
@@ -13,6 +14,8 @@
 #                       (default: /usr/lib/nagios/plugins)
 #   --unit-dir DIR      units of systemd (default: /usr/lib/systemd/system)
 #   --without-python    leave the virtual environment out (the tests have no network)
+#   --without-check-icmp  the pings use check_ping: the plugins of the distribution let
+#                       only root and the group nagios run check_icmp (EPEL)
 #
 # What goes where:
 #   /usr/lib/shinken/venv             Shinken and its Python dependencies, in a virtual
@@ -37,7 +40,7 @@ fail() {
     exit 1
 }
 
-root='' python=python3 version='' with_python=1
+root='' python=python3 version='' with_python=1 with_check_icmp=1
 plugins_dir=/usr/lib/nagios/plugins
 unit_dir=/usr/lib/systemd/system
 while (( $# )); do
@@ -48,6 +51,7 @@ while (( $# )); do
         --plugins-dir) plugins_dir=$2; shift 2 ;;
         --unit-dir) unit_dir=$2; shift 2 ;;
         --without-python) with_python=0; shift ;;
+        --without-check-icmp) with_check_icmp=0; shift ;;
         *) fail "unknown option $1" ;;
     esac
 done
@@ -163,6 +167,15 @@ done
 adapt resource.d/paths.cfg "s|^(.PLUGINSDIR.=).*|\1$LIB/libexec|"
 if [[ $plugins_dir != /usr/lib/nagios/plugins ]]; then
     adapt resource.d/paths.cfg "s|^(.NAGIOSPLUGINSDIR.=).*|\1$plugins_dir|"
+fi
+if (( ! with_check_icmp )); then
+    # The same thresholds. check_ping waits one second between two packets: 5, not 10
+    adapt commands/check_host_alive.cfg \
+        's/check_icmp( .*) -n 2$/check_ping\1 -p 2/; /^# check_icmp a besoin/,/compose\.yaml/c\
+# check_ping lance la commande ping du système, ouverte à tous les comptes. Un hôte\
+# qui ne répond pas au ping a besoin d'"'"'un autre check_command, par exemple check_tcp!22.
+/^# un autre check_command/d'
+    adapt commands/check_ping.cfg 's/check_icmp( .*) -n 10$/check_ping\1 -p 5/; s/10 paquets/5 paquets/'
 fi
 # In a container, the broker is another machine and its ports are published by Podman
 adapt services/localhost.cfg 's/!broker!/!127.0.0.1!/'
