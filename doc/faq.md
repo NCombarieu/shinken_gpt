@@ -73,8 +73,10 @@ un serveur distant (SSH ou NRPE) à l'adresse `host.containers.internal`.
 
 ### Le ping ne fonctionne pas.
 
-Le poller a besoin de la capacité `NET_RAW` (fournie avec Podman). Pour un
-hôte qui filtre l'ICMP, utilisez `check_command check_tcp!<port>`.
+Le poller a besoin de la capacité `NET_RAW` (fournie avec Podman), et la machine doit
+[autoriser les pings](exploitation/01-installation.md#préparer-un-podman-sans-root) d'un
+Podman sans root. Pour un hôte qui filtre l'ICMP, utilisez
+`check_command check_tcp!<port>`.
 
 ### Puis-je garder mes fichiers de configuration Nagios ou Shinken 2.4 ?
 
