@@ -55,6 +55,36 @@ handlers.
 | `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin (65 536 caractères dans le fichier fourni) : elle circule entre tous les daemons |
 | `interval_length` | durée en secondes d'une unité d'intervalle (60) : ne pas modifier |
 
+## Mesures de référence
+
+1 000 hôtes et 10 000 services, les réglages fournis, tous les daemons sur une machine de
+4 cœurs virtuels (partagée avec d'autres travaux). « Cœurs » : temps de processeur par
+seconde, plugins compris.
+
+| Plugin | Intervalle | Checks de service par seconde : faits / prévus | Latence moyenne | Cœurs, au total | dont poller |
+|---|---|---|---|---|---|
+| `/bin/true` | 5 min | 33 / 33 | 1,9 s | 0,4 | 0,07 |
+| `/bin/true` | 1 min | 169 / 167 | 2,2 s | 0,8 | 0,4 |
+| petit script shell | 1 min | 165 / 167 | 2,2 s | 1,0 | 0,6 |
+| petit script Python | 5 min | 34 / 33 | 2,1 s | 1,7 | 1,4 |
+| petit script Python | 1 min | **86** / 167 | **84 s** | 3,4 | 3,3 |
+
+- **La première limite est le processeur que prennent les plugins.** Un plugin Python
+  coûte ici environ 40 ms de processeur, même s'il ne fait rien : les 4 cœurs ne
+  dépassent pas 86 checks par seconde. Tout continue, mais chaque check a plus d'une minute
+  de retard.
+- Mémoire réelle (PSS) : 1,2 Go en tout, dont broker 0,45 Go, scheduler 0,3 Go, arbiter
+  0,2 Go, reactionner 0,14 Go, poller 0,1 Go.
+- Démarrage : vérifier la configuration prend 6 à 10 s. Le scheduler a la sienne environ
+  10 s après le départ de l'arbiter, et Livestatus montre tout après 20 à 30 s.
+- Rétention : `retention.dat` fait 5 Mo. L'enregistrer prend 1 à 3 s. Pendant ce temps, le
+  scheduler répond en 1 s environ au pire, et Livestatus ne ralentit pas.
+
+La mémoire du scheduler et du broker monte à chaque rechargement, puis se stabilise après
+une dizaine : comptez jusqu'à trois fois celle du départ pour le scheduler, et deux fois
+pour le broker. `aggressive_memory_management=1` dans `schedulerd.ini` réduit celle du
+scheduler d'un cinquième.
+
 ## Mesurer
 
 - **StatsD** : les métriques internes de tous les daemons (files d'attente,
@@ -65,7 +95,8 @@ handlers.
 - **Latence** : la colonne `latency` des services (écart entre l'heure prévue
   et l'heure réelle d'un check) est le meilleur indicateur de saturation.
   Quelques secondes sont normales. Une latence qui grandit signale des pollers
-  débordés, ou un poller qui ne répond plus.
+  débordés, ou un poller qui ne répond plus. Aucun journal ne dit qu'un poller est
+  débordé : surveillez cette valeur. Quand la charge baisse, le retard se résorbe seul.
 
 ```bash
 printf 'GET services\nStats: avg latency\nStats: max latency\nStats: avg execution_time\n\n' \
