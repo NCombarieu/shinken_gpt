@@ -283,7 +283,8 @@ def test_log_history_of_livestatus(clock, tmp_path, jump):
             clock.wait(1.5)
             store.commit_and_rotate_log_db()
             commit.assert_called_once()
-            clock.wait(24.1 * HOUR)
+            # The next day at 00:05: just after it, a clock that went back adds its hour
+            clock.wait(25.1 * HOUR)
             store.commit_and_rotate_log_db()
             archive.assert_called()
     finally:
