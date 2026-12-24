@@ -16,7 +16,7 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 | `address4` | texte | `none` | Autre moyen de joindre le contact (`$CONTACTADDRESS4$`). |
 | `address5` | texte | `none` | Autre moyen de joindre le contact (`$CONTACTADDRESS5$`). |
 | `address6` | texte | `none` | Autre moyen de joindre le contact (`$CONTACTADDRESS6$`). |
-| `alias` | texte | `none` | Nom long du contact. |
+| `alias` | texte | `none` | Nom long du contact. Thruk l'écrit comme auteur de ses commandes. Sans lui (`none`), c'est `contact_name`. |
 | `can_submit_commands` | 0 ou 1 | `0` | Transmis par Livestatus : une interface comme Thruk peut s'en servir pour autoriser les commandes. Shinken ne le vérifie pas. |
 | `contact_name` | texte | **obligatoire** | Nom unique du contact. Le même que son compte dans Thruk. |
 | `contactgroups` | liste |   | Groupes auxquels le contact appartient. |

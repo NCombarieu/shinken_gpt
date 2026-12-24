@@ -410,7 +410,8 @@ DESCRIPTIONS = {
 
     # contact and notificationway
     'contact_name': "Nom unique du contact. Le même que son compte dans Thruk.",
-    'alias:contact': "Nom long du contact.",
+    'alias:contact': "Nom long du contact. Thruk l'écrit comme auteur de ses commandes. Sans "
+                     "lui (`none`), c'est `contact_name`.",
     'contactgroups': "Groupes auxquels le contact appartient.",
     'email': "Adresse électronique (`$CONTACTEMAIL$`).",
     'pager': "Numéro de téléphone (`$CONTACTPAGER$`).",

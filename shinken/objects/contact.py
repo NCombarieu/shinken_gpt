@@ -232,6 +232,9 @@ class Contact(Item):
         # Set display_name if need
         if getattr(self, 'display_name', '') == '':
             self.display_name = self.get_name()
+        # Thruk writes the alias as the author of the commands
+        if getattr(self, 'alias', 'none') in ('', 'none'):
+            self.alias = self.get_name()
 
         return state
 
