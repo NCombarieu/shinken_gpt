@@ -80,7 +80,12 @@ def set_value(obj_ref, output=None, perfdata=None, return_code=None):
     if perfdata:
         output = output + ' | ' + perfdata
     now = time.time()
-    check_id = obj.launch_check(now, force=True)
+    # The last value of a turn is the good one: each one would count as an attempt
+    waiting = obj.get_waiting_results()
+    if waiting and waiting[-1].from_trigger:
+        check_id = waiting[-1].id
+    else:
+        check_id = obj.launch_check(now, force=True)
     for check in obj.checks_in_progress:
         if check.id == check_id:
             check.exit_status = return_code

@@ -6,6 +6,7 @@ import pickle
 import time
 
 from conf_from_text import ConfFromText, unittest
+from shinken.objects.trigger import Trigger
 
 OBJECTS = """
 define host{
@@ -13,6 +14,7 @@ define host{
     host_name               h
     active_checks_enabled   0
     max_check_attempts      3
+    contacts                oncall
 }
 define service{
     use                     gen-service
@@ -54,6 +56,13 @@ class TestPassiveBurst(ConfFromText):
         self.scheduler_loop(2, [])
         return [line.split('ALERT: ')[1] for line in self.logs().splitlines() if 'ALERT: ' in line]
 
+    def main_loop(self):
+        """One turn, in the order of the daemon, that the loop of the tests does not have."""
+        for (name, function, _) in self.sched.recurrent_works.values():
+            function()
+            if name == 'delete_zombie_actions':
+                return
+
     def test_volatile_service(self):
         """Each one is an event."""
         self.assertEqual(
@@ -90,28 +99,24 @@ class TestPassiveBurst(ConfFromText):
                     self.sched.get_new_actions()
                 for i in range(21):
                     self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;2;trap %d' % i)
-                # The last one waits for the next turn
-                for (turn, waiting) in ((1, 20), (2, 1)):
-                    self.sched.consume_results()
-                    self.sched.get_new_actions()
-                    asked, = [self.sched.checks[c.id]
-                              for c in self.sched.get_to_run_checks(True, False)]
-                    self.assertIs(self.host, asked.ref)
-                    self.assertEqual(waiting, len(asked.depend_on_me))
-                    events = list(asked.depend_on_me)
-                    asked.exit_status, asked.check_time = 2, time.time()
-                    asked.status = 'waitconsume'
-                    self.sched.consume_results()
-                    self.assertEqual([[]] * waiting, [event.depend_on for event in events])
-                    self.assertEqual(turn, self.logs().count('HOST ALERT: h;DOWN'))
+                self.main_loop()
+                # The main loop plans its normal check too
+                asked, = [self.sched.checks[c.id]
+                          for c in self.sched.get_to_run_checks(True, False)
+                          if self.sched.checks[c.id].depend_on_me]
+                self.assertIs(self.host, asked.ref)
+                self.assertEqual(21, len(asked.depend_on_me))
+                events = list(asked.depend_on_me)
+                asked.exit_status, asked.check_time = 2, time.time()
+                asked.status = 'waitconsume'
+                self.main_loop()
+                self.assertEqual([[]] * 21, [event.depend_on for event in events])
+                self.assertEqual(1, self.logs().count('HOST ALERT: h;DOWN'))
 
     def turn(self, status):
         """A result of the volatile service, until its message is ready for the reactionner."""
         self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;%d;x' % status)
-        self.sched.get_new_actions()
-        self.sched.consume_results()
-        self.sched.get_new_actions()
-        self.sched.scatter_master_notifications()
+        self.main_loop()
 
     def taken(self):
         """The messages that the reactionner takes now."""
@@ -138,7 +143,7 @@ class TestPassiveBurst(ConfFromText):
 
     def test_active_result_of_the_same_turn(self):
         """The answer of the poller replaced the event, that was lost."""
-        service = self.sched.services.find_srv_by_name_and_hostname('h', 'trap')
+        service = self.service('trap')
         for traps in (1, 2):
             service.launch_check(time.time(), force=True)
             self.sched.get_new_actions()
@@ -155,28 +160,111 @@ class TestPassiveBurst(ConfFromText):
 
     def test_forced_check(self):
         """It did nothing: the check in progress was the one that held the passive result."""
-        for (name, forced) in (('trap', 'SCHEDULE_FORCED_SVC_CHECK;h;trap;%d'),
-                               (None, 'SCHEDULE_FORCED_HOST_CHECK;h;%d')):
-            item = self.host
-            if name:
-                item = self.sched.services.find_srv_by_name_and_hostname('h', name)
-                self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;1;passive')
-            else:
-                self.command('PROCESS_HOST_CHECK_RESULT;h;2;passive')
-            self.command(forced % time.time())
-            self.sched.get_new_actions()
-            self.assertIn(item, [self.sched.checks[c.id].ref
-                                 for c in self.sched.get_to_run_checks(True, False)])
-            self.assertEqual('passive', item.output)
+        for (item, result, forced) in (
+                (self.service('trap'), 'PROCESS_SERVICE_CHECK_RESULT;h;trap;1;passive %d',
+                 'SCHEDULE_FORCED_SVC_CHECK;h;trap;%d'),
+                (self.host, 'PROCESS_HOST_CHECK_RESULT;h;2;passive %d',
+                 'SCHEDULE_FORCED_HOST_CHECK;h;%d')):
+            for number in (1, 3):
+                for i in range(number):
+                    self.command(result % i)
+                self.command(forced % time.time())
+                self.main_loop()
+                self.assertEqual('passive %d' % (number - 1), item.output)
+                self.assertEqual([item], [self.sched.checks[c.id].ref
+                                          for c in self.sched.get_to_run_checks(True, False)])
+                item.checks_in_progress = []
+
+    def service(self, name):
+        return self.sched.services.find_srv_by_name_and_hostname('h', name)
+
+    def told(self, *commands):
+        """The messages that leave after a burst, in two turns."""
+        for command in commands:
+            self.command(command)
+        messages = []
+        for _ in range(2):
+            self.main_loop()
+            messages += ['%s %s' % (self.sched.actions[a.id].type, a.ref_name)
+                         for a in self.messages()]
+        return messages
+
+    def messages(self):
+        res = self.sched.get_to_run_checks(False, True)
+        for a in res:
+            a.ref_name = self.sched.actions[a.id].ref.get_full_name()
+        return res
+
+    def test_host_of_the_same_burst(self):
+        """The first result of the service was read alone, before the one of the host: its message
+        left although the host was DOWN, and its recovery was lost."""
+        self.host.max_check_attempts = 1
+        host = 'PROCESS_HOST_CHECK_RESULT;h;%d;x'
+        trap = 'PROCESS_SERVICE_CHECK_RESULT;h;trap;%d;x'
+        self.assertEqual(['PROBLEM h'], self.told(host % 2, trap % 2, trap % 2))
+        self.assertEqual(['RECOVERY h'], self.told(host % 0, trap % 0, trap % 0))
+
+        self.assertEqual(['PROBLEM h/trap'], self.told(trap % 2))
+        self.assertEqual(['PROBLEM h'], self.told(host % 2))
+        self.assertEqual(['RECOVERY h', 'RECOVERY h/trap'],
+                         self.told(host % 0, trap % 0, trap % 0))
+
+    def test_passive_host_is_not_checked(self):
+        """Nobody can: that is why it is passive. Its check gave a false DOWN."""
+        for in_checking in (False, True):
+            self.host.last_state_update = 0
+            if in_checking:
+                # The poller has this one: the result of the service is read before the host
+                self.service('trap').launch_check(time.time())
+                self.sched.get_new_actions()
+            for command in ('HOST_CHECK_RESULT;h;0', 'SERVICE_CHECK_RESULT;h;trap;1',
+                            'SERVICE_CHECK_RESULT;h;trap;2'):
+                self.command('PROCESS_%s;x' % command)
+            for _ in range(2):
+                self.main_loop()
+                self.assertEqual([], self.sched.get_to_run_checks(True, False))
+
+    def test_trigger(self):
+        """The second result took the place of the value of the trigger, that was lost."""
+        service = self.service('s')
+        service.max_check_attempts = 5
+        trigger = Trigger({'trigger_name': 't', 'code_src':
+                           "critical(self, 'no') if 'bad' in self.output else ok(self, 'yes')\n"
+                           "critical(self, 'no') if 'bad' in self.output else ok(self, 'yes')"})
+        trigger.compile()
+        service.triggers = [trigger]
+        for number in (1, 2, 3):
+            for output, value in (('bad', ('CRITICAL', 'no')), ('good', ('OK', 'yes'))):
+                self.clear_logs()
+                for _ in range(number):
+                    self.command('PROCESS_SERVICE_CHECK_RESULT;h;s;0;%s' % output)
+                for _ in range(2):
+                    self.main_loop()
+                self.assertEqual(value, (service.state, service.output))
+                # Two values in one turn are one attempt
+                self.assertEqual(output == 'bad', 'h;s;CRITICAL;SOFT;1;no' in self.logs())
+                self.assertNotIn('SOFT;2;no', self.logs())
+
+    def test_older_result_of_the_same_burst(self):
+        """Two senders: the older result came last."""
+        now = time.time()
+        for (age, status) in ((10, 2), (20, 0)):
+            self.sched.run_external_command(
+                '[%d] PROCESS_SERVICE_CHECK_RESULT;h;s;%d;%d s ago' % (now - age, status, age))
+        self.main_loop()
+        self.assertEqual(('CRITICAL', '10 s ago'),
+                         (self.service('s').state, self.service('s').output))
+        self.assert_any_log_match("'h/s' is ignored: its date .* is before the last check")
 
     def test_output_after_a_result(self):
         """It gave the state from before the result: the problem was over at once."""
         self.command('PROCESS_SERVICE_CHECK_RESULT;h;s;2;bad')
+        self.command('PROCESS_SERVICE_OUTPUT;h;s;disk 2 is dead')
         self.command('PROCESS_SERVICE_OUTPUT;h;s;disk 3 is dead')
         self.command('PROCESS_HOST_CHECK_RESULT;h;2;bad')
         self.command('PROCESS_HOST_OUTPUT;h;no power')
-        self.scheduler_loop(2, [])
-        service = self.sched.services.find_srv_by_name_and_hostname('h', 's')
+        self.main_loop()
+        service = self.service('s')
         self.assertEqual(('CRITICAL', 'disk 3 is dead'), (service.state, service.output))
         self.assertEqual(('DOWN', 'no power'), (self.host.state, self.host.output))
 

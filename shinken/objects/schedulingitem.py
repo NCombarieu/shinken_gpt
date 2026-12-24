@@ -598,9 +598,6 @@ class SchedulingItem(Item):
     #
     # TODO: should all check types be forced ?
     def schedule(self, force=False, force_time=None):
-        if force:
-            # launch_check() uses the check in progress, but nobody runs one that has its result
-            self.consume_waiting_results()
         self.schedule_state_check(force, force_time)
         types = [t for t in self.check_variants if t != self.default_check_variant]
         for check_variant in types:
@@ -893,14 +890,15 @@ class SchedulingItem(Item):
                 if c.check_variant == check_variant]
 
 
-    def consume_waiting_results(self):
-        """Read now the results that wait for the main loop of the scheduler.
+    def get_waiting_results(self):
+        """Return the results that the main loop of the scheduler did not read yet, in their
+        order."""
+        return [c for c in self.get_checks_in_progress() if c.status == 'waitconsume']
 
-        For the commands of the same turn that would replace them, or that use the state.
-        """
-        for c in self.get_checks_in_progress():
-            if c.status == 'waitconsume':
-                self.consume_result(c)
+
+    def has_unread_passive_result(self):
+        # The value of a trigger is for the result before it
+        return any(not c.from_trigger for c in self.get_waiting_results())
 
 
     # Del just a notification that is returned
@@ -1992,10 +1990,18 @@ class SchedulingItem(Item):
     # return a check to check the host/service
     # and return id of the check
     # Fred : passive only checked host dependency
+    # With force, we give the check in progress if there is one, unless reuse is False
     def launch_check(self, t, ref_check=None, force=False, dependent=False,
-                     check_variant=None):
+                     check_variant=None, reuse=True):
         if check_variant is None:
             check_variant = self.default_check_variant
+
+        # Fred : passive only checked host dependency
+        if dependent and self.my_type == 'host' and \
+                self.passive_checks_enabled and not self.active_checks_enabled:
+            logger.debug("Host check is for a host that is only passively "
+                         "checked (%s), do not launch the check !", self.host_name)
+            return None
 
         # def launch_check(self, t, ref_check=None, force=False):
         c = None
@@ -2004,11 +2010,13 @@ class SchedulingItem(Item):
         # the check is being forced, so we just replace next_chk time by now
         in_checking = self.is_in_checking(check_variant)
 
-        if force and in_checking:
-            now = time.time()
-            c_in_progress = self.get_checks_in_progress(check_variant)[0]
-            c_in_progress.t_to_go = now
-            return c_in_progress.id
+        # But not if it has its result, that waits for the main loop: a new result would replace
+        # it, and nobody would run a forced check
+        if force and in_checking and reuse:
+            for c_in_progress in self.get_checks_in_progress(check_variant):
+                if c_in_progress.status != 'waitconsume':
+                    c_in_progress.t_to_go = time.time()
+                    return c_in_progress.id
 
         # If I'm already in checking, Why launch a new check?
         # If ref_check_id is not None , this is a dependency_ check
@@ -2052,13 +2060,6 @@ class SchedulingItem(Item):
 
         if force or check_variant != self.default_check_variant or \
                 not self.is_no_check_dependent():
-            # Fred : passive only checked host dependency
-            if dependent and self.my_type == 'host' and \
-                    self.passive_checks_enabled and not self.active_checks_enabled:
-                logger.debug("Host check is for a host that is only passively "
-                             "checked (%s), do not launch the check !", self.host_name)
-                return None
-
             # By default we will use our default check_command
             if check_variant == self.default_check_variant:
                 check_command = self.check_command

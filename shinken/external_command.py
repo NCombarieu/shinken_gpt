@@ -1812,10 +1812,9 @@ class ExternalCommandManager:
             service.notifications_enabled = True
             self.sched.get_and_register_status_brok(service)
 
-    def get_passive_check_time(self, item):
+    def get_passive_check_time(self, item, date):
         """Return the date of a passive result of ``item``, None if it is too old to be used."""
         now = int(time.time())
-        date = self.current_timestamp
         if date > now:
             # With this date, all the next results would be too old until then. A few seconds
             # between two clocks are normal
@@ -1837,15 +1836,24 @@ class ExternalCommandManager:
         # If globally disable OR locally, do not launch
         if not (item.__class__.accept_passive_checks and item.passive_checks_enabled):
             return
-        check_time = self.get_passive_check_time(item)
+        result = (self.current_timestamp, exit_status, plugin_output)
+        if item.has_unread_passive_result():
+            # It would replace the first one, that can be an event of a volatile service
+            self.sched.next_passive_results.setdefault(item, []).append(result)
+        else:
+            self.set_passive_result(item, *result)
+
+    def set_passive_result(self, item, date, exit_status, plugin_output, reuse=True):
+        """Give a result to the main loop of the scheduler.
+
+        :param bool reuse: it takes the place of the check that is planned
+        :return: the check that holds it, None if the result is too old
+        """
+        check_time = self.get_passive_check_time(item, date)
         if check_time is None:
-            return
+            return None
 
-        # launch_check() gives the check in progress. If it holds a result that the main loop did
-        # not read yet, the new one would replace it: an event of a volatile service would be lost
-        item.consume_waiting_results()
-
-        i = item.launch_check(time.time(), force=True)
+        i = item.launch_check(time.time(), force=True, reuse=reuse)
         c = None
         for chk in item.checks_in_progress:
             if chk.id == i:
@@ -1853,7 +1861,7 @@ class ExternalCommandManager:
         # Should not be possible to not find the check, but if so, don't crash
         if not c:
             logger.error('Passive %s check failed. Cannot find the check id %s', item.my_type, i)
-            return
+            return None
         # Now we 'transform the check into a result'
         # So exit_status, output and status is eaten by the host or the service
         c.exit_status = exit_status
@@ -1864,6 +1872,15 @@ class ExternalCommandManager:
         c.set_type_passive()
         self.sched.nb_check_received += 1
         # Ok now this result will be read by scheduler the next loop
+        return c
+
+    def get_last_exit_status(self, item):
+        """Return the exit status of the last result, even if the main loop did not read it."""
+        results = self.sched.next_passive_results.get(item)
+        if results:
+            return results[-1][1]
+        waiting = item.get_waiting_results()
+        return waiting[-1].exit_status if waiting else item.get_current_exit_status()
 
     # TODO: say that check is PASSIVE
     # PROCESS_HOST_CHECK_RESULT;<host_name>;<status_code>;<plugin_output>
@@ -1881,8 +1898,7 @@ class ExternalCommandManager:
 
     # PROCESS_HOST_OUTPUT;<host_name>;<plugin_output>
     def PROCESS_HOST_OUTPUT(self, host, plugin_output):
-        host.consume_waiting_results()
-        self.PROCESS_HOST_CHECK_RESULT(host, host.get_current_exit_status(), plugin_output)
+        self.PROCESS_HOST_CHECK_RESULT(host, self.get_last_exit_status(host), plugin_output)
 
     # PROCESS_SERVICE_CHECK_RESULT;<host_name>;<service_description>;<return_code>;<plugin_output>
     def PROCESS_SERVICE_CHECK_RESULT(self, service, return_code, plugin_output):
@@ -1896,8 +1912,8 @@ class ExternalCommandManager:
 
     # PROCESS_SERVICE_CHECK_RESULT;<host_name>;<service_description>;<plugin_output>
     def PROCESS_SERVICE_OUTPUT(self, service, plugin_output):
-        service.consume_waiting_results()
-        self.PROCESS_SERVICE_CHECK_RESULT(service, service.get_current_exit_status(), plugin_output)
+        self.PROCESS_SERVICE_CHECK_RESULT(service, self.get_last_exit_status(service),
+                                          plugin_output)
 
     # REMOVE_HOST_ACKNOWLEDGEMENT;<host_name>
     def REMOVE_HOST_ACKNOWLEDGEMENT(self, host):
