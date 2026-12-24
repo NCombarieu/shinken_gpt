@@ -23,6 +23,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import datetime
 import fcntl
 import logging
 import multiprocessing
@@ -170,6 +171,15 @@ class LogFileHandler(TimedRotatingFileHandler):
                 'msg': 'Cannot change the log file at midnight, going on in this one: %s',
                 'args': (error,)}))
         self.has_warned = error is not None
+
+
+    def rotation_filename(self, default_name):
+        # The parent takes 24 hours away: the name is one day too early when the first line after
+        # midnight comes after the end of the summer time
+        if self.when != 'MIDNIGHT':
+            return default_name
+        day = datetime.date.fromtimestamp(self.rolloverAt) - datetime.timedelta(days=1)
+        return '%s.%s' % (self.baseFilename, day)
 
 
     @staticmethod

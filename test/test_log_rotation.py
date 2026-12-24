@@ -1,5 +1,6 @@
 """Change of log file at midnight, with processes that share the file."""
 
+import datetime
 import errno
 import logging
 import multiprocessing
@@ -40,7 +41,7 @@ def log(tmp_path):
 
 def midnight(handler):
     """It was yesterday when the file was open."""
-    handler.rolloverAt -= DAY
+    handler.rolloverAt = int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
 
 
 def files(path):
@@ -48,7 +49,7 @@ def files(path):
 
 
 def yesterday(path):
-    return "%s.%s" % (path.name, time.strftime("%Y-%m-%d", time.localtime(time.time() - DAY)))
+    return "%s.%s" % (path.name, datetime.date.today() - datetime.timedelta(days=1))
 
 
 def run(*functions):
@@ -142,6 +143,33 @@ def test_file_already_renamed_today(log):
     log.warning("message")
     assert (old.read_text(), path.read_text()) == ("old\n", "message\n")
     assert handler.rolloverAt > time.time()
+
+
+@pytest.mark.parametrize("sunday", [(2026, 10, 25), (2027, 3, 28)])
+def test_first_line_after_the_change_of_hour(tmp_path, monkeypatch, sunday):
+    """A daemon that writes little: nothing on this Sunday before four o'clock."""
+    def at(day, hour):
+        return time.mktime((*sunday[:2], sunday[2] + day, hour, 0, 0, 0, 0, -1))
+
+    path = tmp_path / "daemon.log"
+    path.touch()
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    try:
+        os.utime(path, (at(-2, 12), at(-2, 12)))
+        handler = LogFileHandler(str(path))
+        for day, hour in ((-2, 12), (-1, 12), (0, 4), (0, 12), (1, 12)):
+            with mock.patch("time.time", return_value=at(day, hour)):
+                handler.handle(logging.makeLogRecord({"msg": "%d %d" % (day, hour)}))
+        handler.close()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    day = datetime.date(*sunday)
+    assert {name: (tmp_path / name).read_text().splitlines() for name in files(path)} == {
+        "daemon.log.%s" % (day - datetime.timedelta(days=2)): ["-2 12"],
+        "daemon.log.%s" % (day - datetime.timedelta(days=1)): ["-1 12"],
+        "daemon.log.%s" % day: ["0 4", "0 12"], "daemon.log": ["1 12"]}
 
 
 def test_file_removed_by_someone(log):
