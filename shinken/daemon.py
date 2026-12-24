@@ -1030,6 +1030,10 @@ class Daemon(object):
         # need to be restarted
         if self.interrupted:
             return
+        # The kernel can kill it when the memory is short. Our queues were in it: without it no
+        # module can be started again. A new start of the daemon repairs all
+        if self.manager is not None and not self.manager._process.is_alive():
+            raise RuntimeError("The process that holds the queues of the modules was killed")
         # Active children make a join with every one, useful :)
         self.modules_manager.check_alive_instances()
         # and try to restart previous dead :)
