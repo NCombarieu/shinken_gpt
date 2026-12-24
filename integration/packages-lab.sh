@@ -117,15 +117,18 @@ wait_until_healthy() {
 }
 
 wait_for_checks() {
-    # Each given service is OK in Livestatus, and the plugins run now: the results
-    # of the others may come from the retention file
-    local deadline=$((SECONDS + 100)) since service
+    # Each given service is OK in Livestatus, as the two hosts, checked with the command
+    # of the package. The plugins run now: these results may come from the retention file
+    local deadline=$((SECONDS + 100)) since service host
     since=$(date +%s)
     while :; do
         report=$(shinken-healthcheck --no-color 2>&1) || true
         missing=''
         for service in "$@"; do
             grep -Eq "lab-host/$service +OK" <<<"$report" || missing+=" $service"
+        done
+        for host in lab-host localhost; do
+            grep -Eq "^ +$host +UP" <<<"$report" || missing+=" $host"
         done
         last=$(sed -nE 's|.*lab-host/date +OK +([0-9]+).*|\1|p' <<<"$report")
         [[ -n $missing || $last -lt $since ]] || break

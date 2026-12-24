@@ -263,6 +263,13 @@ jobs:
           persist-credentials: false
       - name: Build the packages
         run: packaging/build.sh "docker.io/library/${{ matrix.image }}" "$RUNNER_TEMP/packages"
+      - name: Let the containers use PAM
+        # AppArmor recognizes the programs by their path. It gives the profile of the
+        # unix_chkpwd of the runner to the one of AlmaLinux, which cannot read its own
+        # /etc/shadow: sudo fails
+        run: |
+          profile=/etc/apparmor.d/unix-chkpwd
+          if [ -e "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
       - name: Install, run real checks, upgrade, remove
         # root: the sandbox of the units needs it
         env:

@@ -84,6 +84,8 @@ Requires:       nagios-plugins-http
 Requires:       nagios-plugins-load
 Requires:       nagios-plugins-ping
 Requires:       nagios-plugins-tcp
+# check_load runs uptime, but its package does not ask for it
+Requires:       procps-ng
 Recommends:     nagios-plugins-all
 Recommends:     nagios-plugins-nrpe
 Suggests:       sudo
@@ -129,7 +131,7 @@ the machines which send them.
 
 %install
 packaging/stage.sh --root %{buildroot} --python %{python} --version %{version} \
-    --plugins-dir %{_libdir}/nagios/plugins --unit-dir %{_unitdir}
+    --plugins-dir %{_libdir}/nagios/plugins --unit-dir %{_unitdir} --without-check-icmp
 packaging/rpm/file-list.sh %{buildroot} <debian/shinken.install >shinken.files
 for daemon in %{daemons}; do
     packaging/rpm/file-list.sh %{buildroot} <debian/shinken-$daemon.install >$daemon.files
