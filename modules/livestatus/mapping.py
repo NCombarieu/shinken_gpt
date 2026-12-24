@@ -24,6 +24,7 @@
 
 import os
 import re
+import time
 
 from shinken.bin import VERSION
 from shinken.macroresolver import MacroResolver
@@ -194,6 +195,12 @@ def get_livestatus_full_name(item, req):
         pass
 
 
+def get_interval_length(req):
+    """The same for all the schedulers. The class of the items only has it in a scheduler"""
+    conf = next(iter(req.datamgr.rg.configs.values()), None)
+    return getattr(conf, 'interval_length', 60)
+
+
 def get_next_notification(item, req):
     """The last notification of the current problem + the interval, 0 if none must follow.
 
@@ -201,10 +208,12 @@ def get_next_notification(item, req):
     """
     if not (item.state_id and item.last_notification and item.notification_interval):
         return 0
-    # The same for all the schedulers. The class of the item only has it in a scheduler
-    conf = next(iter(req.datamgr.rg.configs.values()), None)
-    return int(item.last_notification
-               + item.notification_interval * getattr(conf, 'interval_length', 60))
+    return int(item.last_notification + item.notification_interval * get_interval_length(req))
+
+
+def get_staleness(item, req):
+    """The age of the last result, in check intervals, or in time units without an interval"""
+    return (time.time() - item.last_chk) / ((item.check_interval or 1) * get_interval_length(req))
 
 
 # description (optional): no need to explain this
@@ -736,6 +745,11 @@ livestatus_attribute_map = {
             'description': 'The name of the source problems (host or host/service)',
             'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
+        },
+        'staleness': {
+            'description': 'Age of the last check result, in check intervals: more than 1 is late',
+            'function': get_staleness,
+            'datatype': float,
         },
         'state': {
             'description': 'The current state of the host (0: up, 1: down, 2: unreachable)',
@@ -1517,6 +1531,11 @@ livestatus_attribute_map = {
             'description': 'The name of the source problems (host or host/service)',
             'function': lambda item, req: from_svc_hst_distinct_lists(item.source_problems),
             'datatype': list,
+        },
+        'staleness': {
+            'description': 'Age of the last check result, in check intervals: more than 1 is late',
+            'function': get_staleness,
+            'datatype': float,
         },
         'state': {
             'description': 'The current state of the service (0: OK, 1: WARN, 2: CRITICAL, 3: UNKNOWN)',

@@ -215,6 +215,8 @@ la commande à lancer.
   `WaitTimeout: <millisecondes>`.
 - `next_check` vaut 0 quand aucun check n'est prévu (checks actifs désactivés,
   période sans heure valide).
+- `staleness` est l'âge du dernier résultat, en nombre de `check_interval` (en minutes si
+  `check_interval` vaut 0) : au-dessus de 1, l'hôte ou le service est en retard.
 - Quand un scheduler est mort et que personne ne le remplace, ses hôtes et services
   restent dans les réponses, avec leur dernier état. `GET schedulers` donne `alive` à 0
   pour lui, et le `last_check` des objets ne change plus.
@@ -244,6 +246,26 @@ limite s'applique aux hôtes, services, groupes, commentaires, downtimes et à
 l'historique, **pas** aux contacts, commandes et périodes.
 
 `AuthUser` est écrit par le client : ce n'est pas une authentification.
+
+## NagVis
+
+[NagVis](https://www.nagvis.org/) affiche l'état des hôtes et des services sur des cartes.
+Son backend `mklivestatus` lit Shinken. Dans `/etc/nagvis/nagvis.ini.php` (paquet
+`nagvis` de Debian) :
+
+```ini
+[backend_live_1]
+backendtype="mklivestatus"
+socket="tcp:127.0.0.1:50000"
+```
+
+Pour un socket Unix du module : `socket="unix:/chemin/du/socket"`. Dans un conteneur du
+réseau de Shinken : `tcp:broker:50000`.
+
+Essayé avec NagVis 1.9.47 : hôtes, services, groupes d'hôtes et de services, groupes
+dynamiques, carte des parents (`sources=automap`), acquittements, downtimes, états HARD
+seuls. NagVis pâlit un objet dont la colonne `staleness` dépasse 1,5
+(`staleness_threshold`) : c'est normal pour un service passif qui ne reçoit rien.
 
 ## Envoyer une commande
 
