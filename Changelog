@@ -337,6 +337,8 @@ Shinken ChangeLog
         Fix: les commandes écrites dans le nagios.cmd d'un arbiter de secours en attente sont
              supprimées avec un avertissement, et non plus exécutées à la bascule suivante.
              Celles qui suivent la mort du maître sont exécutées, même s'il revient aussitôt.
+        Fix: mise à jour machine par machine : l'arbiter de secours déjà à jour ne s'arrête
+             plus quand il prend la main avec la configuration d'un maître plus ancien.
         Fix: un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne
              d'un autre, quand une machine ne revient pas après un arrêt complet, et quand
              un scheduler est ajouté ou retiré dans un autre realm.

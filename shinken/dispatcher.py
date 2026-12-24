@@ -96,6 +96,10 @@ class Dispatcher:
             # can know with configuration ids+flavor
             # if a satellite already got it or not :)
             cfg.push_flavor = 0
+            # The master arbiter that gave it to us, a spare one, can have an older version
+            if not hasattr(cfg, 'external_commands'):
+                cfg.external_commands = []
+                cfg.commands_batch = None
 
         # Configuration id -> the scheduler that it was made for: its weight, its retention
         self.nominal_schedulers = {}

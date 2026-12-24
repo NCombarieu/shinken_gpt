@@ -390,6 +390,22 @@ class TestArbiterSpare(FakeSatellitesTest):
             self.wait_master(spare, (5, lambda: self.write(*['DISABLE_NOTIFICATIONS'] * 50)))
         self.assertEqual(10, len(spare.external_commands))
 
+    def test_configuration_of_an_older_master(self):
+        """The machines are upgraded one after the other, the one of the spare arbiter first. Then
+        the master stops. Its version did not write these attributes"""
+        for cfg in self.arbiter_conf.confs.values():
+            del cfg.external_commands, cfg.commands_batch
+        pack = pickle.dumps(self.arbiter_conf)
+        spare = self.get_waiting_spare()
+        self.wait_master(spare, (5, lambda: spare.interface.put_conf(pack)),
+                         (6, spare.interface.do_not_run),
+                         (10, lambda: self.write('DISABLE_NOTIFICATIONS')))
+        self.wait_run(spare, turns=5)
+        sched = self.daemons['scheduler-master']
+        self.assertEqual(1, len(sched.confs))
+        self.assertEqual(['DISABLE_NOTIFICATIONS'],
+                         [c.partition(' ')[2] for c in sched.commands])
+
     def test_delays_of_the_new_configuration(self):
         for arb in self.arbiter_conf.arbiters:
             arb.check_interval = 60
