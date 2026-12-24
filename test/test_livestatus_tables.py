@@ -444,6 +444,14 @@ class TestLivestatusTables(SmallConfigTest):
         self.checks(2, (self.host, 2, 'DOWN'), (self.svc, 2, 'BAD'))
         self.assertEqual(([1, 1, 1, 1, 1], [2, 2, 1, 2]), states())
 
+    def test_custom_variables_of_a_contact(self):
+        columns = ['custom_variables', 'custom_variable_names', 'custom_variable_values']
+        self.assertEqual([[], [], []], self.values('contacts', columns, 'test_contact'))
+        self.command('[1] CHANGE_CUSTOM_CONTACT_VAR;test_contact;_TEAM;night')
+        self.checks(1)
+        self.assertEqual([[['TEAM', 'night']], ['TEAM'], ['night']],
+                         self.values('contacts', columns, 'test_contact'))
+
     def test_type_of_the_acknowledgement(self):
         def types():
             return [self.rows('GET %s\nColumns: %sacknowledged %sacknowledgement_type\n'
