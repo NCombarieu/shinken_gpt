@@ -1098,9 +1098,8 @@ ARGUMENT_LEGEND = [
     ('<options>', "Somme de `1` (prévenir aussi les contacts des escalades), `2` (envoyer même "
                   "si les notifications sont désactivées ou hors période) et `4` (compter la "
                   "notification)."),
-    ('<code>', "Code retour de plugin. Service : `0` OK, `1` WARNING, `2` CRITICAL, `3` UNKNOWN. "
-               "Hôte : `0` ou `1` UP, `2` ou `3` DOWN (`1` = DOWN avec "
-               "`use_aggressive_host_checking=1`)."),
+    ('<code>', "Service : `0` OK, `1` WARNING, `2` CRITICAL, `3` UNKNOWN. Hôte : `0` UP, les "
+               "autres DOWN."),
     ('<sortie>', "Texte du résultat, puis `|` et les données de performance."),
     ('<macro>', "Nom de la macro personnalisée, avec son `_` : `_SEUIL`."),
     ('<commande>', "Nom d'une commande déclarée, puis ses arguments séparés par `!`."),

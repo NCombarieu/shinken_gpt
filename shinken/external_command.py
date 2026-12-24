@@ -1871,7 +1871,9 @@ class ExternalCommandManager:
                 % (bytes_to_unicode(host.get_name()),
                    status_code, bytes_to_unicode(plugin_output))
             )
-        self.process_passive_result(host, status_code, plugin_output)
+        # A state here, for Thruk and the NSCA clients as for Nagios: 1 is DOWN. For the return code
+        # of a plugin it is UP without use_aggressive_host_checking
+        self.process_passive_result(host, 2 if status_code == 1 else status_code, plugin_output)
 
     # PROCESS_HOST_OUTPUT;<host_name>;<plugin_output>
     def PROCESS_HOST_OUTPUT(self, host, plugin_output):
