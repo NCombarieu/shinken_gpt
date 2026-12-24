@@ -209,6 +209,24 @@ class TestThruk(ClientsTest):
             self.assertEqual(names, self.rows('GET services\nColumns: description\n'
                                               'Filter: custom_variables = CUSTNAME %s\n' % value))
 
+    def test_separators_after_the_filter(self):
+        # The order of the headers of a request does not matter
+        self.run_checks(1, 0, 0, 0)
+        separators = 'Separators: 10 59 44 47\n'
+        for table, condition in (
+                ('hosts', 'custom_variables = OSTYPE gnulinux'),
+                ('hosts', 'custom_variables ~ OSTYPE ^gnu'),
+                ('services', 'host_custom_variables = OSTYPE gnulinux'),
+                ('hosts', 'services_with_state >= test_ok_0/0/1')):
+            for output in ('csv', 'json'):
+                with self.subTest(table=table, condition=condition, output=output):
+                    request = 'GET %s\nColumns: host_name\nOutputFormat: %s\n' % (table, output)
+                    line = 'Filter: %s\n' % condition
+                    answers = {self.ask(request + separators + line),
+                               self.ask(request + line + separators)}
+                    self.assertEqual({'test_host_0\n' if output == 'csv' else '[["test_host_0"]]\n'},
+                                     answers)
+
     def test_empty_stats(self):
         self.assertEqual('0;0;0\n', self.ask(
             'GET hosts\nFilter: has_been_checked = 10\nFilter: check_type = 10\n'

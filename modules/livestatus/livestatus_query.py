@@ -722,9 +722,10 @@ class LiveStatusQuery(object):
         """The reference is "NAME value". A variable that an object does not have is empty."""
         name, _, reference = reference.partition(' ')
         matches = self.make_value_matcher(operator, attribute, reference)
-        separator = self.response.separators.pipe
 
         def variable_matches(variables):
+            # Not before: the header Separators can come after the Filter
+            separator = self.response.separators.pipe
             pairs = (variable.split(separator, 1) if isinstance(variable, str) else variable
                      for variable in variables)
             return matches(next((str(value) for key, value in pairs if key == name), ''))
@@ -759,10 +760,11 @@ class LiveStatusQuery(object):
         = is only for an empty list, >= is "contains", < is "does not contain",
         <= and > are the same without case. A regex must match one element.
         """
-        separator = self.response.separators.pipe
         lower_reference = reference.lower()
 
         def texts(values):
+            # Not before: the header Separators can come after the Filter
+            separator = self.response.separators.pipe
             # An element can be a number, or have several fields
             return [separator.join(str(field) for field in value)
                     if isinstance(value, (list, tuple)) else str(value) for value in values]
