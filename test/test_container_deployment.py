@@ -64,6 +64,14 @@ def test_ping_is_allowed_to_the_group_of_the_image_only():
                           path.read_text(encoding="utf-8")) == ["%s %s" % (group, group)]
 
 
+def test_no_outgoing_connection_takes_the_port_of_livestatus():
+    # 50000 is in the range that Linux gives to these connections. As in the quadlets
+    broker = compose_blocks()[1]["broker"]
+    sysctls = re.search(r"(?m)^    sysctls:\n((?:      .*\n)+)", broker)
+    assert sysctls and sysctls.group(1) == (
+        '      net.ipv4.ip_local_reserved_ports: "50000"\n')
+
+
 def test_env_example_gives_the_defaults_of_compose():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     example = dict(re.findall(r"(?m)^(\w+)=(.*)$",

@@ -138,6 +138,10 @@ services:
     ports:
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_WEBUI_PORT:-8081}:8080"
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_LIVESTATUS_PORT:-50000}:50000"
+    # Le port de Livestatus est dans la plage des connexions sortantes : sans cette ligne,
+    # l'une d'elles peut le prendre, et Livestatus ne démarre pas tant qu'elle dure.
+    sysctls:
+      net.ipv4.ip_local_reserved_ports: "50000"
     # Le broker n'est sain que si Livestatus répond aussi (Thruk en dépend).
     healthcheck:
       test: ["CMD", "shinken-healthcheck", "--daemon", "broker", "--livestatus", "--timeout", "5"]

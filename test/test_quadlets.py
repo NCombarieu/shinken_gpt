@@ -60,6 +60,12 @@ def test_poller_sysctl_is_one_argument(units):
         "net.ipv4.ping_group_range=10001 10001"]
 
 
+def test_no_outgoing_connection_takes_the_port_of_livestatus(units):
+    # A container does not have the value of the host: its own must reserve the port
+    assert options(units["shinken-broker"], "--sysctl") == [
+        "net.ipv4.ip_local_reserved_ports=50000"]
+
+
 @pytest.mark.parametrize("role", ROLES)
 def test_no_key_newer_than_the_documented_podman(role):
     # Podman 5.0 is the documented minimum. The generator installed here may be newer.

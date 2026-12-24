@@ -42,6 +42,9 @@ PodmanArgs=--stop-timeout=60
 LogDriver=journald
 PublishPort=127.0.0.1:8081:8080
 PublishPort=127.0.0.1:50000:50000
+# Le port de Livestatus est dans la plage des connexions sortantes : sans cette ligne,
+# l'une d'elles peut le prendre, et Livestatus ne démarre pas tant qu'elle dure
+Sysctl=net.ipv4.ip_local_reserved_ports=50000
 # Sain seulement si le daemon ET Livestatus répondent
 HealthCmd=shinken-healthcheck --daemon broker --livestatus --timeout 5
 HealthStartPeriod=90s
