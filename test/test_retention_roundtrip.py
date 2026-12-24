@@ -103,6 +103,31 @@ class TestRetentionRoundTrip(ShinkenTest):
         self.assertEqual('HARD', host.state_type)
         self.assert_no_log_match('HOST NOTIFICATION')
 
+    def test_broks_of_the_restored_comments(self):
+        """A broker that already works must not show a moment without acknowledgement"""
+        now = int(time.time())
+        host, svc = self._objects()
+        self.scheduler_loop(3, [[host, 0, 'UP'], [svc, 2, 'CRITICAL']])
+        self.sched.run_external_command(
+            '[%d] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;1;admin;x' % now)
+        self.sched.run_external_command(
+            '[%d] SCHEDULE_HOST_DOWNTIME;test_host_0;%d;%d;1;0;0;admin;x' % (now, now, now + 600))
+        self.sched.update_downtimes_and_comments()
+        blob = pickle.dumps(self.sched.get_retention_data())
+        self.setUp()
+        self.sched.brokers.clear()
+        del self.sched.broks[:]
+        self.sched.restore_retention_data(pickle.loads(blob))
+        broks = {}
+        for brok in self.sched.broks:
+            broks.setdefault(brok.type, []).append(pickle.loads(pickle.dumps(brok)))
+        for brok in broks['update_service_status'] + broks['update_host_status']:
+            brok.prepare()
+        self.assertEqual({True}, {brok.data['problem_has_been_acknowledged']
+                                  for brok in broks['update_service_status']})
+        self.assertEqual({1}, {brok.data['scheduled_downtime_depth']
+                               for brok in broks['update_host_status']})
+
     def test_restore_unknown_objects_is_ignored(self):
         host, svc = self._objects()
         data = {'hosts': {'no_such_host': {}},
