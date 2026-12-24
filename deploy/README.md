@@ -6,6 +6,12 @@ sous forme d'unités systemd générées par Podman (quadlets, Podman ≥ 5.0).
 
 ## Installation (utilisateur non root)
 
+Avant de commencer,
+[préparez un Podman sans root](../doc/exploitation/01-installation.md#préparer-un-podman-sans-root) :
+sans cela, sur certaines machines, les pings échouent et chaque démarrage attend 90
+secondes. Lancez ces commandes dans une session ouverte avec ce compte (`ssh`), et non
+après `su` :
+
 ```sh
 # 1. Configuration et scripts maison dans ~/shinken (chemins utilisés par les quadlets)
 mkdir -p ~/shinken
@@ -90,5 +96,5 @@ Environment=SHINKEN_MAX_LOOP_AGE=600
 ```
 
 Podman ne redémarre **pas** un conteneur *unhealthy*, sauf si vous ajoutez
-`HealthOnFailure=stop` au quadlet (non essayé) : systemd le relance alors. Détails et
-précautions : [surveiller Shinken](../doc/exploitation/07-surveiller-shinken.md).
+`HealthOnFailure=stop` au quadlet : systemd le relance alors. Détails et précautions :
+[surveiller Shinken](../doc/exploitation/07-surveiller-shinken.md#santé-des-conteneurs).

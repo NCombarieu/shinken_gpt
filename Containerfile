@@ -114,9 +114,13 @@ RUN apt-get update \
 
 # Installation hors ligne des wheels construites ci-dessus (versions figées).
 # « livestatus » ajoute regex, qui borne la durée des recherches de Livestatus.
+# L'image de base n'a pas les fichiers .pyc de Python. Sans eux, chaque commande
+# recompile ce qu'elle importe : le test de santé, toutes les 30 secondes dans six
+# conteneurs, coûte trois fois plus de processeur.
 # hadolint ignore=DL3013
 RUN --mount=type=bind,from=builder,source=/dist,target=/tmp/dist \
-    python -m pip install --no-index --find-links /tmp/dist "shinken[livestatus]"
+    python -m pip install --no-index --find-links /tmp/dist "shinken[livestatus]" \
+    && python -m compileall -q "$(python -c 'import argparse, os; print(os.path.dirname(argparse.__file__))')"
 
 # Code en lecture seule pour l'utilisateur shinken (propriétaire root).
 # - modules/ : modules des daemons (SHINKEN_MODULES_DIR, modules_dir des .ini)

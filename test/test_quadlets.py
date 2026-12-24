@@ -57,7 +57,13 @@ def test_container_is_reachable_by_its_role(units, role):
 def test_poller_sysctl_is_one_argument(units):
     # Split on the space, podman refuses the command and no check ever runs
     assert options(units["shinken-poller"], "--sysctl") == [
-        "net.ipv4.ping_group_range=0 2147483647"]
+        "net.ipv4.ping_group_range=10001 10001"]
+
+
+def test_no_outgoing_connection_takes_the_port_of_livestatus(units):
+    # A container does not have the value of the host: its own must reserve the port
+    assert options(units["shinken-broker"], "--sysctl") == [
+        "net.ipv4.ip_local_reserved_ports=50000"]
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -81,6 +87,22 @@ def test_container_is_read_only_and_limited(units, role):
     limit = 8192 if role in ("poller", "reactionner") else 1024
     assert options(command, "--pids-limit") == [str(limit)]
     assert options(command, "--log-driver") == ["journald"]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_selinux_lets_the_containers_share_their_files(units, role):
+    # Otherwise each container has its own categories: the first one creates the shared
+    # secret and the others cannot read it, nor a scheduler the retention of another one
+    assert "label=level:s0" in options(units["shinken-" + role], "--security-opt")
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_apparmor_lets_a_container_stop(units, role):
+    # As root, no-new-privileges and the profile of Podman forbid together the signals
+    # inside a container: tini cannot stop the daemon, that saves nothing
+    command = units["shinken-" + role]
+    assert "--security-opt=no-new-privileges" in command
+    assert "apparmor=unconfined" in options(command, "--security-opt")
 
 
 @pytest.mark.parametrize("role", ROLES)

@@ -250,6 +250,7 @@ jobs:
           podman run --rm shinken:test /usr/local/lib/shinken/libexec/notify_by_email.py --help > /dev/null
           podman run --rm shinken:test sh -c 'for p in check_ping check_icmp check_http check_tcp check_dig check_snmp check_nrpe check_by_ssh check_snmp_storage.pl; do test -x "/usr/lib/nagios/plugins/$p" || { echo "missing $p"; exit 1; }; done; command -v pkill'
           podman run --rm shinken:test sh -c 'test "$(id -u)" != 0'
+          podman run --rm shinken:test python -c 'import argparse, os; assert os.path.exists(argparse.__cached__)'
           podman image inspect shinken:test --format '{{ index .Labels "org.opencontainers.image.version" }} {{ .Config.Healthcheck.Test }}'
       - name: The image has the code of the repository, and nothing is missing
         run: |
@@ -316,6 +317,7 @@ jobs:
   quadlets:
     # Podman 5 from Debian 13: the runner has Podman 4.9
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -327,6 +329,14 @@ jobs:
             apt-get install -y -qq --no-install-recommends podman python3-pytest
             test -x /usr/libexec/podman/quadlet
             python3 -m pytest -rs -p no:cacheprovider --noconftest test/test_quadlets.py'
+      - name: Install them for an ordinary user, with systemd, and use them
+        # root: the machine is a container, where Podman runs others. AppArmor of Ubuntu
+        # refuses to an ordinary user the namespaces of a rootless Podman.
+        env:
+          PODMAN: sudo podman
+        run: |
+          sudo sysctl --ignore --write kernel.apparmor_restrict_unprivileged_userns=0
+          integration/quadlet-lab.sh
 
   e2e:
     # Six daemons started natively: checks, Livestatus, e-mail notification,

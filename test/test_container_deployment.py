@@ -38,6 +38,40 @@ def test_compose_limits_the_output_of_the_containers():
     assert re.search(r"(?m)^      max-size: \S+", logging)
 
 
+def test_selinux_lets_the_containers_share_their_files():
+    # As in the quadlets: see test_quadlets.py
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    common = compose.partition("\nx-")[2].partition("\nservices:\n")[0]
+    assert "\n    - label=level:s0\n" in common.partition("  security_opt:")[2]
+
+
+def test_apparmor_lets_the_containers_stop():
+    # As in the quadlets: see test_quadlets.py
+    common = compose_blocks()[0]["x-shinken"]
+    security = re.search(r"(?m)^  security_opt:\n((?:    .*\n)+)", common).group(1)
+    assert {"    - no-new-privileges:true", "    - apparmor=unconfined"} <= set(
+        security.splitlines())
+
+
+def test_ping_is_allowed_to_the_group_of_the_image_only():
+    # Without root a user has 65536 group numbers: the kernel refuses a wider range
+    # (EINVAL), and the poller never starts
+    group = re.search(r"groupadd --gid (\d+) shinken",
+                      (ROOT / "Containerfile").read_text(encoding="utf-8")).group(1)
+    quadlet = ROOT / "deploy" / "quadlet" / "shinken-poller.container"
+    for path in (ROOT / "compose.yaml", quadlet):
+        assert re.findall(r'(?m)^[^#]*ping_group_range[=:]\W*(\d+ \d+)"$',
+                          path.read_text(encoding="utf-8")) == ["%s %s" % (group, group)]
+
+
+def test_no_outgoing_connection_takes_the_port_of_livestatus():
+    # 50000 is in the range that Linux gives to these connections. As in the quadlets
+    broker = compose_blocks()[1]["broker"]
+    sysctls = re.search(r"(?m)^    sysctls:\n((?:      .*\n)+)", broker)
+    assert sysctls and sysctls.group(1) == (
+        '      net.ipv4.ip_local_reserved_ports: "50000"\n')
+
+
 def test_env_example_gives_the_defaults_of_compose():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     example = dict(re.findall(r"(?m)^(\w+)=(.*)$",

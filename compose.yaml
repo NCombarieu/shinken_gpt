@@ -31,6 +31,13 @@ x-shinken: &shinken
     SHINKEN_MODULES_DIR: /usr/local/lib/shinken/modules
   security_opt:
     - no-new-privileges:true
+    # Lancés par root sur une machine avec AppArmor (vu sur Debian 13), le profil de Podman
+    # et no-new-privileges interdisent ensemble les signaux dans le conteneur : ni arrêt
+    # propre, ni rétention, ni rechargement. Sans root, Podman n'applique pas ce profil.
+    - apparmor=unconfined
+    # SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les
+    # fichiers créés par un autre dans les volumes communs (secret partagé).
+    - label=level:s0
   cap_drop:
     - ALL
   # Image en lecture seule : les daemons n'écrivent que dans les deux volumes
@@ -107,11 +114,13 @@ services:
       - shinken-logs:/var/log/shinken:z
       - *plugins-local
     # check_icmp ouvre une socket brute (NET_RAW) ; ping/check_ping utilisent
-    # les sockets ICMP non privilégiées autorisées par ping_group_range.
+    # les sockets ICMP non privilégiées autorisées par ping_group_range. 10001 est
+    # le groupe des daemons dans l'image : sans root, le noyau refuse une plage plus
+    # large que les numéros prêtés au compte, et le poller ne démarre pas.
     cap_add:
       - NET_RAW
     sysctls:
-      net.ipv4.ping_group_range: "0 2147483647"
+      net.ipv4.ping_group_range: "10001 10001"
 
   reactionner:
     <<: *shinken
@@ -129,6 +138,10 @@ services:
     ports:
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_WEBUI_PORT:-8081}:8080"
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_LIVESTATUS_PORT:-50000}:50000"
+    # Le port de Livestatus est dans la plage des connexions sortantes : sans cette ligne,
+    # l'une d'elles peut le prendre, et Livestatus ne démarre pas tant qu'elle dure.
+    sysctls:
+      net.ipv4.ip_local_reserved_ports: "50000"
     # Le broker n'est sain que si Livestatus répond aussi (Thruk en dépend).
     healthcheck:
       test: ["CMD", "shinken-healthcheck", "--daemon", "broker", "--livestatus", "--timeout", "5"]

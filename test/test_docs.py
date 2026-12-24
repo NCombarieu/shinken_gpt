@@ -349,6 +349,31 @@ def test_parameters_of_a_module(module):
     assert found == documented - {"modules"}
 
 
+def test_sysctl_is_given_with_sudo():
+    """On Debian, it is not in the PATH of an ordinary user: command not found"""
+    assert [path.name for path in (ROOT / "doc").rglob("*.md")
+            if re.search(r"(?m)^ *sysctl ", path.read_text(encoding="utf-8"))] == []
+
+
+@pytest.mark.parametrize("page", ("README.rst", "doc/exploitation/01-installation.md"))
+def test_the_first_check_does_not_need_the_containers(page):
+    """Before 1.4.0, podman-compose refuses "run --no-deps" when they do not exist"""
+    before, up, _ = (ROOT / page).read_text(encoding="utf-8").partition(
+        "podman-compose up -d\n")
+    assert up
+    commands = re.findall(r"^ +(podman.*)$", before.replace("\\\n", ""), re.MULTILINE)
+    assert [line for line in commands if line.endswith(" check")]
+    assert not [line for line in commands if line.startswith("podman-compose run")]
+
+
+def test_the_image_is_restored_before_the_step_that_runs_it():
+    """On another machine, Podman would look for localhost/shinken in a registry"""
+    page = (ROOT / "doc/exploitation/05-sauvegarde-restauration.md").read_text(encoding="utf-8")
+    commands = re.findall(r"podman (?:image load|run|volume import)\b",
+                          page.partition("\n## Restauration\n")[2])
+    assert commands[:3] == ["podman image load", "podman run", "podman volume import"]
+
+
 def test_restore_of_a_hot_copy(tmp_path):
     """The commands of the page, while the broker goes on writing."""
     page = (ROOT / "doc/exploitation/05-sauvegarde-restauration.md").read_text(encoding="utf-8")

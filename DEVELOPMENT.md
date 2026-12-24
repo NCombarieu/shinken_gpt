@@ -190,6 +190,7 @@ def test_accents():
 | `python integration/e2e_retention.py` | sept daemons : trois schedulers avec le même fichier de rétention ; arrêts, secours, hôtes déplacés, rien n'est perdu ; un commentaire effacé par son numéro | deux à trois minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
 | `bash integration/thruk-lab.sh` | l'image et un vrai Thruk, configuré avec les exemples de [doc/thruk](doc/thruk/README.md) : pages, recherches, commandes et leur effet, droits d'un contact, rechargement, lecture seule | trois minutes, après la construction et le téléchargement de Thruk (1,4 Go) |
+| `PODMAN="sudo podman" integration/quadlet-lab.sh` | les quadlets, installés comme `deploy/README.md` le dit pour un compte ordinaire, dans un Debian 13 avec systemd et Podman 5 : ping, page web, un seul mail, daemons tués, rechargement, redémarrage de la machine | dix minutes |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 
 - `e2e_smoke.py` prend les ports habituels. Si un Shinken tourne déjà sur la machine,
@@ -296,7 +297,7 @@ Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 | `container`, `distributed-integration` | image, puis `podman-lab.sh` |
 | `thruk` | `thruk-lab.sh` : l'image avec un vrai Thruk |
 | `native-packages` | paquets de Debian 12, Debian 13 et AlmaLinux 10 |
-| `quadlets` | générateur de quadlets de Podman 5 |
+| `quadlets` | générateur de quadlets de Podman 5, puis `quadlet-lab.sh` |
 | `e2e` | `e2e_smoke.py`, sans et avec TLS, puis `e2e_ha.py`, `e2e_retention.py` et `e2e_broker.py` ; Python 3.13 et 3.14 |
 
 Les actions GitHub sont données par leur commit, pas par une étiquette :
