@@ -31,7 +31,9 @@ def units():
         if line.startswith("---"):
             unit = line.strip("-").removesuffix(".service")
         elif line.startswith("ExecStart="):
-            commands[unit] = shlex.split(line.partition("=")[2])
+            # Some versions write a space in an argument as systemd accepts it too: \x20
+            commands[unit] = [re.sub(r"\\x([0-9a-f]{2})", lambda code: chr(int(code[1], 16)), arg)
+                              for arg in shlex.split(line.partition("=")[2])]
     return commands
 
 

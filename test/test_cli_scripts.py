@@ -315,8 +315,8 @@ def test_healthcheck_probe_reaches_ipv6_only_daemon():
 
     class Pong(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            body = b'"pong"'
-            self.send_response(200)
+            body = b'"pong"' if self.path == "/ping" else b"nope"
+            self.send_response(200 if self.path == "/ping" else 404)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

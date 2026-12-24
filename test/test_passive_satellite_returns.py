@@ -161,15 +161,15 @@ class TestPassiveSatelliteReturns(ShinkenTest):
                 self.sched.checks = {chk.id: chk}
                 self.sched.push_actions_to_passives_satellites()
                 self.assertEqual(('inpoller', 'passive-1'), (chk.status, chk.worker))
-        self.assertEqual((4, 20), (len(spare.calls), len(other.calls)))
-        self.assertIsNotNone(links[0]['con'])
-        self.assertEqual([], self.get_log_match('WARNING'))
-        self.assertEqual(1, len(self.get_log_match('passive-0 takes no action for now')))
-        # The other one died, and the arbiter gave its job to the spare
-        spare.payload = None
-        now[0] += 5
-        chk.status = 'scheduled'
-        self.sched.push_actions_to_passives_satellites()
+            self.assertEqual((4, 20), (len(spare.calls), len(other.calls)))
+            self.assertIsNotNone(links[0]['con'])
+            self.assertEqual([], self.get_log_match('WARNING'))
+            self.assertEqual(1, len(self.get_log_match('passive-0 takes no action for now')))
+            # The other one died, and the arbiter gave its job to the spare
+            spare.payload = None
+            now[0] += 5
+            chk.status = 'scheduled'
+            self.sched.push_actions_to_passives_satellites()
         self.assertEqual([chk.id], [a.id for a in spare.pushed])
         self.assertEqual(1, len(self.get_log_match('passive-0 takes our actions now')))
 
