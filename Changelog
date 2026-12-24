@@ -96,6 +96,15 @@ Shinken ChangeLog
         - Livestatus : last_state et last_hard_state sont des nombres, une requête
              fausse reçoit une erreur 45x au lieu d'être ignorée, GET log contient
              plus de lignes, le socket Unix est en 0660.
+        - Un résultat passif d'hôte avec le code 1 veut dire DOWN, comme dans Nagios et dans
+             le formulaire de Thruk. Avant, l'hôte restait UP. Un script qui envoie 1 pour un
+             hôte UP doit envoyer 0.
+        - Livestatus : en JSON, impacts et source_problems donnent les services sous la forme
+             hôte/service. Un filtre sur custom_variables compare le nom et la valeur :
+             « Filter: custom_variables = SITE Lyon ».
+        - allow_commands ou allowed_hosts changés en redémarrant le broker puis l'arbiter,
+             comme la documentation le disait, ont pu rester sans effet : lancez
+             shinken-reload, puis redémarrez le broker.
         - Les conteneurs sont en lecture seule, limités à 4 Go et 1024 processus
              (8192 pour le poller et le reactionner) : voir .env.example. Ils repartent
              tous au démarrage de la machine si podman-restart.service est activé.
@@ -140,6 +149,9 @@ Shinken ChangeLog
         Fix: en TLS, une connexion muette (répartiteur, scan de ports) ne bloque plus le
              daemon 10 secondes, et un client parti trop tôt ne fait plus échouer la
              connexion suivante. Une rafale de connexions n'est plus retardée.
+        Fix: en TLS, un client qui part pendant la connexion n'est plus signalé par « TLS
+             connection from ... refused: None ». Sur Debian 12, chaque sonde TCP donnait ce
+             message.
         Enh: les échanges ne suivent plus de redirection et ignorent http_proxy.
         Enh: get_objects_properties ne donne que six tables, sans mots de passe ni
              communautés SNMP ; moins de classes sont acceptées dans un pickle.
@@ -241,6 +253,8 @@ Shinken ChangeLog
              service.
         Fix: check_external_commands=0 refuse vraiment les commandes externes.
         Fix: DISABLE_HOST_CHECK et PROCESS_HOST_OUTPUT ne remettent plus UP un hôte DOWN.
+        Fix: un résultat passif d'hôte avec le code 1 met l'hôte DOWN (formulaire de Thruk,
+             clients NSCA).
         Fix: RELOAD_CONFIG et RESTART_PROGRAM ne bloquent plus l'arbiter pendant leur
              commande.
         Fix: un résultat passif daté dans le futur ne bloque plus les suivants ; les
@@ -287,6 +301,11 @@ Shinken ChangeLog
         Fix: les boucles entre modèles, royaumes ou exclusions sont signalées.
         Fix: les erreurs nomment l'objet, la directive et le fichier, aussi pour un trigger
              mal écrit, une commande inconnue ou null sur un nombre.
+        Fix: la raison du refus d'un moyen de notification, d'une escalade ou d'une modulation
+             est une erreur, que shinken-reload affiche. C'était un avertissement ou une
+             information.
+        Fix: un contact sans alias prend son nom. Avant, Thruk écrivait « none » comme auteur
+             de ses commandes.
         Fix: une commande facultative inconnue (ocsp_command, snapshot_command...) est
              ignorée avec un avertissement, au lieu d'arrêter le scheduler.
         Fix: un dossier de configuration illisible n'est plus ignoré sans rien dire : erreur
@@ -370,6 +389,11 @@ Shinken ChangeLog
         Fix: un poller ou un reactionner ne remplit plus son journal quand un scheduler est
              arrêté : un avertissement par minute, et non plus un à trois par seconde.
         Fix: après minuit, tous les processus écrivent dans le nouveau journal.
+        Fix: le jour du passage à l'heure d'hiver, le journal de la veille garde son nom et
+             son contenu. Sur Debian 12 (Python 3.11.2), un daemon muet entre minuit et
+             3 heures effaçait le journal de l'avant-veille, et un daemon redémarré dans la
+             nuit effaçait celui de la veille. Sur les autres systèmes, deux jours pouvaient
+             être dans le même fichier.
         Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG. Pour
              une notification, un event handler ou un snapshot, le journal et l'historique
              donnent le nom de la commande sans ses arguments, comme Nagios.
@@ -393,6 +417,7 @@ Shinken ChangeLog
              require_authuser, max_connections, max_request_size, max_regex_length,
              idle_timeout, max_wait_time ; format wrapped_json, StatsNegate,
              WaitConditionNegate, suminv et avginv.
+        Add: Livestatus : colonne staleness, demandée par NagVis pour les groupes.
         Enh: Livestatus : écoute sur 127.0.0.1 dans la configuration fournie ; chaque
              commande reçue est tracée avec l'adresse du client.
         Fix: Livestatus : un séparateur Unicode dans un commentaire ne permet plus
@@ -412,6 +437,11 @@ Shinken ChangeLog
              host_worst_service_hard_state et celles des downtimes ne sont plus vides ; un
              service dont le nom contient « / » garde ses liens.
         Fix: Livestatus montre tout de suite ce que changent les commandes CHANGE_*.
+        Fix: Livestatus : recherche par variable personnalisée, type d'acquittement, date de
+             la prochaine notification, nombre de connexions et de requêtes, variables
+             personnalisées des contacts.
+        Fix: Livestatus : l'en-tête Separators peut venir après un Filter sur une liste, comme
+             services_with_state. En JSON, rien n'était trouvé.
         Fix: Livestatus montre le dernier état d'un hôte ou d'un service qui reçoit deux
              commandes à la fois. Après un acquittement, les notifications coupées restaient
              affichées actives, et un commentaire ajouté n'apparaissait pas.
@@ -433,7 +463,8 @@ Shinken ChangeLog
              acquittements et downtimes perdus, notifications renvoyées. Chacun garde
              maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
              de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours,
-             ceux qui changent de scheduler attendent le nouveau 1 h 15.
+             ceux qui changent de scheduler attendent le nouveau 1 h 15. Un secours qui
+             remplace deux schedulers l'un après l'autre garde l'état des hôtes des deux.
              Les schedulers n'enregistrent plus tous à la même minute.
         Fix: pendant une mise à jour machine par machine, un scheduler récent enregistre sa
              rétention même si l'arbiter est encore ancien. Les acquittements, commentaires et
@@ -507,12 +538,20 @@ Shinken ChangeLog
         Add: documentation française complète dans doc/ : administrateur (simple, avancé,
              expert), recettes, référence générée depuis le code, exploitation, Thruk,
              migration, développeur, journal des décisions.
+        Fix: documentation de Thruk, essayée avec un vrai Thruk 3.30. Il n'envoie jamais
+             AuthUser : require_authuser 1 vide toutes ses pages et service_authorization n'y
+             change rien. Utilisez son option use_strict_host_authorization.
+        Fix: le playbook d'exemple de Thruk changeait un mot de passe qui contient un $, et
+             arrêtait le conteneur avec un guillemet. Remplacez sa ligne set_admin_password
+             par celle de doc/thruk/01-conteneur.md.
         Del: DEPLOYMENT.md et pages de documentation inexactes (ARCHITECTURE,
              DATABASE, LOGGING, METRICS anglais).
 
         TESTS
-        Enh: suite complète sur Python 3.11 à 3.14, même résultat dans n'importe quel
-             ordre ; un test ignoré sans raison connue est un échec.
+        Enh: suite complète sur Python 3.11 à 3.14 et avec le Python 3.11.2 de Debian 12,
+             même résultat dans n'importe quel ordre ; un test ignoré sans raison connue est
+             un échec. Les tests ne dépendent plus de l'heure ni du changement d'heure.
+        Add: integration/thruk-lab.sh : Shinken avec un vrai Thruk 3.30, à chaque pull request.
         Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
              (haute disponibilité, neuf puis dix daemons, perte d'une machine),
              integration/e2e_broker.py (Livestatus et page d'état),

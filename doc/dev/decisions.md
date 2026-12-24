@@ -102,7 +102,7 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 ### `AuthUser` n'est pas une authentification
 
 - **Situation.** `AuthUser` est écrit par le client, qui peut y mettre n'importe quel
-  nom. Thruk ne l'envoie pas avec les commandes.
+  nom. Thruk ne l'envoie jamais : il filtre lui-même ce qu'il affiche.
 - **Choix.** Pas de contrôle des commandes d'après leur auteur : il donnerait une
   fausse sécurité et refuserait des commandes valides, comme les résultats passifs.
   `AuthUser` ne sert qu'à limiter ce qui est affiché.
