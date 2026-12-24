@@ -225,6 +225,7 @@ jobs:
           podman run --rm shinken:test /usr/local/lib/shinken/libexec/notify_by_email.py --help > /dev/null
           podman run --rm shinken:test sh -c 'for p in check_ping check_icmp check_http check_tcp check_dig check_snmp check_nrpe check_by_ssh check_snmp_storage.pl; do test -x "/usr/lib/nagios/plugins/$p" || { echo "missing $p"; exit 1; }; done; command -v pkill'
           podman run --rm shinken:test sh -c 'test "$(id -u)" != 0'
+          podman run --rm shinken:test python -c 'import argparse, os; assert os.path.exists(argparse.__cached__)'
           podman image inspect shinken:test --format '{{ index .Labels "org.opencontainers.image.version" }} {{ .Config.Healthcheck.Test }}'
       - name: The image has the code of the repository, and nothing is missing
         run: |
