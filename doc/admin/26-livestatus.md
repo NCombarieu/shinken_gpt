@@ -272,8 +272,12 @@ lui-même, avec `Filter: contacts >= <login>` (voir
 ## NagVis
 
 [NagVis](https://www.nagvis.org/) affiche l'état des hôtes et des services sur des cartes.
-Son backend `mklivestatus` lit Shinken. Dans `/etc/nagvis/nagvis.ini.php` (paquet
-`nagvis` de Debian) :
+Son backend `mklivestatus` lit Shinken. Utilisez le paquet `nagvis` de Debian 13 : celui de
+Debian 12 (1.9.34) ne marche pas avec le PHP 8.2 de Debian 12, chaque page affiche `Creation of
+dynamic property GlobalMainCfg::$PUCACHE is deprecated`.
+
+La section du backend existe déjà dans `/etc/nagvis/nagvis.ini.php`. Remplacez sa ligne
+`socket=`, qui donne le socket d'Icinga :
 
 ```ini
 [backend_live_1]
