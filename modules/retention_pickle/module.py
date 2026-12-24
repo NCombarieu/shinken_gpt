@@ -526,18 +526,23 @@ class PickleRetentionFile(BaseModule):
             data[key].update(objects)
         return data
 
-    def read_last_good_file(self):
+    def read_last_good_file(self, to_load=False):
         """Like ``read_retention_file()``, with the previous file if this one is not usable.
 
-        Return None if there is no usable file.
+        Return None if there is no usable file. Raise an ``OSError`` if its server is down.
         """
+        asked = False
         while True:
             try:
                 return self.read_retention_file()
             except FileNotFoundError:
                 return None
             except Exception as exp:
-                if not self.set_aside(exp):
+                if isinstance(exp, OSError) and not asked:
+                    # Maybe the server stopped a moment, and the file is good: read it again
+                    asked = True
+                    ask_file_system(self.path, to_load)
+                elif not self.set_aside(exp):
                     return None
 
     def set_aside(self, exp):
@@ -590,7 +595,7 @@ class PickleRetentionFile(BaseModule):
         unsaved = self.unsaved.pop(self.path, None)
         try:
             with self.lock_if(self.has_other_schedulers(sched), to_load=unsaved is None):
-                all_data = self.read_last_good_file()
+                all_data = self.read_last_good_file(to_load=unsaved is None)
         except OSError as exp:
             logger.error("[PickleRetention] Cannot read retention file %s: %s", self.path, exp)
             all_data = None

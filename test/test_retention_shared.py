@@ -984,6 +984,25 @@ class TestSharedRetentionFile(unittest.TestCase):
         # After 5 errors in 10 seconds, systemd removes the automount for ever
         self.assertGreater(min(call.args[0] for call in sleep.call_args_list), 10 / 5)
 
+    def test_network_file_system_that_stops_during_the_read(self):
+        """The file is good: the one that it replaced must not take its place"""
+        other, sched = FakeScheduler(self.path, ['a']), FakeScheduler(self.path, ['b'])
+        other.save()
+        sched.save()
+        content, files = sched.module.read_retention_file(), set(os.listdir(self.tmpdir))
+        sched.change(None)
+        down = OSError(errno.EIO, 'Input/output error')
+        with mock.patch.object(retention_mod.time, 'sleep'), \
+                mock.patch.object(retention_mod.os, 'statvfs') as question, \
+                mock.patch.object(sched.module, 'read_retention_file') as read:
+            read.side_effect, question.side_effect = [down, content], [None, down, None]
+            self.assertTrue(sched.load())
+            self.assertEqual({'b': 'new'}, sched.states)
+            read.side_effect, question.side_effect = [down, content], [None, down]
+            self.assertFalse(sched.module.update_retention_objects(sched))
+        self.assertEqual({'a': 'new', 'b': 'new'}, self.states())
+        self.assertEqual(files, set(os.listdir(self.tmpdir)))
+
     def test_file_system_without_lock(self):
         FakeScheduler(self.path, ['a']).save()
         with mock.patch.object(retention_mod.fcntl, 'flock',
