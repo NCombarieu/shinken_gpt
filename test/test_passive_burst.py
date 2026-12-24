@@ -169,6 +169,17 @@ class TestPassiveBurst(ConfFromText):
                                  for c in self.sched.get_to_run_checks(True, False)])
             self.assertEqual('passive', item.output)
 
+    def test_output_after_a_result(self):
+        """It gave the state from before the result: the problem was over at once."""
+        self.command('PROCESS_SERVICE_CHECK_RESULT;h;s;2;bad')
+        self.command('PROCESS_SERVICE_OUTPUT;h;s;disk 3 is dead')
+        self.command('PROCESS_HOST_CHECK_RESULT;h;2;bad')
+        self.command('PROCESS_HOST_OUTPUT;h;no power')
+        self.scheduler_loop(2, [])
+        service = self.sched.services.find_srv_by_name_and_hostname('h', 's')
+        self.assertEqual(('CRITICAL', 'disk 3 is dead'), (service.state, service.output))
+        self.assertEqual(('DOWN', 'no power'), (self.host.state, self.host.output))
+
 
 if __name__ == '__main__':
     unittest.main()
