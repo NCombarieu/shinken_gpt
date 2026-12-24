@@ -39,7 +39,8 @@ Prérequis : Linux, Podman 4.7 ou plus, ``podman-compose``, ``git``.
   cp .env.example .env                       # fuseau horaire, version, ports
   # adapter etc/contacts/admin.cfg et etc/resource.d/notifications.cfg
   BUILDAH_FORMAT=docker podman-compose build
-  podman-compose run --rm --no-deps arbiter check
+  podman run --rm -v ./etc:/etc/shinken:ro,z -e SHINKEN_CONTAINER_DNS=1 \
+      localhost/shinken:2.4.3 check
   podman-compose up -d
   podman-compose exec broker shinken-healthcheck
 
