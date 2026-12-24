@@ -22,6 +22,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import copy
 import time
 import os
 import tempfile
@@ -206,6 +207,13 @@ class Scheduler(object):
         self.timeperiods = conf.timeperiods
         self.commands = conf.commands
         self.triggers = conf.triggers
+        # During an update machine by machine, an older arbiter does not know the running
+        # properties added since. Without one of them, the retention can not be saved.
+        for items in (self.hosts, self.services, self.contacts):
+            for o in items:
+                for prop, entry in o.__class__.running_properties.items():
+                    if not hasattr(o, prop):
+                        setattr(o, prop, copy.copy(entry.default))
         self.triggers.compile()
         self.triggers.load_objects(self)
 
