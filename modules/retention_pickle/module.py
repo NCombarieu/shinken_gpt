@@ -82,8 +82,12 @@ MAX_BAD_FILES = 3
 # second for 20,000 services. It is killed 60 seconds after the request to stop
 LOCK_TIMEOUT = 45
 # Seconds that a scheduler waits for the file before it starts without the states: when a machine
-# dies, a server of NFS keeps what it had opened for 90 seconds, and so does one that restarts
+# dies, a server of NFS keeps what it had opened for 90 seconds, and so does one that restarts.
+# After a power cut, the server may start after the scheduler
 LOAD_TIMEOUT = 120
+# Seconds between its questions to a server that is not there: systemd removes an automount after
+# 5 errors in 10 seconds
+RETRY_DELAY = 5
 # Seconds that a scheduler with new hosts leaves to the one that had them to save their states:
 # an arbiter gives them their configurations at the same time, and it takes a second to stop
 MOVE_DELAY = 2
@@ -161,6 +165,26 @@ def load_retention_bytes(data):
     return _Py2RestrictedUnpickler(io.BytesIO(data)).load()
 
 
+def ask_file_system(path, to_load=False):
+    """Ask a question to the file system of ``path``. Raise an ``OSError`` if its server is down.
+
+    It always goes to the server, unlike the opening of a file. With the option ``soft`` or an
+    automount, a server that is starting is an error: to load the states, ask it again.
+    """
+    end = time.monotonic() + (LOAD_TIMEOUT if to_load else 0)
+    while True:
+        try:
+            os.statvfs(os.path.dirname(os.path.abspath(path)))
+        except FileNotFoundError:
+            pass  # this folder will be created
+        except OSError as exp:
+            if time.monotonic() >= end or isinstance(exp, PermissionError):
+                raise
+            time.sleep(RETRY_DELAY)
+            continue
+        return
+
+
 class FileLock(object):
     """Lock between processes, and threads: ``with FileLock(path):``.
 
@@ -209,13 +233,10 @@ class FileLock(object):
 
     def wait(self):
         fd = None
-        directory = os.path.dirname(os.path.abspath(self.path))
         try:
-            # Always a question to the server, unlike the opening of a file
-            with contextlib.suppress(FileNotFoundError):
-                os.statvfs(directory)
+            ask_file_system(self.path, self.to_load)
             self.answered = True
-            os.makedirs(directory, exist_ok=True)
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
         except OSError as exp:

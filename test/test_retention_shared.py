@@ -958,12 +958,31 @@ class TestSharedRetentionFile(unittest.TestCase):
             sched = FakeScheduler(self.path, ['a'])
             with mock.patch.object(retention_mod.os, 'statvfs',
                                    side_effect=OSError(number, os.strerror(number))), \
+                    mock.patch.object(retention_mod, 'LOAD_TIMEOUT', 0), \
                     mock.patch.object(sched.module, 'write_retention_file') as write, \
                     mock.patch.object(sched.module, 'read_retention_file') as read:
                 self.assertFalse(sched.module.update_retention_objects(sched))
                 self.assertFalse(sched.load())
             write.assert_not_called()
             read.assert_not_called()
+
+    def test_network_file_system_that_starts(self):
+        """With "soft" or an automount, the server that starts after the scheduler is first an
+        error, after 30 seconds: the states are worth more of them. A wrong permission is not"""
+        FakeScheduler(self.path, ['a']).save()
+        sched = FakeScheduler(self.path, ['a'])
+        sched.change(None)
+        down = OSError(errno.ENODEV, 'No such device')
+        with mock.patch.object(retention_mod.time, 'sleep') as sleep, \
+                mock.patch.object(retention_mod.os, 'statvfs') as question:
+            question.side_effect = [down, down, None]
+            self.assertTrue(sched.load())
+            question.side_effect = PermissionError(errno.EACCES, 'Permission denied')
+            self.assertFalse(sched.load())
+        self.assertEqual({'a': 'new'}, sched.states)
+        self.assertEqual(4, question.call_count)
+        # After 5 errors in 10 seconds, systemd removes the automount for ever
+        self.assertGreater(min(call.args[0] for call in sleep.call_args_list), 10 / 5)
 
     def test_file_system_without_lock(self):
         FakeScheduler(self.path, ['a']).save()

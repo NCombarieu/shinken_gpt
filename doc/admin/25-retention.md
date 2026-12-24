@@ -213,10 +213,11 @@ conseillées, aucune avec un montage `hard`. Tout reprend seul au retour du serv
 |---|---|
 | rechargement de la configuration | gardé : le scheduler reprend celui qu'il a en mémoire, et écrit `The last save failed: the states of my hosts come from the memory of the scheduler` |
 | arrêt ou mort du scheduler | ce qui a changé depuis le dernier enregistrement est perdu |
-| démarrage d'un scheduler, ou reprise par un secours | il attend le serveur 2 minutes au plus, puis démarre **sans aucun état** : les problèmes connus sont notifiés de nouveau, les acquittements et les downtimes n'existent plus |
+| démarrage d'un scheduler, ou reprise par un secours | il attend le serveur 2 minutes au plus, et 90 secondes de plus si ce serveur vient de démarrer. Sans réponse, il démarre **sans aucun état** : les problèmes connus sont notifiés de nouveau, les acquittements et les downtimes n'existent plus |
 
-Tant que le serveur est en panne, **ne redémarrez donc pas les schedulers**. Si l'un d'eux a
-démarré sans état, l'ancien fichier est encore entier au retour du serveur, jusqu'au premier
+Tant que le serveur est en panne, **ne redémarrez donc pas les schedulers**. Après une coupure de
+courant, démarrez le serveur avant eux, s'il lui faut plus de 2 minutes. Si l'un d'eux a démarré
+sans état, l'ancien fichier est encore entier au retour du serveur, jusqu'au premier
 enregistrement. Il reste ensuite dans `retention.dat.bak`, jusqu'au deuxième.
 
 Comment monter un partage NFS :
