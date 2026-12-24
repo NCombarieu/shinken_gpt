@@ -329,16 +329,16 @@ class PickleRetentionFile(BaseModule):
         here since. A spare one had some of them for a scheduler that never saves here.
 
         This is counted up to the last save of the file: everything was maybe stopped since. But
-        a scheduler that gives its hosts back does not save any more, and is maybe alone here:
-        then count up to now, and leave an hour to the other one to receive and load them. It is
-        not alone if it is a spare one, and if the scheduler that it replaced saves here.
+        a scheduler that does not work any more saves nothing, and is maybe alone here: then
+        count up to now, and leave an hour to the other one to receive and load the hosts. A
+        spare one is not alone if the scheduler that it replaced saves here.
         """
         last, schedulers = self.last_save(data), data.get('schedulers', ())
         interval, forgotten = conf.retention_update_interval, set()
         for host, saver in data.get('savers', {}).items():
             _, _, name, made_for, moved = saver
             elsewhere = name != made_for and made_for not in schedulers
-            if moved == GIVEN_BACK and (elsewhere or name == made_for):
+            if moved and (elsewhere or moved == GIVEN_BACK and name == made_for):
                 recent = self.is_recent(saver, max(interval, 60), time.time())
             else:
                 recent = not (moved or elsewhere) or self.is_recent(saver, interval, last)
@@ -393,6 +393,9 @@ class PickleRetentionFile(BaseModule):
                     continue
                 if moved != LEFT and owner[1] not in self.other_schedulers(conf):
                     saver = (received, min(now, self.received), *owner, LEFT)
+                elif not moved and owner[0] == conf.instance_name:
+                    # A spare one that was stopped while it worked, and works for another one now
+                    saver = (received, saved, *owner, GIVEN_BACK)
             kept[name] = saver
         if newer:
             logger.info("[PickleRetention] Another scheduler received %d of my %d hosts after me: "

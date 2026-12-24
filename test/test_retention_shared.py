@@ -485,6 +485,27 @@ class TestSharedRetentionFile(unittest.TestCase):
                         self.assertEqual({'a': expected}, self.receive(parts, 'one', by=by).states)
                 os.unlink(self.path)
 
+    def test_spare_of_two_schedulers_with_its_own_file(self):
+        """It works for one, then for the other: the file does not change between the two"""
+        before, after = {'one': 'ab', 'two': 'cd'}, {'one': 'bc', 'two': 'ad'}
+        for minutes, expected in (45, 'acknowledged'), (1440, None):
+            with self.subTest('a reload moved a host while the spare one worked', wait=minutes):
+                self.acknowledge(before, 'one', by='spare')
+                with self.minutes_later(10):
+                    self.receive(after, 'one', by='spare').give_back()
+                with self.minutes_later(minutes):
+                    self.assertEqual({'a': expected, 'd': None},
+                                     self.receive(after, 'two', by='spare').states)
+                os.unlink(self.path)
+            with self.subTest('the spare one was stopped while it worked', wait=minutes):
+                self.acknowledge(before, 'one', by='spare')
+                with self.minutes_later(10):
+                    self.receive(before, 'two', by='spare').give_back()
+                with self.minutes_later(minutes):
+                    self.assertEqual({'a': expected, 'b': expected},
+                                     self.receive(before, 'one', by='spare').states)
+                os.unlink(self.path)
+
     def test_power_cut_after_the_return_of_the_first_scheduler(self):
         """One file. Everything is killed before it saves what the spare one gave back"""
         self.receive({'one': 'a'}, 'one').save()
