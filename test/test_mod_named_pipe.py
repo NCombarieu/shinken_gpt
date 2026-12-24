@@ -265,6 +265,19 @@ class TestNamedPipe(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
         self.assertEqual('[1] LAST', self.module.from_q.get_nowait().cmd_line)
 
+    def test_stop_just_after_a_line_without_newline(self):
+        for (writes_more, expected) in ((False, ['[1] LAST', '[2] PRINTF;x']),
+                                        (True, ['[1] LAST'])):
+            self.module.open()
+            self.module.buffer = pipe_mod.CommandBuffer()
+            self.write(b'[1] LAST\n[2] PRINTF;x')
+            fd = os.open(self.path, os.O_WRONLY) if writes_more else None
+            self.module.do_stop()
+            if writes_more:
+                self.assertRaises(BrokenPipeError, os.write, fd, b'yz\n')
+                os.close(fd)
+            self.assertEqual(expected, [c.cmd_line for c in self.received()])
+
 
 class TestNamedPipeProcess(unittest.TestCase):
     """Run the module as an external process, like the arbiter does."""
