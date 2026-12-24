@@ -1275,6 +1275,7 @@ class Scheduler(object):
         # The comments below make broks with the whole state: a broker gets them before the
         # initial ones, and Livestatus would forget the acknowledgement for a while
         o.reprocess_ack_and_downtimes_state()
+        o.forget_checks_too_far()
 
         # Re-link the objects loaded from the previous run
         for a in list(o.notifications_in_progress.values()):

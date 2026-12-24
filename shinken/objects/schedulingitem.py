@@ -707,6 +707,27 @@ class SchedulingItem(Item):
         # Without an interval, the command would be launched again as soon as it ends
         return interval * self.__class__.interval_length if interval > 0 else 300
 
+    def forget_checks_too_far(self):
+        """Plan again the restored checks that are later than one interval from now.
+
+        The clock of the scheduler that saved them was ahead, or the interval was longer: as
+        a check in the future is kept, nothing would look at this object until then.
+        """
+        cls = self.__class__
+        interval = max(self.check_interval, self.retry_interval) * cls.interval_length or 300
+        checks = [('next_chk', interval, self.check_period)]
+        for variant in self.check_variants:
+            if variant != self.default_check_variant:
+                checks.append(('next_%s_chk' % variant, self.get_standard_check_interval(variant),
+                               getattr(self, '%s_check_period' % variant)))
+        for name, interval, period in checks:
+            last = time.time() + interval
+            if (getattr(self, name) or 0) > last:
+                if period:
+                    last = period.get_next_valid_time_from_t(last)
+                if last is not None and getattr(self, name) > last:
+                    setattr(self, name, 0)
+
     def get_next_check_time(self, interval, next_chk, chk_period=None,
                             force=False, force_time=None):
         cls = self.__class__

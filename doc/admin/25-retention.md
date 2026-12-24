@@ -14,7 +14,7 @@ renotifiés.
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | checks en cours d'exécution (relancés) |
 | acquittements, commentaires, downtimes des hôtes et services | event handlers que le reactionner n'a pas encore pris (ils ne sont pas lancés) |
-| downtimes des contacts | |
+| downtimes des contacts | date d'un check planifié à la main au-delà d'un intervalle (il est lancé plus tôt) |
 | historique de flapping, notifications en cours | |
 | réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
 | réglages globaux changés par une commande externe : `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS`… (voir ci-dessous) | |
