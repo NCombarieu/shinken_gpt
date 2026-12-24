@@ -270,8 +270,11 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   ceux des autres. Pour un même hôte, le dernier scheduler à l'avoir reçu l'emporte.
 - **Écarté.** Un fichier par scheduler : un secours, ou un scheduler qui reçoit de nouveaux
   hôtes, n'y trouverait pas leur état.
-- **Conséquence.** Les états d'un scheduler absent restent 30 jours. Un hôte retiré de la
-  configuration n'est pas gardé. Avec un seul scheduler, rien ne change.
+- **Choix.** Un scheduler ne devine pas si les autres ont ce fichier. Un hôte qui a quitté son
+  scheduler attend le suivant 1 h 15, puis il est oublié : avec un autre fichier, son état
+  serait dépassé, et un ancien acquittement ferait taire un nouveau problème.
+- **Conséquence.** Un hôte donné à un scheduler qui ne démarre pas dans ce délai perd son état.
+  Les états d'un scheduler absent restent 30 jours si la configuration ne change pas.
 
 ### Un scheduler est connu par le numéro de sa configuration
 
@@ -285,8 +288,9 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
   [`push_flavor`](protocole-inter-daemons.md#travail-et-données) pour quel scheduler il a
   fait la configuration.
 - **Choix.** La rétention ne s'en sert pas non plus. La configuration contient le nom du
-  scheduler pour lequel elle est faite, `made_for` : le fichier de rétention le garde pour
-  chaque hôte, et le scheduler y reconnaît ce que son secours a enregistré.
+  scheduler pour lequel elle est faite, `made_for`, et ceux des autres, `scheduler_names`. Le
+  fichier de rétention garde le premier pour chaque hôte : le scheduler y reconnaît ce que son
+  secours a enregistré, et ce qui vient d'un scheduler retiré ou renommé.
 - **Conséquence.** Un module du broker lit ce numéro dans `brok.data['instance_id']`. Voir
   [les broks](ecrire-un-module.md#broks).
 

@@ -144,25 +144,25 @@ perd son état. Les autres sont restaurés.
 ## Plusieurs schedulers
 
 Donnez le **même fichier** à tous les schedulers, de secours compris : même `path`,
-dans un dossier commun. Un hôte qui change de scheduler (ajout d'un scheduler,
-reprise par un remplaçant) garde alors son état. C'est déjà le cas pour les
-conteneurs d'une même pile, qui ont le même volume. Sur plusieurs machines, il faut un
-système de fichiers partagé.
+dans un dossier commun. Un hôte qui change de scheduler garde alors son état. C'est déjà
+le cas pour les conteneurs d'une même pile, qui ont le même volume. Sur plusieurs
+machines, il faut un système de fichiers partagé.
 
-Avec des fichiers séparés, chaque scheduler retrouve ses hôtes après un redémarrage,
-mais un hôte qui change de scheduler repart sans état, même s'il revient plus tard sur le
-premier : ce que celui-ci sait de lui est dépassé. Si vous remettez en service un
-scheduler que vous aviez retiré, supprimez d'abord son fichier : un ancien acquittement
-ferait taire un nouveau problème.
+Chaque scheduler y remplace l'état de **ses** hôtes et garde celui des autres. Un verrou,
+`retention.dat.lock`, les fait passer l'un après l'autre.
 
-| Question | Réponse |
+| Ce qui arrive | L'état dans le fichier |
 |---|---|
-| Que remplace un scheduler quand il enregistre ? | l'état de **ses** hôtes et de leurs services. Il garde ceux des autres. |
-| Deux schedulers enregistrent en même temps ? | l'un attend l'autre, avec le verrou `retention.dat.lock` |
-| Deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) ? | le dernier à avoir reçu ces hôtes de l'arbiter l'emporte, tant qu'il enregistre : son dernier enregistrement date de moins de `retention_update_interval` plus un quart |
-| Un hôte est supprimé de la configuration ? | son état disparaît à l'enregistrement suivant |
-| Un scheduler est arrêté longtemps ? | l'état de ses hôtes reste 30 jours dans le fichier. Ce délai ne court pas quand tout est arrêté. |
-| Un scheduler meurt avant son premier enregistrement, après son ajout ou après la mise à jour depuis une ancienne version ? | les hôtes qu'il avait reçus repartent sans état si vous le retirez et si aucun autre scheduler n'enregistre dans ce fichier |
+| un hôte change de scheduler : ajout, retrait, renommage, reprise par un secours | il attend le nouveau scheduler 1 h 15 |
+| un scheduler s'arrête, la configuration ne change pas | il reste 30 jours |
+| tout est arrêté | il reste : ces deux délais ne courent pas |
+| un hôte est supprimé de la configuration | il disparaît à l'enregistrement suivant |
+| deux schedulers ont les mêmes hôtes (machine gelée, coupure du réseau) | c'est celui du dernier scheduler qui les a reçus de l'arbiter, tant qu'il enregistre |
+
+1 h 15, c'est `retention_update_interval` (60 minutes) plus un quart.
+
+Cas rare : un scheduler reçoit un hôte et meurt avant son premier enregistrement. Si l'hôte
+passe alors à un scheduler qui est seul à se servir du fichier, son état est perdu.
 
 Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
 le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
@@ -186,9 +186,8 @@ arrêt commun, ces durées s'ajoutent : comptez 1,5 seconde par scheduler et par
 
 Un scheduler ne répond pas pendant ce temps. Il attend son tour 45 secondes au plus,
 car il est tué 60 secondes après la demande d'arrêt. Si vous approchez de 30 secondes,
-donnez plutôt un fichier à chaque scheduler, commun avec son secours. Un hôte qui
-change de scheduler repart alors sans état. Les enregistrements périodiques, eux, sont
-répartis dans le temps : ils ne s'attendent pas.
+donnez des [fichiers séparés](#fichiers-séparés). Les enregistrements périodiques, eux,
+sont répartis dans le temps : ils ne s'attendent pas.
 
 Si le verrou n'est pas possible, ou n'arrive pas en 45 secondes, le scheduler enregistre
 sans lui et écrit ce message. Deux enregistrements au même moment peuvent alors
@@ -197,6 +196,20 @@ s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement pré
 ```
 [PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …
 ```
+
+### Fichiers séparés
+
+Un hôte qui change de scheduler repart alors sans état, même s'il revient plus tard : ce que
+le premier scheduler sait de lui est dépassé. Un ancien acquittement ne revient que si l'hôte
+est de retour en moins de 1 h 15.
+
+- Donnez au scheduler de secours le fichier de celui qu'il remplace. S'il en remplace
+  plusieurs, il n'a l'état que des hôtes de l'un d'eux.
+- Avant de remettre en service un scheduler que vous aviez retiré, ou qu'un secours a
+  remplacé avec un autre fichier, supprimez son fichier. Sinon, un ancien acquittement peut
+  faire taire un nouveau problème.
+- Quand vous séparez un fichier commun, partez de fichiers vides, ou ne changez pas la
+  répartition des hôtes pendant 30 jours, pour la même raison.
 
 Voir aussi [architecture distribuée](20-architecture-distribuee.md) et
 [haute disponibilité](../exploitation/15-haute-disponibilite.md).
