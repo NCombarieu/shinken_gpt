@@ -24,6 +24,7 @@ the restoration (no notification during a restored downtime).
 """
 
 import pickle
+from unittest import mock
 
 from shinken_test import *
 from shinken.action import Action
@@ -102,6 +103,63 @@ class TestRetentionRoundTrip(ShinkenTest):
         self.scheduler_loop(3, [[host, 2, 'DOWN']])
         self.assertEqual('HARD', host.state_type)
         self.assert_no_log_match('HOST NOTIFICATION')
+
+    def test_broks_of_the_restored_comments(self):
+        """A broker that already works must not show a moment without acknowledgement"""
+        now = int(time.time())
+        host, svc = self._objects()
+        self.scheduler_loop(3, [[host, 0, 'UP'], [svc, 2, 'CRITICAL']])
+        self.sched.run_external_command(
+            '[%d] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;1;admin;x' % now)
+        self.sched.run_external_command(
+            '[%d] SCHEDULE_HOST_DOWNTIME;test_host_0;%d;%d;1;0;0;admin;x' % (now, now, now + 600))
+        self.sched.update_downtimes_and_comments()
+        blob = pickle.dumps(self.sched.get_retention_data())
+        self.setUp()
+        self.sched.brokers.clear()
+        del self.sched.broks[:]
+        self.sched.restore_retention_data(pickle.loads(blob))
+        broks = {}
+        for brok in self.sched.broks:
+            broks.setdefault(brok.type, []).append(pickle.loads(pickle.dumps(brok)))
+        for brok in broks['update_service_status'] + broks['update_host_status']:
+            brok.prepare()
+        self.assertEqual({True}, {brok.data['problem_has_been_acknowledged']
+                                  for brok in broks['update_service_status']})
+        self.assertEqual({1}, {brok.data['scheduled_downtime_depth']
+                               for brok in broks['update_host_status']})
+
+    def restored_checks(self, next_chk, period=None):
+        """Return the dates of the next checks after a restart, with these dates in the file"""
+        objects = self._objects()
+        for o in objects:
+            o.next_chk = o.next_maintenance_chk = int(next_chk)
+        blob = pickle.dumps(self.sched.get_retention_data())
+        self.setUp()
+        objects = self._objects()
+        for o in objects:
+            o.check_period = o.maintenance_check_period = period or o.check_period
+            o.maintenance_check_command = o.check_command
+            o.maintenance_checks_enabled = True
+        self.sched.restore_retention_data(pickle.loads(blob))
+        self.sched.schedule()
+        return [date for o in objects for date in (o.next_chk, o.next_maintenance_chk)]
+
+    def test_checks_planned_by_a_clock_that_was_ahead(self):
+        """Another machine, or this one before its clock was right, saved the states"""
+        now = int(time.time())
+        for ahead in 7200, 30 * 86400:
+            for date in self.restored_checks(now + ahead):
+                self.assertLess(date, now + 310)
+        for ahead in 20, 40:
+            self.assertEqual({now + ahead}, set(self.restored_checks(now + ahead)))
+
+    def test_checks_after_the_end_of_a_closed_period(self):
+        """The next check is not too far if the period has no time before it"""
+        opening = int(time.time()) // 86400 * 86400 + 3 * 86400
+        period = mock.Mock(get_next_valid_time_from_t=lambda t: max(int(t), opening))
+        self.assertEqual({opening}, set(self.restored_checks(opening, period)))
+        self.assertEqual({opening}, set(self.restored_checks(opening + 7200, period)))
 
     def test_restore_unknown_objects_is_ignored(self):
         host, svc = self._objects()

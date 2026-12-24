@@ -14,7 +14,7 @@ renotifiés.
 |---|---|
 | états, sorties et numéro de tentative (SOFT/HARD) des hôtes et services | résultat des checks en cours d'exécution ; le suivant vient à l'heure normale, un intervalle plus tard au maximum |
 | acquittements, commentaires, downtimes des hôtes et services | event handlers que le reactionner n'a pas encore pris (ils ne sont pas lancés) |
-| downtimes des contacts | |
+| downtimes des contacts | date d'un check planifié à la main au-delà d'un intervalle (il est lancé plus tôt) |
 | historique de flapping, notifications en cours. Un message confié au reactionner dans les deux secondes avant l'arrêt du scheduler part une seconde fois, une minute après son retour | |
 | réglages d'un hôte, d'un service ou d'un contact changés par une commande externe (voir ci-dessous) | |
 | réglages globaux changés par une commande externe : `DISABLE_NOTIFICATIONS`, `STOP_EXECUTING_HOST_CHECKS`… (voir ci-dessous) | |
@@ -103,6 +103,7 @@ des recréations de conteneurs. Il fait partie de la
 | `retention.dat.bak` | sauvegarde précédente |
 | `retention.dat.corrupt-<date>` | fichier dont le contenu est illisible, mis de côté |
 | `retention.dat.unreadable-<date>` | fichier que le daemon n'a pas pu ouvrir (droits, disque), mis de côté |
+| `.retention.dat.<lettres>.tmp` | enregistrement en cours. Un arrêt brutal, ou une panne du serveur de fichiers, peut en laisser un : supprimez-le s'il a plus d'une heure. |
 | `retention.dat.lock` | verrou, toujours vide, présent seulement avec [plusieurs schedulers](#plusieurs-schedulers). Ne le supprimez pas pendant qu'ils tournent. |
 
 Quand `retention.dat` est inutilisable, le scheduler le renomme, écrit une
@@ -197,6 +198,38 @@ s'écraser, et un scheduler perd ce qui a changé depuis son enregistrement pré
 ```
 [PickleRetention] Cannot lock /var/lib/shinken/retention.dat.lock: …
 ```
+
+### Quand le serveur de fichiers ne répond plus
+
+Avec plusieurs schedulers et un partage NFS arrêté ou injoignable, les checks et les
+notifications continuent, mais plus rien n'est enregistré. À l'enregistrement suivant, le
+scheduler attend la réponse 45 secondes au plus, et les checks prennent ce retard. Il essaie de
+nouveau à chaque enregistrement : 15 secondes de plus chaque fois avec les options de montage
+conseillées, aucune avec un montage `hard`. Tout reprend seul au retour du serveur.
+
+```
+[PickleRetention] Retention file /mnt/shinken/retention/retention.dat creation failed: [Errno 110] The file system does not answer: …
+```
+
+Si le serveur tombe **pendant** un enregistrement, ce qui est rare, le scheduler attend plus
+longtemps : 3 à 4 minutes avec ces options et un fichier d'une centaine de Mo, jusqu'au retour du
+serveur avec un montage `hard`.
+
+| Pendant la panne du serveur | L'état |
+|---|---|
+| rechargement de la configuration | gardé : le scheduler reprend celui qu'il a en mémoire, et écrit `The last save failed: the states of my hosts come from the memory of the scheduler` |
+| arrêt ou mort du scheduler | ce qui a changé depuis le dernier enregistrement est perdu |
+| démarrage d'un scheduler, ou reprise par un secours | il attend le serveur 2 minutes au plus, et 90 secondes de plus si ce serveur vient de démarrer. Sans réponse, il démarre **sans aucun état** : les problèmes connus sont notifiés de nouveau, les acquittements et les downtimes n'existent plus |
+
+Tant que le serveur est en panne, **ne redémarrez donc pas les schedulers**. Après une coupure de
+courant, démarrez le serveur avant eux, s'il lui faut plus de 2 minutes. Si l'un d'eux a démarré
+sans état, l'ancien fichier est encore entier au retour du serveur, jusqu'au premier
+enregistrement. Il reste ensuite dans `retention.dat.bak`, jusqu'au deuxième.
+
+Comment monter un partage NFS :
+[haute disponibilité](../exploitation/15-haute-disponibilite.md#la-rétention-sur-nfs). Un
+scheduler seul, sans secours, n'en a pas besoin : gardez-lui un fichier local, car rien ne le
+protège d'un serveur muet.
 
 ### Fichiers séparés
 

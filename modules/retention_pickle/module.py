@@ -51,6 +51,7 @@ accented outputs and comments are preserved.
 """
 
 import contextlib
+import errno
 import fcntl
 import glob
 import io
@@ -80,6 +81,13 @@ MAX_BAD_FILES = 3
 # Seconds that a scheduler waits for its turn: each one reads and writes the states of all, a
 # second for 20,000 services. It is killed 60 seconds after the request to stop
 LOCK_TIMEOUT = 45
+# Seconds that a scheduler waits for the file before it starts without the states: when a machine
+# dies, a server of NFS keeps what it had opened for 90 seconds, and so does one that restarts.
+# After a power cut, the server may start after the scheduler
+LOAD_TIMEOUT = 120
+# Seconds between its questions to a server that is not there: systemd removes an automount after
+# 5 errors in 10 seconds
+RETRY_DELAY = 5
 # Seconds that a scheduler with new hosts leaves to the one that had them to save their states:
 # an arbiter gives them their configurations at the same time, and it takes a second to stop
 MOVE_DELAY = 2
@@ -157,30 +165,68 @@ def load_retention_bytes(data):
     return _Py2RestrictedUnpickler(io.BytesIO(data)).load()
 
 
+def ask_file_system(path, to_load=False):
+    """Ask a question to the file system of ``path``. Raise an ``OSError`` if its server is down.
+
+    It always goes to the server, unlike the opening of a file. With the option ``soft`` or an
+    automount, a server that is starting is an error: to load the states, ask it again.
+    """
+    end = time.monotonic() + (LOAD_TIMEOUT if to_load else 0)
+    while True:
+        try:
+            os.statvfs(os.path.dirname(os.path.abspath(path)))
+        except FileNotFoundError:
+            pass  # this folder will be created
+        except OSError as exp:
+            if time.monotonic() >= end or isinstance(exp, PermissionError):
+                raise
+            time.sleep(RETRY_DELAY)
+            continue
+        return
+
+
 class FileLock(object):
     """Lock between processes, and threads: ``with FileLock(path):``.
 
     The system releases it if the process is killed. When it is not possible to have it, or not
     before ``LOCK_TIMEOUT``, there is a warning and the work is done without it. A thread asks for
     it, because on a network file system the answer may never come.
+
+    If the server of this file system is down, the work would block the scheduler until it is back:
+    an ``OSError`` is raised instead. If this error does not come from the file system, which is
+    mounted with the option ``hard``, the next saves do not wait as long as the thread does.
     """
 
-    def __init__(self, path):
+    # Path -> the thread that waits for a server that does not answer
+    waiting = {}
+
+    def __init__(self, path, to_load=False):
         self.path = path
+        self.to_load = to_load
         self.fd = None
+        self.answered = False
         self.error = 'no answer in %d seconds' % LOCK_TIMEOUT
         self.abandoned = False
         self.mutex = threading.Lock()
 
     def __enter__(self):
-        thread = threading.Thread(target=self.wait, daemon=True)
-        try:
-            thread.start()
-            thread.join(LOCK_TIMEOUT)
-        except RuntimeError as exp:  # no more threads
-            self.error = exp
+        thread = self.waiting.get(self.path)
+        if self.to_load or thread is None or not thread.is_alive():
+            thread = threading.Thread(target=self.wait, daemon=True)
+            try:
+                thread.start()
+                thread.join(LOCK_TIMEOUT)
+                if self.to_load and not self.answered:
+                    thread.join(LOAD_TIMEOUT - LOCK_TIMEOUT)
+            except RuntimeError as exp:  # no more threads
+                self.error = exp
         with self.mutex:
             self.abandoned = self.fd is None
+        if not self.answered and thread.is_alive():
+            self.waiting[self.path] = thread
+            raise TimeoutError(errno.ETIMEDOUT, 'The file system does not answer', self.path)
+        if not self.answered and isinstance(self.error, OSError):
+            raise self.error
         if self.abandoned:
             logger.warning("[PickleRetention] Cannot lock %s: %s. If two schedulers save their "
                            "states now, the ones of the first may be lost", self.path, self.error)
@@ -188,6 +234,8 @@ class FileLock(object):
     def wait(self):
         fd = None
         try:
+            ask_file_system(self.path, self.to_load)
+            self.answered = True
             os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
@@ -222,6 +270,8 @@ class PickleRetentionFile(BaseModule):
 
     # Path -> the names of the hosts that this process has, or has just had
     saved_hosts = {}
+    # Path -> the states that could not be saved before the load of a new configuration
+    unsaved = {}
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
@@ -302,8 +352,8 @@ class PickleRetentionFile(BaseModule):
         return (not getattr(sched, 'must_run', True) and
                 getattr(getattr(sched, 'sched_daemon', None), 'cur_conf', sched) is None)
 
-    def lock_if(self, needed):
-        return FileLock(self.path + '.lock') if needed else contextlib.nullcontext()
+    def lock_if(self, needed, to_load=False):
+        return FileLock(self.path + '.lock', to_load) if needed else contextlib.nullcontext()
 
     @staticmethod
     def is_recent(saver, interval, date):
@@ -336,7 +386,9 @@ class PickleRetentionFile(BaseModule):
         last, schedulers = self.last_save(data), data.get('schedulers', ())
         interval, forgotten = conf.retention_update_interval, set()
         for host, saver in data.get('savers', {}).items():
-            _, _, name, made_for, moved = saver
+            received, saved, name, made_for, moved = saver
+            # The clock of the other machine was maybe ahead
+            saver = (received, min(saved, time.time()), name, made_for, moved)
             elsewhere = name != made_for and made_for not in schedulers
             if moved and (elsewhere or moved == GIVEN_BACK and name == made_for):
                 recent = self.is_recent(saver, max(interval, 60), time.time())
@@ -433,7 +485,7 @@ class PickleRetentionFile(BaseModule):
         logger.debug("[PickleRetention] Updating the retention file")
         shared = self.has_other_schedulers(sched)
         try:
-            all_data = sched.get_retention_data()
+            mine = all_data = sched.get_retention_data()
             with self.lock_if(shared):
                 # An arbiter of an older version does not give these names
                 if hasattr(getattr(sched, 'conf', None), 'scheduler_names'):
@@ -449,6 +501,9 @@ class PickleRetentionFile(BaseModule):
         except (OSError, pickle.PicklingError, TypeError, AttributeError) as exp:
             logger.error("[PickleRetention] Retention file %s creation failed: %s",
                          self.path, exp)
+            if isinstance(exp, OSError) and not getattr(sched, 'must_run', True) \
+                    and not self.gave_its_configuration_back(sched):
+                self.unsaved[self.path] = pickle.dumps(mine, protocol=self.protocol)
             return False
         self.savers = all_data.get('savers', {})
         logger.info("[PickleRetention] Retention file %s updated", self.path)
@@ -473,18 +528,23 @@ class PickleRetentionFile(BaseModule):
             data[key].update(objects)
         return data
 
-    def read_last_good_file(self):
+    def read_last_good_file(self, to_load=False):
         """Like ``read_retention_file()``, with the previous file if this one is not usable.
 
-        Return None if there is no usable file.
+        Return None if there is no usable file. Raise an ``OSError`` if its server is down.
         """
+        asked = False
         while True:
             try:
                 return self.read_retention_file()
             except FileNotFoundError:
                 return None
             except Exception as exp:
-                if not self.set_aside(exp):
+                if isinstance(exp, OSError) and not asked:
+                    # Maybe the server stopped a moment, and the file is good: read it again
+                    asked = True
+                    ask_file_system(self.path, to_load)
+                elif not self.set_aside(exp):
                     return None
 
     def set_aside(self, exp):
@@ -534,12 +594,18 @@ class PickleRetentionFile(BaseModule):
                 and any(host.host_name not in self.saved_hosts.get(self.path, ())
                         for host in sched.hosts)):
             time.sleep(MOVE_DELAY)
-        with self.lock_if(self.has_other_schedulers(sched)):
-            all_data = self.read_last_good_file()
-        if all_data is None:
+        unsaved = self.unsaved.pop(self.path, None)
+        try:
+            with self.lock_if(self.has_other_schedulers(sched), to_load=unsaved is None):
+                all_data = self.read_last_good_file(to_load=unsaved is None)
+        except OSError as exp:
+            logger.error("[PickleRetention] Cannot read retention file %s: %s", self.path, exp)
+            all_data = None
+        if all_data is None and unsaved is None:
             logger.info("[PickleRetention] No retention file %s, nothing to load", self.path)
             return False
 
+        all_data = all_data or {'hosts': {}, 'services': {}}
         self.savers = all_data.get('savers', {})
         if self.savers:
             last = max([self.savers[host.host_name][0] for host in sched.hosts
@@ -548,6 +614,12 @@ class PickleRetentionFile(BaseModule):
                 # The clock was ahead. We received our hosts after the scheduler that saved them
                 self.received = last + 1
             self.forget_hosts_that_left(all_data, sched.conf)
+        if unsaved is not None:
+            logger.warning("[PickleRetention] The last save failed: the states of my hosts come "
+                           "from the memory of the scheduler")
+            mine = load_retention_bytes(unsaved)
+            all_data = {**all_data, **mine, 'hosts': {**all_data['hosts'], **mine['hosts']},
+                        'services': {**all_data['services'], **mine['services']}}
         sched.restore_retention_data(all_data)
         logger.info("[PickleRetention] Retention data loaded from %s (%d hosts, %d services)",
                     self.path, len(all_data['hosts']), len(all_data['services']))

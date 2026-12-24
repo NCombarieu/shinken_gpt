@@ -35,6 +35,13 @@ sudo /usr/lib/shinken/gen-certs.sh -d /etc/shinken/certs poller1.example.com
 support débranché). Qui la lit peut fabriquer un certificat que vos daemons
 acceptent.
 
+Sur chaque autre machine, avec les paquets, après y avoir copié les trois fichiers par `scp` :
+
+```bash
+sudo install -m 644 ca.pem server.cert /etc/shinken/certs/
+sudo install -m 640 -g shinken server.key /etc/shinken/certs/ && rm server.key
+```
+
 Le certificat porte toujours les noms `arbiter`, `scheduler`, `poller`,
 `reactionner`, `broker`, `receiver`, `localhost` et l'adresse `127.0.0.1`.
 Ajoutez tous les autres noms et adresses écrits dans `address` (`pollers/`,
