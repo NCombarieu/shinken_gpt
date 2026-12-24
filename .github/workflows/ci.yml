@@ -275,6 +275,7 @@ jobs:
   quadlets:
     # Podman 5 from Debian 13: the runner has Podman 4.9
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,6 +287,14 @@ jobs:
             apt-get install -y -qq --no-install-recommends podman python3-pytest
             test -x /usr/libexec/podman/quadlet
             python3 -m pytest -rs -p no:cacheprovider --noconftest test/test_quadlets.py'
+      - name: Install them for an ordinary user, with systemd, and use them
+        # root: the machine is a container, where Podman runs others. AppArmor of Ubuntu
+        # refuses to an ordinary user the namespaces of a rootless Podman.
+        env:
+          PODMAN: sudo podman
+        run: |
+          sudo sysctl --ignore --write kernel.apparmor_restrict_unprivileged_userns=0
+          integration/quadlet-lab.sh
 
   e2e:
     # Six daemons started natively: checks, Livestatus, e-mail notification,
