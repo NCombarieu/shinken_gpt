@@ -214,6 +214,9 @@ est de retour en moins de 2 h 15 : 1 h 15, et le temps jusqu'à l'enregistrement
   fichier une fois que le premier scheduler a repris ses hôtes.
 - Quand vous retirez un scheduler, supprimez aussi son fichier, même si un secours s'en sert,
   une fois que ses hôtes sont sur un autre scheduler.
+- Un fichier supprimé est peut-être aussi celui d'un scheduler qui travaille : envoyez aussitôt
+  la commande externe `SAVE_STATE_INFORMATION`. Sinon, s'il est tué avant son enregistrement
+  suivant, dans l'heure, ses hôtes perdent leur état.
 - Quand vous séparez un fichier commun, partez de fichiers vides, ou ne changez pas la
   répartition des hôtes pendant 30 jours, pour la même raison.
 
