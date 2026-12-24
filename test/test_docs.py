@@ -349,6 +349,12 @@ def test_parameters_of_a_module(module):
     assert found == documented - {"modules"}
 
 
+def test_sysctl_is_given_with_sudo():
+    """On Debian, it is not in the PATH of an ordinary user: command not found"""
+    assert [path.name for path in (ROOT / "doc").rglob("*.md")
+            if re.search(r"(?m)^ *sysctl ", path.read_text(encoding="utf-8"))] == []
+
+
 @pytest.mark.parametrize("page", ("README.rst", "doc/exploitation/01-installation.md"))
 def test_the_first_check_does_not_need_the_containers(page):
     """Before 1.4.0, podman-compose refuses "run --no-deps" when they do not exist"""
