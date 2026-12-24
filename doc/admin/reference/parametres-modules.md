@@ -2,7 +2,7 @@
 
 # Paramètres des modules
 
-Paramètres des modules livrés. Ils s'écrivent dans le bloc `define module` du module, avec `module_name` et `module_type` : voir [module](objet-module.md). Les fichiers sont dans `etc/modules/`. L'arbiter les lit et envoie les paramètres au daemon : après une modification, redémarrer l'arbiter et le daemon qui charge le module.
+Paramètres des modules livrés. Ils s'écrivent dans le bloc `define module` du module, avec `module_name` et `module_type` : voir [module](objet-module.md). Les fichiers sont dans `etc/modules/`. L'arbiter les lit et envoie les paramètres au daemon : après une modification, redémarrer l'arbiter, puis le daemon qui charge le module.
 
 Aucun autre module n'est livré. En particulier, `webui`, `syslog`, `simple_log`, `graphite` et `nsca` n'existent pas dans cette version.
 

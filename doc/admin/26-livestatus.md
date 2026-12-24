@@ -29,8 +29,11 @@ module `livestatus` du broker.
 | `max_wait_time` | durée maximale, en secondes, d'une attente (`WaitCondition`) sans `WaitTimeout` | `3600` |
 | `max_regex_length` | longueur maximale d'une expression régulière | `2048` |
 
-Après un changement, redémarrez le broker **puis** l'arbiter : le broker ne
-charge ses modules qu'une fois.
+Après un changement, rechargez la configuration (`shinken-reload`), **puis** redémarrez le
+broker. Il ne charge ses modules qu'une fois, avec les paramètres que l'arbiter lui donne : dans
+l'autre ordre, il peut garder les anciens, et rien ne le dit. Livestatus répond de nouveau en une
+minute environ. Pour vérifier `allow_commands 0`, voir
+[envoyer une commande](#envoyer-une-commande).
 
 ### Dans les conteneurs
 
@@ -293,7 +296,13 @@ Une commande n'a pas de réponse. Pour savoir si Livestatus l'a acceptée,
 ajoutez la ligne `ResponseHeader: fixed16` : code 200, ou 403 si
 `allow_commands` vaut 0. Cela ne dit pas si la commande a eu un effet : voir
 [vérifier qu'une commande est arrivée](15-checks-passifs-commandes-externes.md#vérifier-quune-commande-est-arrivée)
-et la [liste des commandes](reference/commandes-externes.md).
+et la [liste des commandes](reference/commandes-externes.md). Un essai sans effet, car cet hôte
+n'existe pas :
+
+```bash
+printf 'COMMAND [%s] ADD_HOST_COMMENT;hote-inconnu;0;essai;essai\nResponseHeader: fixed16\n\n' \
+    "$(date +%s)" | nc -N 127.0.0.1 50000
+```
 
 Chaque commande est écrite dans le journal du broker
 (`/var/log/shinken/brokerd.log`) avec l'adresse du client et son `AuthUser`.

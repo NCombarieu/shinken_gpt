@@ -189,7 +189,7 @@ def test_accents():
 | `python integration/e2e_broker.py` | six daemons : Livestatus et la page d'état quand un scheduler tombe, revient ou disparaît de la configuration | deux minutes |
 | `python integration/e2e_retention.py` | sept daemons : trois schedulers avec le même fichier de rétention ; arrêts, secours, hôtes déplacés, rien n'est perdu ; un commentaire effacé par son numéro | deux à trois minutes |
 | `bash integration/podman-lab.sh` | l'image : construction, six conteneurs, rechargement, arrêt | plusieurs minutes |
-| `bash integration/thruk-lab.sh` | l'image et un vrai Thruk, configuré avec les exemples de [doc/thruk](doc/thruk/README.md) : pages, recherches, commandes et leur effet, droits d'un contact, rechargement | trois minutes, après la construction et le téléchargement de Thruk (1,4 Go) |
+| `bash integration/thruk-lab.sh` | l'image et un vrai Thruk, configuré avec les exemples de [doc/thruk](doc/thruk/README.md) : pages, recherches, commandes et leur effet, droits d'un contact, rechargement, lecture seule | trois minutes, après la construction et le téléchargement de Thruk (1,4 Go) |
 | `integration/packages-lab.sh` | les paquets : voir [paquets deb et rpm](packaging/README.md) | plusieurs minutes |
 
 - `e2e_smoke.py` prend les ports habituels. Si un Shinken tourne déjà sur la machine,

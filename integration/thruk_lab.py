@@ -15,6 +15,7 @@ Checks (each reported PASS/FAIL, exit code 1 if any fails):
 6. reload     asked from Thruk with a new host: it appears, the acknowledgement and the
               downtime stay, and the pages are never empty
 7. logs       no error of Livestatus in the logs of the broker, nor in the ones of Thruk
+8. read only  allow_commands 0, applied as doc/admin/26-livestatus.md says: a command is refused
 """
 
 from __future__ import annotations
@@ -354,13 +355,34 @@ class Lab:
         errors = [line for line in log.splitlines() if "[ERROR]" in line]
         self.check("logs: no error in the ones of Thruk", not errors, "\n".join(errors))
 
+    def read_only(self):
+        module = self.work / "etc" / "modules" / "livestatus.cfg"
+        text = module.read_text(encoding="utf-8")
+        module.write_text(re.sub(r"(?m)^(\s*allow_commands\s+)1$", r"\g<1>0", text),
+                          encoding="utf-8")
+        self.podman("arbiter", "shinken-reload")
+        subprocess.run(["podman", "restart", self.name + "-broker"], check=True,
+                       capture_output=True)
+
+        def answer():
+            try:
+                with socket.create_connection(LIVESTATUS, timeout=5) as sock:
+                    sock.sendall(b"COMMAND [%d] ADD_HOST_COMMENT;lab-gw;1;lab;refused\n"
+                                 b"ResponseHeader: fixed16\n\n" % time.time())
+                    sock.shutdown(socket.SHUT_WR)
+                    return sock.makefile("rb").read(3).decode()
+            except OSError as err:
+                return str(err)
+        self.check("read only: a command is refused",
+                   wait_for(lambda: answer() == "403", 150), answer())
+
 
 def main():
     lab = Lab(*sys.argv[1:])
     begin = time.monotonic()
     try:
         for step in (lab.start, lab.pages, lab.searches, lab.commands, lab.contact, lab.reload,
-                     lab.logs):
+                     lab.logs, lab.read_only):
             step()
     except Exception:
         traceback.print_exc()

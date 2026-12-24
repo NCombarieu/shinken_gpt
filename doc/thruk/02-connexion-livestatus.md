@@ -72,9 +72,10 @@ podman network inspect shinken --format '{{range .Subnets}}{{.Subnet}} {{end}}'
     allowed_hosts   127.0.0.1, 10.89.0.0/24
 ```
 
-Après un changement, redémarrez le broker **puis** l'arbiter : une recharge ne suffit pas,
-le broker ne charge ses modules qu'une fois. Une valeur fausse empêche le module de
-démarrer : `brokerd.log` dit laquelle. Une connexion refusée laisse
+Après un changement, rechargez la configuration (`shinken-reload`), **puis** redémarrez le
+broker : il ne charge ses modules qu'une fois. Dans l'autre ordre, il peut garder les anciens
+réglages, et rien ne le dit. Livestatus répond de nouveau en une minute environ. Une valeur
+fausse empêche le module de démarrer : `brokerd.log` dit laquelle. Une connexion refusée laisse
 `Connection attempt from illegal ip address` dans le même journal, une commande refusée
 `Command from … refused, allow_commands is 0`.
 
