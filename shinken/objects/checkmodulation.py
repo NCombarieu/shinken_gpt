@@ -75,24 +75,24 @@ class CheckModulation(Item):
         for prop, entry in cls.properties.items():
             if prop not in cls._special_properties:
                 if not hasattr(self, prop) and entry.required:
-                    logger.warning("[checkmodulation::%s] %s property not set",
-                                   self.get_name(), prop)
+                    logger.error("[checkmodulation::%s] %s property not set",
+                                 self.get_name(), prop)
                     state = False  # Bad boy...
 
         # Ok now we manage special cases...
         # Service part
         if not hasattr(self, 'check_command'):
-            logger.warning("[checkmodulation::%s] do not have any check_command defined",
-                           self.get_name())
+            logger.error("[checkmodulation::%s] do not have any check_command defined",
+                         self.get_name())
             state = False
         else:
             if self.check_command is None:
-                logger.warning("[checkmodulation::%s] a check_command is missing", self.get_name())
+                logger.error("[checkmodulation::%s] a check_command is missing", self.get_name())
                 state = False
             elif not self.check_command.is_valid():
-                logger.warning("[checkmodulation::%s] the check_command '%s' is invalid, it is not "
-                               "a defined command", self.get_name(),
-                               self.check_command.get_command_name())
+                logger.error("[checkmodulation::%s] the check_command '%s' is invalid, it is not "
+                             "a defined command", self.get_name(),
+                             self.check_command.get_command_name())
                 state = False
 
         # Ok just put None as check_period, means 24x7
