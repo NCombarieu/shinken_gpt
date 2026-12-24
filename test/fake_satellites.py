@@ -3,6 +3,7 @@
 Only the HTTP client is replaced: the links, the dispatcher and the arbiter are the real ones.
 """
 
+import itertools
 import pickle
 import time
 from unittest import mock
@@ -139,6 +140,13 @@ class FakeSatellitesTest(ConfFromText):
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch('time.monotonic', lambda: time.time())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The seconds that a busy machine loses are not simulated ones. A date still comes after
+        # the previous one
+        start, readings = time_hacker.my_oldtime(), itertools.count()
+        patcher = mock.patch.object(time_hacker, 'my_oldtime',
+                                    lambda: start + next(readings) / 10 ** 6)
         patcher.start()
         self.addCleanup(patcher.stop)
 
