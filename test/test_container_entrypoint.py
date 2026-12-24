@@ -191,6 +191,16 @@ def test_the_daemon_gets_its_file_unless_another_is_given(container, args, comma
     assert result.stdout.strip() == command.format(container.etc), result.stderr
 
 
+def test_memory_of_the_scheduler(container, tmp_path):
+    """Without this limit, it grew sixfold in 32 reloads."""
+    for role in ("scheduler", "broker"):
+        (tmp_path / "bin" / ("shinken-" + role)).write_text(
+            '#!/bin/sh\necho "${MALLOC_ARENA_MAX-no limit}"\n')
+    assert container.run("scheduler").stdout == "2\n"
+    assert container.run("scheduler", MALLOC_ARENA_MAX="4").stdout == "4\n"
+    assert container.run("broker").stdout == "no limit\n"
+
+
 @pytest.mark.parametrize("role, name", [("arbiter", "shinken.cfg"), ("check", "shinken.cfg"),
                                         ("broker", "daemons/brokerd.ini")])
 def test_missing_configuration_is_reported(container, role, name):

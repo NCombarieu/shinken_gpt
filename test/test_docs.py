@@ -393,4 +393,4 @@ def test_environment_variables():
     found = {name for name in uses() if re.fullmatch(r"SHINKEN_[A-Z_]+", name)}
     for path in (ROOT / "containers").glob("*.sh"):
         found |= set(re.findall(r"\$\{?(SHINKEN_[A-Z_]+)", path.read_text(encoding="utf-8")))
-    assert found == {name for name, _, _, _ in texts.ENVIRONMENT} - {"TZ"}
+    assert found == {name for name, _, _, _ in texts.ENVIRONMENT} - {"TZ", "MALLOC_ARENA_MAX"}

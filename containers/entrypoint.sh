@@ -301,6 +301,12 @@ case "$role" in
 esac
 prepare_container_config
 
+# Sans cela, la mémoire du scheduler grossit à chaque rechargement : la bibliothèque C garde
+# de la mémoire libre pour chaque thread
+if [ "$role" = scheduler ]; then
+  export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+fi
+
 if [ -n "$default_config" ]; then
   set -- -c "${config_root}/${default_config}" "$@"
 fi

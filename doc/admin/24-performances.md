@@ -80,11 +80,15 @@ seconde, plugins compris.
 - Rétention : `retention.dat` fait 5 Mo. L'enregistrer prend 1 à 3 s. Pendant ce temps, le
   scheduler répond en 1 s environ au pire, et Livestatus ne ralentit pas.
 
-La mémoire du scheduler et du broker monte à chaque rechargement, puis se stabilise après
-une dizaine : comptez jusqu'à trois fois celle du départ pour le scheduler, et deux fois
-pour le broker. Ce n'est pas une fuite : la bibliothèque C garde de la mémoire libre pour
-chaque thread. Pour la limiter, donnez la variable d'environnement `MALLOC_ARENA_MAX=2` au
-scheduler : avec 200 hôtes, 126 Mo au lieu de 220 après 12 rechargements.
+La mémoire du scheduler et du broker monte pendant les quinze à vingt premiers
+rechargements, puis se stabilise : comptez deux fois celle du départ. Avec 1 000 hôtes et
+4 500 services, le scheduler passe de 160 à 290 Mo, puis ne bouge plus jusqu'au
+trente-deuxième.
+
+Pour cela, le conteneur et l'unité systemd du scheduler ont la variable d'environnement
+`MALLOC_ARENA_MAX=2`. Si vous le lancez autrement, donnez-la-lui aussi : la bibliothèque C
+garde sinon de la mémoire libre pour chaque thread, et le même scheduler atteint 1 Go après
+32 rechargements, sans se stabiliser.
 
 ## Mesurer
 

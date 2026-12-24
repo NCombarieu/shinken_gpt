@@ -10,6 +10,8 @@ Type=exec
 User=shinken
 Group=shinken
 ExecStart=/usr/bin/shinken-scheduler -c /etc/shinken/daemons/schedulerd.ini
+# Or its memory grows with each reload: the C library keeps free memory for each thread
+Environment=MALLOC_ARENA_MAX=2
 Restart=always
 RestartSec=5
 # The daemon stops its own processes, and the scheduler saves its state. What is
