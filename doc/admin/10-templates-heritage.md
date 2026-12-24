@@ -147,6 +147,10 @@ Tous les hôtes du groupe `linux` reçoivent ce service. On peut aussi :
 
 Voir [groupes](12-groupes.md).
 
+> **Attention** — Un service n'hérite pas de `host_name` ni de `hostgroup_name` :
+> écrivez-les dans chaque service, pas dans son modèle. Sinon Shinken refuse la
+> configuration : `a service has been defined without host_name nor hostgroups`.
+
 ## Services attachés à un modèle d'hôte
 
 Un service peut être rattaché à un **modèle** d'hôte : tous les hôtes qui
