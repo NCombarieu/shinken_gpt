@@ -133,6 +133,18 @@ class TestPassiveBurst(ConfFromText):
             self.turn(0)
             self.assertEqual(['RECOVERY'] if problem else [], self.taken())
 
+    def test_reactionner_away_after_the_message(self):
+        """The next problem cancelled the recovery, and nobody was told of the second one."""
+        self.turn(2)
+        self.assertEqual(['PROBLEM'], self.taken())
+        for status in (0, 2, 0):
+            self.turn(status)
+        self.assertEqual(['RECOVERY'], self.taken())
+        # He knows that it is over
+        self.turn(2)
+        self.turn(0)
+        self.assertEqual([], self.taken())
+
     def test_message_after_a_restart(self):
         """The reactionner takes it from the next scheduler, that read it in the retention."""
         self.turn(2)
