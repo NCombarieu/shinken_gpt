@@ -762,6 +762,13 @@ class Scheduler(object):
                     if not is_master:
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
+                        if a.is_a == 'notification' and a.type == 'PROBLEM':
+                            # The recovery is for the contacts who are told of the problem. If
+                            # it comes before this moment, it cancels this message. The one of
+                            # a message from the retention is only a copy
+                            contact = self.contacts.find_by_name(a.contact.get_name())
+                            if contact is not None:
+                                a.ref.notified_contacts.add(contact)
                         a.worker = worker_name
                         a.polled_at = now
                         new_a = a.copy_shell()

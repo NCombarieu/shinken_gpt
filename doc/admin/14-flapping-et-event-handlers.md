@@ -44,7 +44,8 @@ réserver aux checks qui remontent des événements ponctuels (alerte de sécuri
 trap SNMP reçu passivement).
 
 Si plusieurs événements arrivent dans la même seconde, l'historique les garde tous, mais
-les messages n'annoncent que les derniers.
+les messages n'annoncent que les derniers. Un problème suivi aussitôt de sa fin peut n'en
+envoyer aucun.
 
 ## Event handlers (auto-remédiation)
 

@@ -2,6 +2,7 @@
 
 # Several passive results of the same object can come before the scheduler reads the first one.
 
+import pickle
 import time
 
 from conf_from_text import ConfFromText, unittest
@@ -19,6 +20,11 @@ define service{
     service_description     trap
     active_checks_enabled   0
     is_volatile             1
+    contacts                oncall
+}
+define contact{
+    contact_name            oncall
+    notificationways        nw
 }
 define service{
     use                     gen-service
@@ -98,6 +104,37 @@ class TestPassiveBurst(ConfFromText):
                     self.sched.consume_results()
                     self.assertEqual([[]] * waiting, [event.depend_on for event in events])
                     self.assertEqual(turn, self.logs().count('HOST ALERT: h;DOWN'))
+
+    def turn(self, status):
+        """A result of the volatile service, until its message is ready for the reactionner."""
+        self.command('PROCESS_SERVICE_CHECK_RESULT;h;trap;%d;x' % status)
+        self.sched.get_new_actions()
+        self.sched.consume_results()
+        self.sched.get_new_actions()
+        self.sched.scatter_master_notifications()
+
+    def taken(self):
+        """The messages that the reactionner takes now."""
+        return [self.sched.actions[a.id].type for a in self.sched.get_to_run_checks(False, True)]
+
+    def test_message_of_a_problem_that_is_over(self):
+        """The recovery came before the reactionner took the message: it was sent alone."""
+        for problem in ([], ['PROBLEM']):
+            self.turn(2)
+            if problem:
+                self.assertEqual(problem, self.taken())
+            self.turn(0)
+            self.assertEqual(['RECOVERY'] if problem else [], self.taken())
+
+    def test_message_after_a_restart(self):
+        """The reactionner takes it from the next scheduler, that read it in the retention."""
+        self.turn(2)
+        data = pickle.loads(pickle.dumps(self.sched.get_retention_data()))
+        self.setUp()
+        self.sched.restore_retention_data(data)
+        self.assertEqual(['PROBLEM'], self.taken())
+        self.turn(0)
+        self.assertEqual(['RECOVERY'], self.taken())
 
 
 if __name__ == '__main__':

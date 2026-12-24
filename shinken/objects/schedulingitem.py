@@ -1953,11 +1953,6 @@ class SchedulingItem(Item):
                     self.notifications_in_progress[child_n.id] = child_n
                     childnotifications.append(child_n)
 
-                    if n.type == 'PROBLEM':
-                        # Remember the contacts. We might need them later in the
-                        # recovery code some lines above
-                        self.notified_contacts.add(contact)
-
         return childnotifications
 
     # return a check to check the host/service
