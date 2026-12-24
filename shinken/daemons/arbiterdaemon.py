@@ -825,14 +825,19 @@ class Arbiter(Daemon):
         return master_timeout * self.patience
 
 
-    # The answer of the master to a spare arbiter, that did not hear it for some time. If we call
-    # it in vain, and can not reach the schedulers either, the spare one, on another machine,
-    # maybe can. But if we did not call it, our turn is only long: a scheduler can be dead for days
+    # The answer of the master to a spare arbiter, that did not hear it for some time. If we can not
+    # reach the schedulers, the spare one, on another machine, maybe can. But a scheduler can also
+    # be dead for days, and our turn is only long, or the spare arbiter has just started. So we
+    # call it now: whatever we answer, it goes on waiting if it hears us
     def is_leading(self):
-        return (self.is_master and not self.interrupted
-                and self.main_loop_age() < self.MAX_TURN_TIME
-                and (self.dispatcher is None or self.dispatcher.can_give_all_confs()
-                     or time.monotonic() - self.dispatcher.last_calls >= self.get_master_timeout()))
+        if not self.is_master or self.interrupted or self.main_loop_age() >= self.MAX_TURN_TIME:
+            return False
+        if self.dispatcher is None or self.dispatcher.can_give_all_confs():
+            return True
+        for arb in self.dispatcher.arbiters:
+            if arb.spare:
+                arb.call_at_once()
+        return False
 
 
     # The master calls do_not_run once per turn of its loop. A turn is long if a daemon is slow

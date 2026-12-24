@@ -134,11 +134,8 @@ class FakeSatellitesTest(ConfFromText):
         self.assert_correct()
         self.daemons = {}
 
-        def connect(address, **options):
-            con = self.daemons.setdefault(address, FakeDaemon(address))
-            con.uri = 'http://%s/' % address
-            return con
-        patcher = mock.patch('shinken.objects.satellitelink.HTTPClient', side_effect=connect)
+        patcher = mock.patch('shinken.objects.satellitelink.HTTPClient',
+                             side_effect=lambda **options: self.connect(**options))
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch('time.monotonic', lambda: time.time())
@@ -150,6 +147,12 @@ class FakeSatellitesTest(ConfFromText):
         FakeDaemon.journal.clear()
         for link in self.links():
             self.daemons[link.address] = FakeDaemon(link.address)
+
+    def connect(self, address, **options):
+        """A new connection"""
+        con = self.daemons.setdefault(address, FakeDaemon(address))
+        con.uri = 'http://%s/' % address
+        return con
 
     def start_arbiter(self, name):
         """This arbiter leads. It does not know what happened before"""

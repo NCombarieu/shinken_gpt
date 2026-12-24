@@ -67,6 +67,13 @@ class ArbiterLink(SatelliteLink):
         except HTTPExceptions:
             return False
 
+    # The same call, for the thread of a request: the main loop uses self.con, maybe now
+    def call_at_once(self):
+        try:
+            self.get_new_connection().get('do_not_run')
+        except HTTPExceptions as exp:
+            logger.debug("[%s] No answer to do_not_run: %s", self.get_name(), exp)
+
     # None if we do not know: no answer, or an older version
     def is_leading(self):
         return self.ask_boolean('is_leading', {})

@@ -124,12 +124,16 @@ class SatelliteLink(Item):
         self.arb_satmap.update(satellitemap)
 
 
+    def get_new_connection(self):
+        return HTTPClient(address=self.arb_satmap['address'], port=self.arb_satmap['port'],
+                          timeout=self.timeout, data_timeout=self.data_timeout,
+                          use_ssl=self.use_ssl,
+                          strong_ssl=self.hard_ssl_name_check
+                          )
+
+
     def create_connection(self):
-        self.con = HTTPClient(address=self.arb_satmap['address'], port=self.arb_satmap['port'],
-                              timeout=self.timeout, data_timeout=self.data_timeout,
-                              use_ssl=self.use_ssl,
-                              strong_ssl=self.hard_ssl_name_check
-                              )
+        self.con = self.get_new_connection()
         self.uri = self.con.uri
 
 
