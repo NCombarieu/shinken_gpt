@@ -135,8 +135,6 @@ class Dispatcher:
         self.last_attempt = None
         # Subject -> what we said about it, see log_change
         self.last_logs = {}
-        # When we last called the spare arbiters, even if they did not answer. Never yet
-        self.last_calls = float('-inf')
         # Rank of the next element to check, see check_alive
         self.next_check = 0
         # All the flavors that we gave, and whether a scheduler that took one now has one
@@ -237,12 +235,16 @@ class Dispatcher:
     # TODO: finish need conf
     def check_dispatch(self):
         # Check if the other arbiter has a conf, but only if I am a master
-        start = time.monotonic()
         for arb in self.arbiters:
             # If not me and I'm a master
             if arb != self.arbiter and self.arbiter and not self.arbiter.spare:
                 if not arb.is_available():
                     continue
+                # A connection that is open goes on after a new rule of a firewall, or without the
+                # DNS. The spare arbiter would hear us, and never lead, although we can not reach
+                # its machine any more: only a new connection tells
+                if not self.can_give_all_confs():
+                    arb.con = None
                 have_conf = arb.have_conf(self.conf.magic_hash)
                 if have_conf is None:
                     # It did not answer, it is not the time to give it something
@@ -256,8 +258,6 @@ class Dispatcher:
                         continue
                 # Remind it that WE are the master here, and still alive!
                 arb.do_not_run()
-        # Only now: it can wait for its configuration for a long time
-        self.last_calls = start
 
         # We check for confs to be dispatched on alive scheds. If not dispatched, need dispatch :)
         # and if dispatch on a failed node, remove the association, and need a new dispatch

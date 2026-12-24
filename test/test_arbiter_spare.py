@@ -514,7 +514,68 @@ class TestArbiterSpare(FakeSatellitesTest):
             self.assertEqual(630, self.wait_master(spare, (20, set_time)))
 
 
-class TestLongTurnOfTheMaster(FakeSatellitesTest):
+class MasterAndSpare(FakeSatellitesTest):
+    """The main loop of the master, and a spare arbiter that waits. It asks when it has not heard
+    the master for 30 seconds"""
+
+    def setUp(self):
+        super().setUp()
+        for link in self.links():
+            link.check_interval, link.max_check_attempts = 10, 3
+        self.master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
+        self.log.load_obj(self.sched)
+        self.master.is_master = True
+        self.master.conf = self.arbiter_conf
+        self.master.modules_manager = mock.Mock(instances=[])
+        self.master.modules_manager.get_external_from_queues.return_value = []
+        # The last time when the spare arbiter heard the master or asked, the last call of the
+        # master, and what the spare arbiter knew each time it asked: does the master lead?
+        self.heard = time.time()
+        self.called = 0
+        self.answers = []
+        self.slow_down('arbiter-spare', 0)
+
+    def wait(self, seconds):
+        for _ in range(seconds):
+            time_hacker.time_warp(1)
+            if time.time() - self.heard > 30:
+                heard, self.heard = self.heard, time.time()
+                leads = self.master.interface.is_leading()
+                # As the real one: it goes on waiting if it is called in the meantime
+                self.answers.append(leads or self.called > heard)
+
+    def slow_down(self, name, seconds, slow_path=None, error=None):
+        """This daemon needs some seconds for this request, or for all of them"""
+        real = self.daemons[name].answer
+
+        def answer(path, args):
+            if slow_path in (None, path):
+                self.wait(seconds)
+            if error:
+                raise error
+            result = real(path, args)
+            if path == 'do_not_run':
+                self.called = self.heard = time.time()
+            return result
+        self.daemons[name].answer = answer
+
+    def run_master(self, turns, events):
+        """Run the main loop. Turn -> the function that is called before it"""
+        done = []
+        handle_requests = self.master.handleRequests
+
+        def wait_requests(timeout, socks=None):
+            self.wait(1)
+            done.append(1)
+            if len(done) in events:
+                events[len(done)]()
+            self.master.interrupted = len(done) == turns
+            return handle_requests(0)
+        with mock.patch.object(self.master, 'handleRequests', wait_requests):
+            self.master.run()
+
+
+class TestLongTurnOfTheMaster(MasterAndSpare):
     """scheduler-1 takes its configuration slowly. The scheduler of another site has been lost for
     days, and nobody can replace it: this is not a reason for the spare arbiter to lead"""
 
@@ -537,54 +598,15 @@ define host{
 
     def setUp(self):
         super().setUp()
-        for link in self.links():
-            link.check_interval, link.max_check_attempts = 10, 3
-        self.master = Arbiter([''], False, False, False, False, None, arb_name='arbiter-master')
-        self.log.load_obj(self.sched)
-        self.master.is_master = True
-        self.master.conf = self.arbiter_conf
-        self.master.modules_manager = mock.Mock(instances=[])
-        self.master.modules_manager.get_external_from_queues.return_value = []
-        # The last time when the spare arbiter heard the master, and the answers that it got
-        self.heard = time.time()
-        self.answers = []
         self.slow_down('scheduler-2', 3, error=TIMEOUT)
 
-    def wait(self, seconds):
-        for _ in range(seconds):
-            time_hacker.time_warp(1)
-            if time.time() - self.heard > 30:
-                self.answers.append(self.master.interface.is_leading())
-                self.heard = time.time()
+    def restart_scheduler(self):
+        self.daemons['scheduler-1'].managed = {}
+        self.link('scheduler-1').last_check = 1
 
-    def slow_down(self, name, seconds, slow_path=None, error=None):
-        """This daemon needs some seconds for this request, or for all of them"""
-        real = self.daemons[name].answer
-
-        def answer(path, args):
-            if slow_path in (None, path):
-                self.wait(seconds)
-            if error:
-                raise error
-            if path == 'do_not_run':
-                self.heard = time.time()
-            return real(path, args)
-        self.daemons[name].answer = answer
-
-    def run_master(self):
-        """40 turns. scheduler-1 restarts in the middle"""
-        turns = []
-        handle_requests = self.master.handleRequests
-
-        def wait_requests(timeout, socks=None):
-            self.wait(1)
-            turns.append(1)
-            if len(turns) == 20:
-                self.daemons['scheduler-1'].managed = {}
-            self.master.interrupted = len(turns) == 40
-            return handle_requests(0)
-        with mock.patch.object(self.master, 'handleRequests', wait_requests):
-            self.master.run()
+    def run_with_a_restart(self, turns=40, restart=20, events={}):
+        """scheduler-1 restarts: it needs its configuration again"""
+        self.run_master(turns, {restart: self.restart_scheduler, **events})
         self.assertEqual(2, len(self.daemons['scheduler-1'].confs))
 
     def test_slow_scheduler(self):
@@ -593,23 +615,115 @@ define host{
         for seconds in (*range(26, 33), 50, 100):
             with self.subTest(seconds=seconds):
                 self.setUp()
-                self.slow_down('arbiter-spare', 0)
                 self.slow_down('scheduler-1', seconds, 'put_conf')
-                self.run_master()
+                self.run_with_a_restart()
                 self.assertEqual({True}, set(self.answers))
 
     def test_slow_spare_arbiter(self):
         """It gets the new configuration after the reload of the master"""
         self.heard -= 20
         self.slow_down('arbiter-spare', 20, 'put_conf')
-        self.run_master()
+        self.run_with_a_restart()
         self.assertEqual({True}, set(self.answers))
 
     def test_spare_arbiter_that_the_master_does_not_reach(self):
         """The master is maybe cut from scheduler-2 too"""
         self.slow_down('arbiter-spare', 3, error=TIMEOUT)
-        self.run_master()
+        self.run_with_a_restart()
         self.assertFalse(self.answers[0])
+
+    def test_wrong_address_of_the_spare_arbiter(self):
+        """Another daemon takes its calls, the master itself for example"""
+        self.link('arbiter-master').satellitemap = {
+            'arbiter-spare': {'address': 'arbiter-master'}}
+        self.run_with_a_restart()
+        self.assertEqual({False}, set(self.answers))
+
+    def test_request_that_is_lost(self):
+        """The spare arbiter misses one call, then the long turn begins at once, or a little later:
+        the master lets it rest first"""
+        for gap in (0, 1, 2, 5, 10, 14, 20):
+            for seconds in (25, 40, 90):
+                with self.subTest(gap=gap, seconds=seconds):
+                    self.setUp()
+                    self.link('arbiter-spare').check_interval = 60
+                    self.slow_down('scheduler-1', seconds, 'put_conf')
+                    spare = self.daemons['arbiter-spare']
+                    real = spare.answer
+
+                    def lost_once(path, args):
+                        spare.answer = real
+                        self.wait(3)
+                        raise TIMEOUT
+                    self.run_with_a_restart(60, 21 + gap, {
+                        20: lambda: setattr(spare, 'answer', lost_once)})
+                    self.assertLessEqual(set(self.answers), {True})
+
+    def test_spare_arbiter_that_is_back(self):
+        """Its machine was off for some minutes. The master only tests it each minute, and the
+        spare arbiter asks before the next test"""
+        for error in (REFUSED, TIMEOUT):
+            for start in range(200, 270, 9):
+                with self.subTest(error=error, start=start):
+                    self.setUp()
+                    self.link('arbiter-spare').check_interval = 60
+                    spare = self.daemons['arbiter-spare']
+                    spare.error = error
+                    # Nobody asks for now
+                    self.heard = float('inf')
+
+                    def is_back():
+                        self.assertFalse(self.link('arbiter-spare').alive)
+                        spare.error = None
+                        self.heard = time.time()
+                    self.run_master(start + 100, {start: is_back})
+                    self.assertTrue(self.link('arbiter-spare').alive)
+                    self.assertLessEqual(set(self.answers), {True})
+
+
+class TestConnectionsThatStayOpen(MasterAndSpare):
+    """A new rule of a firewall, or the end of the DNS: the master can not open a new connection to
+    the other machine, but the ones that are open go on"""
+
+    def no_answer(self, path, args={}, wait='short'):
+        self.wait(3)
+        raise TIMEOUT
+
+    def cut(self):
+        connect = self.connect
+        blocked = mock.Mock(get=self.no_answer, post=self.no_answer)
+        self.connect = lambda address, **options: (
+            blocked if address.endswith('-spare') else connect(address, **options))
+        # The requests with data have their own connection
+        self.daemons['scheduler-spare'].post = self.no_answer
+
+    def test_the_spare_arbiter_leads(self):
+        """If the master has no scheduler any more, after a minute"""
+        def kill():
+            # Until then the master has all that it needs, and the spare arbiter hears it
+            self.assertLess(time.time() - self.called, 3)
+            self.assertEqual([], self.answers)
+            self.kill('scheduler-master')
+            self.killed = time.time()
+        self.run_master(100, {20: self.cut, 60: kill})
+        self.assertEqual({False}, set(self.answers))
+        self.assertLess(self.called - self.killed, 30)
+
+    def test_new_connections(self):
+        """One per turn, only while some hosts have no scheduler"""
+        self.connect = mock.Mock(side_effect=self.connect)
+
+        def count(expected=None):
+            nb_calls = len([call for call in self.connect.mock_calls
+                            if call[2]['address'] == 'arbiter-spare'])
+            self.connect.reset_mock()
+            self.assertIn(expected, (nb_calls, None))
+        self.run_master(100, {
+            50: lambda: count(1), 51: lambda: self.kill('scheduler-spare'),
+            71: lambda: (count(0), self.kill('scheduler-master')),
+            85: count, 95: lambda: (count(10), self.start('scheduler-master')),
+            97: count, 99: lambda: count(0)})
+        self.assertEqual([], self.answers)
 
 
 if __name__ == '__main__':
