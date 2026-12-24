@@ -384,6 +384,33 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         self.assertEqual([1000], [self.count(path) for _, path in store.list_archives()])
         store.close()
 
+    def test_crash_during_the_archiving(self):
+        """The lines left the current database before they were for good in the archive: a
+        process killed between these two moments lost the day."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for _ in range(2):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;same' % days_ago(now, 1)))
+        commit = store.commit
+
+        def killed(conn=None):
+            if conn is not None and self.count(store.archive_file(days_ago(now, 1))):
+                raise sqlite3.OperationalError('killed')
+            commit(conn)
+        with mock.patch.object(store, 'commit', killed), \
+                mock.patch.object(sqlite_mod.logger, 'error') as error:
+            store.log_db_do_archive(now)
+        self.assertTrue(error.called)
+        archive, = [path for _, path in store.list_archives()]
+        self.assertEqual([(2,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual(2, self.count(archive))
+        # The next time, only what is missing is added
+        store.manage_brok(log_brok('[%d] HOST ALERT: h;UP;HARD;1;late' % days_ago(now, 1)))
+        store.log_db_do_archive(now)
+        self.assertEqual([(0,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual(3, self.count(archive))
+        store.close()
+
     def test_lines_without_space(self):
         """SQLite gives up the lines: it is an error, and the next ones are stored."""
         store = make_store(self.tmpdir)

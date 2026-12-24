@@ -106,8 +106,9 @@ Facultatives :
   une requête de ce moment peut ne pas voir la veille.
 - Une base abîmée est renommée `<database_file>.corrupt-AAAAMMJJ-HHMMSS`, et une base vide
   est créée. Le journal donne la commande de récupération : `sqlite3 <fichier> .recover`.
-- L'archive est écrite avant que ses lignes ne quittent la base courante : c'est la base
-  principale de la connexion, que SQLite valide en premier. Un disque plein ne perd rien.
+- L'archive est validée avant que ses lignes ne quittent la base courante, dans une seconde
+  transaction : ni un disque plein ni un arrêt brutal ne perdent rien. L'archivage suivant ne
+  copie que les lignes qui manquent.
 - Une archive abîmée est signalée, et les lignes de son jour restent dans la base courante.
 - Sans `use_aggressive_sql`, seuls les filtres sur `time` sont traduits en SQL.
 

@@ -558,16 +558,19 @@ class LiveStatusLogStoreSqlite(BaseModule):
     def _move_to_archive(self, archive, start, stop):
         """Move the lines of a day to its archive; return their number.
 
-        The archive is the main database of the connection, because SQLite writes this one
-        first. In the other order a full disk loses the day: the lines are already removed
-        when the archive cannot be written.
+        SQLite is atomic for each file only. So the lines leave the current database after the
+        commit of the archive: neither a full disk nor a crash loses them. If this second
+        part failed the last time, the archive already has them.
         """
         conn = self._connect(archive)
         try:
             conn.execute("ATTACH DATABASE ? AS live", (self.database_file,))
             self._create_table(conn)
-            conn.execute("INSERT INTO main.logs SELECT * FROM live.logs "
-                         "WHERE time >= ? AND time < ?", (start, stop))
+            conn.execute("INSERT INTO main.logs SELECT * FROM live.logs AS line "
+                         "WHERE time >= ? AND time < ? AND NOT EXISTS (SELECT 1 FROM main.logs "
+                         "WHERE time = line.time AND lineno IS line.lineno "
+                         "AND message = line.message)", (start, stop))
+            self.commit(conn)
             moved = conn.execute("DELETE FROM live.logs WHERE time >= ? AND time < ?",
                                  (start, stop)).rowcount
             self.commit(conn)
