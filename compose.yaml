@@ -31,6 +31,9 @@ x-shinken: &shinken
     SHINKEN_MODULES_DIR: /usr/local/lib/shinken/modules
   security_opt:
     - no-new-privileges:true
+    # SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les
+    # fichiers créés par un autre dans les volumes communs (secret partagé).
+    - label=level:s0
   cap_drop:
     - ALL
   # Image en lecture seule : les daemons n'écrivent que dans les deux volumes

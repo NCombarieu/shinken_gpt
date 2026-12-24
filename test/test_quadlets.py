@@ -84,6 +84,13 @@ def test_container_is_read_only_and_limited(units, role):
 
 
 @pytest.mark.parametrize("role", ROLES)
+def test_selinux_lets_the_containers_share_their_files(units, role):
+    # Otherwise each container has its own categories: the first one creates the shared
+    # secret and the others cannot read it, nor a scheduler the retention of another one
+    assert "label=level:s0" in options(units["shinken-" + role], "--security-opt")
+
+
+@pytest.mark.parametrize("role", ROLES)
 def test_systemd_leaves_the_time_of_a_clean_stop(units, role):
     text = (QUADLETS / ("shinken-%s.container" % role)).read_text(encoding="utf-8")
     systemd = int(text.partition("\nTimeoutStopSec=")[2].split()[0])

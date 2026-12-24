@@ -22,6 +22,9 @@ Volume=shinken-data.volume:/var/lib/shinken:z
 Volume=shinken-logs.volume:/var/log/shinken:z
 NoNewPrivileges=true
 DropCapability=ALL
+# SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les fichiers
+# créés par un autre dans les volumes communs, comme le secret partagé.
+SecurityLabelLevel=s0
 # Image en lecture seule ; ces répertoires sont en mémoire
 ReadOnly=true
 Tmpfs=/tmp:mode=1777
