@@ -24,6 +24,9 @@ import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Python 3.11.2, the one of Debian 12, lacks the filter that makes a tar archive safe
+TAR_REFUSED = not hasattr(tarfile, 'data_filter')
+
 PACKAGE = {
     'package.json': '{"name": "my-module", "version": "1.0"}',
     'module/__init__.py': '',
@@ -149,6 +152,9 @@ class TestCli(unittest.TestCase):
                     with zipfile.ZipFile(archive, 'w') as handle:
                         for name, text in PACKAGE.items():
                             handle.writestr(root + name, text)
+                if kind == 'tar' and TAR_REFUSED:
+                    self.check_refused(archive, '')
+                    continue
                 self.run_cli('install', archive, '--local')
                 self.check_installed()
 
@@ -195,6 +201,8 @@ class TestCli(unittest.TestCase):
     # Bad ones
     # ------------------------------------------------------------------
     def check_refused(self, source, message):
+        if TAR_REFUSED and os.path.isfile(source) and not zipfile.is_zipfile(source):
+            message = 'please extract it and install the directory'
         self.assertIn(message, self.run_cli('install', '--local', source, code=2))
         self.assertEqual({}, self.installed())
         self.assertLessEqual(set(os.listdir(self.dir)),
@@ -251,7 +259,7 @@ class TestCli(unittest.TestCase):
     def test_absolute_name(self):
         """The first slash is ignored, as tar does."""
         archive = self.tar(list(PACKAGE.items()) + [(self.path('evil'), 'x')])
-        self.run_cli('install', '--local', archive)
+        self.run_cli('install', '--local', archive, code=2 if TAR_REFUSED else 0)
         self.assertFalse(os.path.exists(self.path('evil')))
 
     def test_link_in_a_directory(self):

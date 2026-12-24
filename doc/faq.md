@@ -109,9 +109,10 @@ page d'état ou Thruk, Livestatus restant sur `127.0.0.1`. Voir
 
 Le dépôt en ligne de modules et de packs n'existe plus. La commande installe
 seulement un paquet déjà présent sur la machine :
-`shinken install --local <dossier ou archive>`. Dans les conteneurs, dont les
-fichiers sont en lecture seule, copiez les packs à la main dans `etc/packs/`. Un
-module écrit pour Python 2 doit d'abord être porté.
+`shinken install --local <dossier ou archive>`. Sur Debian 12, dont le Python est trop
+ancien pour ouvrir une archive tar sans risque, décompressez-la et donnez le dossier.
+Dans les conteneurs, dont les fichiers sont en lecture seule, copiez les packs à la main
+dans `etc/packs/`. Un module écrit pour Python 2 doit d'abord être porté.
 
 ### Les triggers (`.trig`) sont-ils pris en charge ?
 
