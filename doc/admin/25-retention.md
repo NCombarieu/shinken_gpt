@@ -210,8 +210,8 @@ est de retour en moins de 2 h 15 : 1 h 15, et le temps jusqu'à l'enregistrement
   un autre a eu ses hôtes depuis, avec un autre fichier. C'est vrai aussi pour un secours qui
   s'est arrêté pendant qu'il travaillait. Sinon, un ancien acquittement peut faire taire un
   nouveau problème.
-- Si vous arrêtez tout pendant qu'un secours travaille, supprimez son fichier une fois que le
-  premier scheduler a repris ses hôtes.
+- Si tout s'arrête pendant qu'un secours travaille, coupure de courant comprise, supprimez son
+  fichier une fois que le premier scheduler a repris ses hôtes.
 - Quand vous retirez un scheduler, supprimez aussi son fichier, même si un secours s'en sert,
   une fois que ses hôtes sont sur un autre scheduler.
 - Quand vous séparez un fichier commun, partez de fichiers vides, ou ne changez pas la
