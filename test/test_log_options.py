@@ -54,6 +54,8 @@ def run(tmp_path):
                           "http_allow_unauthenticated=1\n"
                           % (tmp_path, tmp_path / "modules", tmp_path / "daemon.pid",
                              unused_local_port(), local_log, log_level))
+        # What the previous daemon of this test wrote says nothing about this one
+        local_log.unlink(missing_ok=True)
         paths = [tmp_path / "stdout", tmp_path / "stderr"]
         with open(paths[0], "wb") as out, open(paths[1], "wb") as err:
             process = subprocess.Popen(

@@ -161,8 +161,9 @@ Chaque scheduler y remplace l'état de **ses** hôtes et garde celui des autres.
 
 1 h 15, c'est `retention_update_interval` (60 minutes) plus un quart.
 
-Cas rare : un scheduler reçoit un hôte et meurt avant son premier enregistrement. Si l'hôte
-passe alors à un scheduler qui est seul à se servir du fichier, son état est perdu.
+Cas rare : un scheduler reçoit les hôtes d'un autre et meurt avant son premier enregistrement,
+qui a lieu dans l'heure. Leur état peut alors n'attendre que 1 h 15, même si tout est arrêté.
+Si un hôte passe à un scheduler qui est seul à se servir du fichier, son état est perdu.
 
 Quand l'arbiter répartit autrement les hôtes, l'ancien scheduler enregistre leur état et
 le nouveau le lit 2 secondes plus tard. Sur une grosse installation, l'ancien peut être en
@@ -209,10 +210,13 @@ est de retour en moins de 2 h 15 : 1 h 15, et le temps jusqu'à l'enregistrement
   un autre a eu ses hôtes depuis, avec un autre fichier. C'est vrai aussi pour un secours qui
   s'est arrêté pendant qu'il travaillait. Sinon, un ancien acquittement peut faire taire un
   nouveau problème.
-- Si vous arrêtez tout pendant qu'un secours travaille, supprimez son fichier une fois que le
-  premier scheduler a repris ses hôtes.
+- Si tout s'arrête pendant qu'un secours travaille, coupure de courant comprise, supprimez son
+  fichier une fois que le premier scheduler a repris ses hôtes.
 - Quand vous retirez un scheduler, supprimez aussi son fichier, même si un secours s'en sert,
   une fois que ses hôtes sont sur un autre scheduler.
+- Un fichier supprimé est peut-être aussi celui d'un scheduler qui travaille : envoyez aussitôt
+  la commande externe `SAVE_STATE_INFORMATION`. Sinon, s'il est tué avant son enregistrement
+  suivant, dans l'heure, ses hôtes perdent leur état.
 - Quand vous séparez un fichier commun, partez de fichiers vides, ou ne changez pas la
   répartition des hôtes pendant 30 jours, pour la même raison.
 

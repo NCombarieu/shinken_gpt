@@ -431,6 +431,16 @@ def test_lost_connection_does_not_break_the_others(tls_port, certificates):
                 assert b'"pong"' in read_all(sock)
 
 
+def client_hello():
+    """The first message of a TLS client."""
+    message = ssl.MemoryBIO()
+    client = ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), message,
+                                                   server_hostname="daemon")
+    with contextlib.suppress(ssl.SSLWantReadError):
+        client.do_handshake()
+    return message.read()
+
+
 def test_refused_tls_connection_is_logged_once(tls_port, caplog):
     for _ in range(5):
         with connected(tls_port, b"GET /ping" + HEAD + b"\r\n") as sock:
@@ -438,6 +448,11 @@ def test_refused_tls_connection_is_logged_once(tls_port, caplog):
     # A TCP probe says nothing: this is not an error
     with connected(tls_port):
         pass
+    # Nor is a client that leaves in the middle of the handshake, even if it says goodbye
+    with connected(tls_port, client_hello()) as sock:
+        assert sock.recv(65536)
+        sock.sendall(b"\x15\x03\x03\x00\x02\x01\x00")
+        read_all(sock)
     time.sleep(0.2)
     assert [m for m in caplog.messages if "TLS" in m] == [
         "TLS connection from 127.0.0.1 refused: HTTP_REQUEST"]

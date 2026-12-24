@@ -36,6 +36,12 @@ import livestatus.module as livestatus_mod  # noqa: E402
 import logstore_sqlite.module as sqlite_mod  # noqa: E402
 
 
+def days_ago(now, days):
+    """The same hour, some days before. A day can have 23 or 25 hours."""
+    moment = time.localtime(now)
+    return int(time.mktime((*moment[:2], moment[2] - days, *moment[3:6], 0, 0, -1)))
+
+
 def make_store(directory, **params):
     conf = {'module_name': 'logstore-sqlite', 'module_type': 'logstore_sqlite',
             'database_file': os.path.join(directory, 'livestatus.db'),
@@ -218,7 +224,7 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         store = make_store(self.tmpdir, max_logs_age='30d')
         now = time.time()
         for days in (40, 2, 1, 0):
-            stamp = int(now - days * 86400)
+            stamp = days_ago(now, days)
             store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (stamp, days)))
         store.commit()
         os.makedirs(store.archive_path)
@@ -251,7 +257,7 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         now = int(time.time())
         for days in (1, 0):
             store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
-                now - days * 86400, days)))
+                days_ago(now, days), days)))
         store.log_db_do_archive(now)
         for operator, big in (('<=', 1), ('<', 1), ('>=', -1), ('>', -1)):
             for value in (99999999999999, 2 ** 63 - 1, 2 ** 63, 10 ** 30):
@@ -316,10 +322,10 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         now = time.time()
         for days in (4, 3, 2, 1, 0):
             store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
-                now - days * 86400, days)))
+                days_ago(now, days), days)))
         store.commit()
         os.makedirs(store.archive_path)
-        archives = {days: store.archive_file(now - days * 86400) for days in (4, 3, 2, 1)}
+        archives = {days: store.archive_file(days_ago(now, days)) for days in (4, 3, 2, 1)}
         shutil.copy(store.database_file, archives[2])
         with open(archives[2], 'r+b') as damaged:  # a malformed database
             damaged.seek(100)

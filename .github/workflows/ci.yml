@@ -208,6 +208,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  debian-12-suite:
+    # Its Python is 3.11.2, older than the 3.11 of setup-python: tarfile, ssl and
+    # logging.handlers do not do the same thing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the complete suite with the Python of Debian 12
+        run: |
+          docker run --rm -v "$PWD:/src:ro" docker.io/library/debian:12 sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends openssl procps python3-venv
+            useradd --create-home tester
+            cd /home/tester
+            cp -r /src src
+            chown -R tester: src
+            su tester -c "
+              python3 -m venv venv
+              . venv/bin/activate
+              pip install -q -e \"./src[test]\" requests
+              cd src/test
+              pytest -ra --timeout=60 --timeout-method=signal"'
+
   container:
     runs-on: ubuntu-latest
     steps:

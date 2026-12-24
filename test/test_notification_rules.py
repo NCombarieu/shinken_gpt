@@ -852,14 +852,14 @@ define host{
             self.messages()
             self.codes[web] = OK
             check = web.get_checks_in_progress()[0]
-            web.next_chk = check.t_to_go = time.time()
+            launched = web.next_chk = check.t_to_go = time.time()
             taken = self.sched.get_to_run_checks(True, False, worker_name='poller')
             self.assertEqual([check.id], [c.id for c in taken])
             time.sleep(1)
             self.restart()
             web = self.service('web')
-            self.assertEqual(check_interval * 60 - 1,
-                             web.get_checks_in_progress()[0].t_to_go - int(time.time()))
+            self.assertEqual(int(launched) + check_interval * 60,
+                             web.get_checks_in_progress()[0].t_to_go)
             self.wait(35)
             self.assertEqual(told, set(self.messages()))
 

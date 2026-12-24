@@ -513,6 +513,20 @@ class TestSharedRetentionFile(unittest.TestCase):
         with self.days_ago(-7):
             self.assertEqual({'a': 'acknowledged'}, self.receive({'one': 'a'}, 'one').states)
 
+    def test_two_dead_schedulers_and_one_spare(self):
+        """A common file. The spare one restarts, and the arbiter gives it the configuration of the
+        second one. The first one is started some hours later: its hosts waited for it"""
+        parts = {'one': 'a', 'two': 'b'}
+        for name in parts:
+            self.acknowledge(parts, name)
+        self.receive(parts, 'one', by='spare').save()
+        spare = self.receive(parts, 'two', by='spare')
+        for hours in 1, 2, 3:
+            with self.minutes_later(60 * hours):
+                spare.save()
+        with self.minutes_later(200):
+            self.assertEqual({'a': 'acknowledged'}, self.receive(parts, 'one').states)
+
     def test_host_that_comes_back_when_the_spare_replaced_the_other(self):
         """Separate files, the spare one has the file of the first scheduler"""
         before, after = {'one': 'ac', 'two': 'b'}, {'one': 'a', 'two': 'bc'}

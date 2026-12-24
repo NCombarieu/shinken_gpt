@@ -288,6 +288,7 @@ Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 | `lint` | ruff, mypy, fichiers `.lock`, hadolint, shellcheck |
 | `documentation` | liens, pages de référence |
 | `compatibility-tests`, `legacy-suite` | les tests ; Python 3.11 à 3.14. Avec 3.13, ils doivent parcourir 80 % du code de `shinken/` |
+| `debian-12-suite` | les tests avec le Python de Debian 12, plus ancien que celui de `legacy-suite` |
 | `container`, `distributed-integration` | image, puis `podman-lab.sh` |
 | `native-packages` | paquets de Debian 12, Debian 13 et AlmaLinux 10 |
 | `quadlets` | générateur de quadlets de Podman 5 |

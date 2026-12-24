@@ -103,7 +103,8 @@ def test_profile(tmp_path, daemon):
         process.wait()
     functions = {name for (_path, _line, name) in
                  pstats.Stats(str(tmp_path / "daemon.profile")).stats}
-    assert {"main", "handleRequests"} <= functions
+    # The signal can come before the first turn of the loop that this function runs
+    assert {"main", "wait_for_initial_conf"} <= functions
 
 
 def test_profile_of_the_arbiter(tmp_path):

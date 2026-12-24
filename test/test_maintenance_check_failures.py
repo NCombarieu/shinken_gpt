@@ -216,7 +216,7 @@ class TestMaintenanceDeadline(MaintenanceTest):
         directives = ENABLED.replace('24x7', 'night')
         self.load_with(directives, directives)
         now = time.localtime()
-        six = time.mktime(now[:3] + (5, 58, 0, 0, 0, -1)) + 24 * 3600
+        six = time.mktime((now[0], now[1], now[2] + 1, 5, 58, 0, 0, 0, -1))
         time.sleep(six - time.time())
         self.answer(2)
         self.wait(15 * 60)
