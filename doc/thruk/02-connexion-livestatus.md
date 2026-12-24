@@ -60,7 +60,7 @@ Dans `etc/modules/livestatus.cfg` :
 |---|---|
 | `host` | adresse d'écoute, `127.0.0.1` dans le fichier fourni. Avec les paquets, mettez l'adresse de la machine, ou `0.0.0.0`, si Thruk est ailleurs. Dans un conteneur, elle est remplacée au démarrage par `0.0.0.0` (variable `SHINKEN_LIVESTATUS_HOST`), et c'est la publication du port qui limite l'accès. |
 | `allowed_hosts` | adresses ou réseaux qui peuvent se connecter ; pas de nom. Gardez `127.0.0.1`, utilisée par le test de santé. |
-| `allow_commands 0` | lecture seule. Les acquittements, downtimes et checks forcés demandés dans Thruk n'ont **plus d'effet**. Le refus n'est écrit que dans `brokerd.log`. |
+| `allow_commands 0` | lecture seule. Les acquittements, downtimes et checks forcés demandés dans Thruk n'ont **plus d'effet**, mais Thruk affiche quand même `Commands successfully submitted`, parfois après 10 s. Le refus n'est écrit que dans `brokerd.log`. |
 
 Exemple pour des conteneurs : seul le réseau de Shinken et de Thruk peut se connecter.
 
@@ -72,7 +72,8 @@ podman network inspect shinken --format '{{range .Subnets}}{{.Subnet}} {{end}}'
     allowed_hosts   127.0.0.1, 10.89.0.0/24
 ```
 
-Rechargez la configuration après un changement. Une valeur fausse empêche le module de
+Après un changement, redémarrez le broker **puis** l'arbiter : une recharge ne suffit pas,
+le broker ne charge ses modules qu'une fois. Une valeur fausse empêche le module de
 démarrer : `brokerd.log` dit laquelle. Une connexion refusée laisse
 `Connection attempt from illegal ip address` dans le même journal, une commande refusée
 `Command from … refused, allow_commands is 0`.
@@ -83,6 +84,9 @@ Un fichier dans `thruk_local.d/`, monté en lecture seule (voir
 [le conteneur](01-conteneur.md)) :
 
 ```
+# Les dates affichées et saisies. Le conteneur est en UTC, et la variable TZ n'y change rien
+server_timezone = Europe/Paris
+
 <Component Thruk::Backend>
   <peer>
     name   = shinken
@@ -111,7 +115,8 @@ Redémarrez Thruk pour prendre en compte le fichier :
 podman exec omd-thruk su - demo -c 'omd reload apache'
 ```
 
-(ou redémarrez le conteneur.)
+Si vous avez modifié sur l'hôte un fichier monté seul, redémarrez plutôt le conteneur : la
+plupart des éditeurs créent un nouveau fichier, et le conteneur garde l'ancien.
 
 ## 3. Tester, du plus bas au plus haut
 
@@ -167,7 +172,18 @@ compte qui n'est pas contact voit une interface **vide**, sans erreur.
 
 Les commandes partent du broker vers l'arbiter puis le scheduler : voir
 [comment un check est exécuté](../admin/05-execution-des-checks.md#le-check-passif).
-Il faut une à quelques secondes avant que leur effet soit visible.
+Il faut une à quelques secondes avant que leur effet soit visible. Après un acquittement, un
+downtime ou un check forcé, Thruk attend cet effet, 10 secondes au plus. Il attend ces 10
+secondes pour rien dans deux cas, avec Shinken comme avec Naemon : un downtime flexible sur
+un hôte UP, et la suppression d'un downtime sur deux du même objet.
+
+Ce que Thruk 3 ne fait pas avec Shinken :
+
+- *Launch Event Handler* : la page répond que la commande est réservée aux backends Shinken,
+  même avec Shinken. Envoyez `LAUNCH_HOST_EVENT_HANDLER` ou `LAUNCH_SVC_EVENT_HANDLER`
+  [par Livestatus](../admin/26-livestatus.md#envoyer-une-commande) ;
+- *Status Map* et *Alert Histogram* n'existent plus dans Thruk 3 ; *Config Tool* ne sait pas
+  modifier la configuration de Shinken.
 
 ## Pages propres à Shinken
 
@@ -193,9 +209,31 @@ service s'écrit `<hôte>/<service>`.
 
 Thruk sait agréger plusieurs backends : déclarez un `<peer>` par instance
 Shinken (un par broker, chacun avec son `name`). Le sélecteur de backends
-permet ensuite de filtrer. Pour beaucoup de backends ou de gros volumes,
-OMD fournit **LMD** (cache Livestatus) : voir le fichier
-`thruk_local.d/lmd.conf` de l'image et la documentation d'OMD.
+permet ensuite de filtrer.
+
+## Gros parc
+
+Essai avec 2 000 hôtes et 10 000 services, sur une machine très chargée : les pages de 100
+lignes s'affichent en 1 à 6 s, 1 000 services en 6 s. Une page qui montre tout
+(*entries: all*, grille de tous les groupes, export JSON des 10 000 services) peut dépasser
+40 s ; Apache la coupe alors, avec une erreur 500. Deux caches d'OMD, essayés avec Shinken :
+
+- **LMD** garde les états en mémoire : les mêmes pages s'affichent en 0,5 à 3 s, la grille
+  en 12 s. L'effet d'une commande peut apparaître quelques secondes plus tard. Dans un
+  fichier de `thruk_local.d/` :
+
+  ```
+  use_lmd_core = 1
+  lmd_core_bin = /omd/sites/demo/bin/lmd
+  ```
+
+  Redémarrez ensuite le conteneur ;
+- le **logcache** de Thruk copie l'historique dans une base MySQL, pour les rapports sur une
+  longue durée. Activez `MYSQL` dans OMD, créez la base, donnez son adresse dans `logcache`,
+  puis lancez `thruk logcache import` une fois, et `thruk logcache update` par cron. Le socket
+  du site s'écrit `mysql://<compte>:<mot de passe>@/omd/sites/demo/tmp/run/mysqld/mysqld.sock/<base>`.
+
+Un rapport de disponibilité porte sur 1 000 objets au plus (`report_max_objects` de Thruk).
 
 ## Suite
 

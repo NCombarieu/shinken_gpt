@@ -96,7 +96,7 @@ logins (séparés par des virgules, `*` = tout le monde) :
 | `authorized_for_admin` | **tous** les rôles ci-dessous, plus l'administration de Thruk |
 | `authorized_for_all_hosts` / `authorized_for_all_services` | voir tous les objets, sans être contact |
 | `authorized_for_all_host_commands` / `authorized_for_all_service_commands` | envoyer des commandes sur tous les objets |
-| `authorized_for_system_information` | voir *Process Info*, *Performance Info* |
+| `authorized_for_system_information` | voir *Process Info*. *Performance Info* est ouverte à tous, chacun pour ses objets |
 | `authorized_for_system_commands` | commandes globales : arrêt des notifications, **redémarrage** de Shinken |
 | `authorized_for_configuration_information` | voir la configuration, dont la ligne de commande complète des checks |
 | `authorized_for_read_only` | interdire toute commande, même sur ses propres objets |
@@ -104,7 +104,8 @@ logins (séparés par des virgules, `*` = tout le monde) :
 
 Un contact Shinken peut déjà envoyer des commandes (forcer un check,
 acquitter) **sur les objets dont il est contact**. Les rôles servent pour
-le reste.
+le reste. Sans rôle, un contact avec `can_submit_commands 0`, ou un login sans contact, est
+en lecture seule.
 
 Exemple, deux administrateurs et un opérateur en lecture seule :
 

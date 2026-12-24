@@ -67,6 +67,12 @@ Exemple de playbook drop-in :
 ```yaml
 - hosts: all
   tasks:
+    # À laisser en premier : un arrêt du conteneur laisse des fichiers PID et la crontab
+    # du site. Au démarrage suivant, omd croit alors que le site tourne et refuse la
+    # troisième tâche, ou Apache croit qu'il tourne déjà et ne répond pas
+    - shell: rm -f /run/apache2/*.pid /omd/sites/{{ SITENAME }}/tmp/run/*.pid
+    - shell: su - {{ SITENAME }} -c 'omd stop'
+
     # Pas de moteur local : Thruk ne sert qu'à afficher Shinken
     - shell: su - {{ SITENAME }} -c 'omd config set CORE none'
 
@@ -78,11 +84,6 @@ Exemple de playbook drop-in :
         path: /omd/sites/{{ SITENAME }}/etc/thruk/cgi.cfg
         regexp: '^authorized_for_admin='
         line: 'authorized_for_admin=omdadmin,alice'
-
-    # Un PID orphelin empêche Apache de redémarrer après un arrêt brutal
-    - file:
-        path: /omd/sites/{{ SITENAME }}/tmp/run/apache.pid
-        state: absent
 ```
 
 > **Attention** — Ne mettez pas de mot de passe en clair dans le playbook :
@@ -95,10 +96,12 @@ Exemple de playbook drop-in :
 
 ```bash
 podman volume create omd-thruk-site
+printf '%s' 'mot-de-passe-de-omdadmin' | podman secret create thruk_admin -
 
 podman run -d --name omd-thruk \
   --network shinken \
   -p 127.0.0.1:8443:443 \
+  --secret thruk_admin \
   -v omd-thruk-site:/omd/sites/demo \
   -v ./thruk/shinken.conf:/omd/sites/demo/etc/thruk/thruk_local.d/shinken.conf:ro,Z \
   -v ./thruk/playbook.yml:/root/ansible_dropin/playbook.yml:ro,Z \
@@ -109,6 +112,7 @@ podman run -d --name omd-thruk \
 |---|---|
 | `--network shinken` | réseau des conteneurs Shinken : `shinken` avec les quadlets fournis, `shinken_default` avec podman-compose (voir [connexion](02-connexion-livestatus.md)) |
 | `-p 127.0.0.1:8443:443` | jamais sur `0.0.0.0` : seul le reverse proxy doit joindre Thruk |
+| `--secret thruk_admin` | mot de passe lu par le playbook ; sans lui, sa tâche échoue |
 | `-v omd-thruk-site:/omd/sites/demo` | **volume nommé** pour tout le site : comptes, sessions, rapports survivent à une recréation |
 | `shinken.conf` en lecture seule | déclaration du backend, gérée dans votre dépôt de déploiement |
 | `playbook.yml` | réglages rejoués à chaque démarrage |
@@ -129,6 +133,7 @@ ContainerName=omd-thruk
 Image=docker.io/consol/omd-labs-debian:<version>
 Network=shinken.network
 PublishPort=127.0.0.1:8443:443
+Secret=thruk_admin
 Volume=omd-thruk-site:/omd/sites/demo
 Volume=%h/shinken/thruk/shinken.conf:/omd/sites/demo/etc/thruk/thruk_local.d/shinken.conf:ro,Z
 Volume=%h/shinken/thruk/playbook.yml:/root/ansible_dropin/playbook.yml:ro,Z
