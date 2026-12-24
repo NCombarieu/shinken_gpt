@@ -17,8 +17,10 @@
 
 """The external commands reach the scheduler, even if it dies: once, and in order."""
 
+import multiprocessing
 import os
 import shutil
+import signal
 import tempfile
 import threading
 import time
@@ -34,6 +36,8 @@ from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.external_command import ExternalCommand, ExternalCommandManager
 from shinken.http_client import HTTPAbandoned
+
+REAL_CLOCK = time.monotonic
 
 
 class FakeScheduler(FakeDaemon):
@@ -208,6 +212,7 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         lines = [self.command()]
         lines += ['[%d] DISABLE_HOST_CHECK;host-2' % n for n in (2, 3)]
         queue, module = Queue(), mock.Mock(is_external=True)
+        module.process.is_alive.side_effect = [True, False]
         module.process.join = lambda timeout: queue.put(ExternalCommand(lines[2]))
         self.arbiter.modules_manager = mock.Mock(
             get_external_from_queues=lambda: [queue], instances=[module])
@@ -215,6 +220,28 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.stop()
         self.assertEqual(lines, self.master.applied)
         self.assert_no_log_match('lost')
+
+    def test_reload_during_a_burst(self):
+        """The module cannot end while its queue holds more than the system pipe: it was killed,
+        with the rest of the commands"""
+        def write_commands(queue):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            for n in range(5000):
+                queue.put(ExternalCommand('[%d] DISABLE_HOST_CHECK;host-2' % n))
+
+        queue = multiprocessing.Queue()
+        process = multiprocessing.get_context('fork').Process(target=write_commands, args=(queue,))
+        process.start()
+        self.addCleanup(process.kill)
+        self.arbiter.modules_manager = mock.Mock(
+            get_external_from_queues=lambda: [queue],
+            instances=[mock.Mock(is_external=True, process=process)])
+        # A real process does not follow the clock of these tests
+        with mock.patch('time.monotonic', REAL_CLOCK):
+            self.arbiter.terminate_modules()
+        self.assertFalse(process.is_alive())
+        self.arbiter.get_objects_from_from_queues()
+        self.assertEqual(5000, len(self.arbiter.external_commands))
 
     def test_modules_of_a_spare_that_gives_the_lead(self):
         """It goes on, and so do they"""

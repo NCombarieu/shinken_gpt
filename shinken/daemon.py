@@ -1051,8 +1051,11 @@ class Daemon(object):
             process.terminate()
         # A module that waits for something looks at our signal once per second
         end = time.monotonic() + 2
-        for process in processes:
-            process.join(max(0, end - time.monotonic()))
+        while any(process.is_alive() for process in processes) and time.monotonic() < end:
+            # Without a manager (the arbiter), a process cannot end while its queue is full
+            self.get_objects_from_from_queues()
+            for process in processes:
+                process.join(0.01)
 
 
     # Just give the uid of a user by looking at it's name

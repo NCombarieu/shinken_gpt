@@ -331,6 +331,7 @@ class LastCommands:
         self.module = mock.Mock(is_external=True)
         # What the module does when it is asked to stop
         self.module.process.terminate = lambda: self.receive("[3] DISABLE_NOTIFICATIONS")
+        self.module.process.is_alive.return_value = False
         self.daemon.modules_manager = mock.Mock(instances=[self.module], **{
             "get_external_from_queues.return_value": [self.queue]})
 
