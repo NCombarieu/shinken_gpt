@@ -254,16 +254,12 @@ class TestTimeperiods(ShinkenTest):
         t2 = Timeperiod()
         t2.timeperiod_name = 'T2'
         t2.resolve_daterange(t2.dateranges, 'april 1 - august 16 00:00-24:00')
-        # print t2.__dict__
         t.exclude = [t2]
         # We are a bad boy: first time period want a tuesday
         # but exclude do not want it until 23:58. So next is 59 :)
         t.cache = {}
         t_next = t.get_next_valid_time_from_t(july_the_12)
-        # print "Check from", time.asctime(time.localtime(july_the_12))
-        # t_exclude = t2.get_next_valid_time_from_t(july_the_12)
         t_exclude_inv = t2.get_next_invalid_time_from_t(july_the_12)
-        # print "T2 next valid", time.asctime(time.localtime(t_exclude))
         print("Next invalid T2", time.asctime(time.localtime(t_exclude_inv)))
         
         print("T next raw JEAN", t_next)
@@ -295,16 +291,12 @@ class TestTimeperiods(ShinkenTest):
         t2 = Timeperiod()
         t2.timeperiod_name = 'T2'
         t2.resolve_daterange(t2.dateranges, 'april 1 - august 16 00:00-24:00')
-        # print t2.__dict__
         t.exclude = [t2]
         # We are a bad boy: first time period want a tuesday
         # but exclude do not want it until 23:58. So next is 59 :)
         t.cache = {}
         t_next = t.get_next_valid_time_from_t(july_the_12)
-        # print "Check from", time.asctime(time.localtime(july_the_12))
-        # t_exclude = t2.get_next_valid_time_from_t(july_the_12)
         t_exclude_inv = t2.get_next_invalid_time_from_t(july_the_12)
-        # print "T2 next valid", time.asctime(time.localtime(t_exclude))
         print("Next invalid T2", time.asctime(time.localtime(t_exclude_inv)))
         
         print("T next raw JEAN2", t_next)
@@ -348,10 +340,7 @@ class TestTimeperiods(ShinkenTest):
         # but exclude do not want it until 23:58. So next is 59 :)
         t.cache = {}
         t_next = t.get_next_valid_time_from_t(july_the_12)
-        # print "Check from", time.asctime(time.localtime(july_the_12))
-        # t_exclude = t2.get_next_valid_time_from_t(july_the_12)
         t_exclude_inv = t2.get_next_invalid_time_from_t(july_the_12)
-        # print "T2 next valid", time.asctime(time.localtime(t_exclude))
         print("Next invalid T2", time.asctime(time.localtime(t_exclude_inv)))
         
         print("T next raw", t_next)
@@ -389,10 +378,7 @@ class TestTimeperiods(ShinkenTest):
         # but exclude do not want it until 23:58. So next is 59 :)
         t.cache = {}
         t_next = t.get_next_valid_time_from_t(july_the_12)
-        # print "Check from", time.asctime(time.localtime(july_the_12))
-        # t_exclude = t2.get_next_valid_time_from_t(july_the_12)
         t_exclude_inv = t2.get_next_invalid_time_from_t(july_the_12)
-        # print "T2 next valid", time.asctime(time.localtime(t_exclude))
         print("Next invalid T2", time.asctime(time.localtime(t_exclude_inv)))
         
         print("T next raw", t_next)
@@ -441,12 +427,7 @@ class TestTimeperiods(ShinkenTest):
         t_next = t.get_next_valid_time_from_t(july_the_13)
         t_next = time.asctime(time.localtime(t_next))
         
-        now = time.time()
-        now = time.asctime(time.localtime(now))
-        
         print("T next", t_next)
-        #    print "T now", now
-        #    self.assertEqual(now, t_next)
         # Tuesday is excluded until 23:59:59
         self.assertEqual("Wed Jul 14 00:00:00 2010", t_next)
     

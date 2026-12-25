@@ -36,7 +36,6 @@ modules_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'module_m
 class TestMissingimportedFrom(ShinkenTest):
 
     def setUp(self):
-        #logger.setLevel('DEBUG')
         self.setup_with_file('etc/shinken_missing_imported_from_module_property.cfg')
 
     # we are loading a module (dummy_arbiter) that is givving objects WITHOUT

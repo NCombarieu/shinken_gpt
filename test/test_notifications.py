@@ -73,7 +73,6 @@ class TestNotif(ShinkenTest):
         print("- 1 x BAD get hard -------------------------------------")
         self.scheduler_loop(1, [[svc, 2, 'BAD']], do_sleep=True, sleep_time=0.1)
         self.show_and_clear_logs()
-        #self.show_and_clear_actions()
         self.show_actions()
         print(svc.notifications_in_progress)
         for n in svc.notifications_in_progress.values():
@@ -128,7 +127,6 @@ class TestNotif(ShinkenTest):
         now = time.time()
         cmd = "[%lu] ENABLE_CONTACT_SVC_NOTIFICATIONS;test_contact" % now
         self.sched.run_external_command(cmd)
-        #cnn = svc.current_notification_number
         self.scheduler_loop(1, [[svc, 2, 'BAD']], do_sleep=True, sleep_time=0.1)
         self.show_and_clear_logs()
         self.show_actions()
@@ -222,7 +220,6 @@ class TestNotif(ShinkenTest):
         self.assertEqual(0, svc.current_notification_number)
         self.assertEqual(0, len(svc.notifications_in_progress))
         self.assertEqual(0, len(svc.notified_contacts))
-        #self.assertEqual(2, self.count_actions())
         self.show_and_clear_logs()
         self.show_and_clear_actions()
 
@@ -395,7 +392,6 @@ class TestNotif(ShinkenTest):
         print("- 1 x BAD get hard -------------------------------------")
         self.scheduler_loop(1, [[svc, 3, 'UNKNOWN']], do_sleep=True, sleep_time=0.1)
         self.show_and_clear_logs()
-        #self.show_and_clear_actions()
         print("TOTO2")
         self.show_actions()
         print("notif in progress", svc.notifications_in_progress)
@@ -449,12 +445,10 @@ class TestNotif(ShinkenTest):
         now = time.time()
         cmd = "[%lu] ENABLE_CONTACT_SVC_NOTIFICATIONS;test_contact" % now
         self.sched.run_external_command(cmd)
-        #cnn = svc.current_notification_number
         self.scheduler_loop(1, [[svc, 3, 'BAD']], do_sleep=True, sleep_time=0.1)
         self.show_and_clear_logs()
         self.show_actions()
         print("svc.current_notification_number, cnn", svc.current_notification_number, cnn)
-        #self.assertEqual(cnn + 1, svc.current_notification_number)
         #--------------------------------------------------------------
         # now recover. there must be no scheduled/inpoller notification
         #--------------------------------------------------------------
@@ -507,8 +501,6 @@ class TestNotif(ShinkenTest):
         #--------------------------------------------------------------
         # reset host/service state
         #--------------------------------------------------------------
-        #self.scheduler_loop(1, [[host, 0, 'UP'], [svc, 0, 'OK']], do_sleep=True, sleep_time=0.1)
-        #self.assertEqual(0, svc.current_notification_number)
         duration = 2
         now = time.time()
         # fixed downtime valid for the next 5 minutes

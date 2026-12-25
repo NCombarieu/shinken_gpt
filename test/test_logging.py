@@ -71,11 +71,6 @@ class NoSetup:
         self.addCleanup(setattr, sys, 'stdout', sys.stdout)
 
 
-
-#logger.load_obj(Dummy())
-
-
-
 class TestLevels(NoSetup, ShinkenTest):
 
     def test_default_level(self):
@@ -188,7 +183,6 @@ class LogCollectMixin:
 
 
     def _put_log(self, log_method, *messages):
-        #self._prepare_logging()
         try:
             for msg in messages:
                 log_method(msg)
@@ -198,7 +192,6 @@ class LogCollectMixin:
 
 
     def generic_tst(self, fun, msg, lenlist, patterns):
-        #sys.stdout = StringIO()
         loglist = self._put_log(fun, msg)
         for i, length in enumerate(lenlist):
             self.assertEqual(len(loglist[i]), length)

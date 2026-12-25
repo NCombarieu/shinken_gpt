@@ -75,7 +75,6 @@ class TestComplexHostgroups(ShinkenTest):
         print(self.sched.services.items)
         svc = self.get_svc()
         print("Service", svc)
-        #print self.conf.hostgroups
 
         # All our hosts
         test_linux_web_prod_0 = self.find_host('test_linux_web_prod_0')

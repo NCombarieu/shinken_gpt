@@ -346,7 +346,6 @@ class TestMaintenaceCheck(ShinkenTest):
         self.assertEqual(hst2.downtimes[0].end_time, t_end)
         self.assertEqual(svc22.downtimes[0].end_time, t_end)
 
-        #time.sleep(180)
         self.scheduler_loop(180, [
             {
                 "item": hst2,

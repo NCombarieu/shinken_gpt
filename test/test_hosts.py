@@ -57,8 +57,6 @@ class TestHost(ShinkenTest):
         hst.__setstate__(state)
         # And it should be the same:then before :)
         for p in cls.properties:
-            ## print getattr(hst_copy, p)
-            ## print getattr(hst, p)
             self.assertEqual(getattr(hst, p), getattr(hst_copy, p) )
 
 

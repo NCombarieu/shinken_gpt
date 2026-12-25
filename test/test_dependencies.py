@@ -96,7 +96,6 @@ class TestConfig(ShinkenTest):
         host_D = self.sched.hosts.find_by_name("test_host_D")
 
         # the most important: test_ok_0 is in the chk_depend_of-list of test_ok_1
-        #self.assertTrue(host_A in [x[0] for x in host_C.chk_depend_of])
         print(host_C.act_depend_of)
         print(host_C.chk_depend_of)
         print(host_C.chk_depend_of_me)
@@ -111,7 +110,6 @@ class TestConfig(ShinkenTest):
         self.assertIn(host_B, [x[0] for x in host_A.act_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_A.act_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_B.act_depend_of_me])
-        #self.assertEqual([], host_C.act_depend_of_me) # D in here
         self.assertIn(host_B, [x[0] for x in host_A.chk_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_A.chk_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_B.chk_depend_of_me])
@@ -147,10 +145,6 @@ class TestConfig(ShinkenTest):
         self.assertIn(host_A, [x[0] for x in host_C.act_depend_of])
         self.assertIn(host_B, [x[0] for x in host_C.act_depend_of])
         self.assertIn(host_C, [x[0] for x in host_D.act_depend_of])
-
-        # and through inherits_parent....
-        #self.assertTrue(host_A in [x[0] for x in host_D.act_depend_of])
-        #self.assertTrue(host_B in [x[0] for x in host_D.act_depend_of])
 
 
     # Now test a in service service_dep definition. More easierto use than create a full new object

@@ -28,11 +28,6 @@ from shinken_test import *
 
 class TestTPStateLog(ShinkenTest):
     
-    # Uncomment this is you want to use a specific configuration
-    # for your test
-    # def setUp(self):
-    #    self.setup_with_file('etc/shinken_timeperiods_state_logs.cfg')
-    
     # A timeperiod state change should raise a log, and only when change.
     def test_tp_state_log(self):
         tp = self.sched.timeperiods.find_by_name('24x7')

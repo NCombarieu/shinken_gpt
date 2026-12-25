@@ -31,11 +31,6 @@ from shinken.notification import Notification
 
 
 class TestOrphaned(ShinkenTest):
-    # Uncomment this is you want to use a specific configuration
-    # for your test
-    #def setUp(self):
-    #    self.setup_with_file('etc/shinken_1r_1h_1s.cfg')
-
     def test_orphaned(self):
         #
         # Config is not correct because of a wrong relative path
@@ -52,10 +47,6 @@ class TestOrphaned(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-
-        #self.scheduler_loop(2, [[host, 0, 'UP | value1=1 value2=2'], [router, 0, 'UP | rtt=10'], [svc, 2, 'BAD | value1=0 value2=0']])
-        #self.assertEqual('UP', host.state)
-        #self.assertEqual('HARD', host.state_type)
 
         svc.schedule()
         print(svc.actions)

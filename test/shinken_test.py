@@ -173,11 +173,8 @@ class ShinkenTest(unittest.TestCase):
         # Hack push_flavor, that is set by the dispatcher
         self.conf.push_flavor = 0
         self.conf.load_triggers()
-        # import pdb;pdb.set_trace()
         self.conf.linkify_templates()
-        # import pdb;pdb.set_trace()
         self.conf.apply_inheritance()
-        # import pdb;pdb.set_trace()
         self.conf.explode()
         self.conf.apply_implicit_inheritance()
         self.conf.fill_default()
@@ -247,12 +244,10 @@ class ShinkenTest(unittest.TestCase):
     def fake_check(self, ref, exit_status, output="OK",
                    check_variant=SchedulingItem.default_check_variant,
                    fake_timeout=False):
-        #print("fake", ref)
         now = time.time()
         ref.schedule(force=True)
         # now checks are schedule and we get them in
         # the action queue
-        #check = ref.actions.pop()
         check = ref.get_checks_in_progress(check_variant)[0]
         self.sched.add(check)  # check is now in sched.checks[]
 
@@ -318,7 +313,6 @@ class ShinkenTest(unittest.TestCase):
                     obj = ref[0]
                 obj.checks_in_progress = []
             self.sched.update_downtimes_and_comments()
-            #time.sleep(ref.retry_interval * 60 + 1)
             if do_sleep:
                 time.sleep(sleep_time)
 

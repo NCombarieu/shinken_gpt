@@ -98,9 +98,6 @@ class TestAcksWithExpire(ShinkenTest):
         self.sched.check_for_expire_acknowledge()
         self.assertFalse(svc.problem_has_been_acknowledged)
         
-        # now = time.time()
-        # cmd = "[%lu] REMOVE_SVC_ACKNOWLEDGEMENT;test_host_0;test_ok_0" % now
-        # self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.worker_loop()
         self.show_logs()

@@ -116,13 +116,6 @@ class TestConfig(ShinkenTest):
         self.assertEqual('UP', host.state)
         self.assertEqual('Bob is also happy now!', host.output)
 
-        # Clean the command_file
-        #try:
-        #    os.unlink(self.conf.command_file)
-        #except:
-        #    pass
-
-
         # Now with PAST DATA. We take the router because it was not called from now.
         past = int(time.time() - 30)
         excmd = '[%d] PROCESS_HOST_CHECK_RESULT;test_router_0;2;Bob is not happy|rtt=9999;5;10;0;10000' % past

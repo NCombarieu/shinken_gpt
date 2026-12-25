@@ -29,12 +29,6 @@ from shinken_test import *
 
 class TestDisableActiveChecks(ShinkenTest):
 
-    # Uncomment this is you want to use a specific configuration
-    # for your test
-    #def setUp(self):
-    #    self.setup_with_file('etc/shinken_disable_active_checks.cfg')
-
-
     # We try to disable the actie checks and see if it's really done
     # with a dummy check, so we need to get the same state and output
     def test_disable_active_checks(self):

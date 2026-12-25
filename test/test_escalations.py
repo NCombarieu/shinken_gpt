@@ -95,7 +95,6 @@ class TestEscalations(ShinkenTest):
         # We check if we really notify the level1
         self.assert_any_log_match('SERVICE NOTIFICATION: level1.*;CRITICAL;')
         self.show_and_clear_logs()
-        #self.show_and_clear_actions()
         self.show_actions()
         print(svc.notifications_in_progress)
         for n in svc.notifications_in_progress.values():
@@ -453,8 +452,6 @@ class TestEscalations(ShinkenTest):
         host.checks_in_progress = []
         host.act_depend_of = [] # ignore the router
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0_time_long_notif_interval")
-        # For this specific test, notif interval will be something like 10s
-        #svc.notification_interval = 0.1
 
         svc.checks_in_progress = []
         svc.act_depend_of = [] # no hostchecks on critical checkresults
@@ -474,9 +471,6 @@ class TestEscalations(ShinkenTest):
         tolevel2_time = self.sched.conf.escalations.find_by_name('ToLevel2-shortinterval')
         self.assertIsNot(tolevel2_time, None)
         self.assertIn(tolevel2_time, svc.escalations)
-        #tolevel3_time = self.sched.conf.escalations.find_by_name('ToLevel3-time')
-        #self.assertIsNot(tolevel3_time, None)
-        #self.assertIn(tolevel3_time, svc.escalations)
 
         # Go for the running part!
 
@@ -513,14 +507,6 @@ class TestEscalations(ShinkenTest):
         print("find a way to get the number of the last reaction")
         cnn = svc.current_notification_number
         print("- 1 x BAD repeat -------------------------------------")
-
-        # For the test, we hack the notif value because we do not wan to wait 1 hour!
-        #for n in svc.notifications_in_progress.values():
-            # HOP, we say: it's already 3600 second since the last notif,
-        #    svc.notification_interval = 3600
-            # and we say that there is still 1hour since the notification creation
-            # so it will say the notification time is huge, and so it will escalade
-        #    n.creation_time = n.creation_time - 3600
 
         # Sleep 1min and look how the notification is going, only 6s because we will go in
         # escalation in 5s (5s = interval_length, 1 for escalation time)

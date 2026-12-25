@@ -47,8 +47,6 @@ class TestSchedCleanQueues(ShinkenTest):
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
 
-        #host.__class__.obsess_over = True
-        #host.obsess_over_host = True
         for i in range(1, 1001):
             host.get_obsessive_compulsive_processor_command()
         print("New len", len(host.actions))

@@ -33,10 +33,6 @@ class TestReversedList(ShinkenTest):
 
         reg.all_done_linking(0)
 
-        #for service in self.sched.servicegroups:
-        #    assert(service.servicegroup_name in self.sched.servicegroups.reversed_list.keys())
-        #    assert(service.id == self.sched.servicegroups.reversed_list[service.servicegroup_name])
-
         sg = self.sched.servicegroups.find_by_name('servicegroup_01')
         assert(prev_id != sg.id)
 
