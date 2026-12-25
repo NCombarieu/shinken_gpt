@@ -128,16 +128,6 @@ class Realm(Itemgroup):
                 if not receiver.spare and receiver.manage_sub_realms:
                     self.nb_receivers += 1
 
-    # Return the list of satellites of a certain type
-    # like reactionner -> self.reactionners
-    def get_satellties_by_type(self, type):
-        if hasattr(self, type + 's'):
-            return getattr(self, type + 's')
-        else:
-            logger.debug("[realm] do not have this kind of satellites: %s", type)
-            return []
-
-
     def fill_potential_satellites_by_type(self, sat_type):
         setattr(self, 'potential_%s' % sat_type, [])
         for satellite in getattr(self, sat_type):

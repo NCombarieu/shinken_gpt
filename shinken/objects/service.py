@@ -1166,12 +1166,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                                   % (self.host.get_name(), self.get_name(),
                                      change_ratio, threshold))
 
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the service '%s' on "
-                       "host '%s' because there is not future valid time",
-                       self.get_name(), self.host.get_name())
-
     # Raise a log entry when a downtime begins
     # SERVICE DOWNTIME ALERT: test_host_0;test_ok_0;STARTED;
     # Service has entered a period of scheduled downtime
@@ -1649,11 +1643,6 @@ class Services(Items):
                 cc = getattr(s, prop, None)
                 if cc:
                     cc.late_linkify_with_command(commands)
-
-    # Delete services by ids
-    def delete_services_by_id(self, ids):
-        for id in ids:
-            del self[id]
 
     # Apply implicit inheritance for special properties:
     # contact_groups, notification_interval , notification_period

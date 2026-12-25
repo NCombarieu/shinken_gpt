@@ -198,22 +198,6 @@ class Timeperiod(Item):
             self.unresolved.extend(e for e in tpl.unresolved if get_entry_day(e) not in days)
             templates = tpl.templates + templates
 
-    # Ok timeperiods are a bit different from classic items, because we do not have a real list
-    # of our raw properties, like if we got february 1 - 15 / 3 for example
-    def get_raw_import_values(self):
-        properties = ['timeperiod_name', 'alias', 'use', 'register']
-        r = {}
-        for prop in properties:
-            if hasattr(self, prop):
-                v = getattr(self, prop)
-                r[prop] = v
-        # Now the unresolved one. The only way to get ride of same key things is to put
-        # directly the full value as the key
-        for other in self.unresolved:
-            r[other] = ''
-        return r
-
-
     def is_time_valid(self, t):
         if self.has('exclude'):
             for dr in self.exclude:
@@ -230,10 +214,6 @@ class Timeperiod(Item):
         for dr in self.dateranges:
             mins_incl.append(dr.get_min_from_t(t))
         return min(mins_incl)
-
-    # will give the first time > t which is not valid
-    def get_not_in_min_from_t(self, f):
-        pass
 
     # will look for active/un-active change. And log it
     # [1327392000] TIMEPERIOD TRANSITION: <name>;<from>;<to>

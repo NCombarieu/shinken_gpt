@@ -1202,13 +1202,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                       % (self.get_name(), change_ratio, threshold))
 
 
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the host '%s' "
-                       "because there is not future valid time",
-                       self.get_name())
-
-
     # Raise a log entry when a downtime begins
     # HOST DOWNTIME ALERT: test_host_0;STARTED; Host has entered a period of scheduled downtime
     def raise_enter_downtime_log_entry(self):

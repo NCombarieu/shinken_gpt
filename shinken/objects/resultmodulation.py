@@ -60,21 +60,6 @@ class Resultmodulation(Item):
 
         return return_code
 
-    # We override the pythonize because we have special cases that we do not want
-    # to be do at running
-    def pythonize(self):
-        # First apply Item pythonize
-        super(Resultmodulation, self).pythonize()
-
-        # Then very special cases
-        # Intify the exit_codes_match, and make list
-        self.exit_codes_match = [int(ec) for ec in getattr(self, 'exit_codes_match', [])]
-
-        if hasattr(self, 'exit_code_modulation'):
-            self.exit_code_modulation = int(self.exit_code_modulation)
-        else:
-            self.exit_code_modulation = None
-
 
 class Resultmodulations(Items):
     name_property = "resultmodulation_name"

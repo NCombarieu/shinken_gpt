@@ -484,22 +484,6 @@ Like temporary attributes such as "imported_from", etc.. """
                 self.plus[new_name] = self.get_plus_and_delete(old_name)
 
 
-    # The arbiter is asking us our raw value before all explode or linking
-    def get_raw_import_values(self):
-        r = {}
-        properties = self.__class__.properties.keys()
-        # Register is not by default in the properties
-        if 'register' not in properties:
-            properties.append('register')
-
-        for prop in properties:
-            if hasattr(self, prop):
-                v = getattr(self, prop)
-                # print prop, ":", v
-                r[prop] = v
-        return r
-
-
     def add_downtime(self, downtime):
         self.downtimes.append(downtime)
 
@@ -954,7 +938,6 @@ class Items(object):
             self.items.pop(item.id)
         except KeyError:
             safe_print("ERROR: Internal Issue, this case should not happen %s " % item)
-            pass
 
 
     def index_item(self, item):
@@ -1069,11 +1052,6 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.old_properties_names_to_new()
-
-
-    def pythonize(self):
-        for id in self.items:
-            self.items[id].pythonize()
 
 
     def find_tpl_by_name(self, name):
@@ -1194,19 +1172,6 @@ class Items(object):
     def is_correct(self):
         # we are ok at the beginning. Hope we still ok at the end...
         r = True
-        # Some class do not have twins, because they do not have names
-        # like servicedependencies
-        twins = getattr(self, 'twins', None)
-        if twins is not None:
-            # Ok, look at no twins (it's bad!)
-            for id in twins:
-                i = self.items[id]
-                logger.warning("[items] %s.%s is duplicated from %s",
-                               i.__class__.my_type,
-                               i.get_name(),
-                               getattr(i, 'imported_from', "unknown source"))
-
-
         # Then look if we have some errors in the conf
         # Juts print warnings, but raise errors
         for err in self.configuration_warnings:
