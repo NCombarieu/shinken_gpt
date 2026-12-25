@@ -1,6 +1,9 @@
 """Exercise the real cfg_dir tree shipped to users and the container lab."""
 import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,6 +41,49 @@ def test_shipped_configuration_parses_without_phantom_brokers(config, objects):
     assert [broker["broker_name"] for broker in objects["broker"]] == [["broker-master"]]
     assert all("broker_timeseries" not in module.get("module_type", [])
                for module in objects["module"])
+
+
+def verify(etc, tmp_path):
+    """Exit code of shinken-arbiter -v, and what it complains about."""
+    secret = tmp_path / "secret"
+    secret.write_text("only-for-this-test\n")
+    secret.chmod(0o600)
+    main = etc / "shinken.cfg"
+    main.write_text(re.sub(r"(?m)^modules_dir=.*", "modules_dir=%s" % (ROOT / "modules"),
+                           main.read_text("utf-8")), "utf-8")
+    # -n: with a host_name, the arbiter looks for the one of this machine
+    done = subprocess.run([sys.executable, ROOT / "bin" / "shinken-arbiter", "-v",
+                           "-n", "arbiter-master", "-c", main],
+                          env={**os.environ, "SHINKEN_SHARED_SECRET_FILE": str(secret)},
+                          capture_output=True, text=True, timeout=50, check=False)
+    lines = (done.stdout + done.stderr).splitlines()
+    return done.returncode, [line for line in lines if "INFO" not in line]
+
+
+def test_shipped_configuration_is_accepted_without_warning(tmp_path):
+    etc = shutil.copytree(ETC, tmp_path / "etc")
+    assert verify(etc, tmp_path) == (0, [])
+
+
+def test_commented_examples_are_accepted_without_warning(tmp_path):
+    """All of them at the same time: each one needs what another one defines.
+
+    An example is a whole definition ("#define host {"...), or a directive just after its
+    "#". A text has a space there.
+    """
+    # It adds a module, with a warning, and the secret is the one of the machine
+    not_here = r"command_file=|shared_secret_file="
+    etc = shutil.copytree(ETC, tmp_path / "etc")
+    kinds = set()
+    for path in etc.rglob("*.cfg"):
+        text = path.read_text("utf-8")
+        kinds.update(re.findall(r"(?m)^#define (\w+)", text))
+        text = re.sub(r"(?ms)^#define .*?^#\}", lambda block: re.sub(
+            r"(?m)^#", "", block.group()), text)
+        path.write_text(re.sub(r"(?m)^( *)#(?=\w)(?!%s)" % not_here, r"\1", text), "utf-8")
+    assert verify(etc, tmp_path) == (0, [])
+    assert kinds >= {"host", "service", "servicegroup", "contactgroup", "hostdependency",
+                     "servicedependency", "escalation", "serviceescalation", "module"}
 
 
 def test_shipped_illegal_macro_output_chars_are_the_default_ones(config, objects):

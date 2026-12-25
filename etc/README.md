@@ -44,7 +44,7 @@ dossier, git l'ignore : **ne l'ajoutez jamais à un dépôt**. Voir
 | `shinken.cfg` | Fichier principal lu par l'arbiter : dossiers chargés et paramètres globaux. |
 | `hosts/` | Hôtes supervisés (`define host`). `exemples.cfg` : modèles commentés. |
 | `services/` | Services (`define service`). `exemples.cfg` : modèles commentés. |
-| `hostgroups/`, `servicegroups/`, `contactgroups/` | Groupes. |
+| `hostgroups/`, `servicegroups/`, `contactgroups/` | Groupes. `contactgroups/exemples.cfg` : groupe d'astreinte commenté. |
 | `contacts/` | Personnes notifiées et comptes de consultation. |
 | `templates/` | Modèles (`generic-host`, `generic-service`, `generic-contact`, fréquences de check). |
 | `commands/` | Commandes de check, de notification et de rechargement. |
