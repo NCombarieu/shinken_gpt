@@ -37,7 +37,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `check_host_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des hôtes. |
 | `check_service_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des services. |
 | `cleaning_queues_interval` | entier | `900` | Secondes entre deux nettoyages des files du scheduler, quand un satellite ne vient plus les vider. 0 = jamais. |
-| `command_file` | texte |   | Tube nommé des commandes externes. Si aucun module `named_pipe` n'est déclaré, l'arbiter en ajoute un avec ce chemin. |
+| `command_file` | texte |   | Tube nommé des commandes externes. Si l'arbiter ne charge aucun module `named_pipe`, il en ajoute un avec ce chemin, et deux avertissements. |
 | `conflict_policy` | texte | `loose` | Deux objets du même nom et du même `definition_order` : `loose` garde le dernier lu, avec un avertissement ; `strict` refuse la configuration. |
 | `daemon_enabled` | 0 ou 1 | `1` | 0 = l'arbiter s'arrête aussitôt. |
 | `daemon_thread_pool_size` | entier | `16` | Nombre de requêtes HTTP que l'arbiter sert en même temps. |

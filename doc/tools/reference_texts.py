@@ -722,8 +722,8 @@ CONFIG_DESCRIPTIONS = {
     # external commands
     'check_external_commands': "0 = refuser toutes les commandes externes : Livestatus (donc "
                                "Thruk), tube, receiver. Les résultats passifs en font partie.",
-    'command_file': "Tube nommé des commandes externes. Si aucun module `named_pipe` n'est "
-                    "déclaré, l'arbiter en ajoute un avec ce chemin.",
+    'command_file': "Tube nommé des commandes externes. Si l'arbiter ne charge aucun module "
+                    "`named_pipe`, il en ajoute un avec ce chemin, et deux avertissements.",
     'allow_add_simple_poller': "1 = accepter la commande externe `ADD_SIMPLE_POLLER`, qui ajoute "
                                "un poller. Il reçoit les checks de son realm, mots de passe "
                                "compris.",
