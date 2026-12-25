@@ -155,6 +155,8 @@ done
 copy etc /etc/shinken
 etc=$root/etc/shinken
 rm -r "$etc/README.md"
+# The account of the administrator, when it is built from a tree in use
+rm -f "$etc/notify_by_xmpp.ini"
 rm -rf "$etc/certs" "$etc/ssh_keys"
 mkdir "$etc/certs" "$etc/ssh_keys"
 find "$etc" -type f -exec chmod 644 {} +

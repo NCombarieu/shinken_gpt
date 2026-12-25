@@ -42,6 +42,19 @@ def staged(tmp_path_factory):
     return root
 
 
+def test_the_secrets_of_a_tree_in_use_are_not_packaged(tmp_path, staged):
+    source, root = tmp_path / "source", tmp_path / "staged"
+    shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(
+        ".git", "__pycache__", ".tmp", ".*_cache"))
+    for name in ("shared_secret", "certs/ca.key", "certs/ca.pem", "ssh_keys/id_ed25519",
+                 "notify_by_xmpp.ini"):
+        (source / "etc" / name).write_text("secret")
+    root.mkdir()
+    subprocess.run([source / "packaging/stage.sh", "--root", root, "--without-python",
+                    "--plugins-dir", "/usr/lib64/nagios/plugins"], check=True, timeout=120)
+    assert files_of(root) == files_of(staged)
+
+
 def test_pings_of_the_rpm_run_without_privileges(tmp_path, staged):
     """EPEL lets root and the group nagios only run check_icmp: every host was DOWN."""
     assert "--without-check-icmp" in read("packaging/rpm/shinken.spec")
