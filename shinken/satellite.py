@@ -306,7 +306,6 @@ class BaseSatellite(Daemon):
     def do_stop(self):
         if self.http_daemon and self.interface:
             logger.info("[%s] Stopping all network connections", self.name)
-            self.http_daemon.unregister(self.interface)
         super(BaseSatellite, self).do_stop()
 
 
@@ -761,12 +760,6 @@ class Satellite(BaseSatellite):
             # A already dead worker or in a worker
             except (AttributeError, AssertionError):
                 pass
-        # Close the server socket if it was opened
-        if self.http_daemon:
-            if self.brok_interface:
-                self.http_daemon.unregister(self.brok_interface)
-            if self.scheduler_interface:
-                self.http_daemon.unregister(self.scheduler_interface)
         # And then call our master stop from satellite code
         super(Satellite, self).do_stop()
 

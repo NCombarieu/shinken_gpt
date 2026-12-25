@@ -291,15 +291,6 @@ class Shinken(BaseSatellite):
         self.brokers = {}
 
 
-    def do_stop(self):
-        if self.http_daemon:
-            if self.ibroks:
-                self.http_daemon.unregister(self.ibroks)
-            if self.ichecks:
-                self.http_daemon.unregister(self.ichecks)
-        super(Shinken, self).do_stop()
-
-
     def compensate_system_time_change(self, difference):
         """ Compensate a system time change of difference for all hosts/services/checks/notifs """
         logger.warning("A system time change of %d has been detected. Compensating...", difference)
@@ -501,20 +492,11 @@ class Shinken(BaseSatellite):
         self.do_load_modules()
 
         # give it an interface
-        # But first remove previous interface if exists
-        if self.ichecks is not None:
-            logger.debug("Deconnecting previous Check Interface")
-            self.http_daemon.unregister(self.ichecks)
-        # Now create and connect it
         self.ichecks = IChecks(self.sched)
         self.http_daemon.register(self.ichecks)
         logger.debug("The Scheduler Interface uri is: %s", self.uri)
 
         # Same for Broks
-        if self.ibroks is not None:
-            logger.debug("Deconnecting previous Broks Interface")
-            self.http_daemon.unregister(self.ibroks)
-        # Create and connect it
         self.ibroks = IBroks(self.sched)
         self.http_daemon.register(self.ibroks)
 
@@ -592,7 +574,6 @@ class Shinken(BaseSatellite):
             # self.inject = Injector(self.sched)
             # self.http_daemon.register(self.inject)
 
-            self.http_daemon.unregister(self.interface)
             self.uri = self.http_daemon.uri
             logger.info("[scheduler] General interface is at: %s", self.uri)
             self.do_mainloop()

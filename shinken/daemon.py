@@ -897,12 +897,11 @@ class Daemon(object):
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
-            kept_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
-            # The log files too, the one of --logfile included. The number of a closed one is
+            # The log files, the one of --logfile included. The number of a closed one is
             # given to the next socket, and the rotation at midnight closes this number
-            kept_fds += [handler.stream.fileno()
-                         for handler in logger.handlers + logging.getLogger().handlers
-                         if isinstance(handler, logging.FileHandler)]
+            kept_fds = [handler.stream.fileno()
+                        for handler in logger.handlers + logging.getLogger().handlers
+                        if isinstance(handler, logging.FileHandler)]
             self.daemonize(skip_close_fds=tuple(kept_fds))
         else:
             self.write_pid()

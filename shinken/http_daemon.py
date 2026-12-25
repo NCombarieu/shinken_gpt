@@ -26,7 +26,6 @@ import base64
 import hmac
 import inspect
 import json
-import socket
 import threading
 import time
 import traceback
@@ -175,9 +174,6 @@ class CherootBackend:
             logger.error("Error: the http port cannot be open: %s", traceback.format_exc())
             raise InvalidWorkDir(exc) from exc
 
-    def get_sockets(self):
-        return []
-
     def close_listening_socket(self):
         """Close this process' copy of the listening socket.
 
@@ -279,11 +275,6 @@ class HTTPDaemon:
         logger.debug("HTTP backend initialized: %s", self.srv)
         self.lock = FairLock()
 
-    def get_sockets(self):
-        if self.port == 0 or self.srv is None:
-            return []
-        return self.srv.get_sockets()
-
     def run(self):
         self.srv.run()
 
@@ -293,17 +284,8 @@ class HTTPDaemon:
         The parent daemon is not affected: only the child's file descriptor
         is closed. See :meth:`CherootBackend.close_listening_socket`.
         """
-        srv = self.srv
-        if srv is None:
-            return
-        close = getattr(srv, 'close_listening_socket', None)
-        if close is not None:
-            close()
-        for sock in self.get_sockets():
-            try:
-                sock.close()
-            except OSError:
-                pass
+        if self.srv is not None:
+            self.srv.close_listening_socket()
 
     def authenticate(self, endpoint):
         """Refuse the current request with 401 if it does not carry the secret.
@@ -511,12 +493,6 @@ class HTTPDaemon:
             return "OK"
 
         bottle.route("/", callback=slash)
-
-    def unregister(self, obj):
-        return
-
-    def handleRequests(self, socket_descriptor):
-        self.srv.handle_request()
 
     def shutdown(self):
         if self.srv is not None:
