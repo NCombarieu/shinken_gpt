@@ -305,9 +305,6 @@ class Daemon(object):
         # Flag to know if we need to dump memory or not
         self.need_dump_memory = False
 
-        # Flag to dump objects or not
-        self.need_objects_dump = False
-
         # Last turn of the main loop. The start counts as the loading of a configuration
         self.last_turn = time.monotonic()
         self.loading = True
@@ -464,9 +461,6 @@ class Daemon(object):
             if self.need_dump_memory:
                 self.dump_memory()
                 self.need_dump_memory = False
-            if self.need_objects_dump:
-                logger.debug('Dumping objects')
-                self.need_objects_dump = False
             # Maybe we ask us to die, if so, do it :)
             if self.interrupted:
                 break
@@ -1181,8 +1175,8 @@ class Daemon(object):
         logger.debug("I'm process %d and I received signal %s", os.getpid(), str(sig))
         if sig == signal.SIGUSR1:  # if USR1, ask a memory dump
             self.need_dump_memory = True
-        elif sig == signal.SIGUSR2:  # if USR2, ask objects dump
-            self.need_objects_dump = True
+        elif sig == signal.SIGUSR2:  # only the scheduler dumps its objects
+            logger.info("Received SIGUSR2: this daemon has nothing to dump")
         else:  # Ok, really ask us to die :)
             if not self.interrupted:
                 self.end_of_requests = time.monotonic() + REQUEST_GRACE
