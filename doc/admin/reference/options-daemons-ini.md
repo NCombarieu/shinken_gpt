@@ -23,7 +23,7 @@ La colonne « Fichier livré » est remplie quand les fichiers de `etc/daemons/`
 | `http_allow_unauthenticated` | 0 ou 1 | `0` |   | 1 = répondre aussi aux requêtes sans secret. Seulement le temps d'une migration. |
 | `idontcareaboutsecurity` | 0 ou 1 | `0` |   | 1 = accepter de tourner sous le compte `root`. Refusé sinon. |
 | `log_backup_count` | entier | `5` |   | Nombre d'anciens journaux gardés, un par jour. 0 = tous. |
-| `log_level` | niveau | `WARNING` |   | Messages gardés : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`. |
+| `log_level` | niveau | `WARNING` |   | Messages écrits sur la sortie du daemon : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`. Le fichier journal garde toujours INFO et plus : voir [journaux](../../exploitation/08-logs.md). |
 | `max_queue_size` | entier | `0` | `100000` (`brokerd.ini`) | Nombre d'événements en attente au-delà duquel un module externe bloqué est tué et relancé. 0 = pas de limite. |
 | `modules_dir` | chemin | `/var/lib/shinken/modules` |   | Dossier des modules. |
 | `server_cert` | texte | `/etc/shinken/certs/server.cert` |   | Certificat du daemon. Donner un chemin complet. |

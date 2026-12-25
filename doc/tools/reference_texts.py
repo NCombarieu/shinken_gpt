@@ -158,7 +158,8 @@ for _type in ('hostescalation', 'serviceescalation'):
         contacts='**obligatoire**, ou `contact_groups`',
         contact_groups='**obligatoire**, ou `contacts`')
 for _daemon in ('scheduler', 'poller', 'reactionner', 'broker', 'receiver'):
-    ABSENT[_daemon] = {'use_timezone': '`use_timezone` de shinken.cfg'}
+    ABSENT[_daemon] = {'use_timezone': '`use_timezone` de shinken.cfg',
+                       'realm': 'realm par défaut'}
 
 # Directives that nothing reads, for each type of object. The code accepts them, and may send
 # them to the modules of the broker, but none of the modules of this version uses them.
@@ -226,7 +227,8 @@ DESCRIPTIONS = {
     'host_name:servicedependency': "Hôtes du service maître.",
     'host_name:hostescalation': "Hôtes concernés.",
     'host_name:serviceescalation': "Hôtes du service concerné.",
-    'host_name:hostextinfo': "Hôte complété.",
+    'host_name:hostextinfo': "Hôte complété, un seul : une liste est ignorée, sans "
+                             "avertissement.",
     'host_name:serviceextinfo': "Hôte du service complété.",
     'host_name:arbiter': "Nom de la machine de l'arbiter, comparé à celui du système. Il sert à "
                          "un arbiter pour savoir laquelle des déclarations est la sienne, sauf "
@@ -597,8 +599,9 @@ del DESCRIPTIONS['timeout:daemon'], DESCRIPTIONS['realm:daemon']
 # Directives read as text, before the others: they are not in Config.properties.
 FILE_DIRECTIVES = [
     ('cfg_dir', 'chemin', "Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers "
-                          "compris, dans l'ordre alphabétique. Répétable. Un sous-dossier "
-                          "illisible est ignoré, avec un avertissement."),
+                          "compris, dans l'ordre alphabétique. Répétable : les dossiers sont lus "
+                          "dans l'ordre des lignes. Un sous-dossier illisible est ignoré, avec "
+                          "un avertissement."),
     ('cfg_file', 'chemin', "Fichier chargé. Répétable."),
     ('resource_file', 'chemin', "Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un "
                                 "dossier chargé par `cfg_dir`, comme `resource.d`."),
@@ -626,7 +629,7 @@ CONFIG_DESCRIPTIONS = {
                         "`service_perfdata_command`.",
     'ochp_timeout': "Durée maximale, en secondes, de `ochp_command`.",
     'ocsp_timeout': "Durée maximale, en secondes, de `ocsp_command`.",
-    'max_plugins_output_length': "Taille maximale, en octets, de la sortie gardée d'un plugin.",
+    'max_plugins_output_length': "Taille maximale, en caractères, de la sortie gardée d'un plugin.",
     'execute_service_checks': "0 = aucun check actif de service.",
     'execute_host_checks': "0 = aucun check actif d'hôte.",
     'accept_passive_service_checks': "0 = refuser tous les résultats passifs de services.",
@@ -738,8 +741,9 @@ CONFIG_DESCRIPTIONS = {
     'modules_dir': "Dossier des modules, sur la machine de l'arbiter.",
     'use_local_log': "0 = l'arbiter n'écrit pas de fichier journal.",
     'local_log': "Fichier journal de l'arbiter.",
-    'log_level': "Messages gardés par l'arbiter : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou "
-                 "`CRITICAL`.",
+    'log_level': "Messages écrits par l'arbiter sur sa sortie : `DEBUG`, `INFO`, `WARNING`, "
+                 "`ERROR` ou `CRITICAL`. Son fichier journal garde toujours INFO et plus : voir "
+                 "[journaux](../../exploitation/08-logs.md).",
     'log_backup_count': "Nombre d'anciens journaux gardés, un par jour. 0 = tous.",
     'daemon_thread_pool_size': "Nombre de requêtes HTTP que l'arbiter sert en même temps.",
     'aggressive_memory_management': "1 = rendre régulièrement la mémoire libre au système "
@@ -761,8 +765,8 @@ CONFIG_DESCRIPTIONS = {
     'statsd_host': "Serveur StatsD, joint en IPv4.",
     'statsd_port': "Port UDP du serveur StatsD.",
     'statsd_prefix': "Début du nom des métriques. Ignoré si `statsd_pattern` est rempli.",
-    'statsd_pattern': "Modèle du nom des métriques, avec `{name}` (nom du daemon) et "
-                      "`{metric}`.",
+    'statsd_pattern': "Modèle du nom des métriques, avec `{name}` (nom du daemon), "
+                      "`{service}` (type du daemon) et `{metric}`.",
     'statsd_interval': "Secondes entre deux envois. 1 au minimum.",
     'statsd_types': "Familles envoyées, séparées par des virgules : `system`, `object`, `queue`, "
                     "`perf`. Vide = toutes.",
@@ -851,7 +855,9 @@ INI_DESCRIPTIONS = {
     'idontcareaboutsecurity': "1 = accepter de tourner sous le compte `root`. Refusé sinon.",
     'use_local_log': "0 = pas de fichier journal.",
     'local_log': "Fichier journal.",
-    'log_level': "Messages gardés : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`.",
+    'log_level': "Messages écrits sur la sortie du daemon : `DEBUG`, `INFO`, `WARNING`, "
+                 "`ERROR` ou `CRITICAL`. Le fichier journal garde toujours INFO et plus : voir "
+                 "[journaux](../../exploitation/08-logs.md).",
     'log_backup_count': "Nombre d'anciens journaux gardés, un par jour. 0 = tous.",
     'use_ssl': "1 = écouter en HTTPS. À régler aussi dans la déclaration du daemon. Voir "
                "[sécurité](../../exploitation/09-securite.md).",
