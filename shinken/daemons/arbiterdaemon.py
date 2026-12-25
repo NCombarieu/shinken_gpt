@@ -942,7 +942,7 @@ class Arbiter(Daemon):
             self.terminate_modules()
         self.end_of_last_requests = time.monotonic() + self.LAST_COMMANDS_TIME
         self.get_objects_from_from_queues()
-        # The batch whose answer did not come, then the other commands
+        # With a second try if a scheduler does not answer
         for _ in range(2):
             self.push_external_commands_to_schedulers()
         self.forget_waiting_commands()
