@@ -17,7 +17,8 @@
 
 r"""
 This program transforms a flat dependency file into a json one so it
-can be loaded in hot_dependencies_arbiter module
+can be loaded in hot_dependencies_arbiter module. This module is not shipped
+with this version of Shinken, and nothing else reads the json file.
 
 The input file format is:
   host1 ":" vm1
@@ -27,8 +28,8 @@ The input file format is:
 Spaces around host- and vm-names will be stripped. Void lines and lines
 starting with a `#` will be ignored.
 
-You can now get a live update of your dependency tree in shinken for
-your xen/virtualbox/qemu. All you have to do is finding a way to
+With this module, you can get a live update of your dependency tree in shinken
+for your xen/virtualbox/qemu. All you have to do is finding a way to
 modify this flat file when you do a live migration.
 
 For example, you can use a script like this in your crontab::

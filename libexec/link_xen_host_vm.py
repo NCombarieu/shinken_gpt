@@ -18,6 +18,12 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+"""
+This program uses XenAPI to put host parent-child relations in a JSON file so
+it can be loaded in hot_dependencies_arbiter module. This module is not shipped with
+this version of Shinken, and nothing else reads the JSON file.
+"""
+
 import json
 from shinken.cli_compat import optparse
 import os

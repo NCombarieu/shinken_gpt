@@ -19,7 +19,8 @@
 
 """
 This program uses libvirt to put host parent-child relations in a JSON file so it
-can be loaded in hot_dependencies_arbiter module.
+can be loaded in hot_dependencies_arbiter module. This module is not shipped with
+this version of Shinken, and nothing else reads the JSON file.
 """
 
 import json
