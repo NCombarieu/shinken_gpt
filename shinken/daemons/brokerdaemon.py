@@ -35,7 +35,7 @@ from shinken.brok import Brok
 from shinken.satellite import (
     BaseSatellite, IForArbiter as SatelliteIForArbiter, describe_conf, describe_links, load_objects)
 from shinken.property import PathProp, IntegerProp
-from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
+from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
 from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
