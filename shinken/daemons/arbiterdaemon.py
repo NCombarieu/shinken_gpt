@@ -248,8 +248,6 @@ class Arbiter(Daemon):
         # Rank of the next satellite that is asked for its external commands
         self.next_sat_asked = 0
 
-        self.fifo = None
-
         # Used to work out if we must still be alive or not
         self.must_run = True
         # A spare arbiter takes the lead after this number of master timeouts
@@ -371,12 +369,6 @@ class Arbiter(Daemon):
             for s in tab:
                 b = s.get_initial_status_brok()
                 self.add(b)
-
-
-    # Load the external commander
-    def load_external_command(self, e):
-        self.external_command = e
-        self.fifo = e.open()
 
 
     def get_daemon_links(self, daemon_type):
@@ -996,8 +988,6 @@ class Arbiter(Daemon):
             self.dispatcher.dispatch()
             self.dispatcher.push_host_names()
 
-        suppl_socks = None
-
         # Now create the external commander. It's just here to dispatch
         # the commands to schedulers
         e = ExternalCommandManager(self.conf, 'dispatcher')
@@ -1005,33 +995,9 @@ class Arbiter(Daemon):
         self.external_command = e
 
         logger.debug("Run baby, run...")
-        timeout = 1.0
 
         while self.must_run and not self.interrupted:
-            elapsed, ins, _ = self.handleRequests(timeout, suppl_socks)
-
-            # If FIFO, read external command
-            if ins:
-                now = time.monotonic()
-                ext_cmds = self.external_command.get()
-                if ext_cmds:
-                    for ext_cmd in ext_cmds:
-                        self.external_commands.append(ext_cmd)
-                else:
-                    self.fifo = self.external_command.open()
-                    if self.fifo is not None:
-                        suppl_socks = [self.fifo]
-                    else:
-                        suppl_socks = None
-                elapsed += time.monotonic() - now
-
-            if elapsed or ins:
-                timeout -= elapsed
-                if timeout > 0:  # only continue if we are not over timeout
-                    continue
-
-            # Timeout
-            timeout = 1.0  # reset the timeout value
+            self.handleRequests(1.0)
 
             # Try to see if one of my module is dead, and
             # try to restart previously dead modules :)

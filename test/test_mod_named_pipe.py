@@ -149,6 +149,17 @@ class TestNamedPipe(unittest.TestCase):
                           '[1700000000] ENABLE_NOTIFICATIONS'],
                          [c.cmd_line for c in commands])
 
+    def test_more_than_one_read(self):
+        """A read that is full stops anywhere in a command."""
+        self.module.open()
+        lines = ['[1] ADD_HOST_COMMENT;h1;1;admin;' + 'é' * 200, '[2] ENABLE_NOTIFICATIONS',
+                 '[3] DISABLE_NOTIFICATIONS']
+        for size in (64, 65, 66):
+            with mock.patch.object(pipe_mod, 'READ_SIZE', size):
+                self.write(''.join(line + '\n' for line in lines).encode('utf-8'))
+                self.assertEqual(3, self.module.do_loop_turn(timeout=1))
+            self.assertEqual(lines, [c.cmd_line for c in self.received()])
+
     def test_command_without_newline(self):
         self.module.open()
         self.write(b'[1] ENABLE_NOTIFICATIONS')
