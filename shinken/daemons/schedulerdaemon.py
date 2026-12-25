@@ -54,10 +54,6 @@ class IChecks(Interface):
 They connect here and see if they are still OK with our running_id,
 if not, they must drop their checks """
 
-    # poller or reactionner is asking us our running_id
-    # def get_running_id(self):
-    #    return self.running_id
-
     # A list sent in the URL is a text with commas: a substring test on it would
     # give the checks of the tag "dmz" to a poller tagged "dmz2"
     @staticmethod
@@ -70,7 +66,6 @@ if not, they must drop their checks """
     def get_checks(self, do_checks=False, do_actions=False, poller_tags=['None'],
                    reactionner_tags=['None'], worker_name='none',
                    module_types=['fork'], max_actions=None):
-        # print "We ask us checks"
         do_checks = (do_checks == 'True')
         do_actions = (do_actions == 'True')
         if max_actions is not None:
@@ -83,11 +78,9 @@ if not, they must drop their checks """
         res = self.app.get_to_run_checks(do_checks, do_actions, self._to_list(poller_tags),
                                          self._to_list(reactionner_tags), worker_name,
                                          self._to_list(module_types), max_actions)
-        # print "Sending %d checks" % len(res)
         self.app.nb_checks_send += len(res)
 
         return base64.b64encode(zlib.compress(pickle.dumps(res), 2))
-        # return zlib.compress(pickle.dumps(res), 2)
     get_checks.encode = 'raw'
 
 
@@ -102,8 +95,6 @@ if not, they must drop their checks """
         with self.app.waiting_results_lock:
             self.app.waiting_results.extend(results)
 
-        # for c in results:
-        # self.sched.put_results(c)
         return True
     put_results.method = 'post'
     put_results.need_lock = False
@@ -132,27 +123,21 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
         res = self.app.get_broks(bname, broks_batch)
         # got only one global counter for broks
         self.app.nb_broks_send += len(res)
-        # we do not more have a full broks in queue
-        self.app.brokers[bname]['has_full_broks'] = False
         return base64.b64encode(zlib.compress(pickle.dumps(res), 2))
-        # return zlib.compress(pickle.dumps(res), 2)
     get_broks.encode = 'raw'
 
 
-    # A broker is a new one, if we do not have
-    # a full broks, we clean our broks, and
+    # A broker is a new one, we clean our broks, and
     # fill it with all new values. But it did not have the lines of log
     # that wait here: it was stopped, or its module was
     def fill_initial_broks(self, bname):
         if bname not in self.app.brokers:
             logger.info("A new broker just connected : %s", bname)
-            self.app.brokers[bname] = {'broks': self.app.waiting_logs.pop(bname, []),
-                                       'has_full_broks': False}
+            self.app.brokers[bname] = {'broks': self.app.waiting_logs.pop(bname, [])}
         e = self.app.brokers[bname]
-        if not e['has_full_broks']:
-            e['broks'][:] = only_logs(e['broks'])
-            self.app.limit_broks(e['broks'])
-            self.app.fill_initial_broks(bname, with_logs=True)
+        e['broks'][:] = only_logs(e['broks'])
+        self.app.limit_broks(e['broks'])
+        self.app.fill_initial_broks(bname, with_logs=True)
 
 
 class IStats(Interface):
@@ -257,8 +242,7 @@ class Shinken(BaseSatellite):
     })
 
     # Create the shinken class:
-    # Create a Pyro server (port = arvg 1)
-    # then create the interface for arbiter
+    # Create the interface for arbiter
     # Then, it wait for a first configuration
     def __init__(self, config_file, is_daemon, do_replace, debug, debug_file, profile=''):
 
@@ -276,28 +260,16 @@ class Shinken(BaseSatellite):
 
         self.ichecks = None
         self.ibroks = None
-        self.must_run = True
         # The configuration that the main loop of the scheduler uses
         self.running_conf = None
 
         # Now the interface
         self.uri = None
-        self.uri2 = None
 
         # And possible links for satellites
         # from now only pollers
         self.pollers = {}
         self.reactionners = {}
-        self.brokers = {}
-
-
-    def do_stop(self):
-        if self.http_daemon:
-            if self.ibroks:
-                self.http_daemon.unregister(self.ibroks)
-            if self.ichecks:
-                self.http_daemon.unregister(self.ichecks)
-        super(Shinken, self).do_stop()
 
 
     def compensate_system_time_change(self, difference):
@@ -364,7 +336,6 @@ class Shinken(BaseSatellite):
             self.sched.need_objects_dump = True
         else:  # if not, die :)
             self.sched.die()
-            self.must_run = False
             Daemon.manage_signal(self, sig, frame)
 
 
@@ -440,9 +411,7 @@ class Shinken(BaseSatellite):
         self.new_conf = None
         self.override_conf = override_conf
         self.modules = modules
-        self.satellites = satellites
         self.harakiri_threshold = harakiri_threshold
-        # self.pollers = self.app.pollers
 
         if self.conf.human_timestamp_log:
             logger.set_human_format()
@@ -484,7 +453,6 @@ class Shinken(BaseSatellite):
 
         # First mix conf and override_conf to have our definitive conf
         for prop in self.override_conf:
-            # print "Overriding the property %s with value %s" % (prop, self.override_conf[prop])
             val = self.override_conf[prop]
             setattr(self.conf, prop, val)
 
@@ -501,20 +469,11 @@ class Shinken(BaseSatellite):
         self.do_load_modules()
 
         # give it an interface
-        # But first remove previous interface if exists
-        if self.ichecks is not None:
-            logger.debug("Deconnecting previous Check Interface")
-            self.http_daemon.unregister(self.ichecks)
-        # Now create and connect it
         self.ichecks = IChecks(self.sched)
         self.http_daemon.register(self.ichecks)
         logger.debug("The Scheduler Interface uri is: %s", self.uri)
 
         # Same for Broks
-        if self.ibroks is not None:
-            logger.debug("Deconnecting previous Broks Interface")
-            self.http_daemon.unregister(self.ibroks)
-        # Create and connect it
         self.ibroks = IBroks(self.sched)
         self.http_daemon.register(self.ibroks)
 
@@ -529,14 +488,10 @@ class Shinken(BaseSatellite):
         # We must update our Config dict macro with good value
         # from the config parameters
         self.sched.conf.fill_resource_macros_names_macros()
-        # print "DBG: got macros", self.sched.conf.macros
 
         # Creating the Macroresolver Class & unique instance
         m = MacroResolver()
         m.init(self.conf)
-
-        # self.conf.dump()
-        # self.conf.quick_debug()
 
         # Now create the external commander
         # it's a applyer: it role is not to dispatch commands,
@@ -589,10 +544,6 @@ class Shinken(BaseSatellite):
             self.http_daemon.register(self.interface)
             self.http_daemon.register(self.istats)
 
-            # self.inject = Injector(self.sched)
-            # self.http_daemon.register(self.inject)
-
-            self.http_daemon.unregister(self.interface)
             self.uri = self.http_daemon.uri
             logger.info("[scheduler] General interface is at: %s", self.uri)
             self.do_mainloop()

@@ -143,18 +143,12 @@ class MacroResolver(Borg):
         self.lists_on_demand.append(self.contactgroups)
         self.illegal_macro_output_chars = conf.illegal_macro_output_chars
 
-        # Try cache :)
-        # self.cache = {}
-
 
     # Return all macros of a string, so cut the $
     # And create a dict with it:
     # val: value, not set here
     # type = type of macro, like class one, or ARGN one
     def _get_macros(self, s):
-        # if s in self.cache:
-        #    return self.cache[s]
-
         p = re.compile(r'(\$)')
         elts = p.split(s)
         macros = {}
@@ -165,7 +159,6 @@ class MacroResolver(Borg):
             elif in_macro:
                 macros[elt] = {'val': '', 'type': 'unknown'}
 
-        # self.cache[s] = macros
         if '' in macros:
             del macros['']
         return macros
@@ -181,7 +174,7 @@ class MacroResolver(Borg):
             if isinstance(value, list):
                 return self._get_member_names(value)
             return unicode(value)
-        except AttributeError as exp:
+        except AttributeError:
             # Return no value
             return ''
         except UnicodeError:
@@ -286,7 +279,6 @@ class MacroResolver(Borg):
 
             # We can get out if we do not have macros this loop
             still_got_macros = (len(macros) != 0)
-            # print "Still go macros:", still_got_macros
 
             # Put in the macros the type of macro for all macros
             self._get_type_of_macro(macros, clss)

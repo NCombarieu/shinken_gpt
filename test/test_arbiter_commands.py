@@ -353,7 +353,7 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         calls = []
         turns = iter(range(200))
 
-        def handle_requests(timeout, socks):
+        def handle_requests(timeout):
             turn = next(turns)
             time_hacker.time_warp(1)
             manager = arbiter.external_command
@@ -383,7 +383,7 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         command = mock.Mock(command_line="sleep 0.4; echo end $((1 + 1))")
         turns = iter(range(200))
 
-        def handle_requests(timeout, socks):
+        def handle_requests(timeout):
             time_hacker.time_warp(1)
             if next(turns) == 1:
                 arbiter.external_command.commands = mock.Mock(find_by_name=lambda name: command)

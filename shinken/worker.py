@@ -77,10 +77,7 @@ class Worker(object):
         self._parent_pid = os.getpid()
         # Keep a trace where the worker is launch from (poller or reactionner?)
         self.loaded_into = loaded_into
-        if os.name != 'nt':
-            self.http_daemon = http_daemon
-        else:  # windows forker do not like pickle http/lock
-            self.http_daemon = None
+        self.http_daemon = http_daemon
 
     def _prework(self, real_work, *args):
         """Prepare the forked worker process, then run ``real_work``.
@@ -106,9 +103,6 @@ class Worker(object):
         if hasattr(self._c, 'close'):
             self._c.close()
             self._c.join_thread()
-        if hasattr(self.s, 'close'):
-            self.s.close()
-            self.s.join_thread()
 
     def join(self, timeout=None):
         self._process.join(timeout)
@@ -122,15 +116,12 @@ class Worker(object):
     # Get new checks if less than nb_checks_max
     # If no new checks got and no check in queue,
     # sleep for 1 sec
-    # REF: doc/shinken-action-queues.png (3)
     def get_new_checks(self):
         try:
             while(len(self.checks) < self.processes_by_worker):
-                # print "I", self.id, "wait for a message"
                 msg = self.s.get(block=False)
                 if msg is not None:
                     self.checks.append(msg.get_data())
-                # print "I", self.id, "I've got a message!"
         except Empty:
             if len(self.checks) == 0:
                 time.sleep(1)
@@ -149,7 +140,6 @@ class Worker(object):
 
 
     # Launch checks that are in status
-    # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
         # queue
         now = time.monotonic()
@@ -186,7 +176,6 @@ class Worker(object):
 
     # Check the status of checks
     # if done, return message finished :)
-    # REF: doc/shinken-action-queues.png (5)
     def manage_finished_checks(self):
         to_del = []
         wait_time = 1
@@ -202,7 +191,6 @@ class Worker(object):
             if action.status in ('done', 'timeout'):
                 to_del.append(action)
                 # We answer to the master
-                # msg = Message(id=self.id, type='Result', data=action)
                 try:
                     self.returns_queue.put(action)
                 except IOError as exp:
@@ -224,7 +212,7 @@ class Worker(object):
         try:
             self.do_work(s, returns_queue, c)
         # Catch any exception, try to print it and exit anyway
-        except Exception as exp:
+        except Exception:
             logger.error("Worker '%d' exit with an unmanaged exception : %s",
                          self.id, traceback.format_exc())
             # Ok I die now
@@ -258,12 +246,9 @@ class Worker(object):
             # If we are dying (big problem!) we do not
             # take new jobs, we just finished the current one
             if not self.i_am_dying:
-                # REF: doc/shinken-action-queues.png (3)
                 if self.shortage_start is None:
                     self.get_new_checks()
-                # REF: doc/shinken-action-queues.png (4)
                 self.launch_new_checks()
-            # REF: doc/shinken-action-queues.png (5)
             self.manage_finished_checks()
 
             # Now get order from master

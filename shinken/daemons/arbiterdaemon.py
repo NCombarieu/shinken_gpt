@@ -30,7 +30,6 @@ import time
 import socket
 import stat
 import traceback
-import pickle
 from shinken.safepickle import SafeUnpickler
 import json
 
@@ -238,8 +237,6 @@ class Arbiter(Daemon):
         self.is_master = False
         self.me = None
 
-        self.nb_broks_send = 0
-
         # Now tab for external_commands
         self.external_commands = []
         # Maybe a script always sends the same ones to the two arbiters
@@ -247,8 +244,6 @@ class Arbiter(Daemon):
         self.silent_master_warnings = RateLimiter(period=3600)
         # Rank of the next satellite that is asked for its external commands
         self.next_sat_asked = 0
-
-        self.fifo = None
 
         # Used to work out if we must still be alive or not
         self.must_run = True
@@ -373,20 +368,8 @@ class Arbiter(Daemon):
                 self.add(b)
 
 
-    # Load the external commander
-    def load_external_command(self, e):
-        self.external_command = e
-        self.fifo = e.open()
-
-
-    def get_daemon_links(self, daemon_type):
-        # the attribute name to get these differs for schedulers and arbiters
-        return daemon_type + 's'
-
-
     def load_config_file(self):
         logger.info("Loading configuration")
-        # REF: doc/shinken-conf-dispatching.png (1)
         buf = self.conf.read_config(self.config_files)
         raw_objects = self.conf.read_config_buf(buf)
 
@@ -535,7 +518,6 @@ class Arbiter(Daemon):
         self.conf.clean()
 
         # Even if the conf is not correct: the errors about the realms are found here
-        # REF: doc/shinken-conf-dispatching.png (2)
         logger.info("Cutting the hosts and services into parts")
         self.confs = self.conf.cut_into_parts()
 
@@ -753,7 +735,7 @@ class Arbiter(Daemon):
             self.look_for_early_exit()
             self.do_daemon_init_and_start()
 
-            self.uri_arb = self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.interface)
 
             # What we send can be sent again by the next arbiter
             abandon_requests_if(self.must_abandon_requests)
@@ -767,10 +749,6 @@ class Arbiter(Daemon):
 
             # And go for the main loop
             self.do_mainloop()
-        except SystemExit as exp:
-            # With a 2.4 interpreter the sys.exit() in load_config_file
-            # ends up here and must be handled.
-            sys.exit(exp.code)
         except Exception:
             self.print_unrecoverable(traceback.format_exc())
             raise
@@ -992,11 +970,8 @@ class Arbiter(Daemon):
         # As in the loop below: the master may have spoken during these checks
         if self.must_run:
             self.dispatcher.check_dispatch()
-            # REF: doc/shinken-conf-dispatching.png (3)
             self.dispatcher.dispatch()
             self.dispatcher.push_host_names()
-
-        suppl_socks = None
 
         # Now create the external commander. It's just here to dispatch
         # the commands to schedulers
@@ -1005,33 +980,9 @@ class Arbiter(Daemon):
         self.external_command = e
 
         logger.debug("Run baby, run...")
-        timeout = 1.0
 
         while self.must_run and not self.interrupted:
-            elapsed, ins, _ = self.handleRequests(timeout, suppl_socks)
-
-            # If FIFO, read external command
-            if ins:
-                now = time.monotonic()
-                ext_cmds = self.external_command.get()
-                if ext_cmds:
-                    for ext_cmd in ext_cmds:
-                        self.external_commands.append(ext_cmd)
-                else:
-                    self.fifo = self.external_command.open()
-                    if self.fifo is not None:
-                        suppl_socks = [self.fifo]
-                    else:
-                        suppl_socks = None
-                elapsed += time.monotonic() - now
-
-            if elapsed or ins:
-                timeout -= elapsed
-                if timeout > 0:  # only continue if we are not over timeout
-                    continue
-
-            # Timeout
-            timeout = 1.0  # reset the timeout value
+            self.handleRequests(1.0)
 
             # Try to see if one of my module is dead, and
             # try to restart previously dead modules :)
@@ -1065,7 +1016,6 @@ class Arbiter(Daemon):
                 self.must_run = False
                 break
 
-            # REF: doc/shinken-conf-dispatching.png (3)
             _t = time.time()
             self.dispatcher.dispatch()
             self.dispatcher.push_host_names()
@@ -1086,12 +1036,6 @@ class Arbiter(Daemon):
             # we must give him our broks
             self.push_broks_to_broker()
             self.get_external_commands_from_satellites()
-            # self.get_external_commands_from_receivers()
-            # send_conf_to_schedulers()
-
-            if self.nb_broks_send != 0:
-                logger.debug("Nb Broks send: %d", self.nb_broks_send)
-            self.nb_broks_send = 0
 
             # This request would be abandoned at once: send_last_commands() would wait for its
             # answer, and may have no time left for the commands that it still has to read

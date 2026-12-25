@@ -32,16 +32,12 @@ from io import BytesIO
 import pickle
 import zlib
 import json
+from urllib.parse import urlencode
 
 # Pycurl part
 import pycurl
 
 pycurl.global_init(pycurl.GLOBAL_ALL)
-
-try:
-    from urllib import urlencode
-except ImportError:
-    from urllib.parse import urlencode
 
 from shinken.bin import VERSION
 from shinken.log import logger
@@ -119,15 +115,6 @@ def _progress(*_sizes):
     return 1 if _is_stopping is not None and _is_stopping() else 0
 
 
-class FileReader:
-    def __init__(self, fp):
-        self.fp = fp
-    
-    
-    def read_callback(self, size):
-        return self.fp.read(size)
-
-
 def _share_local_port(fd, purpose):
     """The system can give the port 50000 to one of our connections, that we keep for days: without
     this option Livestatus, for example, cannot listen on its port any more."""
@@ -179,7 +166,6 @@ class HTTPClient(object):
 
         self.get_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
         self.post_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
-        self.put_con = self.__create_con(proxy, strong_ssl, shared_secret, ca_cert)
     
     
     def __create_con(self, proxy, strong_ssl, shared_secret, ca_cert):
@@ -284,14 +270,12 @@ class HTTPClient(object):
     
     # Try to get an URI path
     def post(self, path, args, wait='short'):
-        size = 0
         # Take args, pickle them and then compress the result
         encoded_args = {}
         for (k, v) in args.items():
             encoded_args[k] = base64.b64encode(
                 zlib.compress(pickle.dumps(v), 2)
             ).decode("ascii")
-            size += len(encoded_args[k])
         # Ok go for it!
         
         c = self.post_con
@@ -305,8 +289,6 @@ class HTTPClient(object):
             c.setopt(c.TIMEOUT, self.timeout)
         else:
             c.setopt(c.TIMEOUT, self.data_timeout)
-        # if proxy:
-        #    c.setopt(c.PROXY, proxy)
         c.setopt(c.URL, str(self.uri + path))
         c.setopt(c.VERBOSE, 0)
         # The same bytes are sent in both cases
@@ -318,32 +300,4 @@ class HTTPClient(object):
                 return self.__perform(c).decode("utf-8", "replace")
         # Before pycurl 7.47. The newer ones announce the end of HTTPPOST at each call
         c.setopt(c.HTTPPOST, list(encoded_args.items()))
-        return self.__perform(c).decode("utf-8", "replace")
-    
-    
-    # Try to get an URI path
-    def put(self, path, v, wait='short'):
-        
-        c = self.put_con
-        if isinstance(v, str):
-            v = v.encode("utf-8")
-        filesize = len(v)
-        f = BytesIO(v)
-        
-        c.setopt(pycurl.INFILESIZE, filesize)
-        c.setopt(pycurl.PUT, 1)
-        c.setopt(pycurl.READFUNCTION, FileReader(f).read_callback)
-        
-        # For the TIMEOUT, it will depends if we are waiting for a long query or not
-        # long:data_timeout, like for huge broks receptions
-        # short:timeout, like for just "ok" connection
-        if wait == 'short':
-            c.setopt(c.TIMEOUT, self.timeout)
-        else:
-            c.setopt(c.TIMEOUT, self.data_timeout)
-        # if proxy:
-        #    c.setopt(c.PROXY, proxy)
-        # Pycurl want a list of tuple as args
-        c.setopt(c.URL, str(self.uri + path))
-        c.setopt(c.VERBOSE, 0)
         return self.__perform(c).decode("utf-8", "replace")

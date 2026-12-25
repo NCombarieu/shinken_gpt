@@ -53,37 +53,24 @@ from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, Int
     LogLevelProp, PythonizeError
 from shinken.misc.common import setproctitle
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
-from shinken.profilermgr import profiler
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
 import pickle
 from shinken.imports import ConfigParser
 from shinken.imports import Empty
 
-try:
-    import pwd
-    import grp
-    from pwd import getpwnam
-    from grp import getgrnam, getgrall
+import pwd
+import grp
+from pwd import getpwnam
+from grp import getgrnam
 
-    def get_cur_user():
-        return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_cur_group():
-        return grp.getgrgid(os.getgid()).gr_name
+def get_cur_user():
+    return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_all_groups():
-        return getgrall()
-except ImportError as exp:  # Like in nt system or Android
-    # temporary workaround:
-    def get_cur_user():
-        return "shinken"
 
-    def get_cur_group():
-        return "shinken"
-
-    def get_all_groups():
-        return []
+def get_cur_group():
+    return grp.getgrgid(os.getgid()).gr_name
 
 
 # #########################   DAEMON PART    ###############################
@@ -140,14 +127,6 @@ class Interface(object):
         return self.app.secret_problem()
     secret_problem.need_lock = False
     secret_problem.doc = doc
-
-    doc = 'Profiling data'
-    def profiling_data(self):
-        return profiler.output_stats()
-    profiling_data.need_lock = False
-    profiling_data.doc = doc
-
-
 
     doc = 'Get the state of the daemon: modules, queues, number of objects'
     def get_stats_struct(self):
@@ -303,8 +282,6 @@ class Daemon(object):
         self.secret_file = ''
 
         # Log init
-        # self.log = logger
-        # self.log.load_obj(self)
         logger.load_obj(self)
 
         self.new_conf = None  # used by controller to push conf
@@ -313,9 +290,6 @@ class Daemon(object):
 
         # Flag to know if we need to dump memory or not
         self.need_dump_memory = False
-
-        # Flag to dump objects or not
-        self.need_objects_dump = False
 
         # Last turn of the main loop. The start counts as the loading of a configuration
         self.last_turn = time.monotonic()
@@ -473,9 +447,6 @@ class Daemon(object):
             if self.need_dump_memory:
                 self.dump_memory()
                 self.need_dump_memory = False
-            if self.need_objects_dump:
-                logger.debug('Dumping objects')
-                self.need_objects_dump = False
             # Maybe we ask us to die, if so, do it :)
             if self.interrupted:
                 break
@@ -528,10 +499,9 @@ class Daemon(object):
             os.mkdir(d)
             # And set the user as shinken so the sub-fork can
             # reopen the pid when no more root
-            if os.name != 'nt':
-                uid = self.find_uid_from_name()
-                gid = self.find_gid_from_name()
-                os.chown(d, uid, gid)
+            uid = self.find_uid_from_name()
+            gid = self.find_gid_from_name()
+            os.chown(d, uid, gid)
 
 
     def change_to_workdir(self):
@@ -593,7 +563,7 @@ class Daemon(object):
     # Only on linux: Check for /dev/shm write access
     def check_shm(self):
         shm_path = '/dev/shm'
-        if os.name == 'posix' and os.path.exists(shm_path):
+        if os.path.exists(shm_path):
             # We get the access rights, and we check them
             mode = stat.S_IMODE(os.lstat(shm_path)[stat.ST_MODE])
             if not mode & stat.S_IWUSR or not mode & stat.S_IRUSR:
@@ -613,8 +583,7 @@ class Daemon(object):
             if not os.path.exists(p_dir):
                 self.__create_directory(p_dir)
             self.debug_output.append("Opening pid file: %s" % p)
-            # Windows do not manage the rw+ mode,
-            # so we must open in read mode first, then reopen it write mode...
+            # We read it first, then open it again in write mode, which empties it
             if not write and os.path.exists(p):
                 self.fpid = open(p, 'r+')
             else:  # If it doesn't exist too, we create it as void
@@ -627,12 +596,6 @@ class Daemon(object):
     # do_replace: kill it.
     # Keep in self.fpid the File object to the pidfile. Will be used by writepid.
     def check_parallel_run(self):
-        # TODO: other daemon run on nt
-        if os.name == 'nt':
-            logger.warning("The parallel daemon check is not available on nt")
-            self.__open_pidfile(write=True)
-            return
-
         # First open the pid file in open mode
         self.__open_pidfile()
 
@@ -873,25 +836,16 @@ class Daemon(object):
             try:
                 # Be sure to release the lock so there won't be lock in shutdown phase
                 daemon.lock.release()
-            except Exception as exp:
+            except Exception:
                 pass
             daemon.shutdown()
-        # Some multiprocessing lib got problems with start() that cannot take args
-        # so we must look at it before
-        startargs = inspect.getfullargspec(manager.start)
-        # startargs[0] will be ['self'] if old multiprocessing lib
-        # and ['self', 'initializer', 'initargs'] in newer ones
-        # note: windows do not like pickle http_daemon...
-        if os.name != 'nt' and len(startargs[0]) > 1:
-            manager.start(close_http_daemon, initargs=(self.http_daemon,))
-        else:
-            manager.start()
+        manager.start(close_http_daemon, initargs=(self.http_daemon,))
         return manager
 
 
     # Main "go daemon" mode. Will launch the double fork(), close old file descriptor
     # and such things to have a true DAEMON :D
-    # use_pyro= open the TCP port for communication
+    # use_pyro= open the TCP port for communication (HTTP: the name is older)
     # fake= use for test to do not launch runonly feature, like the stats thread
     def do_daemon_init_and_start(self, use_pyro=True, fake=False):
         self.change_to_workdir()
@@ -906,12 +860,11 @@ class Daemon(object):
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
-            kept_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
-            # The log files too, the one of --logfile included. The number of a closed one is
+            # The log files, the one of --logfile included. The number of a closed one is
             # given to the next socket, and the rotation at midnight closes this number
-            kept_fds += [handler.stream.fileno()
-                         for handler in logger.handlers + logging.getLogger().handlers
-                         if isinstance(handler, logging.FileHandler)]
+            kept_fds = [handler.stream.fileno()
+                        for handler in logger.handlers + logging.getLogger().handlers
+                        if isinstance(handler, logging.FileHandler)]
             self.daemonize(skip_close_fds=tuple(kept_fds))
         else:
             self.write_pid()
@@ -935,10 +888,8 @@ class Daemon(object):
             self.http_thread.daemon = True
             self.http_thread.start()
 
-        # profiler.start()
 
-
-    # TODO: we do not use pyro anymore, change the function name....
+    # Open the port of the HTTP server. The name is from the time of Pyro, that is gone
     def setup_pyro_daemon(self):
         if hasattr(self, 'use_ssl'):  # "common" daemon
             ssl_conf = self
@@ -1067,7 +1018,7 @@ class Daemon(object):
     def find_uid_from_name(self):
         try:
             return getpwnam(self.user)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The user %s is unknown", self.user)
             return None
 
@@ -1075,7 +1026,7 @@ class Daemon(object):
     def find_gid_from_name(self):
         try:
             return getgrnam(self.group)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The group %s is unknown", self.group)
             return None
 
@@ -1084,11 +1035,6 @@ class Daemon(object):
     def change_to_user_group(self, insane=None):
         if insane is None:
             insane = self.idontcareaboutsecurity
-
-        # TODO: change user on nt
-        if os.name == 'nt':
-            logger.warning("You can't change user on this system")
-            return
 
         if (self.user == 'root' or self.group == 'root') and not insane:
             logger.error("You want the application run under the root account?")
@@ -1109,23 +1055,13 @@ class Daemon(object):
             logger.error("uid or gid is none. Exiting")
             sys.exit(2)
 
-        # Maybe the os module got the initgroups function. If so, try to call it.
         # Do this when we are still root
-        if hasattr(os, 'initgroups'):
-            logger.info('Trying to initialize additional groups for the daemon')
-            try:
-                os.initgroups(self.user, gid)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with initgroups (%s)', e.strerror)
-        elif hasattr(os, 'setgroups'):
-            groups = [gid] + \
-                     [group.gr_gid for group in get_all_groups() if self.user in group.gr_mem]
-            try:
-                os.setgroups(groups)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with setgroups (%s)', e.strerror)
+        logger.info('Trying to initialize additional groups for the daemon')
+        try:
+            os.initgroups(self.user, gid)
+        except OSError as e:
+            logger.warning('Cannot call the additional groups setting '
+                           'with initgroups (%s)', e.strerror)
         try:
             # First group, then user :)
             os.setregid(gid, gid)
@@ -1176,25 +1112,22 @@ class Daemon(object):
     # Some paths can be relatives. We must have a full path by taking
     # the config file by reference
     def relative_paths_to_full(self, reference_path):
-        # print "Create relative paths with", reference_path
         properties = self.__class__.properties
         for prop, entry in properties.items():
             if isinstance(entry, ConfigPathProp):
                 path = getattr(self, prop)
                 if not os.path.isabs(path):
                     new_path = os.path.join(reference_path, path)
-                    # print "DBG: changing", entry, "from", path, "to", new_path
                     path = new_path
                 setattr(self, prop, path)
-                # print "Setting %s for %s" % (path, prop)
 
 
     def manage_signal(self, sig, frame):
         logger.debug("I'm process %d and I received signal %s", os.getpid(), str(sig))
         if sig == signal.SIGUSR1:  # if USR1, ask a memory dump
             self.need_dump_memory = True
-        elif sig == signal.SIGUSR2:  # if USR2, ask objects dump
-            self.need_objects_dump = True
+        elif sig == signal.SIGUSR2:  # only the scheduler dumps its objects
+            logger.info("Received SIGUSR2: this daemon has nothing to dump")
         else:  # Ok, really ask us to die :)
             if not self.interrupted:
                 self.end_of_requests = time.monotonic() + REQUEST_GRACE
@@ -1209,16 +1142,8 @@ class Daemon(object):
 
     def set_exit_handler(self):
         func = self.manage_signal
-        if os.name == "nt":
-            try:
-                import win32api
-                win32api.SetConsoleCtrlHandler(func, True)
-            except ImportError:
-                version = ".".join(map(str, sys.version_info[:2]))
-                raise Exception("pywin32 not installed for Python " + version)
-        else:
-            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
-                signal.signal(sig, func)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, func)
 
     def set_proctitle(self):
         setproctitle("shinken-%s" % self.name)
@@ -1258,7 +1183,7 @@ class Daemon(object):
                 os._exit(2)
 
 
-    # Wait up to timeout to handle the pyro daemon requests.
+    # Let the HTTP server handle its requests, up to timeout.
     # If suppl_socks is given it also looks for activity on that list of fd.
     # Returns a 3-tuple:
     # If timeout: first arg is 0, second is [], third is possible system time change value
@@ -1290,10 +1215,6 @@ class Daemon(object):
         tcdiff = self.check_for_system_time_change()
         if len(ins) == 0:  # trivial case: no fd activity:
             return 0, [], tcdiff
-        # HERE WAS THE HTTP, but now it's managed in an other thread
-        # for sock in socks:
-        #    if sock in ins and sock not in suppl_socks:
-        #        ins.remove(sock)
         # Track in elapsed the WHOLE time, even with handling requests
         elapsed = time.monotonic() - before
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?

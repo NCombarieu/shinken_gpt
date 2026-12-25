@@ -215,11 +215,9 @@ class ISchedulers(Interface):
     doc = 'Get the returns of the actions (internal)'
     # A scheduler ask us the action return value
     def get_returns(self, sched_id, push_flavor=None):
-        # print "A scheduler ask me the returns", sched_id
         ret = []
         if self.app.is_my_scheduler(sched_id, push_flavor):
             ret = self.app.get_return_for_passive(int(sched_id))
-        # print "Send mack", len(ret), "returns"
         return pickle.dumps(ret)
     get_returns.encode = 'raw'
     get_returns.doc = doc
@@ -295,7 +293,7 @@ class BaseSatellite(Daemon):
         del self.schedulers[sched_id]
 
 
-    # The arbiter can resent us new conf in the pyro_daemon port.
+    # The arbiter can resent us new conf in the port of the HTTP server.
     # We do not want to loose time about it, so it's not a blocking
     # wait, timeout = 0s
     # If it send us a new conf, we reinit the connections of all schedulers
@@ -306,7 +304,6 @@ class BaseSatellite(Daemon):
     def do_stop(self):
         if self.http_daemon and self.interface:
             logger.info("[%s] Stopping all network connections", self.name)
-            self.http_daemon.unregister(self.interface)
         super(BaseSatellite, self).do_stop()
 
 
@@ -380,10 +377,6 @@ class Satellite(BaseSatellite):
         self.scheduler_interface = ISchedulers(self)
 
         # Just for having these attributes defined here. explicit > implicit ;)
-        self.uri2 = None
-        self.uri3 = None
-        self.s = None
-
         self.returns_queue = None
         self.q_by_mod = {}
 
@@ -503,7 +496,6 @@ class Satellite(BaseSatellite):
         # We tag it as "return wanted", and move it in the wait return queue
         # Stop, if it is "timeout" we need this information later
         # in the scheduler
-        # action.status = 'waitforhomerun'
         self.schedulers[sched_id]['wait_homerun'].append(action)
 
 
@@ -582,7 +574,6 @@ class Satellite(BaseSatellite):
 
 
     # Return the chk to scheduler and clean them
-    # REF: doc/shinken-action-queues.png (6)
     def do_manage_returns(self):
         # For all schedulers, we check for waitforhomerun
         # and we send back results
@@ -669,7 +660,7 @@ class Satellite(BaseSatellite):
         # Must raise with a good message
         except OSError as exp:
             # We look for the "Function not implemented" under Linux
-            if exp.errno == 38 and os.name == 'posix':
+            if exp.errno == 38:
                 logger.critical("Got an exception (%s). If you are under Linux, "
                                 "please check that your /dev/shm directory exists and"
                                 " is read-write.", str(exp))
@@ -761,12 +752,6 @@ class Satellite(BaseSatellite):
             # A already dead worker or in a worker
             except (AttributeError, AssertionError):
                 pass
-        # Close the server socket if it was opened
-        if self.http_daemon:
-            if self.brok_interface:
-                self.http_daemon.unregister(self.brok_interface)
-            if self.scheduler_interface:
-                self.http_daemon.unregister(self.scheduler_interface)
         # And then call our master stop from satellite code
         super(Satellite, self).do_stop()
 
@@ -1014,7 +999,6 @@ class Satellite(BaseSatellite):
 
     # We get new actions from schedulers, we create a Message and we
     # put it in the s queue (from master to slave)
-    # REF: doc/shinken-action-queues.png (1)
     def do_get_new_actions(self):
         # Here are the differences between a
         # poller and a reactionner:
@@ -1064,7 +1048,6 @@ class Satellite(BaseSatellite):
                         continue
                     logger.debug("Ask actions to %d, got %d", sched_id, len(tmp))
                     # We 'tag' them with sched_id and put into queue for workers
-                    # REF: doc/shinken-action-queues.png (2)
                     self.add_actions(tmp, sched_id)
                     count += len(tmp)
                 else:  # no con? make the connection
@@ -1157,7 +1140,7 @@ class Satellite(BaseSatellite):
                 return
             self.setup_new_conf()
 
-        # Now we check if arbiter speak to us in the pyro_daemon.
+        # Now we check if arbiter speak to us in the HTTP server.
         # If so, we listen to it
         # When it push a conf, we reinit connections
         # Sleep in waiting a new conf :)
@@ -1217,7 +1200,6 @@ class Satellite(BaseSatellite):
         if total_q != 0 and wait_ratio < 2 * self.polling_interval:
             logger.debug("I decide to up wait ratio")
             self.wait_ratio.update_load(wait_ratio * 2)
-            # self.wait_ratio.update_load(self.polling_interval)
         else:
             # Go to self.polling_interval on normal run, if wait_ratio
             # was >2*self.polling_interval,
@@ -1249,7 +1231,6 @@ class Satellite(BaseSatellite):
             self.get_new_actions()
 
             # We send all finished checks
-            # REF: doc/shinken-action-queues.png (6)
             self.manage_returns()
 
         # Get objects from our modules that are not worker based
@@ -1273,12 +1254,11 @@ class Satellite(BaseSatellite):
     # schedulers or brokers.
     def do_post_daemon_init(self):
         # And we register them
-        self.uri2 = self.http_daemon.register(self.interface)
-        self.uri3 = self.http_daemon.register(self.brok_interface)
-        self.uri4 = self.http_daemon.register(self.scheduler_interface)
-        self.uri5 = self.http_daemon.register(self.istats)
+        self.http_daemon.register(self.interface)
+        self.http_daemon.register(self.brok_interface)
+        self.http_daemon.register(self.scheduler_interface)
+        self.http_daemon.register(self.istats)
 
-        # self.s = Queue() # Global Master -> Slave
         # We can open the Queue for fork AFTER
         self.q_by_mod['fork'] = {}
 

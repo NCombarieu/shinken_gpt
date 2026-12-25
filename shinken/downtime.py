@@ -237,7 +237,6 @@ class Downtime:
         # TODO: remove it in a future version when every one got upgrade
         if self.extra_comment is not None:
             self.extra_comment.can_be_deleted = True
-            # self.ref.del_comment(self.comment_id)
 
 
     # Fill data with info of item by looking at brok_type

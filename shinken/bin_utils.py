@@ -12,7 +12,7 @@ import cProfile
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 
 from shinken.log import logger
 from shinken.structured_logging import setup_logging

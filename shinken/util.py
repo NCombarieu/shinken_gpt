@@ -25,31 +25,25 @@ import time
 import codecs
 import re
 import copy
+import functools
 import itertools
 import sys
 import os
 import json
 import platform
+import resource
 import traceback
 
-PY3 = sys.version_info >= (3,)
-if PY3:
-    basestring = str
-    unicode = str
-else:
-    basestring = basestring
-    unicode = unicode
-    
-try:
-    import resource
-except ImportError:
-    resource = None
+# No use on Python 3: kept for the third-party modules written for Python 2 and 3
+PY3 = True
+basestring = str
+unicode = str
 
 from shinken.log import logger, BrokHandler
 
 try:
-    stdout_encoding = sys.stdout.encoding
-    safe_stdout = (stdout_encoding == 'UTF-8')
+    # Python 3 says 'utf-8', or what PYTHONIOENCODING holds
+    safe_stdout = str(sys.stdout.encoding).lower() in ('utf-8', 'utf8')
 except Exception as exp:
     logger.error('Encoding detection error= %s', exp)
     safe_stdout = False
@@ -57,23 +51,18 @@ except Exception as exp:
 
 
 def my_sort(lst, cmp_f):
-    if not PY3:
-        lst = sorted(lst, cmp=cmp_f)
-    else:
-        from functools import cmp_to_key
-        lst = sorted(lst, key=cmp_to_key(cmp_f))
-    return lst
+    return sorted(lst, key=functools.cmp_to_key(cmp_f))
 
 # ########## Strings #############
 # Try to print strings, but if there is an utf8 error, go in simple ascii mode
 # (Like if the terminal do not have en_US.UTF8 as LANG for example)
 def safe_print(*args):
-    # Python 3 strings are already unicode: no str/unicode distinction, and
-    # no decode/encode round-trip needed to make them printable.
+    # A character that the output cannot write becomes a '?'
+    encoding = 'utf-8' if safe_stdout else 'ascii'
     l = []
     for e in args:
         if isinstance(e, str):
-            s = e if safe_stdout else e.encode('ascii', 'replace').decode('ascii', 'replace')
+            s = e.encode(encoding, 'replace').decode(encoding)
         else:
             s = str(e)
         l.append(s)
@@ -132,7 +121,7 @@ def jsonify_r(obj):
         try:
             json.dumps(obj)
             return obj
-        except Exception as exp:
+        except Exception:
             return None
     properties = list(cls.properties.keys())
     if hasattr(cls, 'running_properties'):
@@ -152,7 +141,7 @@ def jsonify_r(obj):
                     pass  # The elements cannot be compared: keep the order
             json.dumps(v)
             res[prop] = v
-        except Exception as exp:
+        except Exception:
             if isinstance(v, list):
                 lst = []
                 for _t in v:
@@ -165,9 +154,6 @@ def jsonify_r(obj):
                         continue
                     if t and hasattr(_t, t + '_name'):
                         lst.append(getattr(_t, t + '_name'))
-                    else:
-                        pass
-                        # print "CANNOT MANAGE OBJECT", _t, type(_t), t
                 res[prop] = lst
             else:
                 t = getattr(v.__class__, 'my_type', '')
@@ -179,12 +165,9 @@ def jsonify_r(obj):
                     continue
                 if t and hasattr(v, t + '_name'):
                     res[prop] = getattr(v, t + '_name')
-                # else:
-                #    print "CANNOT MANAGE OBJECT", v, type(v), t
     return res
 
 # ################################## TIME ##################################
-# @memoized
 def get_day(t):
     now = time.localtime(t)
     return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday))
@@ -196,7 +179,6 @@ def get_next_day(t):
     return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday + 1))
 
 
-# @memoized
 def get_sec_from_morning(t):
     t_lt = time.localtime(t)
     h = t_lt.tm_hour
@@ -205,7 +187,6 @@ def get_sec_from_morning(t):
     return h * 3600 + m * 60 + s
 
 
-# @memoized
 def get_start_of_day(year, month_id, day):
     start_time = (year, month_id, day, 00, 00, 00, 0, 0, -1)
     try:
@@ -411,6 +392,7 @@ def alive_then_spare_then_deads(x, y):
 
 
 # -1 is x first, 0 equal, 1 is y first
+# No user in this tree: kept for the third-party modules
 def sort_by_ids(x, y):
     if x.id < y.id:
         return -1
@@ -747,8 +729,6 @@ def get_exclude_match_expr(pattern):
 # ##################### system related utility functions  #####################
 
 def get_memory(who="self"):
-    if resource is None:
-        return 0
     if who == "self":
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     elif who == "children":
@@ -795,7 +775,6 @@ def free_memory():
         logger.debug(traceback.format_exc())
 
 
-# Bytes to unicode
 def die_with_parent(parent_pid, sig=None):
     """Make the calling (child) process die when its parent process dies.
 
@@ -896,9 +875,7 @@ def string_decode(s):
 
 # Bytes to unicode
 def bytes_to_unicode(s):
-    if isinstance(s, str) and not PY3:  # python3 already is unicode in str
-        return s.decode('utf8', 'ignore')
-    if PY3 and isinstance(s, bytes):
+    if isinstance(s, bytes):
         return s.decode('utf8', 'ignore')
     return s
 
@@ -921,11 +898,12 @@ def decode_command_output(data):
 
 
 # Unicode to bytes
+# No user in this tree: kept for the third-party modules
 def string_encode(s):
     return unicode_to_bytes(s)
 
 
 def unicode_to_bytes(s):
-    if isinstance(s, str) and PY3:
+    if isinstance(s, str):
         return s.encode('utf8', 'ignore')
     return s

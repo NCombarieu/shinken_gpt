@@ -35,12 +35,11 @@ from shinken.brok import Brok
 from shinken.satellite import (
     BaseSatellite, IForArbiter as SatelliteIForArbiter, describe_conf, describe_links, load_objects)
 from shinken.property import PathProp, IntegerProp
-from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
+from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
-from shinken.external_command import ExternalCommand
 from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
-from shinken.daemon import Daemon, Interface
+from shinken.daemon import Interface
 
 
 class IForArbiter(SatelliteIForArbiter):
@@ -82,7 +81,7 @@ class IStats(Interface):
         for inst in insts:
             try:
                 res.append({'module_name': inst.get_name(), 'queue_size': inst.to_q.qsize()})
-            except Exception as exp:
+            except Exception:
                 res.append({'module_name': inst.get_name(), 'queue_size': 0})
 
         return res
@@ -165,7 +164,7 @@ class Broker(BaseSatellite):
             self.broks_internal_raised.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command '%s'", str(ExternalCommand.__dict__))
+            logger.debug("Enqueuing an external command '%s'", getattr(elt, 'cmd_line', elt))
             # The arbiter takes them without the global lock
             with self.external_commands_lock:
                 self.external_commands.append(elt)
@@ -200,18 +199,6 @@ class Broker(BaseSatellite):
                 logger.error(data['trace'])
 
                 # The module death will be looked for elsewhere and restarted.
-
-
-    # Called by the arbiter to collect external commands raised by our
-    # modules (livestatus COMMAND queries, for example). Poller/Reactionner
-    # get this for free from Satellite/BaseSatellite; the broker has its own
-    # class hierarchy and never had it, so those commands (force check,
-    # acknowledge, downtime...) were accepted by modules but silently went
-    # nowhere.
-    def get_external_commands(self):
-        res = self.external_commands
-        self.external_commands = []
-        return res
 
 
     # Get the good tabs for links by the kind. If unknown, return None
@@ -272,9 +259,7 @@ class Broker(BaseSatellite):
         # Ok, we can now update it
         links[id]['last_connection'] = time.monotonic()
 
-        # DBG: print "Init connection with", links[id]['uri']
         running_id = links[id]['running_id']
-        # DBG: print "Running id before connection", running_id
         uri = links[id]['uri']
         try:
             con = links[id]['con'] = HTTPClient(uri=uri,
@@ -328,7 +313,6 @@ class Broker(BaseSatellite):
 
     # Get a brok. Our role is to put it in the modules
     # DO NOT CHANGE data of b!!!
-    # REF: doc/broker-modules.png (4-5)
     def manage_brok(self, b):
         # Call all modules if they catch the call
         for mod in self.modules_manager.get_internal_instances():
@@ -414,7 +398,6 @@ class Broker(BaseSatellite):
 
 
     # We get new broks from schedulers
-    # REF: doc/broker-modules.png (2)
     def get_new_broks(self, type='scheduler'):
         # Get the good links tab for looping..
         links = self.get_links_from_type(type)
@@ -553,9 +536,6 @@ class Broker(BaseSatellite):
                           statsd_pattern=self.statsd_pattern)
 
         logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
-        # If we've got something in the schedulers, we do not
-        # want it anymore
-        # self.schedulers.clear()
         for sched_id in conf['schedulers']:
             # Must look if we already have it to do not overdie our broks
             already_got = False
@@ -703,13 +683,7 @@ class Broker(BaseSatellite):
         loop_time = time.monotonic()
         with self.broks_lock:
             nb_broks = len(self.broks)
-            nb_external_broks = len(self.external_module_broks)
         logger.debug("[Broks] Begin Loop: managing queue broks [%d]" % nb_broks)
-
-        self.broks_done = 0
-        # FIXME: Does it come from a structure only known from enterprise ?
-        # for mod in self.modules_manager.get_internal_instances():
-        #     self.local_module_stats[mod.get_name()] = 0
 
         # Dump modules Queues size
         external_modules = [
@@ -740,7 +714,7 @@ class Broker(BaseSatellite):
                 return
             self.setup_new_conf()
 
-        # Now we check if arbiter speak to us in the pyro_daemon.
+        # Now we check if arbiter speak to us in the HTTP server.
         # If so, we listen for it
         # When it pushes conf to us, we reinit connections
         self.watch_for_new_conf(0.0)
@@ -774,7 +748,6 @@ class Broker(BaseSatellite):
             self.external_module_broks = deque()
 
         # and for external queues
-        # REF: doc/broker-modules.png (3)
         # We put to external queues broks that was not already send
         t0 = time.time()
         # We are sending broks as a big list, more efficient than one by one
@@ -818,7 +791,6 @@ class Broker(BaseSatellite):
                 break
 
             # Ok, we can get the brok, and doing something with it
-            # REF: doc/broker-modules.png (4-5)
             # We un serialize the brok before consume it
             b.prepare()
             _t = time.time()
@@ -834,8 +806,6 @@ class Broker(BaseSatellite):
 
         # Say to modules it's a new tick :)
         self.hook_point('tick')
-
-        logger.debug('[stats] broks done this loop %d/%d' % (self.broks_done, nb_broks))
 
         time.sleep(max(0.01, min(1.0, 1.0 - (time.monotonic() - loop_time))))
         # Checks if memory consumption did not exceed allowed thresold
@@ -861,10 +831,8 @@ class Broker(BaseSatellite):
             abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
 
             #  We wait for initial conf
             self.wait_for_initial_conf()
@@ -874,7 +842,6 @@ class Broker(BaseSatellite):
             self.setup_new_conf()
 
             # Do the modules part, we have our modules in self.modules
-            # REF: doc/broker-modules.png (1)
             self.hook_point('load_retention')
 
             # Now the main loop

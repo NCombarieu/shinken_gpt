@@ -26,7 +26,6 @@ import errno
 import os
 import time
 import shlex
-import sys
 import subprocess
 import signal
 
@@ -282,85 +281,60 @@ class __Action(object):
         return False
 
 
-if os.name != 'nt':
-    class Action(__Action):
-        def execute__(self, force_shell=False):
-            force_shell |= self.got_shell_characters()
-            self.command = bytes_to_unicode(self.command)
-            if force_shell:
-                cmd = self.command
-            else:
-                try:
-                    cmd = shlex.split(self.command)
-                except ValueError as exp:
-                    self.abort('Not a valid shell command: %s' % exp)
-                    return
-                if not cmd:
-                    self.abort('The command is empty')
-                    return
-            try:
-                # The environment is not kept on the action: it would go back to
-                # the scheduler with the result, with the secrets of the daemon
-                self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                close_fds=True, shell=force_shell,
-                                                env=self.get_local_environnement(),
-                                                start_new_session=True)
-                self._start_output_collector()
-            except OSError as exp:
-                if exp.errno == errno.ENOEXEC and not force_shell:
-                    # A script without a shebang: a shell can run it
-                    return self.execute__(True)
-                if exp.errno in SHORTAGES:
-                    logger.debug("Cannot launch the command of the action %s now: %s",
-                                 self.id, exp)
-                    self.abort(str(exp))
-                    return 'shortage'
-                # The error gives the name of the program. The arguments can be
-                # passwords: not for everybody who reads the logs
-                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
-                logger.debug("The command of the action %s is: %s", self.id, self.command)
-                # Not launched is a problem, but 2 means "in maintenance" for a maintenance
-                # check: nobody would be notified any more
-                is_maintenance = getattr(self, 'check_variant', 'state') == 'maintenance'
-                self.abort(str(exp), exit_status=3 if is_maintenance else 2)
-            except ValueError as exp:
-                # NUL byte or lone surrogate in the command or its environment
-                logger.error("Fail launching the command of the action %s: %s", self.id, exp)
-                self.abort('Not a valid command: %s' % exp)
-
-        def kill__(self):
-            """Kill the process group. Return False if we have no right to do it."""
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError as exp:
-                # The command switched to another user (sudo, setuid plugin)
-                logger.warning("Cannot kill the command of the action %s after its timeout, "
-                               "it runs as another user: %s", self.id, exp)
-                return False
-            return True
-else:
-    import ctypes
-    TerminateProcess = ctypes.windll.kernel32.TerminateProcess
-
-    class Action(__Action):
-        def execute__(self):
-            self.command = bytes_to_unicode(self.command)
+class Action(__Action):
+    def execute__(self, force_shell=False):
+        force_shell |= self.got_shell_characters()
+        self.command = bytes_to_unicode(self.command)
+        if force_shell:
+            cmd = self.command
+        else:
             try:
                 cmd = shlex.split(self.command)
             except ValueError as exp:
                 self.abort('Not a valid shell command: %s' % exp)
                 return
-            try:
-                self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                env=self.get_local_environnement(), shell=True)
-                self._start_output_collector()
-            except OSError as exp:
-                logger.info("Fail launching the command of the action %s: %s", self.id, exp)
-                self.status = 'timeout'
-                self.execution_time = self._elapsed_execution_time()
+            if not cmd:
+                self.abort('The command is empty')
+                return
+        try:
+            # The environment is not kept on the action: it would go back to
+            # the scheduler with the result, with the secrets of the daemon
+            self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                            close_fds=True, shell=force_shell,
+                                            env=self.get_local_environnement(),
+                                            start_new_session=True)
+            self._start_output_collector()
+        except OSError as exp:
+            if exp.errno == errno.ENOEXEC and not force_shell:
+                # A script without a shebang: a shell can run it
+                return self.execute__(True)
+            if exp.errno in SHORTAGES:
+                logger.debug("Cannot launch the command of the action %s now: %s",
+                             self.id, exp)
+                self.abort(str(exp))
+                return 'shortage'
+            # The error gives the name of the program. The arguments can be
+            # passwords: not for everybody who reads the logs
+            logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+            logger.debug("The command of the action %s is: %s", self.id, self.command)
+            # Not launched is a problem, but 2 means "in maintenance" for a maintenance
+            # check: nobody would be notified any more
+            is_maintenance = getattr(self, 'check_variant', 'state') == 'maintenance'
+            self.abort(str(exp), exit_status=3 if is_maintenance else 2)
+        except ValueError as exp:
+            # NUL byte or lone surrogate in the command or its environment
+            logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+            self.abort('Not a valid command: %s' % exp)
 
-        def kill__(self):
-            TerminateProcess(int(self.process._handle), -1)
-            return True
+    def kill__(self):
+        """Kill the process group. Return False if we have no right to do it."""
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exp:
+            # The command switched to another user (sudo, setuid plugin)
+            logger.warning("Cannot kill the command of the action %s after its timeout, "
+                           "it runs as another user: %s", self.id, exp)
+            return False
+        return True

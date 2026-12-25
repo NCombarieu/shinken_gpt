@@ -43,7 +43,6 @@ from shinken.objects.pollerlink import PollerLink, PollerLinks
 from shinken.objects.brokerlink import BrokerLink, BrokerLinks
 from shinken.objects.receiverlink import ReceiverLink, ReceiverLinks
 from shinken.misc.reloadwatch import ReloadWatch
-from shinken.util import safe_print
 from shinken.message import Message
 from shinken.log import logger
 
@@ -359,7 +358,6 @@ class Regenerator(object):
 
         # Now link HOSTS with hostgroups, and commands
         for h in inp_hosts:
-            # print "Linking %s groups %s" % (h.get_name(), h.hostgroups)
             new_hostgroups = []
             for hgname in h.hostgroups.split(','):
                 hgname = hgname.strip()
@@ -656,7 +654,6 @@ class Regenerator(object):
     # Get a new host. Add in in in progress tab
     def manage_initial_host_status_brok(self, b):
         data = b.data
-        hname = data['host_name']
         inst_id = data['instance_id']
 
         # Try to get the inp progress Hosts
@@ -665,7 +662,6 @@ class Regenerator(object):
         except Exception as exp:  # not good. we will cry in theprogram update
             logger.error("[Regen] host_check_result:: Not good!  %s" % exp)
             return
-        # logger.debug("Creating a host: %s in instance %d" % (hname, inst_id))
 
         h = Host({})
         self.update_element(h, data)
@@ -707,8 +703,6 @@ class Regenerator(object):
 
     def manage_initial_service_status_brok(self, b):
         data = b.data
-        hname = data['host_name']
-        sdesc = data['service_description']
         inst_id = data['instance_id']
 
         # Try to get the inp progress Hosts
@@ -717,7 +711,6 @@ class Regenerator(object):
         except Exception as exp:  # not good. we will cry in theprogram update
             logger.error("[Regen] host_check_result  Not good!  %s" % exp)
             return
-        # logger.debug("Creating a service: %s/%s in instance %d" % (hname, sdesc, inst_id))
 
         s = Service({})
         self.update_element(s, data)
@@ -828,15 +821,12 @@ class Regenerator(object):
     # if not: create it and declare it in our main commands
     def manage_initial_timeperiod_status_brok(self, b):
         data = b.data
-        # print "Creating timeperiod", data
         tpname = data['timeperiod_name']
 
         tp = self.timeperiods.find_by_name(tpname)
         if tp:
-            # print "Already existing timeperiod", tpname
             self.update_shared_element(tp, data)
         else:
-            # print "Creating Timeperiod:", tpname
             tp = Timeperiod({})
             self.update_shared_element(tp, data)
             self.timeperiods.add_item(tp)
@@ -851,10 +841,8 @@ class Regenerator(object):
 
         c = self.commands.find_by_name(cname)
         if c:
-            # print "Already existing command", cname, "updating it"
             self.update_shared_element(c, data)
         else:
-            # print "Creating a new command", cname
             c = Command({})
             self.update_shared_element(c, data)
             self.commands.add_item(c)
@@ -894,7 +882,6 @@ class Regenerator(object):
 
         self.update_element(broker, data)
 
-        # print "CMD:", c
         self.brokers[broker_name] = broker
 
 
@@ -1128,7 +1115,6 @@ class Regenerator(object):
         try:
             s = self.schedulers[scheduler_name]
             self.update_element(s, data)
-            # print "S:", s
         except Exception:
             pass
 

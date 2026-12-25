@@ -37,7 +37,7 @@ from multiprocessing import active_children
 from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
-from shinken.external_command import ExternalCommand, ExternalCommandManager
+from shinken.external_command import ExternalCommandManager
 from shinken.http_client import (HTTPExceptions, HTTPNobodyThere, HTTPNotReady,
                                  HTTPSecretRefused, abandon_requests_if)
 from shinken.daemon import Interface
@@ -92,13 +92,6 @@ class Receiver(Satellite):
         super(Receiver, self).__init__(
             'receiver', config_file, is_daemon, do_replace, debug, debug_file)
 
-        # Our arbiters
-        self.arbiters = {}
-
-        # Our pollers and reactionners
-        self.pollers = {}
-        self.reactionners = {}
-
         # Modules are load one time
         self.have_modules = False
 
@@ -142,7 +135,7 @@ class Receiver(Satellite):
             self.broks.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command: %s", str(ExternalCommand.__dict__))
+            logger.debug("Enqueuing an external command: %s", getattr(elt, 'cmd_line', elt))
             self.unprocessed_external_commands.append(elt)
 
 
@@ -172,25 +165,6 @@ class Receiver(Satellite):
         if i not in self.schedulers or not self.knows_hosts_of(i):
             return None
         return self.schedulers[i]
-
-
-    # Get a brok. Our role is to put it in the modules
-    # THEY MUST DO NOT CHANGE data of b!!!
-    # REF: doc/receiver-modules.png (4-5)
-    def manage_brok(self, b):
-        to_del = []
-        # Call all modules if they catch the call
-        for mod in self.modules_manager.get_internal_instances():
-            try:
-                mod.manage_brok(b)
-            except Exception as exp:
-                logger.warning("The mod %s raise an exception: %s, I kill it",
-                               mod.get_name(), str(exp))
-                logger.warning("Exception type: %s", type(exp))
-                logger.warning("Back trace of this kill: %s", traceback.format_exc())
-                to_del.append(mod)
-        # Now remove mod that raise an exception
-        self.modules_manager.clear_instances(to_del)
 
 
     # We have no worker, so no result
@@ -426,7 +400,7 @@ class Receiver(Satellite):
         # Begin to clean modules
         self.check_and_del_zombie_modules()
 
-        # Now we check if arbiter speak to us in the pyro_daemon.
+        # Now we check if arbiter speak to us in the HTTP server.
         # If so, we listen for it
         # When it push us conf, we reinit connections
         self.watch_for_new_conf(0.0)
@@ -442,9 +416,7 @@ class Receiver(Satellite):
 
         self.push_external_commands_to_schedulers()
 
-        # print "watch new conf 1: begin", len(self.broks)
         self.watch_for_new_conf(1.0)
-        # print "get enw broks watch new conf 1: end", len(self.broks)
 
         # Checks if memory consumption did not exceed allowed thresold
         self.check_memory_usage()
@@ -471,16 +443,8 @@ class Receiver(Satellite):
 
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
-
-            # Register ibroks
-            if self.ibroks is not None:
-                logger.debug("Deconnecting previous Broks Interface")
-                self.http_daemon.unregister(self.ibroks)
-            # Create and connect it
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
             self.http_daemon.register(self.ibroks)
 
             #  We wait for initial conf
@@ -493,9 +457,6 @@ class Receiver(Satellite):
             self.do_load_modules()
             # and start external modules too
             self.modules_manager.start_external_instances()
-
-            # Do the modules part, we have our modules in self.modules
-            # REF: doc/receiver-modules.png (1)
 
             # Now the main loop
             self.do_mainloop()

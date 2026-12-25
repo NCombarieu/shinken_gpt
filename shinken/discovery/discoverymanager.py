@@ -29,13 +29,6 @@ import sys
 import os
 import re
 import time
-import random
-# Always initialize random...
-random.seed(time.time())
-try:
-    import uuid
-except ImportError:
-    uuid = None
 
 try:
     from pymongo import MongoClient
@@ -48,13 +41,6 @@ from shinken.objects.config import Config
 from shinken.macroresolver import MacroResolver
 from shinken.modulesmanager import ModulesManager
 
-
-
-def get_uuid(self):
-    if uuid:
-        return uuid.uuid1().hex
-    # Ok for old python like 2.4, we will lie here :)
-    return int(random.random() * sys.maxsize)
 
 
 # Look if the name is a IPV4 address or not
@@ -161,8 +147,8 @@ class DiscoveredHost(object):
         'HOSTNAME':          'name',
     }
 
-    def __init__(self, name, rules, runners, merge=False, first_level_only=False,
-                 strip_fqdn=True, runners_timeout=3600):
+    def __init__(self, name, rules, runners, merge=False, strip_fqdn=True,
+                 runners_timeout=3600):
         self.name = name
         self.data = {}
         # The names of the hosts of the configuration, known at the end
@@ -178,7 +164,6 @@ class DiscoveredHost(object):
         self.properties = {}
         self.matching_datas = {}
         self.customs = {}
-        self.first_level_only = first_level_only
         self.strip_fqdn = strip_fqdn
         self.runners_timeout = runners_timeout
 
@@ -226,9 +211,6 @@ class DiscoveredHost(object):
 
     def get_to_run(self):
         self.in_progress_runners = []
-
-        if self.first_level_only:
-            return
 
         for r in self.runners:
             # If we already launched it, we don't want it :)
@@ -303,11 +285,9 @@ class DiscoveredHost(object):
             all_ok = True
             for r in self.in_progress_runners:
                 if not r.is_finished():
-                    # print "Check finished of", r.get_name()
                     r.check_finished()
                 b = r.is_finished()
                 if not b:
-                    # print r.get_name(), "is not finished"
                     all_ok = False
             time.sleep(0.1)
 
@@ -332,51 +312,43 @@ class DiscoveredHost(object):
 
 class DiscoveryManager:
     def __init__(self, path, macros, overwrite, runners, output_dir=None,
-                 dbmod='', db_direct_insert=False, only_new_hosts=False,
-                 backend=None, modules_path='', merge=False, conf=None, first_level_only=False):
+                 dbmod='', backend=None, modules_path='', merge=False):
         # i am arbiter-like
         self.log = logger
         self.overwrite = overwrite
         self.runners = runners
         self.output_dir = output_dir
         self.dbmod = dbmod
-        self.db_direct_insert = db_direct_insert
-        self.only_new_hosts = only_new_hosts
         self.log.load_obj(self)
         self.merge = merge
         self.config_files = [path]
         # For specific backend, to override the classic file/db behavior
         self.backend = backend
         self.modules_path = modules_path
-        self.first_level_only = first_level_only
 
-        if not conf:
-            self.conf = Config()
+        self.conf = Config()
 
+        buf = self.conf.read_config(self.config_files)
 
-            buf = self.conf.read_config(self.config_files)
+        # Add macros on the end of the buf so they will
+        # overwrite the resource.cfg ones
+        for (m, v) in macros:
+            buf += '\n$%s$=%s\n' % (m, v)
 
-            # Add macros on the end of the buf so they will
-            # overwrite the resource.cfg ones
-            for (m, v) in macros:
-                buf += '\n$%s$=%s\n' % (m, v)
-
-            raw_objects = self.conf.read_config_buf(buf)
-            self.conf.create_objects_for_type(raw_objects, 'arbiter')
-            self.conf.create_objects_for_type(raw_objects, 'module')
-            self.conf.early_arbiter_linking()
-            self.conf.create_objects(raw_objects)
-            self.conf.linkify_templates()
-            self.conf.apply_inheritance()
-            self.conf.explode()
-            self.conf.apply_implicit_inheritance()
-            self.conf.fill_default()
-            self.conf.remove_templates()
-            self.conf.linkify()
-            self.conf.apply_dependencies()
-            self.conf.is_correct()
-        else:
-            self.conf = conf
+        raw_objects = self.conf.read_config_buf(buf)
+        self.conf.create_objects_for_type(raw_objects, 'arbiter')
+        self.conf.create_objects_for_type(raw_objects, 'module')
+        self.conf.early_arbiter_linking()
+        self.conf.create_objects(raw_objects)
+        self.conf.linkify_templates()
+        self.conf.apply_inheritance()
+        self.conf.explode()
+        self.conf.apply_implicit_inheritance()
+        self.conf.fill_default()
+        self.conf.remove_templates()
+        self.conf.linkify()
+        self.conf.apply_dependencies()
+        self.conf.is_correct()
 
         self.discoveryrules = self.conf.discoveryrules
         self.discoveryruns = self.conf.discoveryruns
@@ -386,8 +358,6 @@ class DiscoveryManager:
 
         # Hash = name, and in it (key, value)
         self.disco_data = {}
-        # Hash = name, and in it rules that apply
-        self.disco_matches = {}
 
         self.init_database()
         self.init_backend()
@@ -482,7 +452,6 @@ class DiscoveryManager:
                                                        self.discoveryrules,
                                                        self.discoveryruns,
                                                        merge=self.merge,
-                                                       first_level_only=self.first_level_only,
                                                        strip_fqdn=self.conf.strip_idname_fqdn,
                                                        runners_timeout=self.conf.runners_timeout)
 
@@ -501,9 +470,6 @@ class DiscoveryManager:
                     continue
                 if r.is_matching_disco_datas(dh.data):
                     dh.matched_rules.append(r)
-                    if name not in self.disco_matches:
-                        self.disco_matches[name] = []
-                    self.disco_matches[name].append(r)
                     print("Generating", name, r.writing_properties)
             dh.update_properties()
 
@@ -515,11 +481,9 @@ class DiscoveryManager:
         if '*' in self.runners:
             return True
 
-        # print self.runners
         # If we match the name, ok
         for r in self.runners:
             r_name = r.strip()
-            # print "Look", r_name, name
             if r_name == name:
                 return True
 
@@ -549,17 +513,6 @@ class DiscoveryManager:
     def wait_for_runners_ends(self):
         all_ok = False
         while not all_ok:
-            '''
-            all_ok = True
-            for r in self.allowed_runners():
-                if not r.is_finished():
-                    #print "Check finished of", r.get_name()
-                    r.check_finished()
-                b = r.is_finished()
-                if not b:
-                    #print r.get_name(), "is not finished"
-                    all_ok = False
-            '''
             all_ok = self.is_all_ok()
             time.sleep(0.1)
 
@@ -568,11 +521,9 @@ class DiscoveryManager:
         all_ok = True
         for r in self.allowed_runners():
             if not r.is_finished():
-                # print "Check finished of", r.get_name()
                 r.check_finished()
             b = r.is_finished()
             if not b:
-                # print r.get_name(), "is not finished"
                 all_ok = False
         return all_ok
 
@@ -694,8 +645,6 @@ class DiscoveryManager:
                         srv_rules[desc] = []
                     srv_rules[desc].append(r)
 
-        # print "Generate services for", host
-        # print srv_rules
         for (desc, rules) in srv_rules.items():
             d = {'service_description': desc, 'host_name': host}
             apply_rules(d, rules)
@@ -746,25 +695,11 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the database
     def write_host_config_to_db(self, host, d):
-        table = None
-        # Maybe we directly insert/enable the hosts,
-        # or in the SkonfUI we want to go with an intermediate
-        # table to select/enable only some
-        if self.db_direct_insert:
-            table = self.db.hosts
-        else:
-            table = self.db.discovered_hosts
+        table = self.db.discovered_hosts
         exists = table.count_documents({'host_name': host}) > 0
         if exists and not self.overwrite:
             print("The host '%s' already exists in the database table %s" % (host, table))
             return
-
-        # It can be the same check if db_direct_insert but whatever
-        if self.only_new_hosts:
-            for t in [self.db.hosts, self.db.discovered_hosts]:
-                if t.count_documents({'_id': host}) > 0:
-                    print("This is not a new host on", self.db.hosts)
-                    return
 
         print("Saving in database", d)
         d['_id'] = host

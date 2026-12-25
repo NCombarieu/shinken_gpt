@@ -16,7 +16,6 @@ from livestatus.livestatus_counters import LiveStatusCounters
 from shinken import daemon as daemon_module
 from shinken.brok import Brok
 from shinken.check import Check
-from shinken.daemons.arbiterdaemon import Arbiter
 from shinken.daemons.pollerdaemon import Poller
 from shinken.http_client import HTTPException
 from shinken.load import Load
@@ -216,36 +215,6 @@ def test_turn_of_a_broker_with_slow_modules(clock):
     broker.do_loop_turn()
     # One second, then the other daemons
     assert len(broker.broks) == 7
-
-
-@back_and_forth
-def test_external_command_received_by_the_arbiter(clock, jump):
-    """In the main loop: what comes next is done one second later, not one hour later."""
-    arbiter = Arbiter([""], False, False, False, False, None)
-    arbiter.conf = mock.Mock(arbiters=[], human_timestamp_log=False)
-    arbiter.me, arbiter.must_run = mock.Mock(), True
-    arbiter.get_initial_broks_from_satellitelinks = lambda: None
-    timeouts = []
-
-    def get_commands():
-        clock.jump(jump)
-        return ["command"]
-
-    def handle_requests(timeout, socks):
-        timeouts.append(timeout)
-        clock.wait(min(timeout, 0.4))
-        return min(timeout, 0.4), [0], 0
-
-    arbiter.handleRequests = handle_requests
-    # The periodic work
-    arbiter.check_and_del_zombie_modules = mock.Mock(side_effect=InterruptedError)
-    with mock.patch("shinken.daemons.arbiterdaemon.Dispatcher"), \
-            mock.patch("shinken.daemons.arbiterdaemon.ExternalCommandManager") as manager:
-        manager.return_value.get = get_commands
-        with pytest.raises(InterruptedError):
-            arbiter.run()
-    assert len(timeouts) == 3
-    assert max(timeouts) == 1
 
 
 @back_and_forth

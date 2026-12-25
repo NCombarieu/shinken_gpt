@@ -32,24 +32,18 @@ It also reads orders form users (nagios.cmd) and sends them to schedulers.
 
 import argparse
 import os
+import resource
 import sys
 
 
-# We try to raise up recursion limit on
-# but we don't have resource module on windows
-if os.name != 'nt':
-    import resource
-    # All the pickle will ask for a lot of recursion, so we must make
-    # sure to set it at a high value. The maximum recursion depth depends
-    # on the Python version and the process limit "stack size".
-    # The factors used were acquired by testing a broad range of installations.
-    # Since Python 3.11 an endless recursion no longer stops on the C stack: keep
-    # a bound, or a loop in the configuration would take all the memory
-    stacksize_soft, stacksize_hard = resource.getrlimit(3)
-    if sys.version_info < (3,):
-        sys.setrecursionlimit(int(stacksize_soft * 1.9 + 3200))
-    else:
-        sys.setrecursionlimit(min(int(stacksize_soft * 2.4 + 3200), 100000))
+# All the pickle will ask for a lot of recursion, so we must make
+# sure to set it at a high value. The maximum recursion depth depends
+# on the Python version and the process limit "stack size".
+# The factors used were acquired by testing a broad range of installations.
+# Since Python 3.11 an endless recursion no longer stops on the C stack: keep
+# a bound, or a loop in the configuration would take all the memory
+stacksize_soft, stacksize_hard = resource.getrlimit(3)
+sys.setrecursionlimit(min(int(stacksize_soft * 2.4 + 3200), 100000))
 
 # Allow running the daemon from a source checkout without "pip install":
 # when shinken is not importable, put the checkout root (the parent of this
@@ -121,7 +115,6 @@ def main():
     if args:
         parser.error("Does not accept any argument. Use option -c/--config")
 
-    # Protect for windows multiprocessing that will RELAUNCH all
     daemon = Arbiter(debug=opts.debug_file is not None, **daemon_kwargs(opts))
     run_daemon(daemon, opts.profile)
 

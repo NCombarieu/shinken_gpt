@@ -45,17 +45,9 @@ manager works in one of three modes:
   method per command (``ACKNOWLEDGE_SVC_PROBLEM``, ``DISABLE_HOST_CHECK``...).
 """
 
-import errno
-import os
-import stat
 import time
 import traceback
 import re
-import sys
-
-PY3 = sys.version_info >= (3,)
-if PY3:
-    long = int
 
 from shinken.util import to_int, to_bool, split_semicolon, bytes_to_unicode, format_date
 from shinken.downtime import Downtime
@@ -490,10 +482,7 @@ class ExternalCommandManager:
             self.servicegroups = conf.servicegroups
             self.contactgroups = conf.contactgroups
             self.timeperiods = conf.timeperiods
-            self.pipe_path = conf.command_file
 
-        self.fifo = None
-        self.cmd_fragments = b''
         if self.mode == 'dispatcher':
             self.confs = conf.confs
         # Will change for each command read, so if a command need it,
@@ -514,77 +503,6 @@ class ExternalCommandManager:
 
     def load_receiver(self, receiver):
         self.receiver = receiver
-
-
-    # Size of a read on the command pipe
-    PIPE_READ_SIZE = 8096
-
-    def open(self):
-        """Open the external command named pipe (``command_file``) for reading.
-
-        At the first call, any existing file is removed and the FIFO is
-        created with the mode 0660. The pipe is opened in non blocking mode
-        so that the daemon main loop can poll it with select().
-
-        :return: the file descriptor of the pipe, or None on error (the
-            error is logged with the pipe path)
-        """
-        if self.fifo is None:
-            try:
-                if os.path.lexists(self.pipe_path):
-                    os.unlink(self.pipe_path)
-                os.mkfifo(self.pipe_path, 0o660)
-                # mkfifo() honours the umask: force the expected mode
-                os.chmod(self.pipe_path, 0o660)
-            except OSError as exp:
-                logger.error("Pipe creation failed (%s): %s", self.pipe_path, exp)
-                return None
-        try:
-            if not stat.S_ISFIFO(os.stat(self.pipe_path).st_mode):
-                logger.error("The command file %s is not a named pipe", self.pipe_path)
-                return None
-            self.fifo = os.open(self.pipe_path, os.O_RDONLY | os.O_NONBLOCK)
-        except OSError as exp:
-            logger.error("Cannot open the command pipe %s: %s", self.pipe_path, exp)
-            return None
-        return self.fifo
-
-    def get(self):
-        """Read the available external commands from the named pipe.
-
-        The pipe carries bytes: complete lines are decoded as UTF-8
-        (invalid sequences are replaced, never fatal) and turned into
-        :class:`ExternalCommand` objects. A command split by a full read is
-        kept and completed by the next read.
-
-        When the writer closed the pipe (end of file), the descriptor is
-        closed and an empty list is returned: the caller then re-opens the
-        pipe with :meth:`open`.
-
-        :return: the list of :class:`ExternalCommand` read
-        """
-        try:
-            buf = os.read(self.fifo, self.PIPE_READ_SIZE)
-        except OSError as exp:
-            if exp.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
-                # No data available right now
-                return []
-            raise
-        fullbuf = len(buf) == self.PIPE_READ_SIZE
-        # If the buffer ended with a fragment last time, prepend it here
-        buf = self.cmd_fragments + buf
-        self.cmd_fragments = b''
-        if not buf:
-            # End of file: every writer closed the pipe. "Reset" the fifo
-            # here, it will be re-opened in the main loop.
-            os.close(self.fifo)
-            return []
-        lines = buf.split(b'\n')
-        if fullbuf and not buf.endswith(b'\n'):
-            # The buffer was full but ends with a command fragment
-            self.cmd_fragments = lines.pop()
-        return [ExternalCommand(line.decode('utf-8', 'replace').rstrip('\r'))
-                for line in lines if line.strip()]
 
 
     def resolve_command(self, excmd):
@@ -633,7 +551,6 @@ class ExternalCommandManager:
         # Only log if we are in the Arbiter
         if self.mode == 'dispatcher' and self.conf.log_external_commands:
             # Fix #1263
-            # logger.info('EXTERNAL COMMAND: ' + command.rstrip())
             naglog_result('info', 'EXTERNAL COMMAND: ' + command.rstrip())
         r = self.get_command_and_args(command, excmd)
 
@@ -807,13 +724,11 @@ class ExternalCommandManager:
             with the arguments converted to objects (hosts, services,
             contacts...) and Python types.
         """
-        # safe_print("Trying to resolve", command)
         command = command.rstrip()
         elts = split_semicolon(command)  # danger!!! passive checkresults with perfdata
         part1 = elts[0]
 
         elts2 = part1.split(' ')
-        # print "Elts2:", elts2
         if len(elts2) != 2:
             logger.warning("Malformed external command '%s'", command)
             return None
@@ -833,7 +748,6 @@ class ExternalCommandManager:
         # Now get the command
         c_name = elts2[1]
 
-        # safe_print("Get command name", c_name)
         if c_name not in ExternalCommandManager.commands:
             logger.warning("Unknown external command '%s'", command)
             return None
@@ -869,10 +783,6 @@ class ExternalCommandManager:
                 logger.debug("Command '%s' is a global one, we resent it to all schedulers", c_name)
                 return {'global': True, 'cmd': command}
 
-        # print "Is global?", c_name, entry['global']
-        # print "Mode:", self.mode
-        # print "This command have arguments:", entry['args'], len(entry['args'])
-
         args = []
         i = 1
         in_service = False
@@ -888,7 +798,6 @@ class ExternalCommandManager:
 
                 if not in_service:
                     type_searched = entry['args'][i - 1]
-                    # safe_print("Search for a arg", type_searched)
 
                     if type_searched == 'host':
                         if self.mode == 'dispatcher' or self.mode == 'receiver':
@@ -966,7 +875,6 @@ class ExternalCommandManager:
                         self.search_host_and_dispatch(tmp_host, command, extcmd)
                         return None
 
-                    # safe_print("Got service full", tmp_host, srv_name)
                     s = self.services.find_srv_by_name_and_hostname(tmp_host, srv_name)
                     if s is None:
                         if not self.add_unknown_check_result(command):
@@ -978,12 +886,8 @@ class ExternalCommandManager:
         except (IndexError, ValueError, OverflowError) as exp:
             logger.warning("Malformed external command '%s': %s", command, exp)
             return None
-        # safe_print('Finally got ARGS:', args)
         if len(args) == len(entry['args']):
-            # safe_print("OK, we can call the command", c_name, "with", args)
             return {'global': False, 'c_name': c_name, 'args': args}
-            # f = getattr(self, c_name)
-            # apply(f, args)
         else:
             logger.warning("The external command '%s' is ignored: it has a missing argument, "
                            "or the name of an unknown object", command)

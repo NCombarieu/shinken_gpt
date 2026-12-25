@@ -89,7 +89,7 @@ DICT_MODATTR = {
 
 try:
     from setproctitle import setproctitle
-except ImportError as err:
+except ImportError:
     setproctitle = lambda s: None
 
 

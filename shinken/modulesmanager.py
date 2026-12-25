@@ -29,7 +29,7 @@ import sys
 import traceback
 
 
-from os.path import join, isdir, abspath, dirname
+from os.path import join, isdir, abspath
 from os import listdir
 
 from shinken.basemodule import BaseModule
@@ -68,7 +68,6 @@ class ModulesManager(object):
                 self.modules.append(mod)
             else:
                 logger.error("The module %s has no module_type, I cannot load it", mod.get_name())
-        self.allowed_types = [uniform_module_type(mod.module_type) for mod in self.modules]
 
 
     def set_max_queue_size(self, max_queue_size):

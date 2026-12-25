@@ -83,7 +83,6 @@ méthode dont le nom commence par `_` n'est pas publiée.
 | `/get_running_id`, `/get_start_time` | GET | détecter un redémarrage |
 | `/get_stats_struct` | GET | état du daemon : modules, files d'attente, nombre d'objets |
 | `/get_log_level`, `/set_log_level?loglevel=` | GET | niveau du journal du processus principal, jusqu'au redémarrage |
-| `/profiling_data` | GET | mesures de performance |
 | `/put_conf` | POST | recevoir une configuration ; le maître l'envoie aussi à l'arbiter de secours |
 | `/have_conf`, `/wait_new_conf`, `/what_i_managed` | GET | suivi de la répartition par l'arbiter |
 | `/api`, `/api_full` | GET | liste des routes de ce daemon, et de leurs arguments |

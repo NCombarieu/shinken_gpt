@@ -58,7 +58,6 @@ from shinken.bin_utils import (add_logging_options, daemon_kwargs, run_daemon,
                                setup_logging_from_options)
 from shinken.bin import VERSION
 
-# Protect for windows multiprocessing that will RELAUNCH all
 def main():
     parser = optparse.OptionParser(
         "%prog [options]", version="%prog " + VERSION)

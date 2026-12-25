@@ -49,7 +49,6 @@ class Metric:
         self.name = self.value = self.uom = \
             self.warning = self.critical = self.min = self.max = None
         s = s.strip()
-        # print "Analysis string", s
         r = metric_pattern.match(s)
         if r:
             # Get the name but remove all ' in it
@@ -60,10 +59,6 @@ class Metric:
             self.critical = guess_int_or_float(r.group(5))
             self.min = guess_int_or_float(r.group(6))
             self.max = guess_int_or_float(r.group(7))
-            # print 'Name', self.name
-            # print "Value", self.value
-            # print "Res", r
-            # print r.groups()
             if self.uom == '%':
                 self.min = 0
                 self.max = 100

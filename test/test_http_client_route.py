@@ -30,7 +30,7 @@ def web_server():
                 self.end_headers()
                 self.wfile.write(b'"pong"')
 
-            do_GET = do_POST = do_PUT = answer
+            do_GET = do_POST = answer
 
             def log_message(self, *args):
                 pass
@@ -57,7 +57,6 @@ def no_proxy_exception(monkeypatch):
 @pytest.mark.parametrize("call", [
     lambda client: client.get("ping"),
     lambda client: client.post("push", {"value": 1}),
-    lambda client: client.put("push", b"value"),
 ])
 def test_redirect_is_an_error_and_is_not_followed(web_server, call):
     target = web_server()
