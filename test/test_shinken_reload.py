@@ -448,4 +448,5 @@ def test_shipped_commands_use_it(name):
     lines = (ROOT / "etc" / "commands" / (name + ".cfg")).read_text().splitlines()
     assert [line.split()[1:] for line in lines if line.split()[:1] == ["command_line"]] == [
         ["shinken-reload"]]
-    assert "    bin/shinken-reload" in (ROOT / "setup.cfg").read_text().splitlines()
+    lines = (ROOT / "setup.cfg").read_text().splitlines()
+    assert "bin/shinken-reload" in [line.strip() for line in lines]
