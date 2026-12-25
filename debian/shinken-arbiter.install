@@ -28,3 +28,4 @@ usr/bin/shinken-reload
 usr/lib/systemd/system/shinken-arbiter.service
 usr/share/man/man8/shinken-arbiter.8.gz
 usr/share/man/man8/shinken-discovery.8.gz
+usr/share/man/man8/shinken-reload.8.gz
