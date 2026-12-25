@@ -1,13 +1,14 @@
 """The client between daemons talks to the daemon, and only to it."""
 
 import http.server
+import resource
 import socket
 import threading
 
 import pycurl
 import pytest
 
-from shinken.http_client import HTTPClient, HTTPException
+from shinken.http_client import HTTPClient, HTTPException, _share_local_port
 
 
 @pytest.fixture
@@ -103,3 +104,15 @@ def test_a_listener_can_have_the_port_of_a_connection(web_server):
         with socket.create_connection(listener.getsockname()), listener.accept()[0]:
             assert client.get("ping") == "pong"
     assert client.get_con.getinfo(pycurl.LOCAL_PORT) == port
+
+
+def test_connection_without_a_descriptor_left():
+    """It asked for one more: the daemon stopped, instead of trying again later."""
+    limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+    with socket.socket() as sock:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (3, limits[1]))
+            assert _share_local_port(sock.fileno(), 0) == pycurl.SOCKOPT_OK
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)

@@ -131,8 +131,12 @@ class FileReader:
 def _share_local_port(fd, purpose):
     """The system can give the port 50000 to one of our connections, that we keep for days: without
     this option Livestatus, for example, cannot listen on its port any more."""
-    with socket.socket(fileno=os.dup(fd)) as sock:
+    sock = socket.socket(fileno=fd)
+    try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    finally:
+        # It belongs to curl. With a copy, a daemon that has no descriptor left would stop here
+        sock.detach()
     return pycurl.SOCKOPT_OK
 
 
