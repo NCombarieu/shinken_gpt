@@ -118,6 +118,16 @@ l'astreinte, puis le responsable.
 Avec `notification_interval 0` sur l'hôte ou le service, une seule
 notification part et **aucune escalade ne se déclenche**.
 
+Les exemples utilisent un groupe de contacts `astreinte`, absent de la configuration
+livrée. Créez-le, puis donnez-le aux personnes concernées avec `contactgroups` :
+
+```
+define contactgroup {
+    contactgroup_name       astreinte
+    alias                   Équipe d'astreinte
+}
+```
+
 ### Forme Nagios : par numéro de notification
 
 ```
