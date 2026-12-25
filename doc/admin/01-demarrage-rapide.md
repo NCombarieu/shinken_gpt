@@ -68,7 +68,8 @@ define service {
 
 > **Attention** — Certains caractères sont interdits dans les noms
 > (`` ` ~ ! $ % ^ & * " | ' < > ? , ( ) = ``). Un nom comme `CPU (SSH)` fait
-> refuser **toute** la configuration : écrivez `CPU via SSH`.
+> refuser **toute** la configuration : écrivez `CPU via SSH`. L'apostrophe en fait partie :
+> `Chaîne d'emballage` est refusé. Les accents sont acceptés.
 
 Les commandes déjà disponibles sont listées dans `etc/commands/` ; chaque
 fichier commence par un commentaire qui explique ses arguments. Pour en créer
