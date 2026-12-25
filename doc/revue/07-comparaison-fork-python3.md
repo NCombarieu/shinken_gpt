@@ -6,7 +6,7 @@ qui veut savoir d'où vient une correction.
 Les deux projets portent Shinken 2.4 en Python 3 et partent du même commit du
 projet d'origine, `62039bef9` (26/04/2024). Ils ont ensuite avancé séparément.
 
-- **Cette version** : état du 25/12/2026, commit `26e02cf13`.
+- **Cette version** : état du 25/12/2026, commit `db6247eb2`.
 - **Le fork** : branche `python3`, commit `9e174bd37` du 22/12/2026, version
   `3.0.0rc1`, avec ses modules publiés à part : `mod-livestatus` (`678052c`) et
   `mod-logstore-sqlite` (`2bfda04`).

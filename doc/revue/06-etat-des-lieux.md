@@ -47,22 +47,22 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 **Les chiffres qui changent sont ici.** Le [bilan](08-bilan-des-deux-projets.md) en répète
 une partie. Relevé du 25/12/2026, au commit
-`26e02cf13`. Les mesures de durée viennent d'une machine de développement de
+`db6247eb2`. Les mesures de durée viennent d'une machine de développement de
 quatre processeurs : seul le rapport avant/après compte. Celles qui portent un
 astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 Pour l'essai de charge, l'ancienne version a eu besoin d'une ligne ajoutée : elle refusait
 une configuration de cette taille.
 
-| Sujet | Avant (`66101cc01`) | Après (`26e02cf13`) |
+| Sujet | Avant (`66101cc01`) | Après (`db6247eb2`) |
 |---|---|---|
 | Version annoncée | 2.4.3 | 2.4.3 (à choisir, voir [décisions](../dev/decisions.md)) |
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
-| Commits entre les deux | | 737, dont 55 fusions |
-| Fichiers modifiés | | 732 (+66 014 / −20 210 lignes) |
-| Fichiers de tests (`test/test_*.py`) | 188 | 319 |
-| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 2 964 passés, aucun ignoré, sur Python 3.11, 3.12, 3.13 et 3.14 (CI de GitHub) |
+| Commits entre les deux | | 853, dont 61 fusions |
+| Fichiers modifiés | | 872 (+71 261 / −25 667 lignes) |
+| Fichiers de tests (`test/test_*.py`) | 188 | 321 |
+| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 3 019 passés, aucun ignoré, sur Python 3.11, 3.12, 3.13 et 3.14 (CI de GitHub) |
 | Faux tests, comptés parmi les passés | 164 | 0 |
-| Couverture (lignes et branches) | non mesurée | 86 % de `shinken/`, plancher de 80 % dans la CI |
+| Couverture (lignes et branches) | non mesurée | 87 % de `shinken/`, plancher de 80 % dans la CI |
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |
 | Contrôles de `integration/e2e_ha.py` | n'existait pas | 13 avec neuf daemons, puis 6 avec dix daemons sur « deux machines », environ 3 min 30 |
 | Contrôles de `integration/e2e_broker.py` | n'existait pas | 11, avec six daemons, environ 2 min |
@@ -140,8 +140,9 @@ une configuration de cette taille.
 
 7. **Nettoyage**, une fois le reste fini : huit lecteurs ont cherché le code mort, les textes
    faux et les cas d'usage sans exemple, 213 constats en tout. Cinq autres relecteurs ont
-   contrôlé le résultat, voir
-   [la section qui en parle](#code-mort-configuration-fournie-et-exemple).
+   contrôlé le résultat : 24 points, aucun critique ni grave. Un sixième a contrôlé leurs
+   corrections : 6 points de plus, dont deux régressions, aucun critique ni grave. Tous sont
+   corrigés, voir [la section qui en parle](#code-mort-configuration-fournie-et-exemple).
 
 Une première revue, du 31/10/2026 (rapports 01 à 05), décrivait un état plus ancien.
 Elle reste dans l'historique git : `git show 66101cc01:doc/revue/SYNTHESE.md`.
