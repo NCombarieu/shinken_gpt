@@ -183,9 +183,10 @@ modèle :
 
 Quand deux fichiers définissent le même hôte ou le même service, la dernière
 définition lue est gardée, avec un avertissement (`duplicate host name …`). Les
-dossiers sont lus dans l'ordre alphabétique. Pour choisir vous-même, ajoutez
-`definition_order` aux deux objets : la plus **petite** valeur gagne (100 par
-défaut).
+dossiers sont lus dans l'ordre des lignes `cfg_dir` de `shinken.cfg` ; dans chacun,
+fichiers et sous-dossiers sont lus par ordre alphabétique, les fichiers d'abord. Pour
+choisir vous-même, ajoutez `definition_order` aux deux objets : la plus **petite**
+valeur gagne (100 par défaut).
 
 Pour refuser plutôt ces doublons, mettez `conflict_policy=strict` dans
 `shinken.cfg` (`loose` par défaut).
