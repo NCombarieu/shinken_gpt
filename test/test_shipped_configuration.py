@@ -52,10 +52,39 @@ CERTIFICATES = {"ca_cert": "/etc/shinken/certs/ca.pem",
                 "server_key": "/etc/shinken/certs/server.key"}
 
 
-@pytest.mark.parametrize("daemon_class", [Shinken, Poller, Reactionner, Broker, Receiver])
-def test_tls_only_needs_use_ssl(daemon_class, tmp_path, monkeypatch):
+DAEMONS = {"scheduler": Shinken, "poller": Poller, "reactionner": Reactionner,
+           "broker": Broker, "receiver": Receiver}
+
+
+def test_ini_files_have_the_same_lines():
+    """An administrator who knows one of the five files knows the others."""
+    texts = {}
+    for role, daemon_class in DAEMONS.items():
+        text = (ETC / "daemons" / ("%sd.ini" % role)).read_text(encoding="utf-8")
+        port = "\nport=%d\n" % daemon_class.properties["port"].default
+        assert port in text
+        texts[role] = text.replace(role, "ROLE").replace(port, "\nport=PORT\n")
+    texts["broker"], _, modules = texts["broker"].partition("\n#-- Modules externes --\n")
+    assert "\nmax_queue_size=" in modules
+    assert set(texts.values()) == {texts["scheduler"]}
+
+
+@pytest.mark.parametrize("role", DAEMONS)
+def test_ini_files_only_have_useful_options(role):
+    """The others are ignored: an old name without any message."""
+    properties = DAEMONS[role].properties
+    text = (ETC / "daemons" / ("%sd.ini" % role)).read_text(encoding="utf-8")
+    options = set(re.findall(r"(?m)^#?(\w+)=", text))
+    assert {"port", "host", "modules_dir", "use_ssl"} <= options
+    # logdir is only used by the line of local_log
+    assert {name for name in options - {"logdir"}
+            if name not in properties or not properties[name].managed} == set()
+
+
+@pytest.mark.parametrize("role", DAEMONS)
+def test_tls_only_needs_use_ssl(role, tmp_path, monkeypatch):
     """As etc/certs/README.md says: the paths of the certificates are already right."""
-    name = "%sd.ini" % daemon_class.properties["pidfile"].default.partition("d.pid")[0]
+    daemon_class, name = DAEMONS[role], "%sd.ini" % role
     text = (ROOT / "etc/daemons" / name).read_text()
     for option, path in CERTIFICATES.items():
         assert "\n#%s=%s\n" % (option, path) in text
