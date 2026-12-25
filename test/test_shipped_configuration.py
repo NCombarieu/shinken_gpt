@@ -134,6 +134,16 @@ def test_shipped_commands_can_run(config, objects):
     assert {name for name, command in commands.items() if "module_type" in command} == set()
 
 
+def test_accounts_are_with_the_configuration(config, objects):
+    """The packages replace the files of $PLUGINSDIR$, which everybody can read."""
+    lines = {command["command_name"][0]: command["command_line"][0].split()
+             for command in objects["command"]}
+    files = {name: [word for word in line if word.endswith(".ini")]
+             for name, line in lines.items() if any(word.endswith(".ini") for word in line)}
+    assert files == dict.fromkeys(["notify-host-by-xmpp", "notify-service-by-xmpp"],
+                                  ["/etc/shinken/notify_by_xmpp.ini"])
+
+
 def test_https_commands(config, objects):
     # The first two accept any certificate, as before. integration/podman-lab.sh runs
     # the four against a self-signed one.
