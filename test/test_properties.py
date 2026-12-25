@@ -24,7 +24,7 @@ Test shinken.property
 
 
 from __future__ import absolute_import
-import __import_shinken
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
 
 import sys
 PY3 = sys.version_info >= (3,)

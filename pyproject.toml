@@ -88,7 +88,7 @@ extend-include = ["bin/shinken*"]
 # Only the rules that find real errors, and that the whole tree follows: the CI
 # runs "ruff check" without any option. Add a rule once the tree follows it.
 select = [
-  "E9", "F5", "F6", "F7", "F811", "F82", "PLE", "W605",
+  "E9", "F401", "F5", "F6", "F7", "F811", "F82", "F841", "PLE", "W605",
   "B005", "B012", "B015", "B018", "B020", "B025", "B029", "B030", "B031", "B035",
 ]
 

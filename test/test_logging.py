@@ -39,7 +39,7 @@ import tempfile
 from unittest.mock import patch
 from tempfile import NamedTemporaryFile
 
-import __import_shinken
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
 import logging
 from logging import NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, StreamHandler
 from shinken.log import logger as shinken_logger, naglog_result, Log

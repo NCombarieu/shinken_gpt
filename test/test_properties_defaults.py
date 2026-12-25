@@ -26,7 +26,7 @@ Test default values for item types.
 
 from __future__ import print_function
 from __future__ import absolute_import
-import __import_shinken
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
 from shinken.daemons.brokerdaemon import Broker
 from shinken.daemons.pollerdaemon import Poller
 from shinken.daemons.reactionnerdaemon import Reactionner

@@ -1,6 +1,6 @@
 from shinken.basemodule import BaseModule
 
-from .helpers import X as helpers_X
+from .helpers import X as helpers_X  # noqa: F401 (read by the test)
 
 properties = {
     'daemons': ['broker', 'scheduler'],
