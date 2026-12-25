@@ -679,8 +679,6 @@ class Dispatcher:
                                         r.get_name(), sched.get_name())
                             continue
 
-                        # We tag conf with the instance_name = scheduler_name
-                        instance_name = sched.scheduler_name
                         # We give this configuration a new 'flavor'
                         conf.push_flavor = ((self.marks[conf.id] << self.MARK_POSITION)
                                             + random.randint(1, 1000000))

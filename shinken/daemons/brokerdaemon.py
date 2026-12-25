@@ -39,7 +39,7 @@ from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
 from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
-from shinken.daemon import Daemon, Interface
+from shinken.daemon import Interface
 
 
 class IForArbiter(SatelliteIForArbiter):
@@ -81,7 +81,7 @@ class IStats(Interface):
         for inst in insts:
             try:
                 res.append({'module_name': inst.get_name(), 'queue_size': inst.to_q.qsize()})
-            except Exception as exp:
+            except Exception:
                 res.append({'module_name': inst.get_name(), 'queue_size': 0})
 
         return res

@@ -850,7 +850,7 @@ class Scheduler(object):
                     c.exit_status = self.conf.timeout_exit_status
                 check.get_return_from(c)
                 check.status = 'waitconsume'
-            except KeyError as exp:
+            except KeyError:
                 pass
 
 

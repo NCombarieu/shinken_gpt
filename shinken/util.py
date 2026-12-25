@@ -121,7 +121,7 @@ def jsonify_r(obj):
         try:
             json.dumps(obj)
             return obj
-        except Exception as exp:
+        except Exception:
             return None
     properties = list(cls.properties.keys())
     if hasattr(cls, 'running_properties'):
@@ -141,7 +141,7 @@ def jsonify_r(obj):
                     pass  # The elements cannot be compared: keep the order
             json.dumps(v)
             res[prop] = v
-        except Exception as exp:
+        except Exception:
             if isinstance(v, list):
                 lst = []
                 for _t in v:

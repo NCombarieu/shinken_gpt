@@ -218,7 +218,7 @@ class Worker(object):
         try:
             self.do_work(s, returns_queue, c)
         # Catch any exception, try to print it and exit anyway
-        except Exception as exp:
+        except Exception:
             logger.error("Worker '%d' exit with an unmanaged exception : %s",
                          self.id, traceback.format_exc())
             # Ok I die now

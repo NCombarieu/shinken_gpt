@@ -181,7 +181,7 @@ class MacroResolver(Borg):
             if isinstance(value, list):
                 return self._get_member_names(value)
             return unicode(value)
-        except AttributeError as exp:
+        except AttributeError:
             # Return no value
             return ''
         except UnicodeError:

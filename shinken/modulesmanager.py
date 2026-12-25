@@ -29,7 +29,7 @@ import sys
 import traceback
 
 
-from os.path import join, isdir, abspath, dirname
+from os.path import join, isdir, abspath
 from os import listdir
 
 from shinken.basemodule import BaseModule

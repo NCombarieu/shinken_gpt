@@ -838,7 +838,7 @@ class Daemon(object):
             try:
                 # Be sure to release the lock so there won't be lock in shutdown phase
                 daemon.lock.release()
-            except Exception as exp:
+            except Exception:
                 pass
             daemon.shutdown()
         manager.start(close_http_daemon, initargs=(self.http_daemon,))
@@ -1020,7 +1020,7 @@ class Daemon(object):
     def find_uid_from_name(self):
         try:
             return getpwnam(self.user)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The user %s is unknown", self.user)
             return None
 
@@ -1028,7 +1028,7 @@ class Daemon(object):
     def find_gid_from_name(self):
         try:
             return getgrnam(self.group)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The group %s is unknown", self.group)
             return None
 

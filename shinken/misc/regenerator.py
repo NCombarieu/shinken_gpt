@@ -43,7 +43,6 @@ from shinken.objects.pollerlink import PollerLink, PollerLinks
 from shinken.objects.brokerlink import BrokerLink, BrokerLinks
 from shinken.objects.receiverlink import ReceiverLink, ReceiverLinks
 from shinken.misc.reloadwatch import ReloadWatch
-from shinken.util import safe_print
 from shinken.message import Message
 from shinken.log import logger
 
@@ -656,7 +655,6 @@ class Regenerator(object):
     # Get a new host. Add in in in progress tab
     def manage_initial_host_status_brok(self, b):
         data = b.data
-        hname = data['host_name']
         inst_id = data['instance_id']
 
         # Try to get the inp progress Hosts
@@ -665,7 +663,6 @@ class Regenerator(object):
         except Exception as exp:  # not good. we will cry in theprogram update
             logger.error("[Regen] host_check_result:: Not good!  %s" % exp)
             return
-        # logger.debug("Creating a host: %s in instance %d" % (hname, inst_id))
 
         h = Host({})
         self.update_element(h, data)
@@ -707,8 +704,6 @@ class Regenerator(object):
 
     def manage_initial_service_status_brok(self, b):
         data = b.data
-        hname = data['host_name']
-        sdesc = data['service_description']
         inst_id = data['instance_id']
 
         # Try to get the inp progress Hosts
@@ -717,7 +712,6 @@ class Regenerator(object):
         except Exception as exp:  # not good. we will cry in theprogram update
             logger.error("[Regen] host_check_result  Not good!  %s" % exp)
             return
-        # logger.debug("Creating a service: %s/%s in instance %d" % (hname, sdesc, inst_id))
 
         s = Service({})
         self.update_element(s, data)

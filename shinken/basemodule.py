@@ -28,7 +28,6 @@ that shinken modules will subclass
 
 import os
 import signal
-import time
 import traceback
 from re import compile
 from multiprocessing import Queue, Process
