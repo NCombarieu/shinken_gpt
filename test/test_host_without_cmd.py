@@ -35,7 +35,6 @@ class TestConfig(ShinkenTest):
         # first of all, a host without check_command must be valid
         self.assertTrue(self.conf.conf_is_correct)
         # service always ok, host stays pending
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         for c in host.checks_in_progress:
             # hurry up, we need an immediate result

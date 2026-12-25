@@ -2,7 +2,7 @@
 
 # An object without its name must be reported, never end with a traceback.
 
-from conf_from_text import ConfFromText, contacts, unittest
+from conf_from_text import ConfFromText, unittest
 
 from shinken.objects.config import Config
 

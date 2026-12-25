@@ -28,7 +28,6 @@ from shinken_test import *
 from shinken.eventhandler import EventHandler
 from shinken.macroresolver import MacroResolver
 from shinken.commandcall import CommandCall
-from shinken.objects import Command
 from shinken.objects.host import Host
 from shinken.objects.service import Service
 from shinken.acknowledge import Acknowledge

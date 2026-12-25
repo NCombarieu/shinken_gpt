@@ -35,7 +35,6 @@ class TestTPStateLog(ShinkenTest):
     
     # A timeperiod state change should raise a log, and only when change.
     def test_tp_state_log(self):
-        now = time.time()
         tp = self.sched.timeperiods.find_by_name('24x7')
         
         self.assertIsNot(tp, None)

@@ -40,7 +40,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         print("Get the Timeperiods")
-        now = time.time()
         tp = self.sched.timeperiods.find_by_name("24x7")
         print("TP", tp.__dict__)
         

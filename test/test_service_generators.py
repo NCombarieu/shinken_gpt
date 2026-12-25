@@ -39,7 +39,6 @@ class TestConfig(ShinkenTest):
         router = self.sched.hosts.find_by_name("test_router_0")
         router.checks_in_progress = []
         router.act_depend_of = []  # ignore the router
-        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
 
         print("All service of", "test_host_0")
         for s in host.services:
@@ -85,7 +84,6 @@ class TestConfig(ShinkenTest):
         router = self.sched.hosts.find_by_name("test_router_0")
         router.checks_in_progress = []
         router.act_depend_of = []  # ignore the router
-        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
 
         print("All service of", "test_host_0")
         for s in host.services:

@@ -25,7 +25,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 import unittest2 as unittest
 
-import string
 
 from shinken_test import time_hacker
 from shinken.log import logger

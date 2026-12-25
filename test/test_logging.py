@@ -42,7 +42,7 @@ from tempfile import NamedTemporaryFile
 import __import_shinken
 import logging
 from logging import NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, StreamHandler
-from shinken.log import logger as shinken_logger, naglog_result, Log, human_timestamp_log
+from shinken.log import logger as shinken_logger, naglog_result, Log
 from shinken.log import defaultFormatter, BrokHandler, ColorStreamHandler
 
 shinken_logger.set_log = True

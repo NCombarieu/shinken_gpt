@@ -6,7 +6,6 @@ without the Python environment, which needs the network.
 
 import configparser
 import gzip
-import os
 import re
 import shutil
 import subprocess

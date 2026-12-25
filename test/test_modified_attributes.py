@@ -2,7 +2,6 @@
 
 # CHANGE_HOST_MODATTR and CHANGE_SVC_MODATTR: 0 gives the configuration back.
 
-import time
 
 import test_retention_changes as changes
 from conf_from_text import ConfFromText, unittest

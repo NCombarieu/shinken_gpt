@@ -27,7 +27,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 from shinken.external_command import ExternalCommandManager
-import os
 import pickle
 import threading
 
@@ -39,15 +38,7 @@ class TestConfig(ShinkenTest):
         self.setup_with_file('etc/shinken_external_commands.cfg')
         time_hacker.set_real_time()
 
-    def send_cmd(self, line):
-        s = '[%d] %s\n' % (int(time.time()), line)
-        print("Writing %s in %s" % (s, self.conf.command_file))
-        fd = open(self.conf.command_file, 'wb')
-        fd.write(s)
-        fd.close()
-
     def test_external_commands(self):
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         router = self.sched.hosts.find_by_name("test_router_0")
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")

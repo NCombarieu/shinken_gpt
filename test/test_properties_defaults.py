@@ -33,7 +33,7 @@ from shinken.daemons.reactionnerdaemon import Reactionner
 from shinken.daemons.receiverdaemon import Receiver
 from shinken.daemons.schedulerdaemon import Shinken
 from shinken.objects.receiverlink import ReceiverLink
-from shinken.property import UnusedProp, none_object
+from shinken.property import UnusedProp
 import shinken.daemon
 
 # TODO: clean import *

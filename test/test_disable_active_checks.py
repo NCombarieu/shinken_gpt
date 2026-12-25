@@ -43,7 +43,6 @@ class TestDisableActiveChecks(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
 
         print("Checks in progress", host.checks_in_progress)

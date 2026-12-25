@@ -38,7 +38,6 @@ class TestRealms(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         realm1 = self.conf.realms.find_by_name('realm1')
         self.assertIsNot(realm1, None)
         realm2 = self.conf.realms.find_by_name('realm2')
@@ -58,7 +57,6 @@ class TestRealms(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         in_realm2 = self.sched.hostgroups.find_by_name('in_realm2')
         realm1 = self.conf.realms.find_by_name('realm1')
         self.assertIsNot(realm1, None)

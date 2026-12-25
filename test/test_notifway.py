@@ -49,13 +49,17 @@ class TestConfig(ShinkenTest):
 
         email_in_day = self.sched.notificationways.find_by_name('email_in_day')
         self.assertIn(email_in_day, contact.notificationways)
-        email_s_cmd = email_in_day.service_notification_commands.pop()
-        email_h_cmd = email_in_day.host_notification_commands.pop()
+        self.assertEqual(['notify-service'],
+                         [c.get_name() for c in email_in_day.service_notification_commands])
+        self.assertEqual(['notify-host'],
+                         [c.get_name() for c in email_in_day.host_notification_commands])
 
         sms_the_night = self.sched.notificationways.find_by_name('sms_the_night')
         self.assertIn(sms_the_night, contact.notificationways)
-        sms_s_cmd = sms_the_night.service_notification_commands.pop()
-        sms_h_cmd = sms_the_night.host_notification_commands.pop()
+        self.assertEqual(['notify-service-sms'],
+                         [c.get_name() for c in sms_the_night.service_notification_commands])
+        self.assertEqual(['notify-host-sms'],
+                         [c.get_name() for c in sms_the_night.host_notification_commands])
 
         # And check the criticity values
         self.assertEqual(0, email_in_day.min_business_impact)

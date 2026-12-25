@@ -38,7 +38,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "TEST")
         self.assertIsNot(svc, None)
         self.assertGreaterEqual(len(svc.checks_in_progress), 1)

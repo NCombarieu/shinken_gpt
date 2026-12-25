@@ -201,7 +201,6 @@ class TestTimeperiods(ShinkenTest):
     
     def test_dayweek_timeperiod_with_exclude(self):
         self.print_header()
-        now = time.time()
         # Get the 12 of july 2010 at 15:00, monday
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         
@@ -224,8 +223,10 @@ class TestTimeperiods(ShinkenTest):
         t.cache = {}
         t_next = t.get_next_valid_time_from_t(july_the_12)
         t_exclude = t2.get_next_valid_time_from_t(july_the_12)
-        t_exclude_inv = t2.get_next_invalid_time_from_t(july_the_12)
-        
+        self.assertEqual("Tue Jul 13 00:00:00 2010", time.asctime(time.localtime(t_exclude)))
+        t_exclude_inv = t2.get_next_invalid_time_from_t(t_exclude)
+        self.assertEqual("Tue Jul 13 23:58:01 2010", time.asctime(time.localtime(t_exclude_inv)))
+
         print("T next raw", t_next)
         t_next = time.asctime(time.localtime(t_next))
         print("TOTO T next", t_next)
@@ -235,7 +236,6 @@ class TestTimeperiods(ShinkenTest):
     
     def test_mondayweek_timeperiod_with_exclude(self):
         self.print_header()
-        now = time.time()
         # Get the 12 of july 2010 at 15:00, monday
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         
@@ -275,7 +275,6 @@ class TestTimeperiods(ShinkenTest):
     
     def test_mondayweek_timeperiod_with_exclude_bis(self):
         self.print_header()
-        now = time.time()
         # Get the 12 of july 2010 at 15:00, monday
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         
@@ -317,7 +316,6 @@ class TestTimeperiods(ShinkenTest):
     
     def test_funky_mondayweek_timeperiod_with_exclude_and_multiple_daterange(self):
         self.print_header()
-        now = time.time()
         # Get the 12 of july 2010 at 15:00, monday
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         
@@ -366,7 +364,6 @@ class TestTimeperiods(ShinkenTest):
     
     def test_monweekday_timeperiod_with_exclude(self):
         self.print_header()
-        now = time.time()
         # Get the 12 of july 2010 at 15:00, monday
         july_the_12 = time.mktime(time.strptime("12 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         
@@ -408,7 +405,6 @@ class TestTimeperiods(ShinkenTest):
     def test_dayweek_exclusion_timeperiod(self):
         self.print_header()
         t = Timeperiod()
-        now = time.time()
         # Get the 13 of july 2010 at 15:00, tuesday
         july_the_13 = time.mktime(time.strptime("13 Jul 2010 15:00:00", "%d %b %Y %H:%M:%S"))
         print(july_the_13)

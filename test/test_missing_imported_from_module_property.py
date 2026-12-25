@@ -24,15 +24,11 @@
 
 from __future__ import absolute_import
 import os
-import time
 
 from shinken_test import (
-    ShinkenTest, time_hacker, unittest
+    ShinkenTest, unittest
 )
 
-from shinken.modulesmanager import ModulesManager
-from shinken.objects.module import Module
-from shinken.log import logger
 
 modules_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'module_missing_imported_from_module_property')
 

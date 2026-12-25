@@ -30,8 +30,6 @@ from shinken_test import *
 from multiprocessing import Queue
 from shinken.commandcall import CommandCall
 from shinken.worker import Worker
-from shinken.objects.service import Service
-from shinken.objects.host import Host
 from shinken.objects.contact import Contact
 
 modconf = Module()
@@ -114,7 +112,6 @@ class TestTimeout(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

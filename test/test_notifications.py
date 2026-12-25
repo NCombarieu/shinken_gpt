@@ -231,7 +231,6 @@ class TestNotif(ShinkenTest):
         # retry_interval 2
         # critical notification
         # run loop -> another notification
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

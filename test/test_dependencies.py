@@ -34,7 +34,6 @@ class TestConfig(ShinkenTest):
 
     def test_service_dependencies(self):
         self.print_header()
-        now = time.time()
         test_host_0 = self.sched.hosts.find_by_name("test_host_0")
         test_host_1 = self.sched.hosts.find_by_name("test_host_1")
         test_host_0.checks_in_progress = []
@@ -86,7 +85,6 @@ class TestConfig(ShinkenTest):
 
     def test_host_dependencies(self):
         self.print_header()
-        now = time.time()
         #
         #   A  <------  B  <--
         #   ^                 \---  C
@@ -129,7 +127,6 @@ class TestConfig(ShinkenTest):
 
     def test_host_inherits_dependencies(self):
         self.print_header()
-        now = time.time()
         #
         #   A  <------  B  <--
         #   ^                 \---  C   <--  D
@@ -251,7 +248,6 @@ class TestConfig(ShinkenTest):
 
     def test_disabled_host_service_dependencies(self):
         self.print_header()
-        now = time.time()
         test_host_0 = self.sched.hosts.find_by_name("test_host_0")
         test_host_0.checks_in_progress = []
         test_host_0.act_depend_of = []  # ignore the router
@@ -263,7 +259,4 @@ class TestConfig(ShinkenTest):
 
 
 if __name__ == '__main__':
-    import cProfile
-    command = """unittest.main()"""
     unittest.main()
-    #cProfile.runctx( command, globals(), locals(), filename="Thruk.profile" )
