@@ -37,7 +37,6 @@ sauf la partie « Statut du projet » de `README.rst` et le `Changelog`.
 | `deploy/quadlet/*.container` | `Image=`, six fichiers |
 | `integration/quadlet-lab.sh` | `VERSION=`, en tête |
 | `deploy/README.md`, `plugins-local/README.md`, `doc/exploitation/04-demarrage-au-boot.md` | exemples avec le nom de l'image |
-| `integration/quadlet-lab.sh` | `VERSION=` en tête |
 | `manpages/sources/*.rst` | `:Version:`, puis pages à régénérer |
 | `README.rst` | exemple avec le nom de l'image, et partie « Statut du projet » |
 | `Changelog` | titre de la section, avec la date |

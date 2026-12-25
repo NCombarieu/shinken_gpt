@@ -115,14 +115,12 @@ l'astreinte, puis le responsable.
 > ceux de l'objet. Pour garder l'équipe habituelle dans la boucle, ajoutez-la
 > à l'escalade : `contact_groups  admins,astreinte`.
 
-Le groupe `astreinte` doit exister, sinon la configuration est refusée. Il est commenté
-dans `etc/contactgroups/exemples.cfg` : activez-le et donnez-lui de vrais contacts.
-
 Avec `notification_interval 0` sur l'hôte ou le service, une seule
 notification part et **aucune escalade ne se déclenche**.
 
-Les exemples utilisent un groupe de contacts `astreinte`, absent de la configuration
-livrée. Créez-le, puis donnez-le aux personnes concernées avec `contactgroups` :
+Les exemples utilisent un groupe de contacts `astreinte`. Il doit exister, sinon la
+configuration est refusée. Il est commenté dans `etc/contactgroups/exemples.cfg` :
+activez-le, puis donnez-le aux personnes concernées avec `contactgroups` :
 
 ```
 define contactgroup {
