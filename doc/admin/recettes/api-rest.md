@@ -78,6 +78,9 @@ Le champ se désigne par un **chemin à points** ; un nombre désigne un
 | seuils minimums | `--min -w 10 -c 2` | la valeur descend à 2 (WARNING à 10) : quota restant, nœuds actifs |
 | aucun | — | jamais : le check affiche simplement la valeur (OK) |
 
+Un booléen JSON s'écrit avec une majuscule : `-e True` ou `-e False`. `null` s'écrit
+`-e None`.
+
 ### Ce que rend le script
 
 | Situation | État | Exemple de sortie |
@@ -221,6 +224,6 @@ podman-compose exec poller python3 -c \
 | `injoignable : [Errno -2] Name or service not known` | le nom ne se résout pas **depuis le conteneur** (voir [DNS des conteneurs](../../exploitation/02-configuration.md#résolution-dns-depuis-les-conteneurs)) |
 | `injoignable : [SSL: CERTIFICATE_VERIFY_FAILED]` | autorité inconnue du conteneur, ou nom ne correspondant pas au certificat |
 | `HTTP 401` / `HTTP 403` | jeton absent, expiré, ou sans droit sur ce point d'accès |
-| `jeton illisible : Permission denied` | droits du fichier : refaire `podman unshare chown 10001:10001` |
+| `jeton illisible : [Errno 13] Permission denied: '…'` | droits du fichier : refaire `podman unshare chown 10001:10001` |
 | `champ '…' absent de la réponse` | chemin faux : afficher le JSON brut (ci-dessus) ; attention aux listes (`items.0.state`) |
 | `(Service Check Timed Out)` | l'API met plus de 60 s : réduire `-t` pour obtenir un message plus parlant |
