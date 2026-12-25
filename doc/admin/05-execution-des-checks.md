@@ -45,10 +45,12 @@ seconde, ces premiers checks sont **étalés** sur
 `max_service_check_spread` et `max_host_check_spread` minutes (5 dans le
 `shinken.cfg` fourni, 30 si la ligne est absente).
 
-> **Note** — C'est pour cela qu'après un démarrage ou un rechargement, les
-> services restent **PENDING** jusqu'à 5 minutes. Ce n'est pas une panne :
-> attendez, ou forcez un check depuis Thruk. Ne redémarrez pas en boucle,
-> chaque redémarrage relance l'étalement.
+> **Note** — C'est pour cela qu'un **nouvel** hôte ou service (tous, au premier
+> démarrage) reste **PENDING** jusqu'à 5 minutes. Ce n'est pas une panne :
+> attendez, ou forcez un check depuis Thruk. Après un redémarrage ou un
+> rechargement, les objets déjà connus gardent leur état et l'heure de leur
+> prochain check, grâce à la [rétention](25-retention.md). Après un arrêt plus long
+> que leur intervalle, les checks en retard sont étalés de nouveau.
 
 Ensuite, chaque check suivant est placé :
 

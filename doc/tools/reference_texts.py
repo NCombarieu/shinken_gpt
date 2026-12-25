@@ -605,10 +605,10 @@ CONFIG_DESCRIPTIONS = {
     # scheduling
     'interval_length': "Durée, en secondes, d'une « minute » dans `check_interval`, "
                        "`retry_interval`, `notification_interval`, etc.",
-    'max_service_check_spread': "Minutes sur lesquelles sont étalés les premiers checks de "
-                                "services après un démarrage.",
-    'max_host_check_spread': "Minutes sur lesquelles sont étalés les premiers checks d'hôtes "
-                             "après un démarrage.",
+    'max_service_check_spread': "Minutes sur lesquelles sont étalés les premiers checks des "
+                                "nouveaux services, et les checks en retard après un arrêt.",
+    'max_host_check_spread': "Minutes sur lesquelles sont étalés les premiers checks des "
+                             "nouveaux hôtes, et les checks en retard après un arrêt.",
     'service_check_timeout': "Durée maximale, en secondes, d'un check de service.",
     'host_check_timeout': "Durée maximale, en secondes, d'un check d'hôte.",
     'timeout_exit_status': "Code retour d'un check arrêté parce qu'il est trop long. "

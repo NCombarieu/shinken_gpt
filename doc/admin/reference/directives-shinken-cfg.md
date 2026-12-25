@@ -75,9 +75,9 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `log_passive_checks` | 0 ou 1 | `1` | 0 = ne pas écrire les résultats passifs dans le journal. |
 | `low_host_flap_threshold` | entier | `20` | Pourcentage sous lequel le flapping d'un hôte cesse, quand son `low_flap_threshold` vaut -1. Un hôte a par défaut son propre seuil, 25. |
 | `low_service_flap_threshold` | entier | `20` | Pourcentage sous lequel le flapping d'un service cesse, quand le service n'a pas de seuil. |
-| `max_host_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks d'hôtes après un démarrage. |
+| `max_host_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks des nouveaux hôtes, et les checks en retard après un arrêt. |
 | `max_plugins_output_length` | entier | `8192` | Taille maximale, en octets, de la sortie gardée d'un plugin. |
-| `max_service_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks de services après un démarrage. |
+| `max_service_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks des nouveaux services, et les checks en retard après un arrêt. |
 | `modules_dir` | texte | `/var/lib/shinken/modules` | Dossier des modules, sur la machine de l'arbiter. |
 | `no_event_handlers_during_downtimes` | 0 ou 1 | `0` | 1 = pas d'event handler pendant un downtime. |
 | `notification_timeout` | entier | `30` | Durée maximale, en secondes, d'une commande de notification. |

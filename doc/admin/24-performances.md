@@ -50,7 +50,7 @@ handlers.
 
 | Directive | Effet sur les performances |
 |---|---|
-| `max_service_check_spread`, `max_host_check_spread` | étalement des premiers checks au démarrage (minutes) : évite un pic |
+| `max_service_check_spread`, `max_host_check_spread` | étalement des premiers checks des nouveaux objets, et des checks en retard après un arrêt (minutes) : évite un pic |
 | `enable_environment_macros=0` | ne pas exporter toutes les macros en variables d'environnement (coûteux) |
 | `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin (65 536 caractères dans le fichier fourni) : elle circule entre tous les daemons |
 | `interval_length` | durée en secondes d'une unité d'intervalle (60) : ne pas modifier |

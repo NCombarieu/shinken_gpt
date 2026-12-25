@@ -131,8 +131,8 @@ Les vues les plus utiles au quotidien :
 
 Depuis la page d'un hôte ou d'un service, le panneau *Commands* permet de :
 
-- **forcer un check** (*Re-schedule the next check*), utile juste après un
-  rechargement pour ne pas attendre l'étalement des premiers checks ;
+- **forcer un check** (*Re-schedule the next check*), utile pour ne pas attendre le
+  premier check d'un nouvel objet ;
 - **acquitter** et **planifier un downtime** (voir
   [la page dédiée](04-acquitter-et-planifier-un-downtime.md)) ;
 - désactiver temporairement les checks ou les notifications.
