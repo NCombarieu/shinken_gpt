@@ -12,11 +12,13 @@ du [Changelog](../Changelog).
 Hôtes, services, contacts, plugins de check. Aucune connaissance du code
 nécessaire. → [Guide de l'administrateur](admin/README.md)
 
+Vous préférez partir d'un exemple ? → [Exemples de configuration complets](exemples/README.md)
+
 | Niveau | Pages |
 |---|---|
 | **Simple** | [Présentation](admin/00-presentation.md) · [Démarrage rapide](admin/01-demarrage-rapide.md) · [Concepts](admin/02-concepts.md) · [Interface web](admin/03-interface-web.md) · [Acquitter, downtime](admin/04-acquitter-et-planifier-un-downtime.md) · [**Exécution des checks**](admin/05-execution-des-checks.md) · [**Superviser à distance**](admin/06-checks-a-distance.md) |
-| **Avancé** | [Modèles](admin/10-templates-heritage.md) · [Macros](admin/11-macros.md) · [Groupes](admin/12-groupes.md) · [Dépendances, escalades](admin/13-dependances-escalades.md) · [Flapping, event handlers](admin/14-flapping-et-event-handlers.md) · [Checks passifs](admin/15-checks-passifs-commandes-externes.md) · [**Écrire un plugin**](admin/16-ecrire-un-plugin.md) · [Notifications](admin/17-notifications.md) · [Périodes](admin/18-periodes-de-temps.md) · [Recettes](admin/recettes/README.md) |
-| **Expert** | [Architecture distribuée](admin/20-architecture-distribuee.md) · [Business rules](admin/21-business-rules.md) · [duplicate_foreach](admin/22-duplicate-foreach.md) · [Découverte](admin/23-decouverte.md) · [Performances](admin/24-performances.md) · [Rétention](admin/25-retention.md) · [Livestatus](admin/26-livestatus.md) · [Métriques](admin/27-metriques.md) |
+| **Avancé** | [Modèles](admin/10-templates-heritage.md) · [Macros](admin/11-macros.md) · [Groupes](admin/12-groupes.md) · [Dépendances, escalades](admin/13-dependances-escalades.md) · [Flapping, event handlers, snapshots](admin/14-flapping-et-event-handlers.md) · [Checks passifs](admin/15-checks-passifs-commandes-externes.md) · [**Écrire un plugin**](admin/16-ecrire-un-plugin.md) · [Notifications](admin/17-notifications.md) · [Périodes, modulations](admin/18-periodes-de-temps.md) · [Recettes](admin/recettes/README.md) |
+| **Expert** | [Architecture distribuée](admin/20-architecture-distribuee.md) · [Business rules, triggers](admin/21-business-rules.md) · [duplicate_foreach](admin/22-duplicate-foreach.md) · [Découverte](admin/23-decouverte.md) · [Performances](admin/24-performances.md) · [Rétention](admin/25-retention.md) · [Livestatus](admin/26-livestatus.md) · [Métriques](admin/27-metriques.md) |
 | **Référence** | [Directives, macros, commandes externes](admin/reference/README.md) |
 
 ## J'installe et j'exploite le serveur (exploitant système)
@@ -68,7 +70,3 @@ modules, bascule, retour arrière.
 - [Changelog](../Changelog)
 - [État des lieux de décembre 2026](revue/06-etat-des-lieux.md) : ce qui était
   faux, ce qui est corrigé, ce qui reste
-- [Comparaison avec le fork `Guillaume001/shinken`](revue/07-comparaison-fork-python3.md)
-- [Bilan des deux projets](revue/08-bilan-des-deux-projets.md) : avantages et
-  inconvénients au départ, travail de réunion, où on en est
-- [Revue de migration du 31/10/2026](revue/SYNTHESE.md) (historique, dépassée)
