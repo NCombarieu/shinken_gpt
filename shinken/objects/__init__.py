@@ -30,6 +30,8 @@ The objects package contains definition classes of the different objects
  """
 
 
+# ruff: noqa: F401
+# All these names are for "from shinken.objects import ...", in Shinken and in the modules
 from .item import Item, Items
 from .timeperiod import Timeperiod, Timeperiods
 from .schedulingitem import SchedulingItem

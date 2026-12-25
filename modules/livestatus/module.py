@@ -85,11 +85,8 @@ from .livestatus_client_thread import (
 # actually "sub-"imported by logstore_sqlite or some others
 # until they are corrected to import from the good place we need them here:
 
-from .livestatus_stack import LiveStatusStack
-from .log_line import (
-    Logline,
-    LOGCLASS_INVALID
-)
+from .livestatus_stack import LiveStatusStack  # noqa: F401
+from .log_line import Logline, LOGCLASS_INVALID  # noqa: F401
 
 #############################################################################
 
