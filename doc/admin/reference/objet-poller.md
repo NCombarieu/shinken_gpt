@@ -27,7 +27,7 @@ Cette déclaration est lue par l'arbiter, sauf mention contraire. Les options du
 | `port` | entier | `7771` | Port TCP du daemon, le même que dans son fichier `.ini`. |
 | `processes_by_worker` | entier | `256` | Nombre de commandes qu'un processus mène en même temps. |
 | `q_factor` | entier | `0` | Sans `max_q_size`, la limite est `q_factor` × nombre de processus × `processes_by_worker`. 0 = pas de limite. |
-| `realm` | texte |   | Realm du daemon. |
+| `realm` | texte | realm par défaut | Realm du daemon. |
 | `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |
 | `results_batch` | entier | `0` | Nombre maximal de résultats envoyés en une requête. 0 = tous. |
 | `satellitemap` | liste |   | Autre adresse à donner à ce daemon pour joindre un autre daemon : `nom=adresse:port`, séparés par des virgules. Utile derrière un NAT. |

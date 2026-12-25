@@ -133,7 +133,7 @@ machines ont le même nom court, mettez `strip_idname_fqdn=0` dans `discovery.cf
 | `--merge` | réunir en un seul hôte plusieurs adresses d'un même équipement, quand un script de second niveau donne le même nom |
 | `-m NOM=valeur` | valeur d'une macro globale, par exemple `NMAPTARGETS=192.0.2.0/24`. À mettre en dernier |
 | `--db module` | écrire aussi les hôtes (pas les services) dans MongoDB, collection `discovered_hosts`. `module` est un `define module` de `etc/modules/`, avec `uri` et `database`. Demande le paquet Python `pymongo` |
-| `--backend module` | confier l'écriture à un module Python que vous fournissez |
+| `--backend module` | confier l'écriture à un module Python que vous fournissez. `--modules_path dossier` dit où le chercher ; par défaut, `modules_dir` de `shinken.cfg` |
 
 L'outil affiche tout ce qu'il fait. En cas de surprise, cherchez dans cette
 sortie `Got Raw disco data` (ce que les scripts ont trouvé) puis
@@ -164,8 +164,8 @@ Le script `nmap` donne `isup`, `os`, `osversion`, `ostype`, `osvendor`,
 [parents](13-dependances-escalades.md#parents-topologie-réseau)). Les autres ne servent qu'aux filtres.
 
 `parents` ne contient que des hôtes trouvés par la même découverte. Si vous ne copiez
-pas le routeur dans `etc/hosts/`, retirez cette ligne : l'arbiter refuse un parent
-inconnu. Une règle `parents` écrit autre chose à la place.
+pas le routeur dans `etc/hosts/`, retirez cette ligne : l'arbiter charge l'hôte sans le
+parent inconnu, avec un avertissement à chaque fois. Une règle `parents` écrit autre chose à la place.
 
 La règle fournie `HostGeneric` a l'ordre 999 pour que `generic-host` soit le
 **dernier** modèle.

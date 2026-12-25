@@ -103,11 +103,31 @@ de Pâques, Ascension et lundi de Pentecôte sous forme de dates précises.
 ## Héritage
 
 Une période peut hériter d'une autre avec `use`, comme un hôte (voir
-[modèles et héritage](10-templates-heritage.md)). L'autre période doit être un modèle,
-avec `name` et `register 0`. Les jours absents viennent
+[modèles et héritage](10-templates-heritage.md)). La période héritée doit être un
+modèle : `name` et `register 0`. Les jours absents viennent
 du modèle ; un jour écrit dans la période remplace celui du modèle.
 `exclude` est hérité : `exclude +autre` ajoute une période à celles du modèle,
 `exclude null` les annule.
+
+```
+define timeperiod {
+    name                semaine-usine
+    monday              05:00-21:00
+    tuesday             05:00-21:00
+    wednesday           05:00-21:00
+    thursday            05:00-21:00
+    friday              05:00-21:00
+    exclude             jours-feries-fr
+    register            0
+}
+
+define timeperiod {
+    timeperiod_name     production
+    alias               Usine, samedi matin compris
+    use                 semaine-usine
+    saturday            05:00-12:00
+}
+```
 
 ## Périodes fournies
 
@@ -117,6 +137,81 @@ du modèle ; un jour écrit dans la période remplace celui du modèle.
 | `workhours` | du lundi au vendredi, 9 h - 18 h, hors jours fériés |
 | `jours-feries-fr` | jours fériés français à date fixe (à exclure, pas à utiliser seule) |
 | `none` | jamais (désactive une notification ou un check sans supprimer sa définition) |
+
+## Changer de réglage selon l'heure (modulations)
+
+Une modulation remplace un réglage pendant une période. Sans période, elle s'applique
+toujours.
+
+| Objet | Ce qu'il remplace | Sa période | Directive de l'hôte ou du service |
+|---|---|---|---|
+| [`macromodulation`](reference/objet-macromodulation.md) | la valeur d'une macro personnalisée, un seuil par exemple | `modulation_period` | `macromodulations` |
+| [`checkmodulation`](reference/objet-checkmodulation.md) | la commande de check | `check_period` | `checkmodulations` |
+| [`resultmodulation`](reference/objet-resultmodulation.md) | le code retour du plugin | `modulation_period` | `resultmodulations` |
+| [`businessimpactmodulation`](reference/objet-businessimpactmodulation.md) | l'importance métier (`business_impact`), avec une minute de retard au plus | `modulation_period` | `business_impact_modulations` |
+
+Exemple, avec la période `astreinte` du début de cette page. Hors des heures ouvrées, le
+disque a des seuils plus souples et ne donne jamais CRITICAL, et seul le port du site de
+paie est vérifié. Le jour, ce site a l'importance maximale :
+
+```
+define macromodulation {
+    macromodulation_name    seuils-souples
+    modulation_period       astreinte
+    _DISK_WARN              5%
+    _DISK_CRIT              2%
+}
+
+define resultmodulation {
+    resultmodulation_name   critical-en-warning
+    modulation_period       astreinte
+    exit_codes_match        2
+    exit_code_modulation    1
+}
+
+define checkmodulation {
+    checkmodulation_name    port-seulement
+    check_period            astreinte
+    check_command           check_tcp!443
+}
+
+define businessimpactmodulation {
+    business_impact_modulation_name   vital-le-jour
+    modulation_period                 workhours
+    business_impact                   5
+}
+
+define host {
+    use                 generic-host
+    host_name           srv-paie-01
+    address             192.0.2.45
+    _DISK_WARN          20%
+    _DISK_CRIT          10%
+    macromodulations    seuils-souples
+}
+
+define service {
+    use                     generic-service
+    host_name               srv-paie-01
+    service_description     Disque racine
+    check_command           check_nrpe_args!check_disk!$_HOSTDISK_WARN$!$_HOSTDISK_CRIT$!/
+    resultmodulations       critical-en-warning
+}
+
+define service {
+    use                             generic-service
+    host_name                       srv-paie-01
+    service_description             Paie
+    check_command                   check_https!/paie
+    checkmodulations                port-seulement
+    business_impact_modulations     vital-le-jour
+}
+```
+
+Chaque directive accepte plusieurs noms, séparés par des virgules. La première modulation
+active est prise. `resultmodulations` fait exception : toutes celles qui sont actives
+s'appliquent, l'une après l'autre. Un problème qui dure change alors de gravité au
+passage de la période, et il est notifié de nouveau.
 
 ## Vérifier une période
 

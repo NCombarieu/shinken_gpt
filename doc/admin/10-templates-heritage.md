@@ -32,10 +32,10 @@ define host {
 lui-même de `generic-host`. Une directive écrite dans l'objet l'emporte
 toujours sur celle du modèle.
 
-> **Attention** — Un objet réel ne sert pas de modèle, même s'il a un `name` : seul un
-> objet avec `register 0` est un modèle. Un hôte dont le `use` nomme autre chose est
-> chargé sans rien hériter, avec un simple `WARNING` (`use/inherit from an unknown
-> template`) : sans `check_command`, il n'est plus vérifié et reste toujours *UP*.
+> **Attention** — Seul un objet avec `register 0` est un modèle. Un hôte réel ne peut
+> pas en servir, même s'il a aussi un `name`. L'hôte qui l'utilise est chargé sans ses
+> directives, avec un simple avertissement (`use/inherit from an unknown template`) : sans
+> autre modèle, il n'a plus de `check_command` et reste toujours UP.
 
 ## Héritage multiple
 
@@ -72,6 +72,11 @@ Par défaut, une directive de type liste écrite dans l'objet **remplace**
 celle du modèle. Préfixée par `+`, elle **s'ajoute** à la valeur héritée :
 
 ```
+define contactgroup {
+    contactgroup_name       dba
+    alias                   Équipe bases de données
+}
+
 define host {
     name                    serveur-critique
     contact_groups          admins
@@ -79,7 +84,7 @@ define host {
 }
 
 define host {
-    use                     serveur-critique
+    use                     serveur-critique,generic-host
     host_name               srv-bdd-01
     address                 192.0.2.30
     contact_groups          +dba
@@ -170,23 +175,47 @@ define service {
 Le `register 0` est obligatoire ici ; sans lui, Shinken chercherait un hôte
 réel nommé `serveur-linux`.
 
-Dans l'hôte, deux directives adaptent les services reçus d'un groupe ou d'un
+Dans l'hôte, trois directives adaptent les services reçus d'un groupe ou d'un
 modèle :
 
 | Directive de l'hôte | Effet |
 |---|---|
-| `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services (noms exacts, séparés par des virgules) |
-| `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>` |
+| `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services |
+| `service_includes  Disque racine` | l'hôte ne reçoit **que** ces services. Passe avant `service_excludes` |
+| `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>`. À répéter, une ligne par changement |
 
-`service_overrides` peut être répété, une ligne par changement.
+Les deux premières valent aussi pour les services écrits directement pour cet hôte.
+Elles prennent une liste séparée par des virgules, et trois formes de nom :
+
+| Forme | Services visés |
+|---|---|
+| `Disque racine` | ce nom exact |
+| `r:Disque` | expression régulière, comparée au **début** du nom : ici tous ceux qui commencent par « Disque ». Pas de virgule dans l'expression |
+| `*` | tous |
+
+`service_overrides` accepte les mêmes formes, un seul nom par ligne.
+
+```
+define host {
+    use                     serveur-linux
+    host_name               srv-ancien-01
+    alias                   Ancien serveur : disques et charge seulement
+    address                 192.0.2.41
+    service_includes        r:Disque,Charge
+}
+```
+
+Un nom qui ne correspond à rien ne donne pas d'avertissement avec `service_excludes` et
+`service_includes`. Il en donne un avec `service_overrides`.
 
 ## Deux fois le même objet
 
 Quand deux fichiers définissent le même hôte ou le même service, la dernière
 définition lue est gardée, avec un avertissement (`duplicate host name …`). Les
-dossiers sont lus dans l'ordre alphabétique. Pour choisir vous-même, ajoutez
-`definition_order` aux deux objets : la plus **petite** valeur gagne (100 par
-défaut).
+dossiers sont lus dans l'ordre des lignes `cfg_dir` de `shinken.cfg` ; dans chacun,
+fichiers et sous-dossiers sont lus par ordre alphabétique, les fichiers d'abord. Pour
+choisir vous-même, ajoutez `definition_order` aux deux objets : la plus **petite**
+valeur gagne (100 par défaut).
 
 Pour refuser plutôt ces doublons, mettez `conflict_policy=strict` dans
 `shinken.cfg` (`loose` par défaut).

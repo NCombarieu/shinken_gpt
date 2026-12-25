@@ -46,6 +46,8 @@ Pages générées depuis le code de cette version. Elles disent aussi ce que Shi
 - [Règle de découverte (discoveryrule)](objet-discoveryrule.md)
 - [Exécution de découverte (discoveryrun)](objet-discoveryrun.md)
 
+Les anciens noms `normal_check_interval`, `retry_check_interval`, `criticity` et `min_criticity` sont encore acceptés, à la place de `check_interval`, `retry_interval`, `business_impact` et `min_business_impact`. Dans `shinken.cfg`, `nagios_user`, `nagios_group` et `modulesdir` valent `shinken_user`, `shinken_group` et `modules_dir`.
+
 Voir aussi le [glossaire](../../glossaire.md) et la [FAQ](../../faq.md).
 
 Régénérer ces pages après une modification du code : `python doc/tools/gen_reference.py`.

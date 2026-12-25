@@ -78,17 +78,17 @@ Une directive qui commence par `_` est une macro personnalisée : voir [macros](
 | `service_excludes` | liste |   | Services à ne pas créer sur cet hôte : noms, `r:expression régulière`, ou `*` pour tous. |
 | `service_includes` | liste |   | Seuls ces services sont créés sur l'hôte. Passe avant `service_excludes`. |
 | `service_overrides` | liste |   | Change une directive d'un service de l'hôte : `service,directive valeur`. |
-| `snapshot_command` | texte |   | Commande lancée pendant un problème, pour garder une trace (liste des processus, par exemple). Son résultat va aux modules du broker ; aucun module livré ne le garde. |
+| `snapshot_command` | texte |   | Commande lancée pendant un problème, pour garder une trace (liste des processus, par exemple). Son résultat va aux modules du broker ; aucun module livré ne le garde. Voir [snapshots](../14-flapping-et-event-handlers.md#snapshots). |
 | `snapshot_criteria` | liste | `d,u` | États pendant lesquels `snapshot_command` est lancée. |
 | `snapshot_enabled` | 0 ou 1 | `0` | 1 = lancer `snapshot_command`. |
 | `snapshot_interval` | entier | `5` | Minutes, au minimum, entre deux `snapshot_command`. |
 | `snapshot_period` | texte |   | Période pendant laquelle `snapshot_command` peut être lancée. |
-| `stalking_options` | liste |   | États pour lesquels tout changement de la sortie du check est écrit dans le journal : `o`, `d`, `u` pour un hôte ; `o`, `w`, `c`, `u` pour un service. |
+| `stalking_options` | liste |   | À ne pas utiliser : dans cette version, le journal reçoit les sorties qui n'ont **pas** changé. Sur un service, la directive marche : voir [changements de texte](../14-flapping-et-event-handlers.md#changements-de-texte-stalking_options). |
 | `statusmap_image` | texte |   | Image de l'hôte sur une carte, transmise par Livestatus aux interfaces. |
 | `time_to_orphanage` | entier | `300` | Secondes après lesquelles un check envoyé, dont le résultat n'est pas revenu, est abandonné et relancé. 0 = jamais. Vaut aussi pour les event handlers et les notifications ; avec 0, une notification est quand même renvoyée après 300 secondes. |
-| `trigger` | texte |   | Code Python lancé par le scheduler après chaque résultat, avec les droits du daemon. `\n` y marque une fin de ligne. |
+| `trigger` | texte |   | Code Python lancé par le scheduler après chaque résultat, avec les droits du daemon. `\n` y marque une fin de ligne. Voir [triggers](../21-business-rules.md#calculer-un-état-en-python-triggers). |
 | `trigger_broker_raise_enabled` | 0 ou 1 | `0` | 1 = le résultat n'est publié qu'après le passage du trigger. |
-| `trigger_name` | texte |   | Nom d'un fichier `<nom>.trig` d'un dossier `triggers_dir`, lancé par le scheduler après chaque résultat, avec les droits du daemon. |
+| `trigger_name` | texte |   | Nom d'un fichier `<nom>.trig` d'un dossier `triggers_dir`, lancé par le scheduler après chaque résultat, avec les droits du daemon. Voir [triggers](../21-business-rules.md#calculer-un-état-en-python-triggers). |
 | `use` | liste |   | Modèles dont l'objet hérite, séparés par des virgules. Le premier est prioritaire. |
 | `3d_coords` | texte |   | Position `x,y,z` de l'hôte, transmise par Livestatus (`x_3d`, `y_3d`, `z_3d`). |
 

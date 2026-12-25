@@ -21,7 +21,7 @@ Cette déclaration est lue par l'arbiter, sauf mention contraire. Les options du
 | `modules` | liste |   | Modules chargés par le daemon : valeurs de `module_name`. |
 | `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |
 | `port` | entier | `7773` | Port TCP du daemon, le même que dans son fichier `.ini`. |
-| `realm` | texte |   | Realm du daemon. |
+| `realm` | texte | realm par défaut | Realm du daemon. |
 | `receiver_name` | texte | **obligatoire** | Nom unique du daemon. |
 | `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |
 | `satellitemap` | liste |   | Autre adresse à donner à ce daemon pour joindre un autre daemon : `nom=adresse:port`, séparés par des virgules. Utile derrière un NAT. |

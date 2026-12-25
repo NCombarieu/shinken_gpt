@@ -68,7 +68,8 @@ define service {
 
 > **Attention** — Certains caractères sont interdits dans les noms
 > (`` ` ~ ! $ % ^ & * " | ' < > ? , ( ) = ``). Un nom comme `CPU (SSH)` fait
-> refuser **toute** la configuration : écrivez `CPU via SSH`.
+> refuser **toute** la configuration : écrivez `CPU via SSH`. L'apostrophe en fait partie :
+> `Chaîne d'emballage` est refusé. Les accents sont acceptés.
 
 Les commandes déjà disponibles sont listées dans `etc/commands/` ; chaque
 fichier commence par un commentaire qui explique ses arguments. Pour en créer
@@ -143,10 +144,11 @@ rétention (voir [rétention](25-retention.md)).
 
 ## 7. Constater le résultat
 
-Après un rechargement, les premiers checks sont **étalés sur 5 minutes**
-(`max_service_check_spread` dans `shinken.cfg`) : un nouvel hôte reste
-*PENDING* quelques minutes, c'est normal. Pour ne pas attendre, forcez un
-check depuis Thruk (*Re-schedule the next check*).
+Le premier check d'un **nouvel** objet est placé au hasard dans les 5 premières
+minutes (`max_service_check_spread` et `max_host_check_spread` dans `shinken.cfg`) :
+il reste *PENDING* quelques minutes, c'est normal. Les objets déjà connus gardent
+leur état et l'heure de leur prochain check. Pour ne pas attendre, forcez un check
+depuis Thruk (*Re-schedule the next check*).
 
 Dans Thruk, ou en ligne de commande :
 

@@ -122,7 +122,7 @@ sur la même connexion, ajoutez `KeepAlive: on` à chaque requête.
 | `status` | état global du moteur. `connections` et `requests` comptent les clients de Livestatus ; `forks`, `neb_callbacks`, `log_messages`, `host_checks` et `service_checks` restent à 0 |
 | `schedulers`, `pollers`, `reactionners`, `brokers` | daemons et leur état (`alive`) |
 | `problems` | problèmes et leurs impacts |
-| `columns` | toutes les colonnes de toutes les tables, avec leur description |
+| `columns` | les colonnes des tables, avec leur description (sauf `schedulers`, `pollers`, `reactionners`, `brokers` et `problems`) |
 | `hostsbygroup`, `servicesbygroup`, `servicesbyhostgroup` | jointures avec les groupes |
 
 Pour connaître les colonnes d'une table :

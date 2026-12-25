@@ -12,7 +12,7 @@ Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), p
 
 | Directive | Type | Effet |
 |---|---|---|
-| `cfg_dir` | chemin | Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers compris, dans l'ordre alphabétique. Répétable. Un sous-dossier illisible est ignoré, avec un avertissement. |
+| `cfg_dir` | chemin | Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers compris, dans l'ordre alphabétique. Répétable : les dossiers sont lus dans l'ordre des lignes. Un sous-dossier illisible est ignoré, avec un avertissement. |
 | `cfg_file` | chemin | Fichier chargé. Répétable. |
 | `resource_file` | chemin | Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un dossier chargé par `cfg_dir`, comme `resource.d`. |
 | `triggers_dir` | chemin | Dossier de fichiers `.trig`, sous-dossiers compris : voir `trigger_name` d'un [hôte](objet-host.md). Répétable. L'arbiter écrit l'avertissement « Guessing the property triggers_dir type », sans conséquence. |
@@ -37,7 +37,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `check_host_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des hôtes. |
 | `check_service_freshness` | 0 ou 1 | `1` | 0 = pas de contrôle de fraîcheur des services. |
 | `cleaning_queues_interval` | entier | `900` | Secondes entre deux nettoyages des files du scheduler, quand un satellite ne vient plus les vider. 0 = jamais. |
-| `command_file` | texte |   | Tube nommé des commandes externes. Si aucun module `named_pipe` n'est déclaré, l'arbiter en ajoute un avec ce chemin. |
+| `command_file` | texte |   | Tube nommé des commandes externes. Si l'arbiter ne charge aucun module `named_pipe`, il en ajoute un avec ce chemin, et deux avertissements. |
 | `conflict_policy` | texte | `loose` | Deux objets du même nom et du même `definition_order` : `loose` garde le dernier lu, avec un avertissement ; `strict` refuse la configuration. |
 | `daemon_enabled` | 0 ou 1 | `1` | 0 = l'arbiter s'arrête aussitôt. |
 | `daemon_thread_pool_size` | entier | `16` | Nombre de requêtes HTTP que l'arbiter sert en même temps. |
@@ -70,14 +70,14 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `log_event_handlers` | 0 ou 1 | `1` | 0 = ne pas écrire les event handlers dans le journal. |
 | `log_external_commands` | 0 ou 1 | `1` | 0 = ne pas écrire les commandes externes dans le journal. |
 | `log_initial_states` | 0 ou 1 | `1` | 1 = écrire l'état de chaque objet au démarrage. |
-| `log_level` | niveau | `WARNING` | Messages gardés par l'arbiter : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`. |
+| `log_level` | niveau | `WARNING` | Messages écrits par l'arbiter sur sa sortie : `DEBUG`, `INFO`, `WARNING`, `ERROR` ou `CRITICAL`. Son fichier journal garde toujours INFO et plus : voir [journaux](../../exploitation/08-logs.md). |
 | `log_notifications` | 0 ou 1 | `1` | 0 = ne pas écrire les notifications dans le journal. |
 | `log_passive_checks` | 0 ou 1 | `1` | 0 = ne pas écrire les résultats passifs dans le journal. |
 | `low_host_flap_threshold` | entier | `20` | Pourcentage sous lequel le flapping d'un hôte cesse, quand son `low_flap_threshold` vaut -1. Un hôte a par défaut son propre seuil, 25. |
 | `low_service_flap_threshold` | entier | `20` | Pourcentage sous lequel le flapping d'un service cesse, quand le service n'a pas de seuil. |
-| `max_host_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks d'hôtes après un démarrage. |
-| `max_plugins_output_length` | entier | `8192` | Taille maximale, en octets, de la sortie gardée d'un plugin. |
-| `max_service_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks de services après un démarrage. |
+| `max_host_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks des nouveaux hôtes, et les checks en retard après un arrêt. |
+| `max_plugins_output_length` | entier | `8192` | Taille maximale, en caractères, de la sortie gardée d'un plugin. |
+| `max_service_check_spread` | entier | `30` | Minutes sur lesquelles sont étalés les premiers checks des nouveaux services, et les checks en retard après un arrêt. |
 | `modules_dir` | texte | `/var/lib/shinken/modules` | Dossier des modules, sur la machine de l'arbiter. |
 | `no_event_handlers_during_downtimes` | 0 ou 1 | `0` | 1 = pas d'event handler pendant un downtime. |
 | `notification_timeout` | entier | `30` | Durée maximale, en secondes, d'une commande de notification. |
@@ -102,7 +102,7 @@ Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les comm
 | `statsd_enabled` | 0 ou 1 | `0` | 1 = envoyer les statistiques de fonctionnement à un serveur StatsD. |
 | `statsd_host` | texte | `localhost` | Serveur StatsD, joint en IPv4. |
 | `statsd_interval` | entier | `5` | Secondes entre deux envois. 1 au minimum. |
-| `statsd_pattern` | texte |   | Modèle du nom des métriques, avec `{name}` (nom du daemon) et `{metric}`. |
+| `statsd_pattern` | texte |   | Modèle du nom des métriques, avec `{name}` (nom du daemon), `{service}` (type du daemon) et `{metric}`. |
 | `statsd_port` | entier | `8125` | Port UDP du serveur StatsD. |
 | `statsd_prefix` | texte | `shinken` | Début du nom des métriques. Ignoré si `statsd_pattern` est rempli. |
 | `statsd_types` | texte | toutes | Familles envoyées, séparées par des virgules : `system`, `object`, `queue`, `perf`. Vide = toutes. |
@@ -176,6 +176,6 @@ Chacune ajoute aux brokers, ou aux schedulers pour `state_retention_file`, un mo
 
 Shinken les ignore et écrit « The parameter … is useless and can be removed from the configuration », sauf avec `disable_old_nagios_parameters_whining=1`.
 
-`admin_email`, `admin_pager`, `api_key`, `bare_update_checks`, `check_for_updates`, `check_result_path`, `check_result_reaper_frequency`, `child_processes_fork_twice`, `command_check_interval`, `debug_file`, `debug_level`, `debug_verbosity`, `event_broker_options`, `external_command_buffer_slots`, `free_child_process_memory`, `host_inter_check_delay_method`, `http_proxy`, `log_file`, `max_check_result_file_age`, `max_check_result_reaper_time`, `max_concurrent_checks`, `max_debug_file_size`, `object_cache_file`, `precached_object_file`, `retain_state_information`, `retained_contact_host_attribute_mask`, `retained_contact_service_attribute_mask`, `retained_host_attribute_mask`, `retained_process_host_attribute_mask`, `retained_process_service_attribute_mask`, `retained_service_attribute_mask`, `secret`, `service_inter_check_delay_method`, `service_interleave_factor`, `sleep_time`, `status_file`, `status_update_interval`, `temp_file`, `use_large_installation_tweaks`, `use_multiprocesses_serializer`, `use_retained_scheduling_info`.
+`admin_email`, `admin_pager`, `api_key`, `bare_update_checks`, `check_for_updates`, `check_result_path`, `check_result_reaper_frequency`, `child_processes_fork_twice`, `command_check_interval`, `debug_file`, `debug_level`, `debug_verbosity`, `event_broker_options`, `external_command_buffer_slots`, `free_child_process_memory`, `host_inter_check_delay_method`, `http_proxy`, `max_check_result_file_age`, `max_check_result_reaper_time`, `max_concurrent_checks`, `max_debug_file_size`, `precached_object_file`, `retain_state_information`, `retained_contact_host_attribute_mask`, `retained_contact_service_attribute_mask`, `retained_host_attribute_mask`, `retained_process_host_attribute_mask`, `retained_process_service_attribute_mask`, `retained_service_attribute_mask`, `secret`, `service_inter_check_delay_method`, `service_interleave_factor`, `sleep_time`, `temp_file`, `use_large_installation_tweaks`, `use_multiprocesses_serializer`, `use_retained_scheduling_info`.
 
 Retour à l'[index de la référence](README.md).

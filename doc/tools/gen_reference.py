@@ -245,7 +245,7 @@ def page_config():
         '## Paramètres Nagios abandonnés',
         "Shinken les ignore et écrit « The parameter … is useless and can be removed from the "
         "configuration », sauf avec `disable_old_nagios_parameters_whining=1`.",
-        ', '.join(code(name) for name in sorted(dropped)) + '.')
+        ', '.join(code(name) for name in sorted(dropped - set(texts.MISSING_MODULE_CONFIG))) + '.')
 
 
 # --------------------------------------------------------------------- daemons/*.ini
@@ -499,6 +499,11 @@ def page_index():
              '', '## Objets de configuration\n']
     for obj_type, title in texts.OBJECTS:
         lines.append('- [%s](objet-%s.md)' % (title, obj_type))
+    lines += ['', "Les anciens noms `normal_check_interval`, `retry_check_interval`, `criticity` et "
+              "`min_criticity` sont encore acceptés, à la place de `check_interval`, "
+              "`retry_interval`, `business_impact` et `min_business_impact`. Dans `shinken.cfg`, "
+              "`nagios_user`, `nagios_group` et `modulesdir` valent `shinken_user`, "
+              "`shinken_group` et `modules_dir`."]
     lines += ['', 'Voir aussi le [glossaire](../../glossaire.md) et la [FAQ](../../faq.md).', '',
               'Régénérer ces pages après une modification du code : '
               '`python doc/tools/gen_reference.py`.']

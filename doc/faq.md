@@ -2,7 +2,7 @@
 
 ### Pourquoi mon nouvel hôte reste-t-il PENDING ?
 
-Après chaque rechargement, les premiers checks sont étalés sur 5 minutes.
+Le premier check d'un nouvel objet est placé au hasard dans les 5 premières minutes.
 Forcez un check depuis Thruk, ou attendez. Si cela dure, voir le
 [dépannage](exploitation/11-depannage.md#un-hôte-ou-un-service-reste-pending).
 
