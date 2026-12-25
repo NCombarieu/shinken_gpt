@@ -30,11 +30,6 @@ from shinken.property import StringProp
 
 class Check(Action):
     """ ODO: Add some comment about this class for the doc"""
-    # AutoSlots create the __slots__ with properties and
-    # running_properties names
-
-    # FIXME : reenable AutoSlots if possible
-    # __metaclass__ = AutoSlots
 
     my_type = 'check'
 
@@ -88,7 +83,6 @@ class Check(Action):
         self.output = ''
         self.long_output = ''
         self.ref = ref
-        # self.ref_type = ref_type
         self.t_to_go = t_to_go
         self.depend_on = []
         if dep_check is None:

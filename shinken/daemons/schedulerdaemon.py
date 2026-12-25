@@ -54,10 +54,6 @@ class IChecks(Interface):
 They connect here and see if they are still OK with our running_id,
 if not, they must drop their checks """
 
-    # poller or reactionner is asking us our running_id
-    # def get_running_id(self):
-    #    return self.running_id
-
     # A list sent in the URL is a text with commas: a substring test on it would
     # give the checks of the tag "dmz" to a poller tagged "dmz2"
     @staticmethod
@@ -70,7 +66,6 @@ if not, they must drop their checks """
     def get_checks(self, do_checks=False, do_actions=False, poller_tags=['None'],
                    reactionner_tags=['None'], worker_name='none',
                    module_types=['fork'], max_actions=None):
-        # print "We ask us checks"
         do_checks = (do_checks == 'True')
         do_actions = (do_actions == 'True')
         if max_actions is not None:
@@ -83,11 +78,9 @@ if not, they must drop their checks """
         res = self.app.get_to_run_checks(do_checks, do_actions, self._to_list(poller_tags),
                                          self._to_list(reactionner_tags), worker_name,
                                          self._to_list(module_types), max_actions)
-        # print "Sending %d checks" % len(res)
         self.app.nb_checks_send += len(res)
 
         return base64.b64encode(zlib.compress(pickle.dumps(res), 2))
-        # return zlib.compress(pickle.dumps(res), 2)
     get_checks.encode = 'raw'
 
 
@@ -102,8 +95,6 @@ if not, they must drop their checks """
         with self.app.waiting_results_lock:
             self.app.waiting_results.extend(results)
 
-        # for c in results:
-        # self.sched.put_results(c)
         return True
     put_results.method = 'post'
     put_results.need_lock = False
@@ -133,7 +124,6 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
         # got only one global counter for broks
         self.app.nb_broks_send += len(res)
         return base64.b64encode(zlib.compress(pickle.dumps(res), 2))
-        # return zlib.compress(pickle.dumps(res), 2)
     get_broks.encode = 'raw'
 
 
@@ -423,7 +413,6 @@ class Shinken(BaseSatellite):
         self.override_conf = override_conf
         self.modules = modules
         self.harakiri_threshold = harakiri_threshold
-        # self.pollers = self.app.pollers
 
         if self.conf.human_timestamp_log:
             logger.set_human_format()
@@ -465,7 +454,6 @@ class Shinken(BaseSatellite):
 
         # First mix conf and override_conf to have our definitive conf
         for prop in self.override_conf:
-            # print "Overriding the property %s with value %s" % (prop, self.override_conf[prop])
             val = self.override_conf[prop]
             setattr(self.conf, prop, val)
 
@@ -501,14 +489,10 @@ class Shinken(BaseSatellite):
         # We must update our Config dict macro with good value
         # from the config parameters
         self.sched.conf.fill_resource_macros_names_macros()
-        # print "DBG: got macros", self.sched.conf.macros
 
         # Creating the Macroresolver Class & unique instance
         m = MacroResolver()
         m.init(self.conf)
-
-        # self.conf.dump()
-        # self.conf.quick_debug()
 
         # Now create the external commander
         # it's a applyer: it role is not to dispatch commands,
@@ -560,9 +544,6 @@ class Shinken(BaseSatellite):
             self.load_modules_manager()
             self.http_daemon.register(self.interface)
             self.http_daemon.register(self.istats)
-
-            # self.inject = Injector(self.sched)
-            # self.http_daemon.register(self.inject)
 
             self.uri = self.http_daemon.uri
             logger.info("[scheduler] General interface is at: %s", self.uri)

@@ -282,8 +282,6 @@ class Daemon(object):
         self.secret_file = ''
 
         # Log init
-        # self.log = logger
-        # self.log.load_obj(self)
         logger.load_obj(self)
 
         self.new_conf = None  # used by controller to push conf
@@ -1114,17 +1112,14 @@ class Daemon(object):
     # Some paths can be relatives. We must have a full path by taking
     # the config file by reference
     def relative_paths_to_full(self, reference_path):
-        # print "Create relative paths with", reference_path
         properties = self.__class__.properties
         for prop, entry in properties.items():
             if isinstance(entry, ConfigPathProp):
                 path = getattr(self, prop)
                 if not os.path.isabs(path):
                     new_path = os.path.join(reference_path, path)
-                    # print "DBG: changing", entry, "from", path, "to", new_path
                     path = new_path
                 setattr(self, prop, path)
-                # print "Setting %s for %s" % (path, prop)
 
 
     def manage_signal(self, sig, frame):
@@ -1220,10 +1215,6 @@ class Daemon(object):
         tcdiff = self.check_for_system_time_change()
         if len(ins) == 0:  # trivial case: no fd activity:
             return 0, [], tcdiff
-        # HERE WAS THE HTTP, but now it's managed in an other thread
-        # for sock in socks:
-        #    if sock in ins and sock not in suppl_socks:
-        #        ins.remove(sock)
         # Track in elapsed the WHOLE time, even with handling requests
         elapsed = time.monotonic() - before
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?

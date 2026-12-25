@@ -61,7 +61,6 @@ class EventHandler(Action, metaclass=AutoSlots):
         'priority':       IntegerProp(default=100),
     }
 
-    # id = 0  #Is common to Actions
     def __init__(self, command, id=None, ref=None, timeout=10, env={},
                  module_type='fork', reactionner_tag='None',
                  is_snapshot=False, priority=100):

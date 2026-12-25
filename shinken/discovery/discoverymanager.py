@@ -285,11 +285,9 @@ class DiscoveredHost(object):
             all_ok = True
             for r in self.in_progress_runners:
                 if not r.is_finished():
-                    # print "Check finished of", r.get_name()
                     r.check_finished()
                 b = r.is_finished()
                 if not b:
-                    # print r.get_name(), "is not finished"
                     all_ok = False
             time.sleep(0.1)
 
@@ -483,11 +481,9 @@ class DiscoveryManager:
         if '*' in self.runners:
             return True
 
-        # print self.runners
         # If we match the name, ok
         for r in self.runners:
             r_name = r.strip()
-            # print "Look", r_name, name
             if r_name == name:
                 return True
 
@@ -525,11 +521,9 @@ class DiscoveryManager:
         all_ok = True
         for r in self.allowed_runners():
             if not r.is_finished():
-                # print "Check finished of", r.get_name()
                 r.check_finished()
             b = r.is_finished()
             if not b:
-                # print r.get_name(), "is not finished"
                 all_ok = False
         return all_ok
 
@@ -651,8 +645,6 @@ class DiscoveryManager:
                         srv_rules[desc] = []
                     srv_rules[desc].append(r)
 
-        # print "Generate services for", host
-        # print srv_rules
         for (desc, rules) in srv_rules.items():
             d = {'service_description': desc, 'host_name': host}
             apply_rules(d, rules)

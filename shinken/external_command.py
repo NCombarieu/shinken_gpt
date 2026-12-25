@@ -551,7 +551,6 @@ class ExternalCommandManager:
         # Only log if we are in the Arbiter
         if self.mode == 'dispatcher' and self.conf.log_external_commands:
             # Fix #1263
-            # logger.info('EXTERNAL COMMAND: ' + command.rstrip())
             naglog_result('info', 'EXTERNAL COMMAND: ' + command.rstrip())
         r = self.get_command_and_args(command, excmd)
 
@@ -725,13 +724,11 @@ class ExternalCommandManager:
             with the arguments converted to objects (hosts, services,
             contacts...) and Python types.
         """
-        # safe_print("Trying to resolve", command)
         command = command.rstrip()
         elts = split_semicolon(command)  # danger!!! passive checkresults with perfdata
         part1 = elts[0]
 
         elts2 = part1.split(' ')
-        # print "Elts2:", elts2
         if len(elts2) != 2:
             logger.warning("Malformed external command '%s'", command)
             return None
@@ -751,7 +748,6 @@ class ExternalCommandManager:
         # Now get the command
         c_name = elts2[1]
 
-        # safe_print("Get command name", c_name)
         if c_name not in ExternalCommandManager.commands:
             logger.warning("Unknown external command '%s'", command)
             return None
@@ -787,10 +783,6 @@ class ExternalCommandManager:
                 logger.debug("Command '%s' is a global one, we resent it to all schedulers", c_name)
                 return {'global': True, 'cmd': command}
 
-        # print "Is global?", c_name, entry['global']
-        # print "Mode:", self.mode
-        # print "This command have arguments:", entry['args'], len(entry['args'])
-
         args = []
         i = 1
         in_service = False
@@ -806,7 +798,6 @@ class ExternalCommandManager:
 
                 if not in_service:
                     type_searched = entry['args'][i - 1]
-                    # safe_print("Search for a arg", type_searched)
 
                     if type_searched == 'host':
                         if self.mode == 'dispatcher' or self.mode == 'receiver':
@@ -884,7 +875,6 @@ class ExternalCommandManager:
                         self.search_host_and_dispatch(tmp_host, command, extcmd)
                         return None
 
-                    # safe_print("Got service full", tmp_host, srv_name)
                     s = self.services.find_srv_by_name_and_hostname(tmp_host, srv_name)
                     if s is None:
                         if not self.add_unknown_check_result(command):
@@ -896,12 +886,8 @@ class ExternalCommandManager:
         except (IndexError, ValueError, OverflowError) as exp:
             logger.warning("Malformed external command '%s': %s", command, exp)
             return None
-        # safe_print('Finally got ARGS:', args)
         if len(args) == len(entry['args']):
-            # safe_print("OK, we can call the command", c_name, "with", args)
             return {'global': False, 'c_name': c_name, 'args': args}
-            # f = getattr(self, c_name)
-            # apply(f, args)
         else:
             logger.warning("The external command '%s' is ignored: it has a missing argument, "
                            "or the name of an unknown object", command)

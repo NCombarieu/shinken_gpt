@@ -259,9 +259,7 @@ class Broker(BaseSatellite):
         # Ok, we can now update it
         links[id]['last_connection'] = time.monotonic()
 
-        # DBG: print "Init connection with", links[id]['uri']
         running_id = links[id]['running_id']
-        # DBG: print "Running id before connection", running_id
         uri = links[id]['uri']
         try:
             con = links[id]['con'] = HTTPClient(uri=uri,
@@ -540,9 +538,6 @@ class Broker(BaseSatellite):
                           statsd_pattern=self.statsd_pattern)
 
         logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
-        # If we've got something in the schedulers, we do not
-        # want it anymore
-        # self.schedulers.clear()
         for sched_id in conf['schedulers']:
             # Must look if we already have it to do not overdie our broks
             already_got = False

@@ -422,7 +422,6 @@ class Dispatcher:
                 # If element has a conf, I do not care, it's a good dispatch
                 # If dead: I do not ask it something, it won't respond..
                 if elt.conf is None and elt.reachable and elt.is_available():
-                    # print "Ask", elt.get_name() , 'if it got conf'
                     if elt.have_conf():
                         logger.warning("The element %s have a conf and should "
                                        "not have one! I ask it to idle now",
@@ -431,8 +430,6 @@ class Dispatcher:
                         elt.wait_new_conf()
                         # I do not care about order not send or not. If not,
                         # The next loop will resent it
-                    # else:
-                    #    print "No conf"
 
         # I ask satellites which sched_id they manage. If I do not agree, I ask
         # them to remove it
@@ -446,7 +443,6 @@ class Dispatcher:
                     id_to_delete = []
                     without_scheduler = []
                     for cfg_id in cfg_ids:
-                        # DBG print kind, ":", satellite.get_name(), "manage cfg id:", cfg_id
                         # Maybe its scheduler was removed from the configuration of Shinken
                         if not any(cfg_id in r.confs for r in self.realms):
                             id_to_delete.append(cfg_id)
@@ -644,7 +640,6 @@ class Dispatcher:
                 scheds = [s for s in scheds if s.is_available()]
 
                 # Now we do the real job
-                # every_one_need_conf = False
                 for conf in conf_to_dispatch:
                     log_attempt('[%s] Dispatching configuration %s', r.get_name(), conf.id)
 
@@ -663,7 +658,6 @@ class Dispatcher:
                             sched = candidates.pop()
                             scheds.remove(sched)
                         except IndexError:  # No more schedulers.. not good, no loop
-                            # need_loop = False
                             # The conf does not need to be dispatch
                             cfg_id = conf.id
                             for kind in ('reactionner', 'poller', 'broker', 'receiver'):
@@ -766,8 +760,6 @@ class Dispatcher:
             if self.dispatch_ok:
                 for sched in self.schedulers.items.values():
                     if sched.conf is None:
-                        # print "Tagging sched", sched.get_name(),
-                        # "so it do not ask anymore for conf"
                         sched.need_conf = False
 
             arbiters_cfg = {}
@@ -864,8 +856,6 @@ class Dispatcher:
                                         # broker in a classic realm.
                                         if kind == "broker" and not r.broker_complete_links:
                                             break
-                            # else:
-                            #    #I've got enough satellite, the next ones are considered spares
                             if nb_cfg_sent == r.get_nb_of_must_have_satellites(kind):
                                 logger.info("[%s] OK, no more %s sent need", r.get_name(), kind)
                                 r.to_satellites_need_dispatch[kind][cfg_id] = False

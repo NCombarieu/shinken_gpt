@@ -120,11 +120,9 @@ class Worker(object):
     def get_new_checks(self):
         try:
             while(len(self.checks) < self.processes_by_worker):
-                # print "I", self.id, "wait for a message"
                 msg = self.s.get(block=False)
                 if msg is not None:
                     self.checks.append(msg.get_data())
-                # print "I", self.id, "I've got a message!"
         except Empty:
             if len(self.checks) == 0:
                 time.sleep(1)
@@ -196,7 +194,6 @@ class Worker(object):
             if action.status in ('done', 'timeout'):
                 to_del.append(action)
                 # We answer to the master
-                # msg = Message(id=self.id, type='Result', data=action)
                 try:
                     self.returns_queue.put(action)
                 except IOError as exp:

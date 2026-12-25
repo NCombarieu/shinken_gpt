@@ -230,8 +230,6 @@ class Scheduler(object):
             self.conf.late_linkify()
             logger.debug("Late command relink in %d", time.time() - t0)
 
-        # self.status_file = StatusFile(self)
-        #  External status file
         # From Arbiter. Use for Broker to differentiate schedulers
         self.instance_id = conf.instance_id
         # Tag our hosts with our instance_id
@@ -374,7 +372,6 @@ class Scheduler(object):
 
 
     def add_EventHandler(self, action):
-        # print "Add an event Handler", elt.id
         self.actions[action.id] = action
 
 
@@ -408,7 +405,6 @@ class Scheduler(object):
     def add(self, elt):
         f = self.__add_actions.get(elt.__class__, None)
         if f:
-            # print("found action for %s: %s" % (elt.__class__.__name__, f.__name__))
             f(self, elt)
 
     __add_actions = {
@@ -610,7 +606,6 @@ class Scheduler(object):
                 new = elt.business_impact
                 # Ok, the business_impact change, we can update the broks
                 if new != was:
-                    # print "The elements", i.get_name(), "change it's business_impact value"
                     self.get_and_register_status_brok(elt)
 
         # When all impacts and classic elements are updated,
@@ -625,8 +620,6 @@ class Scheduler(object):
                 # Maybe one of the impacts change it's business_impact to a high value
                 # and so ask for the problem to raise too
                 if new != was:
-                    # print "The elements", i.get_name(),
-                    # print "change it's business_impact value from", was, "to", new
                     self.get_and_register_status_brok(elt)
 
 
@@ -1587,7 +1580,6 @@ class Scheduler(object):
             self.put_results(c)
 
         # Then we consume them
-        # print "**********Consume*********"
         # A service needs the last state of its host
         for c in sorted(self.checks.values(), key=lambda c: c.ref.my_type != 'host'):
             if c.status == 'waitconsume':
@@ -1625,7 +1617,6 @@ class Scheduler(object):
     # Called every 1sec to delete all checks in a zombie state
     # zombie = not useful anymore
     def delete_zombie_checks(self):
-        # print "**********Delete zombies checks****"
         id_to_del = []
         for c in self.checks.values():
             if c.status == 'zombie':
@@ -1639,7 +1630,6 @@ class Scheduler(object):
     # Called every 1sec to delete all actions in a zombie state
     # zombie = not useful anymore
     def delete_zombie_actions(self):
-        # print "**********Delete zombies actions****"
         id_to_del = []
         for a in self.actions.values():
             if a.status == 'zombie':
@@ -1801,7 +1791,6 @@ class Scheduler(object):
 
     # Raises checks for no fresh states for services and hosts
     def check_freshness(self):
-        # print "********** Check freshness******"
         now = time.time()
         for elt in self.iter_hosts_and_services():
             # Nothing was ever received: it is not late now, but freshness_threshold after the
@@ -2023,11 +2012,6 @@ class Scheduler(object):
         self.load_one_min = Load(initial_value=1)
         logger.debug("First loop at %d", time.time())
         while self.must_run:
-            # print "Loop"
-            # Before answer to brokers, we send our broks to modules
-            # Ok, go to send our broks to our external modules
-            # self.send_broks_to_modules()
-
             elapsed, _, _ = self.sched_daemon.handleRequests(timeout)
             if elapsed:
                 timeout -= elapsed
@@ -2081,7 +2065,6 @@ class Scheduler(object):
             if lat_avg is not None:
                 logger.debug("Latency (avg/min/max): %.2f/%.2f/%.2f", lat_avg, lat_min, lat_max)
 
-            # print "Notifications:", nb_notifications
             now = time.monotonic()
 
             if self.nb_checks_send != 0:

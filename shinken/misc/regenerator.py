@@ -358,7 +358,6 @@ class Regenerator(object):
 
         # Now link HOSTS with hostgroups, and commands
         for h in inp_hosts:
-            # print "Linking %s groups %s" % (h.get_name(), h.hostgroups)
             new_hostgroups = []
             for hgname in h.hostgroups.split(','):
                 hgname = hgname.strip()
@@ -822,15 +821,12 @@ class Regenerator(object):
     # if not: create it and declare it in our main commands
     def manage_initial_timeperiod_status_brok(self, b):
         data = b.data
-        # print "Creating timeperiod", data
         tpname = data['timeperiod_name']
 
         tp = self.timeperiods.find_by_name(tpname)
         if tp:
-            # print "Already existing timeperiod", tpname
             self.update_shared_element(tp, data)
         else:
-            # print "Creating Timeperiod:", tpname
             tp = Timeperiod({})
             self.update_shared_element(tp, data)
             self.timeperiods.add_item(tp)
@@ -845,10 +841,8 @@ class Regenerator(object):
 
         c = self.commands.find_by_name(cname)
         if c:
-            # print "Already existing command", cname, "updating it"
             self.update_shared_element(c, data)
         else:
-            # print "Creating a new command", cname
             c = Command({})
             self.update_shared_element(c, data)
             self.commands.add_item(c)
@@ -888,7 +882,6 @@ class Regenerator(object):
 
         self.update_element(broker, data)
 
-        # print "CMD:", c
         self.brokers[broker_name] = broker
 
 
@@ -1122,7 +1115,6 @@ class Regenerator(object):
         try:
             s = self.schedulers[scheduler_name]
             self.update_element(s, data)
-            # print "S:", s
         except Exception:
             pass
 

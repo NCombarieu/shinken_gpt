@@ -32,18 +32,11 @@ class ContactDowntime:
     # Just to list the properties we will send as pickle
     # so to others daemons, so all but NOT REF
     properties = {
-        # 'activate_me':  None,
-        # 'entry_time':   None,
-        # 'fixed':        None,
         'start_time':   None,
-        # 'duration':     None,
-        # 'trigger_id':   None,
         'end_time':     None,
-        # 'real_end_time': None,
         'author':       None,
         'comment':      None,
         'is_in_effect': None,
-        # 'has_been_triggered': None,
         'can_be_deleted': None,
     }
 
@@ -62,7 +55,6 @@ class ContactDowntime:
         self.comment = comment
         self.is_in_effect = False
         self.can_be_deleted = False
-        # self.add_automatic_comment()
 
 
     # Check if we came into the activation of this downtime
@@ -108,7 +100,6 @@ class ContactDowntime:
     # Call by pickle to dataify the comment
     # because we DO NOT WANT REF in this pickleisation!
     def __getstate__(self):
-        # print "Asking a getstate for a downtime on", self.ref.get_dbg_name()
         cls = self.__class__
         # id is not in *_properties
         res = [self.id]

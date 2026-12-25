@@ -215,13 +215,9 @@ class Daterange(object):
                 int(get_start_of_day(eyear, emon, emday + 1)) - 1)
 
     def is_time_valid(self, t):
-        # print "****Look for time valid for", time.asctime(time.localtime(t))
         if self.is_time_day_valid(t):
-            # print "is time day valid"
             for tr in self.timeranges:
-                # print tr, "is valid?", tr.is_time_valid(t)
                 if tr.is_time_valid(t):
-                    # print "return True"
                     return True
         return False
 

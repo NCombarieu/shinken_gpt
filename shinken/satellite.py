@@ -215,11 +215,9 @@ class ISchedulers(Interface):
     doc = 'Get the returns of the actions (internal)'
     # A scheduler ask us the action return value
     def get_returns(self, sched_id, push_flavor=None):
-        # print "A scheduler ask me the returns", sched_id
         ret = []
         if self.app.is_my_scheduler(sched_id, push_flavor):
             ret = self.app.get_return_for_passive(int(sched_id))
-        # print "Send mack", len(ret), "returns"
         return pickle.dumps(ret)
     get_returns.encode = 'raw'
     get_returns.doc = doc
@@ -498,7 +496,6 @@ class Satellite(BaseSatellite):
         # We tag it as "return wanted", and move it in the wait return queue
         # Stop, if it is "timeout" we need this information later
         # in the scheduler
-        # action.status = 'waitforhomerun'
         self.schedulers[sched_id]['wait_homerun'].append(action)
 
 
@@ -1206,7 +1203,6 @@ class Satellite(BaseSatellite):
         if total_q != 0 and wait_ratio < 2 * self.polling_interval:
             logger.debug("I decide to up wait ratio")
             self.wait_ratio.update_load(wait_ratio * 2)
-            # self.wait_ratio.update_load(self.polling_interval)
         else:
             # Go to self.polling_interval on normal run, if wait_ratio
             # was >2*self.polling_interval,
@@ -1267,7 +1263,6 @@ class Satellite(BaseSatellite):
         self.http_daemon.register(self.scheduler_interface)
         self.http_daemon.register(self.istats)
 
-        # self.s = Queue() # Global Master -> Slave
         # We can open the Queue for fork AFTER
         self.q_by_mod['fork'] = {}
 

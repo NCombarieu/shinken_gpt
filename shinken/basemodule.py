@@ -37,20 +37,6 @@ from shinken.log import logger
 from shinken.misc.common import setproctitle
 from shinken.util import leave_parent_daemon
 
-# TODO: use a class for defining the module "properties" instead of
-# plain dict??  Like:
-'''
-class ModuleProperties(object):
-    def __init__(self, type, phases, external=False)
-        self.type = type
-        self.phases = phases
-        self.external = external
-'''
-# and  have the new modules instanciate this like follow:
-'''
-properties = ModuleProperties('the_module_type', the_module_phases, is_mod_ext)
-'''
-
 # The `properties dict defines what the module can do and
 # if it's an external module or not.
 properties = {
@@ -155,9 +141,6 @@ class BaseModule(object):
             if not manager:
                 q.close()
                 q.join_thread()
-            # else:
-            #    q._callmethod('close')
-            #    q._callmethod('join_thread')
         self.to_q = self.from_q = None
 
 
