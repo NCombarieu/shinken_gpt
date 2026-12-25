@@ -1,0 +1,8 @@
+srv-web-04::isup=1
+srv-web-04::ip=192.0.2.24
+srv-web-04::openports=22,443
+srv-web-04::role=frontal
+srv-impression-01::isup=1
+srv-impression-01::ip=192.0.2.35
+srv-impression-01::openports=9100
+srv-impression-01::role=bureau
