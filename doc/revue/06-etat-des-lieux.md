@@ -45,21 +45,21 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 ## Chiffres
 
-**Tous les chiffres qui changent sont ici.** Relevé du 24/12/2026, au commit
-`acee338da`. Les mesures de durée viennent d'une machine de développement de
+**Tous les chiffres qui changent sont ici.** Relevé du 25/12/2026, au commit
+`26e02cf13`. Les mesures de durée viennent d'une machine de développement de
 quatre processeurs : seul le rapport avant/après compte. Celles qui portent un
 astérisque datent du commit `94388b85c` et n'ont pas été refaites.
 Pour l'essai de charge, l'ancienne version a eu besoin d'une ligne ajoutée : elle refusait
 une configuration de cette taille.
 
-| Sujet | Avant (`66101cc01`) | Après (`acee338da`) |
+| Sujet | Avant (`66101cc01`) | Après (`26e02cf13`) |
 |---|---|---|
 | Version annoncée | 2.4.3 | 2.4.3 (à choisir, voir [décisions](../dev/decisions.md)) |
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
-| Commits entre les deux | | 618, dont 42 fusions |
-| Fichiers modifiés | | 722 (+62 290 / −20 073 lignes) |
-| Fichiers de tests (`test/test_*.py`) | 188 | 317 |
-| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 2 871 passés, 2 ignorés (IPv6 absent), sur Python 3.11, 3.12, 3.13 et 3.14 (machine de développement) |
+| Commits entre les deux | | 737, dont 55 fusions |
+| Fichiers modifiés | | 732 (+66 014 / −20 210 lignes) |
+| Fichiers de tests (`test/test_*.py`) | 188 | 319 |
+| Tests de la suite complète | 829 passés, 7 ignorés (CI de GitHub, Python 3.13) | 2 964 passés, aucun ignoré, sur Python 3.11, 3.12, 3.13 et 3.14 (CI de GitHub) |
 | Faux tests, comptés parmi les passés | 164 | 0 |
 | Couverture (lignes et branches) | non mesurée | 86 % de `shinken/`, plancher de 80 % dans la CI |
 | Étapes de `integration/e2e_smoke.py` | 7 | 8, en HTTP et en HTTPS |

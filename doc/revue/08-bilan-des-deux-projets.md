@@ -8,7 +8,7 @@ deux portages de Shinken en Python 3, ce qui a été réuni et où on en est.
 - **`Guillaume001`** : le fork `Guillaume001/shinken`, branche `python3`, commit
   `9e174bd37` (22/12/2026).
 
-État au 24/12/2026, commit `acee338da` de la branche `claude/fervent-johnson-xa0igg`.
+État au 25/12/2026, commit `26e02cf13` de la branche `claude/fervent-johnson-xa0igg`.
 Le travail est fini et validé ici. Il reste à l'essayer chez vous : voir
 [où on en est](#où-on-en-est).
 
@@ -181,19 +181,19 @@ Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md
 
 ## 4. Avant et après
 
-| Sujet | Au départ (`66101cc01`) | Maintenant (`acee338da`) |
+| Sujet | Au départ (`66101cc01`) | Maintenant (`26e02cf13`) |
 |---|---|---|
 | Configuration envoyée aux daemons | bloquée au-delà d'environ 100 Ko | jusqu'à 1 Gio par envoi |
 | Requête sans secret | acceptée | refusée, sauf quatre pages sans donnée de supervision |
 | Python | 3.11 à 3.13 | 3.11 à 3.14 |
-| Tests (Python 3.13) | 829 passés, dont 164 faux | 2 871 passés ; même résultat sur 3.11, 3.12 et 3.14 |
+| Tests (Python 3.13) | 829 passés, dont 164 faux | 2 964 passés ; même résultat sur 3.11, 3.12 et 3.14 |
 | Part de `shinken/` parcourue par les tests | non mesurée | 86 %, plancher de 80 % dans la CI |
 | Essais avec de vrais daemons | un scénario | cinq : ensemble (avec ou sans TLS), haute disponibilité, rétention, broker, et un vrai Thruk. Tous sont dans la CI |
 | Perte d'une machine sur deux (simulée) | pas de reprise en 90 s | reprise en 30 s environ, une seule notification par problème |
 | Vérification de 1 000 hôtes (`shinken-arbiter -v`) | 27,6 s | 5,9 s (mesuré au commit `94388b85c`) |
 | 1 000 hôtes et 10 000 services, un check par minute, soit 167 par seconde | 76 à 118 checks par seconde, 60 s de latence | 168 à 170 checks par seconde, 2,2 s de latence |
 | Installation | conteneurs | conteneurs, deb, rpm |
-| Volume du travail | | 576 commits sans les fusions, 722 fichiers, +62 290 / −20 073 lignes |
+| Volume du travail | | 682 commits sans les fusions, 732 fichiers, +66 014 / −20 210 lignes |
 
 Les temps de reprise sont mesurés avec des délais raccourcis. Avec les valeurs fournies,
 une reprise est plus longue : voir
@@ -202,20 +202,21 @@ une reprise est plus longue : voir
 ## Où on en est
 
 **Les défauts critiques et graves trouvés par les revues sont corrigés**, sauf la limite
-décrite plus bas. Ce qui a été vérifié sur la version finale, sur une machine de
-développement :
+décrite plus bas. La CI de GitHub a vérifié la version finale. Les lignes marquées d'un
+astérisque sont des essais plus longs, faits à la main les 23 et 24/12/2026, avant les
+dernières corrections (notifications, rafales de commandes, port de Livestatus) :
 
 | Vérification | Résultat |
 |---|---|
-| Suite de tests, Python 3.11 à 3.14 | 2 871 passés, 2 ignorés (IPv6 absent) |
+| Suite de tests, Python 3.11 à 3.14 | 2 964 passés, aucun ignoré (CI de GitHub) |
 | Essais avec de vrais daemons : HTTP, TLS, haute disponibilité, rétention, broker | tous réussis |
 | Image, puis les six daemons dans des conteneurs Podman | tous réussis |
 | Paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), sous systemd : installation, checks, mise à jour, suppression | tous réussis |
-| Paquets rpm sur une vraie machine AlmaLinux 10, SELinux en mode *enforcing* | réussi, sans refus de SELinux |
-| Un vrai Thruk 3.30 et un vrai NagVis 1.9.47 | toutes les pages essayées, aucune requête refusée |
-| Quadlets sous systemd : Debian 13 (sans root, puis root avec AppArmor) et AlmaLinux 10 (SELinux) | réussi, après correction de plusieurs défauts |
-| Deux machines virtuelles Debian 13 : paquets, TLS, rétention sur NFS, coupures et pannes | réussi, après correction de plusieurs défauts |
-| Endurance, 1 000 hôtes : 2 h, puis 45 min deux fois, 32 rechargements et 21 arrêts | une notification de trop, aucune perdue loin des arrêts |
+| Paquets rpm sur une machine virtuelle AlmaLinux 10, SELinux en mode *enforcing* \* | réussi, sans refus de SELinux |
+| Un vrai Thruk 3.30 (aussi dans la CI) et un vrai NagVis 1.9.47 \* | toutes les pages essayées, aucune requête refusée |
+| Quadlets sous systemd : Debian 13 (sans root, puis root avec AppArmor) et AlmaLinux 10 (SELinux) \* | réussi, après correction de plusieurs défauts |
+| Deux machines virtuelles Debian 13 : paquets, TLS, rétention sur NFS, coupures et pannes \* | réussi, après correction de plusieurs défauts |
+| Endurance, 1 000 hôtes : 2 h, puis 45 min deux fois, 32 rechargements et 21 arrêts \* | une notification de trop, aucune perdue loin des arrêts |
 | CI de GitHub sur la pull request | tous les travaux réussis |
 
 **Avant la production, essayez-la sur une copie de votre configuration.** Commencez par
