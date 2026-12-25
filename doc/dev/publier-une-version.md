@@ -23,8 +23,9 @@ rpm construits à partir de ce commit.
 
 ## 2. Changer le numéro
 
-Le numéro est écrit à la main à plusieurs endroits. Un test compare seulement les
-trois premiers ; les autres se vérifient avec la dernière commande de cette étape.
+Le numéro est écrit à la main à plusieurs endroits. `test/test_packaging.py` les compare,
+sauf `integration/quadlet-lab.sh`, la partie « Statut du projet » de `README.rst` et le
+`Changelog`.
 
 | Fichier | Où |
 |---|---|
@@ -36,8 +37,9 @@ trois premiers ; les autres se vérifient avec la dernière commande de cette é
 | `compose.yaml`, `.env.example` | valeur de `SHINKEN_VERSION` |
 | `deploy/quadlet/*.container` | `Image=`, six fichiers |
 | `deploy/README.md`, `plugins-local/README.md`, `doc/exploitation/04-demarrage-au-boot.md` | exemples avec le nom de l'image |
+| `integration/quadlet-lab.sh` | `VERSION=` en tête |
 | `manpages/sources/*.rst` | `:Version:`, puis pages à régénérer |
-| `README.rst` | partie « Statut du projet » |
+| `README.rst` | la commande avec le nom de l'image, et la partie « Statut du projet » |
 | `Changelog` | titre de la section, avec la date |
 
 La commande suivante traite les fichiers où un simple remplacement suffit :
@@ -47,7 +49,7 @@ ancienne=2.4.3
 nouvelle=<numéro>
 git grep -lF "$ancienne" -- pyproject.toml shinken/bin/__init__.py Containerfile \
     compose.yaml .env.example deploy plugins-local manpages/sources \
-    doc/exploitation/04-demarrage-au-boot.md \
+    integration/quadlet-lab.sh doc/exploitation/04-demarrage-au-boot.md \
     | xargs sed -i "s/${ancienne//./\\.}/$nouvelle/g"
 ```
 
@@ -59,8 +61,8 @@ python3 -m venv /tmp/manpages && /tmp/manpages/bin/pip install docutils
 /tmp/manpages/bin/python manpages/generate_manpages.py
 ```
 
-Un oubli fait échouer `test/test_packaging.py`, sauf dans `README.rst` et le
-`Changelog`. Cherchez les autres mentions. Seuls le `Changelog`, les pages de `doc/` et l'ancienne
+Un oubli fait échouer `test/test_packaging.py`, sauf aux trois endroits dits plus haut.
+Cherchez les autres mentions. Seuls le `Changelog`, les pages de `doc/` et l'ancienne
 entrée des paquets doivent rester :
 
 ```bash
@@ -170,3 +172,5 @@ que vous avez essayé, plutôt que de le reconstruire.
 - **Rien n'est publié automatiquement** : la CI construit et essaie, sans garder de
   version.
 - Le rpm d'AlmaLinux 9 n'a jamais été essayé.
+- **Le nom de la branche principale est écrit à la main** dans plusieurs fichiers. S'il
+  change, cherchez-les : `git grep modernize/podman-python3`.
