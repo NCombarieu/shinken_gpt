@@ -39,12 +39,30 @@ define service{
     max_check_attempts      3
 }
 """
+SMS = """
+define command{
+    command_name                    send-sms
+    command_line                    /bin/true
+    reactionner_tag                 sms
+}
+define notificationway{
+    notificationway_name            sms
+    host_notification_period        24x7
+    service_notification_period     24x7
+    host_notification_options       d,u,r
+    service_notification_options    w,u,c,r
+    host_notification_commands      send-sms
+    service_notification_commands   send-sms
+}
+"""
 
 
 class TestPassiveBurst(ConfFromText):
 
+    objects = OBJECTS
+
     def setUp(self):
-        self.load(OBJECTS)
+        self.load(self.objects)
         self.assert_correct()
         self.host = self.sched.hosts.find_by_name('h')
         self.scheduler_loop(1, [[self.host, 0, 'UP']])
@@ -146,6 +164,28 @@ class TestPassiveBurst(ConfFromText):
         self.turn(0)
         self.assertEqual([], self.taken())
 
+    def test_one_reactionner_of_two_is_away(self):
+        """The contact has a mail and an SMS. The mail was sent, and the SMS was forgotten: his
+        last one said CRITICAL for ever."""
+        def sent(tag):
+            return [self.sched.actions[a.id].type
+                    for a in self.sched.get_to_run_checks(False, True, reactionner_tags=[tag])]
+        self.objects = OBJECTS.replace(' nw\n', ' nw,sms\n') + SMS
+        self.setUp()
+        for restart in (False, True):
+            self.turn(2)
+            self.assertEqual((['PROBLEM'], ['PROBLEM']), (sent('None'), sent('sms')))
+            self.turn(0)
+            self.assertEqual(['RECOVERY'], sent('None'))
+            # As before for an older version, that does not tell him of a problem if he is there
+            self.assertEqual(set(), self.service('trap').notified_contacts)
+            if restart:
+                self.restart()
+            self.turn(2)
+            self.turn(0)
+            self.assertEqual(['RECOVERY'], sent('sms'))
+            sent('None')
+
     def test_hook_of_the_modules(self):
         """It sees all the actions, once."""
         self.host.active_checks_enabled = True
@@ -160,12 +200,29 @@ class TestPassiveBurst(ConfFromText):
         self.assertLessEqual({c.id for c in self.host.checks_in_progress}, set(seen))
         self.assertTrue(self.host.checks_in_progress)
 
-    def test_message_after_a_restart(self):
-        """The reactionner takes it from the next scheduler, that read it in the retention."""
-        self.turn(2)
+    def restart(self):
         data = pickle.loads(pickle.dumps(self.sched.get_retention_data()))
         self.setUp()
         self.sched.restore_retention_data(data)
+
+    def test_message_after_a_restart(self):
+        """The reactionner takes it from the next scheduler, that read it in the retention."""
+        self.turn(2)
+        self.restart()
+        self.assertEqual(['PROBLEM'], self.taken())
+        self.turn(0)
+        self.assertEqual(['RECOVERY'], self.taken())
+
+    def test_contact_removed_before_a_restart(self):
+        self.turn(2)
+        self.taken()
+        self.turn(0)
+        self.objects = OBJECTS.replace('oncall', 'other')
+        self.restart()
+        self.assertEqual([], self.taken())
+        self.turn(2)
+        self.turn(0)
+        self.turn(2)
         self.assertEqual(['PROBLEM'], self.taken())
         self.turn(0)
         self.assertEqual(['RECOVERY'], self.taken())
