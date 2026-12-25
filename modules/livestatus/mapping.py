@@ -211,19 +211,19 @@ def get_staleness(item, req):
     return (time.time() - item.last_chk) / ((item.check_interval or 1) * get_interval_length(req))
 
 
-# description (optional): no need to explain this
-# prop (optional): the property of the object. If this is missing, the key is the property
-# type (mandatory): int, float, string, list
-# depythonize: use it if the property needs to be post-processed.
-# fulldepythonize: the same, but the postprocessor takes three arguments. property, object, request
-# delegate: get the property of a different object
-# as: use it together with delegate, if the property of the other object has another name
-
-# description
-# function: a lambda with 2 parameters (host/service/comment.., request)
-# repr: the datatype returned by the lambda (bool, int, string, list)
-#       this is needed for filters. lsl query attributes are converted to this datatype
-#       later, the repr datatype needs to be converted to a string
+# The columns: {class of the object: {name of the column: entry}}. The keys of an entry:
+#
+# description (mandatory): the text shown by the table columns
+# function: takes the object (host, service, comment...) and the request, returns the value.
+#       Without it, the column is read on another object, found with the start of its name:
+#         Service: host_* is the column * of the host
+#         Comment, Downtime: host_* and service_* are read on the host or service they are about
+#         Logline: current_host_*, current_service_* and current_contact_* are the columns *
+#         of the host, service and contact of the line
+#       These columns take the datatype of the other object. Any other name needs a function.
+# datatype: int, float, bool, str or list, the type of the value. By default int for the names
+#       which start with num_, else str. The value of a filter is converted to this type, and
+#       an empty value of this type is the answer when the function fails or returns None.
 
 livestatus_attribute_map = {
     'Host': {
@@ -4453,27 +4453,9 @@ table_class_map = {
     None: ('', type('commandclass', (object,), {'lsm_columns': []})),
 }
 
-"""Build the new livestatus-methods and add delegate keys for certain attributes.
 
-Some attributes are not directly reachable via prop or
-need a complicated depythonize function.
-Example: Logline (the objects created for a "GET log" request
-have the column current_host_state. The Logline object does
-not have an attribute of this name, but a log_host attribute.
-The Host object represented by log_host has an attribute state
-which is the desired current_host_state. Because it's the same
-for all columns starting with current_host, a rule can
-be applied that automatically redirects the resolving to the
-corresponding object. Instead of creating a complicated
-depythonize handler which gets log_host and then state, two new
-keys for Logline/current_host_state are added:
-delegate = log_host
-as = state
-This instructs the hook function to first get attribute state of
-the object represented by log_host.
-
-"""
-
+# The functions of the columns that are read on another object: current_host_state of a
+# Logline is the column state of its log_host.
 
 def host_redirect_factory(attribute):
     """attribute already comes with lsm_"""
