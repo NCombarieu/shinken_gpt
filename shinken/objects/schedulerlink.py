@@ -84,15 +84,14 @@ class SchedulerLink(SatelliteLink):
     # Send the commands that are waiting. If the scheduler does not take them, they
     # still wait: for it, or for the one that will get its configuration
     def push_external_commands(self):
-        if not self.is_available():
-            return
-        if self.commands_batch is None:
-            if not self.external_commands:
+        # The batch whose answer did not come, then the commands that waited behind it
+        while self.is_available() and (self.commands_batch or self.external_commands):
+            if self.commands_batch is None:
+                self.commands_batch = (uuid.uuid4().hex, self.external_commands)
+                self.external_commands = []
+            batch_id, commands = self.commands_batch
+            if not self.run_external_commands(commands, batch_id):
                 return
-            self.commands_batch = (uuid.uuid4().hex, self.external_commands)
-            self.external_commands = []
-        batch_id, commands = self.commands_batch
-        if self.run_external_commands(commands, batch_id):
             self.commands_batch = None
 
     def register_to_my_realm(self):

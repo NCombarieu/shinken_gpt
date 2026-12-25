@@ -278,6 +278,44 @@ class TestNamedPipe(unittest.TestCase):
                 os.close(fd)
             self.assertEqual(expected, [c.cmd_line for c in self.received()])
 
+    def test_stop_while_a_script_goes_on_writing(self):
+        """The beginning of a line was run: a command for web12 went to web1."""
+        self.module.open()
+        fd = os.open(self.path, os.O_WRONLY)
+        self.addCleanup(os.close, fd)
+        os.write(fd, b'[1] FIRST\n[2] DISABLE_HOST_CHECK;web')
+        blocks = [b'1', b'2\n[3] DISABLE_HOST_CHECK;web1']
+        read = os.read
+        received = []
+
+        def read_then_write(*args):
+            data = read(*args)
+            if blocks:
+                os.write(fd, blocks.pop(0))
+            return data
+
+        def put(command):
+            # Or this line would be lost without any error for the script
+            self.assertRaises(BrokenPipeError, os.write, fd, b'[4] TOO_LATE\n')
+            received.append(command.cmd_line)
+        self.module.from_q = mock.Mock(put=put)
+        with mock.patch('os.read', read_then_write):
+            self.module.do_stop()
+        self.assertEqual(['[1] FIRST', '[2] DISABLE_HOST_CHECK;web12'], received)
+
+    def test_stop_with_a_script_that_never_ends(self):
+        self.module.open()
+        fd = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        block, read = b'[1] X\n' * 5000, os.read
+
+        def write_then_read(*args):
+            os.write(fd, block)
+            return read(*args)
+        with mock.patch('os.read', write_then_read):
+            self.module.do_stop()
+        self.assertGreater(len(self.received()), 5000)
+
 
 class TestNamedPipeProcess(unittest.TestCase):
     """Run the module as an external process, like the arbiter does."""

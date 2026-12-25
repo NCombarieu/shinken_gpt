@@ -345,7 +345,10 @@ class Receiver(Satellite):
             self.waiting_commands.setdefault(target, []).extend(sched['external_commands'])
             sched['external_commands'] = []
         for target in list(self.waiting_commands):
-            if not self.send_waiting_commands(target):
+            if self.send_waiting_commands(target):
+                limit_queue(self.waiting_commands[target], self.MAX_WAITING_COMMANDS,
+                            'external commands for the schedulers')
+            else:
                 _, commands = self.commands_batches.pop(target, (None, []))
                 commands = commands + self.waiting_commands.pop(target)
                 with self.external_commands_lock:
@@ -356,9 +359,7 @@ class Receiver(Satellite):
     def route_last_commands(self):
         for sched in self.schedulers.values():
             sched['commands_retry_at'] = 0
-        # The batch whose answer did not come, then the other commands
-        for _ in range(2):
-            self.push_external_commands_to_schedulers()
+        self.push_external_commands_to_schedulers()
         # The arbiter does the rest. If a scheduler only did not answer in time, it runs them
         # twice: a passive result must not be lost
         with self.external_commands_lock:
@@ -379,8 +380,6 @@ class Receiver(Satellite):
         batch = self.commands_batches.get(target)
         if batch is None and not waiting:
             return True
-        limit_queue(waiting, self.MAX_WAITING_COMMANDS, 'external commands for the schedulers')
-
         if time.monotonic() < sched.get('commands_retry_at', 0):
             return batch is not None
         if not sched['con']:
@@ -415,7 +414,8 @@ class Receiver(Satellite):
             logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
             return False
         del self.commands_batches[target]
-        return True
+        # The commands that waited behind this batch
+        return self.send_waiting_commands(target)
 
 
     def do_loop_turn(self):

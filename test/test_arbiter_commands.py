@@ -221,6 +221,20 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.assertEqual(lines, self.master.applied)
         self.assert_no_log_match('lost')
 
+    def test_reload_with_many_commands(self):
+        """They waited behind the batch of the last turn, and the oldest ones were dropped"""
+        lines = [self.command()]
+        lines += ['[%d] DISABLE_HOST_CHECK;host-2' % n for n in range(2, 30)]
+        queue = Queue()
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [queue],
+                                                 instances=[])
+        for line in lines[1:]:
+            queue.put(ExternalCommand(line))
+        with mock.patch.object(Arbiter, 'MAX_WAITING_COMMANDS', 10):
+            self.arbiter.terminate_modules = lambda: None
+            self.stop()
+        self.assertEqual(lines, self.master.applied)
+
     def test_reload_during_a_burst(self):
         """The module cannot end while its queue holds more than the system pipe: it was killed,
         with the rest of the commands"""

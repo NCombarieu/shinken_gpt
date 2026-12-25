@@ -259,6 +259,21 @@ class TestReceiverDirectRouting(ShinkenTest):
         self._push()
         self.assertEqual(lines[:1] + lines[-10:], self.cons[0].sent)
 
+    def test_burst_for_a_scheduler_that_answers(self):
+        """The limit is only for the commands that a scheduler does not take"""
+        lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(50)]
+        with mock.patch.object(Receiver, 'MAX_WAITING_COMMANDS', 10):
+            self._push(*lines[:20])
+            self.assertEqual(lines[:20], self.cons[0].sent)
+            # The same behind a batch whose answer did not come
+            self.cons[0].loses_answers = True
+            self._push(lines[20])
+            self.cons[0].loses_answers = False
+            self.clock += 6
+            self._push(*lines[21:])
+        self.assertEqual(lines, self.cons[0].sent)
+        self.assertEqual([], self._for_arbiter())
+
 
 class TestReload(FakeSatellitesTest):
     """The arbiter is restarted with one more scheduler, or one less: the ids and the hosts of the

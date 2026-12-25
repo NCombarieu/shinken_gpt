@@ -71,6 +71,8 @@ LINE_TIMEOUT = 2
 # A writer that keeps the pipe open can still write the end of its line, but not for ever:
 # the lines of the others would be added to it.
 WRITER_TIMEOUT = 30
+# At a stop, do not read for ever what a script goes on writing: the pipe holds 64 KB
+LAST_READS_SIZE = 1024 * 1024
 
 
 def get_instance(plugin):
@@ -306,16 +308,29 @@ class NamedPipe(BaseModule):
                 continue
             self.do_loop_turn()
 
-    def get_unfinished_line(self):
-        """Return the last command, in a list, if its writer closed the pipe without a newline."""
+    def get_last_commands(self):
+        """Read what was written since our last turn, close the pipe and return the commands.
+
+        Without our own writer end, only the end of file says that nobody writes any more: the
+        last line is complete, even without a newline. If somebody still writes, he gets an
+        error from now on, and the beginning of his line is not a command.
+        """
         os.close(self._keepalive_fd)
         self._keepalive_fd = None
+        # Faster than the script, or the pipe is never empty
+        reads, size = [None], 0
         try:
-            lines = self.buffer.feed(os.read(self.fifo, READ_SIZE))
+            while reads[-1] != b'' and size < LAST_READS_SIZE:
+                reads.append(os.read(self.fifo, READ_SIZE))
+                size += len(reads[-1])
         except BlockingIOError:
-            # Somebody still writes it, and will get an error
-            return []
-        return [ExternalCommand(line) for line in lines + self.buffer.flush(force=True)]
+            pass
+        # At once: what is written while we handle the commands would be lost without an error
+        self.close()
+        lines = self.buffer.feed(b''.join(reads[1:]))
+        if reads[-1] == b'':
+            lines += self.buffer.flush(force=True)
+        return [ExternalCommand(line) for line in lines]
 
     def do_stop(self):
         """Close and remove the FIFO so that writers fail instead of blocking."""
@@ -323,11 +338,7 @@ class NamedPipe(BaseModule):
             # Not the one of the process that replaces us
             if self.fifo is not None and not self.is_replaced():
                 os.unlink(self.pipe_path)
-                # Written since our last turn
-                commands = self.get()
-                if self.buffer.pending:
-                    commands += self.get_unfinished_line()
-                for command in commands:
+                for command in self.get_last_commands():
                     self.from_q.put(command)
         except OSError:
             pass
