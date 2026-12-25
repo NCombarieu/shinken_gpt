@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 from conf_from_text import ConfFromText, unittest
-from shinken.action import Action
 from shinken.http_client import HTTPException, HTTPNotReady
 from shinken.objects.trigger import Trigger
 
@@ -215,65 +214,44 @@ class TestPassiveBurst(ConfFromText):
         self.assertEqual(['RECOVERY'], self.taken())
 
     def test_contact_removed_before_a_restart(self):
+        """The message that waits for him leaves: with notification_interval 0, nobody else would
+        be told. He gets no other one."""
+        objects = OBJECTS.replace('is_volatile             1',
+                                  'max_check_attempts      1\n    notification_interval   0')
+        for statuses in ([2], [2, 0], [2, 0, 2], [2, 0, 2, 0]):
+            with self.subTest(statuses=statuses):
+                self.objects = objects
+                self.setUp()
+                for (n, status) in enumerate(statuses):
+                    self.turn(status)
+                    if n == 0 and len(statuses) > 1:
+                        self.assertEqual([('oncall', 'PROBLEM')], self.taken_by())
+                self.objects = objects.replace('oncall', 'other')
+                for _ in range(2):
+                    self.restart()
+                    self.main_loop()
+                last = 'RECOVERY' if statuses[-1] == 0 else 'PROBLEM'
+                self.assertEqual([('oncall', last)], self.taken_by())
+                self.turn(0)
+                self.assertEqual([], self.taken_by())
+                self.turn(2)
+                self.assertEqual([('other', 'PROBLEM')], self.taken_by())
+                self.turn(0)
+                self.assertEqual([('other', 'RECOVERY')], self.taken_by())
+
+    def test_recovery_of_a_contact_who_left_is_cancelled(self):
         self.turn(2)
         self.taken()
         self.turn(0)
         self.objects = OBJECTS.replace('oncall', 'other')
         self.restart()
+        for status in (2, 0):
+            self.turn(status)
         self.assertEqual([], self.taken())
-        self.turn(2)
-        self.turn(0)
-        self.turn(2)
-        self.assertEqual(['PROBLEM'], self.taken())
-        self.turn(0)
-        self.assertEqual(['RECOVERY'], self.taken())
 
-    def test_contact_replaced_before_he_was_told(self):
-        """With notification_interval 0 the message went away with him: nobody was ever told."""
-        def restart(name):
-            self.objects = objects.replace('oncall', name)
-            self.restart()
-            self.main_loop()
-            return self.taken()
-        objects = OBJECTS.replace('is_volatile             1',
-                                  'max_check_attempts      1\n    notification_interval   0')
-        self.objects = objects
-        self.setUp()
-        self.turn(2)
-        self.assertEqual(['PROBLEM'], restart('other'))
-        # He was told: the next one is not
-        self.assertEqual([], restart('third'))
-        self.turn(2)
-        self.assertEqual([], self.taken())
-        self.turn(0)
-        self.turn(2)
-        self.turn(0)
-        # Neither for a problem that is over
-        self.assertEqual([], restart('other'))
-
-    def test_contact_replaced_for_one_service_of_two(self):
-        """The numbers start again from 0 with the process: the new message could have the same
-        one as a message that is restored after it, and hide it."""
-        objects = OBJECTS.replace('is_volatile             1', 'notification_interval   0')
-        objects = objects.replace('max_check_attempts      3', '').replace(
-            'active_checks_enabled   0', 'active_checks_enabled   0\n    max_check_attempts 1')
-        contact = objects[objects.index('define contact'):].split('}')[0] + '}\n'
-        objects = objects.replace('description     s\n', 'description     s\n    contacts    b\n')
-        self.objects = objects + contact.replace('oncall', 'b')
-        self.setUp()
-        for name in ('trap', 's'):
-            self.command('PROCESS_SERVICE_CHECK_RESULT;h;%s;2;x' % name)
-        self.main_loop()
-        data = pickle.loads(pickle.dumps(self.sched.get_retention_data()))
-        number = max(self.service('s').notifications_in_progress)
-        self.objects = self.objects.replace('oncall', 'a')
-        self.setUp()
-        with mock.patch.object(Action, 'id', number):
-            self.sched.restore_retention_data(data)
-            self.main_loop()
-        names = [self.sched.actions[a.id].contact.get_name()
-                 for a in self.sched.get_to_run_checks(False, True)]
-        self.assertEqual(['a', 'b'], sorted(names))
+    def taken_by(self):
+        actions = [self.sched.actions[a.id] for a in self.sched.get_to_run_checks(False, True)]
+        return [(a.contact.get_name(), a.type) for a in actions]
 
     def test_active_result_of_the_same_turn(self):
         """The answer of the poller replaced the event, that was lost."""

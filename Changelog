@@ -291,8 +291,6 @@ Shinken ChangeLog
              de 10 000 quand le scheduler répond.
         Fix: Livestatus ne reste plus sans port (Address already in use) quand Linux a donné le
              port 50000 à une connexion d'un daemon.
-        Fix: une alerte qui attend encore quand son contact quitte la configuration part à ceux
-             qui restent, ou à celui qui le remplace.
         Fix: un receiver ou un arbiter s'arrête même si un script écrit sans pause dans
              nagios.cmd. Le receiver restait bloqué plus de 90 secondes.
         Fix: à son arrêt, l'arbiter ne dit plus perdues des commandes que le scheduler a peut-être
