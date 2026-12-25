@@ -340,6 +340,17 @@ class TestThrukLogs(ClientsTest):
         self.assertEqual(rows, [row for row in self.rows(columns + service)
                                 if row[0].endswith('ALERT')])
 
+    def test_options_with_colons(self):
+        output = 'error: timeout: 10 s'
+        period = self.history(output)
+        rows = self.rows('GET log\nColumns: options plugin_output message\n' + period +
+                         'Filter: type = SERVICE ALERT\nFilter: state = 1\n')
+        self.assertTrue(rows)
+        for options, plugin_output, message in rows:
+            self.assertTrue(options.endswith(';' + output), options)
+            self.assertEqual(output, plugin_output)
+            self.assertTrue(message.endswith('SERVICE ALERT: ' + options), message)
+
     def test_current_groups(self):
         now = int(time.time())
         commands = ['[%d] EXTERNAL COMMAND: [%d] %s' % (now, now, name)
