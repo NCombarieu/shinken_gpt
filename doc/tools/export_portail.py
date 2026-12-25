@@ -67,6 +67,11 @@ DOSSIERS = {
         "description": "Installer, configurer, sauvegarder, mettre à jour, sécuriser "
                        "et dépanner Shinken sous Podman ; processus, déploiement Puppet.",
         "icon": "folder", "order": 30}),
+    "exemples": ("Shinken / Exemples", "intermediaire", {
+        "title": "Exemples de configuration",
+        "description": "Une entreprise fictive supervisée avec toutes les fonctions de "
+                       "Shinken.",
+        "icon": "folder", "order": 35}),
     "dev": ("Shinken / Développement", "avance", {
         "title": "Développement",
         "description": "Architecture du code, protocole entre daemons, écriture de "
