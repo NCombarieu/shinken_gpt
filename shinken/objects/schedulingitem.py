@@ -314,30 +314,19 @@ class SchedulingItem(Item):
         if self.my_own_business_impact == -1:
             self.my_own_business_impact = self.business_impact
 
-        # We look at our crit modulations. If one apply, we take apply it
-        # and it's done
-        in_modulation = False
+        # Always start again from our own value: the current one may come from a
+        # modulation or an impact that is over
+        value = self.my_own_business_impact
+
+        # We take the first modulation that applies
         for cm in self.business_impact_modulations:
-            now = time.time()
             period = cm.modulation_period
-            if period is None or period.is_time_valid(now):
-                self.business_impact = cm.business_impact
-                in_modulation = True
-                # We apply the first available, that's all
+            if period is None or period.is_time_valid(time.time()):
+                value = cm.business_impact
                 break
 
-        # If we truly have impacts, we get the max business_impact
-        # if it's huge than ourselves
-        if len(self.impacts) != 0:
-            self.business_impact = max(
-                self.business_impact, max([e.business_impact for e in self.impacts])
-            )
-            return
-
-        # If we are not a problem, we setup our own_crit if we are not in a
-        # modulation period
-        if self.my_own_business_impact != -1 and not in_modulation:
-            self.business_impact = self.my_own_business_impact
+        # If we have impacts, we take the highest of their values and ours
+        self.business_impact = max([value] + [impact.business_impact for impact in self.impacts])
 
     def no_more_a_problem(self, send_brok=True):
         """

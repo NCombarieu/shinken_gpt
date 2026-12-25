@@ -394,6 +394,9 @@ Shinken ChangeLog
         Fix: $STATUS$ et $SHORTSTATUS$ d'un hôte qui porte une règle métier donnent l'état
              qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE. Pour un hôte comme
              pour un service, une resultmodulation est prise en compte.
+        Fix: une panne garde l'importance (business_impact) d'une modulation ou d'un objet
+             touché seulement tant qu'ils s'appliquent. Avant, elle gardait la plus haute
+             jusqu'à la fin de la panne, et pouvait envoyer un SMS hors de la production.
         Fix: triggers, resultmodulation sans période, macros à la demande, macros des
              groupes, compteurs et dates du programme, enable_environment_macros 0.
         Fix: detailled-host-by-email et detailled-service-by-email acceptent
@@ -622,7 +625,7 @@ Shinken ChangeLog
         Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
              bin/shinken-*.py et external_commands/.
         Del: InfluxDB et Grafana dans compose.yaml (profil experimental-metrics).
-        Del: le code pour Windows, Android et Python 2, et environ 3 000 lignes sans
+        Del: le code pour Windows, Android et Python 2, et environ 2 700 lignes sans
              utilisateur.
 
         CONFIGURATION D'EXEMPLE ET DOCUMENTATION
@@ -641,7 +644,7 @@ Shinken ChangeLog
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
         Add: un exemple complet de configuration, doc/exemples/fromagerie-vauquelin/ : une
-             entreprise fictive sur deux sites, tous les types d'objets, 81 cas d'usage. Un
+             entreprise fictive sur deux sites, tous les types d'objets, 82 cas d'usage. Un
              tableau donne pour chacun le fichier et la page du guide.
         Fix: les exemples commentés de etc/ se chargent une fois décommentés. Celui de
              maintenance_period, dans generic-host, coupait toutes les notifications pendant

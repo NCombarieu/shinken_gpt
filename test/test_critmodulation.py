@@ -24,6 +24,8 @@
 
 from __future__ import print_function
 from __future__ import absolute_import
+import copy
+
 from shinken_test import *
 
 
@@ -51,6 +53,21 @@ class TestCritMod(ShinkenTest):
         svc.business_impact_modulations = [cm]
         svc.update_business_impact_value()
         self.assertEqual(4, svc.business_impact)
+
+    def test_a_problem_gets_its_own_value_back(self):
+        """At the end of a modulation, or when an impact is worth less, even with impacts"""
+        always = self.sched.conf.businessimpactmodulations.find_by_name('AlwaysCritMod')
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        impact = copy.copy(svc)
+        own = svc.business_impact
+        svc.is_problem = True
+        svc.impacts = [impact]
+        for modulations, value, expected in (([always], 1, 4), ([], 1, own), ([], 5, 5),
+                                             ([], 1, own)):
+            svc.business_impact_modulations = modulations
+            impact.business_impact = value
+            self.sched.update_business_values()
+            self.assertEqual(expected, svc.business_impact)
 
 
 if __name__ == '__main__':
