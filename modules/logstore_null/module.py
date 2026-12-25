@@ -50,7 +50,6 @@ class LiveStatusLogStoreNull(BaseModule):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        self.plugins = []
 
     def load(self, app):
         self.app = app

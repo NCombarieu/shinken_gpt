@@ -64,7 +64,6 @@ class Dummy_poller(BaseModule):
     # Get new checks if less than nb_checks_max
     # If no new checks got and no check in queue,
     # sleep for 1 sec
-    # REF: doc/shinken-action-queues.png (3)
     def get_new_checks(self):
         try:
             while(True):
@@ -73,12 +72,11 @@ class Dummy_poller(BaseModule):
                 if msg is not None:
                     self.checks.append(msg.get_data())
                 logger.debug("[Dummy Poller] I got a message!")
-        except Empty as exp:
+        except Empty:
             if len(self.checks) == 0:
                 time.sleep(1)
 
     # Launch checks that are in status
-    # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
         # queue
         for chk in self.checks:
@@ -91,7 +89,6 @@ class Dummy_poller(BaseModule):
 
     # Check the status of checks
     # if done, return message finished :)
-    # REF: doc/shinken-action-queues.png (5)
     def manage_finished_checks(self):
         to_del = []
         for action in self.checks:
@@ -116,20 +113,15 @@ class Dummy_poller(BaseModule):
         self.checks = []
         self.returns_queue = returns_queue
         self.s = s
-        self.t_each_loop = time.time()
         while True:
             begin = time.time()
-            msg = None
             cmsg = None
 
             # If we are dying (big problem!) we do not
             # take new jobs, we just finished the current one
             if not self.i_am_dying:
-                # REF: doc/shinken-action-queues.png (3)
                 self.get_new_checks()
-                # REF: doc/shinken-action-queues.png (4)
                 self.launch_new_checks()
-            # REF: doc/shinken-action-queues.png (5)
             self.manage_finished_checks()
 
             # Now get order from master

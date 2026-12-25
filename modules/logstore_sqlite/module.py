@@ -77,7 +77,6 @@ COLUMNS = ('logobject', 'attempt', 'class', 'command_name', 'comment',
            'plugin_output', 'service_description', 'state', 'state_type',
            'time', 'type')
 INT_COLUMNS = frozenset(('logobject', 'attempt', 'class', 'lineno', 'state', 'time'))
-TEXT_COLUMNS = frozenset(COLUMNS) - INT_COLUMNS
 
 _REGEX_META = re.compile(r'[.^$*+?{}\[\]\\|()]')
 _ARCHIVE_DATE = re.compile(r'-(\d{4})-(\d{2})-(\d{2})\.db$')
@@ -319,7 +318,6 @@ class LiveStatusLogStoreSqlite(BaseModule):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        self.plugins = []
         self.app = None
         self.database_file = getattr(modconf, 'database_file', DEFAULT_DATABASE_FILE)
         self.archive_path = getattr(modconf, 'archive_path', '') or os.path.join(
