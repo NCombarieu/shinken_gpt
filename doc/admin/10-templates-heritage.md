@@ -169,15 +169,38 @@ define service {
 Le `register 0` est obligatoire ici ; sans lui, Shinken chercherait un hôte
 réel nommé `serveur-linux`.
 
-Dans l'hôte, deux directives adaptent les services reçus d'un groupe ou d'un
+Dans l'hôte, trois directives adaptent les services reçus d'un groupe ou d'un
 modèle :
 
 | Directive de l'hôte | Effet |
 |---|---|
-| `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services (noms exacts, séparés par des virgules) |
-| `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>` |
+| `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services |
+| `service_includes  Disque racine` | l'hôte ne reçoit **que** ces services. Passe avant `service_excludes` |
+| `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>`. À répéter, une ligne par changement |
 
-`service_overrides` peut être répété, une ligne par changement.
+Les deux premières valent aussi pour les services écrits directement pour cet hôte.
+Elles prennent une liste séparée par des virgules, et trois formes de nom :
+
+| Forme | Services visés |
+|---|---|
+| `Disque racine` | ce nom exact |
+| `r:Disque` | expression régulière, comparée au **début** du nom : ici tous ceux qui commencent par « Disque ». Pas de virgule dans l'expression |
+| `*` | tous |
+
+`service_overrides` accepte les mêmes formes, un seul nom par ligne.
+
+```
+define host {
+    use                     serveur-linux
+    host_name               srv-ancien-01
+    alias                   Ancien serveur : disques et charge seulement
+    address                 192.0.2.41
+    service_includes        r:Disque,Charge
+}
+```
+
+Un nom qui ne correspond à rien ne donne pas d'avertissement avec `service_excludes` et
+`service_includes`. Il en donne un avec `service_overrides`.
 
 ## Deux fois le même objet
 
