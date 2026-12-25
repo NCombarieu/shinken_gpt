@@ -1,9 +1,9 @@
 # Configuration d'exemple de Shinken
 
 Ce dossier est une configuration **d'exemple**, neutre, qui démarre telle
-quelle : un seul hôte supervisé (`localhost`, le serveur Shinken) et un
-contact `admin`. Il est monté en lecture seule sur `/etc/shinken` dans les
-conteneurs.
+quelle : un seul hôte supervisé (`localhost`, le serveur Shinken), un contact
+`admin` et un compte de consultation `guest`. Il est monté en lecture seule sur
+`/etc/shinken` dans les conteneurs.
 
 **Avec des conteneurs ou les paquets, c'est cette configuration qui démarre.** Les noms
 de fichiers n'ont pas d'importance pour les objets : Shinken lit tous les `.cfg` des
