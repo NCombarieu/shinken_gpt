@@ -1237,10 +1237,10 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                 need_stalk = True
             elif c.exit_status == 3 and 'u' in self.stalking_options:
                 need_stalk = True
-            if c.output != self.output:
+            if c.output == self.output:
                 need_stalk = False
         if need_stalk:
-            logger.info("Stalking %s: %s", self.get_name(), self.output)
+            logger.info("Stalking %s: %s", self.get_full_name(), c.output)
 
 
     # fill act_depend_of with my parents (so network dep)

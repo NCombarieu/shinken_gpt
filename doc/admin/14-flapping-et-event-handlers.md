@@ -210,7 +210,7 @@ L'historique contient chaque lancement
 
 Un check peut rester OK et changer de texte : « RAID OK » devient « RAID OK, disque 3
 lent ». `stalking_options` écrit chaque nouveau texte dans `schedulerd.log`, pour les états
-donnés (`o`, `w`, `c`, `u`) :
+donnés (`o`, `w`, `c`, `u` ; pour un hôte, `o`, `d`, `u`) :
 
 ```
 define service {
@@ -223,10 +223,8 @@ define service {
 ```
 
 ```
-Stalking Contrôleur RAID: RAID OK, disque 3 lent
+Stalking srv-bdd-01/Contrôleur RAID: RAID OK, disque 3 lent
 ```
 
-- La ligne ne dit pas le nom de l'hôte, et n'est ni dans Thruk ni dans Livestatus.
+- La ligne n'est ni dans Thruk ni dans Livestatus.
 - Un texte qui contient une mesure change à chaque check : une ligne chaque fois.
-- Ne l'utilisez pas sur un hôte : dans cette version, Shinken y écrit l'inverse, les textes
-  qui n'ont **pas** changé.

@@ -313,12 +313,9 @@ DESCRIPTIONS = {
                             "`w`, `u`, `c`, `r`, `f`, `s`, `n`.",
     'notifications_enabled': "1 = envoyer les notifications.",
     'stalking_options': "États pour lesquels tout changement de la sortie du check est écrit "
-                        "dans `schedulerd.log` : `o`, `w`, `c`, `u`.",
-    'stalking_options:host': "À ne pas utiliser : dans cette version, le journal reçoit les "
-                             "sorties qui n'ont **pas** changé. Sur un service, la directive "
-                             "marche : voir [changements de texte]"
-                             "(../14-flapping-et-event-handlers.md"
-                             "#changements-de-texte-stalking_options).",
+                        "dans `schedulerd.log`. Hôte : `o`, `d`, `u`. Service : `o`, `w`, `c`, "
+                        "`u`. Voir [changements de texte](../14-flapping-et-event-handlers.md"
+                        "#changements-de-texte-stalking_options).",
     'is_volatile': "1 = chaque résultat en échec confirmé déclenche une notification et un "
                    "event handler.",
     'initial_state': "État supposé avant le premier check : `o`, `d`, `u` pour un hôte ; `o`, "
