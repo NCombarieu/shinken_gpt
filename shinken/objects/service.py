@@ -26,8 +26,6 @@
 """ This Class is the service one, s it manage all service specific thing.
 If you look at the scheduling part, look at the scheduling item class"""
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import itertools
 import time
 import uuid
@@ -908,7 +906,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                 # Maybe this key is in the NOT list, if so, skip it
                 if key in not_keys:
                     continue
-                value = key_value['VALUE']
                 new_s = self.copy()
                 # The copied service is not a duplicate_foreach, but a final
                 # object
@@ -1614,7 +1611,7 @@ class Services(Items):
                           (self.get_name(), hst_name)
                     s.configuration_warnings.append(err)
                     continue
-            except AttributeError as exp:
+            except AttributeError:
                 pass  # Will be catch at the is_correct moment
 
     # We look for servicegroups property in services and

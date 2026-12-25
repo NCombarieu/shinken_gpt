@@ -31,7 +31,7 @@ no use in running part
 from .item import Item, Items
 
 from shinken.autoslots import AutoSlots
-from shinken.property import StringProp, ListProp
+from shinken.property import StringProp
 
 # AutoSlots create the __slots__ with properties and
 # running_properties names
@@ -86,7 +86,6 @@ class ServiceExtInfo(Item, metaclass=AutoSlots):
     # host_name is needed
     def is_correct(self):
         state = True
-        cls = self.__class__
 
         return state
 

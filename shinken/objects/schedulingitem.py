@@ -30,8 +30,6 @@ will find all scheduling related functions, like the schedule
 or the consume_check. It's a very important class!
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import re
 import random
 import time
@@ -68,7 +66,6 @@ class SchedulingItem(Item):
     current_problem_id = 0
     check_variants = ("state", "maintenance")
     default_check_variant = "state"
-    maintenance_downtime = None
 
     # Call by serialize to data-ify the host
     # we do a dict because list are too dangerous for
@@ -2345,7 +2342,7 @@ class SchedulingItem(Item):
         for t in self.triggers:
             try:
                 t.eval(self)
-            except Exception as exp:
+            except Exception:
                 logger.error(
                     "We got an exception from a trigger on %s for %s",
                     self.get_full_name(), traceback.format_exc()

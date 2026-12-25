@@ -30,7 +30,6 @@
 from .itemgroup import Itemgroup, Itemgroups
 
 from shinken.property import IntegerProp, StringProp
-from shinken.log import logger
 from shinken.util import uniq
 
 

@@ -178,12 +178,10 @@ class NotificationWay(Item):
 
 
         # A null notif way is a notif way that will do nothing (service = n, hot =n)
-        is_null_notifway = False
         if (hasattr(self, 'service_notification_options') and
                 self.service_notification_options == ['n']):
             if (hasattr(self, 'host_notification_options') and
                     self.host_notification_options == ['n']):
-                is_null_notifway = True
                 return True
 
         for prop, entry in cls.properties.items():

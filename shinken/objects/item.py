@@ -30,7 +30,7 @@ import time
 import itertools
 from copy import copy
 
-from shinken.util import safe_print, PY3, basestring
+from shinken.util import safe_print, basestring
 from shinken.commandcall import CommandCall
 from shinken.property import (StringProp, ListProp, BoolProp,
                               IntegerProp, ToGuessProp, PythonizeError)

@@ -67,7 +67,7 @@ from .hostextinfo import HostExtInfo, HostsExtInfo
 from .serviceextinfo import ServiceExtInfo, ServicesExtInfo
 from .trigger import Triggers
 from .pack import Packs
-from shinken.util import split_semicolon, bytes_to_unicode
+from shinken.util import split_semicolon
 from shinken.objects.arbiterlink import ArbiterLink, ArbiterLinks
 from shinken.objects.schedulerlink import SchedulerLink, SchedulerLinks
 from shinken.objects.reactionnerlink import ReactionnerLink, ReactionnerLinks
@@ -81,7 +81,7 @@ from shinken.property import (UnusedProp, BoolProp, IntegerProp, CharProp,
                               StringProp, LogLevelProp, ListProp, ToGuessProp,
                               PythonizeError)
 from shinken.daemon import get_cur_user, get_cur_group
-from shinken.util import jsonify_r, string_decode, string_encode, read_text_file
+from shinken.util import jsonify_r, string_decode, read_text_file
 
 
 no_longer_used_txt = ('This parameter is not longer take from the main file, but must be defined '
@@ -96,7 +96,6 @@ CONF_PICKLE_PROTOCOL = 4
 
 
 class Config(Item):
-    cache_path = "objects.cache"
     my_type = "config"
 
     # Properties:
@@ -812,7 +811,6 @@ class Config(Item):
 
 
     def __init__(self):
-        self.params = {}
         self.resource_macros_names = []
         # By default the conf is correct
         self.conf_is_correct = True
@@ -2206,7 +2204,7 @@ class Config(Item):
     # parents, and hosts without parent are connected to host 'root'.
     # services are link to the host. Dependencies are managed
     # REF: doc/pack-creation.png
-    def create_packs(self, nb_packs):
+    def create_packs(self):
         # We create a graph with host in nodes
         g = Graph()
         g.add_nodes(self.hosts)
@@ -2452,7 +2450,7 @@ class Config(Item):
         # In pack we've got hosts and service
         # packs are in the realms
         # REF: doc/pack-creation.png
-        self.create_packs(nb_parts)
+        self.create_packs()
 
         # We've got all big packs and get elements into configurations
         # REF: doc/pack-agregation.png

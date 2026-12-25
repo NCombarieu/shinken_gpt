@@ -28,10 +28,7 @@ to look at the schedulingitem class that manage all
 scheduling/consume check smart things :)
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import time
-import itertools
 
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
@@ -42,7 +39,6 @@ from shinken.util import (format_t_into_dhms_format, to_hostnames_list, get_obj_
                           to_name_if_possible, to_command_call, strip_and_uniq,
                           get_exclude_match_expr)
 from shinken.property import BoolProp, IntegerProp, FloatProp, CharProp, StringProp, ListProp
-from shinken.graph import Graph
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
