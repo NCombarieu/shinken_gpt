@@ -65,7 +65,8 @@ podman-compose exec arbiter sh -c \
 - Un rechargement arrête l'arbiter quelques secondes, et le tube disparaît. Les commandes
   déjà écrites ne sont pas perdues. Avant d'écrire, un script teste donc `[ -p nagios.cmd ]`
   et recommence plus tard : sinon `>` crée un fichier ordinaire, que l'arbiter efface en
-  démarrant.
+  démarrant. Un script qui écrit encore pendant l'arrêt reçoit l'erreur `Broken pipe` : ses
+  dernières lignes sont à renvoyer.
 
 ### Vérifier qu'une commande est arrivée
 
