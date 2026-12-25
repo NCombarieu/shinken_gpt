@@ -1,7 +1,0 @@
-# Test dependencies (Python 3). Used by the CI and for local runs:
-#   python -m pip install -e . -r test/requirements.txt
-#   cd test && python -m pytest -q
--r ../requirements.txt
-pytest
-pytest-timeout
-requests
