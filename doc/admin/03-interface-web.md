@@ -127,6 +127,36 @@ Les vues les plus utiles au quotidien :
 - *Event Log* et *Notifications* : historique (fourni par le module
   `logstore-sqlite`, voir [Livestatus](26-livestatus.md)).
 
+### Ajouter un lien, une icône, un nom lisible
+
+Ces directives d'un hôte ou d'un service ne changent rien à la supervision : elles aident
+celui qui lit la page.
+
+| Directive | Ce qu'elle donne à l'interface |
+|---|---|
+| `notes` | une note libre |
+| `notes_url` | l'adresse d'une procédure |
+| `action_url` | l'adresse d'une autre page : courbes, console d'administration |
+| `icon_image` | le nom d'une image, que l'interface cherche dans son propre dossier d'images |
+| `display_name` | un nom lisible. Le nom de l'objet reste celui des commandes et de l'historique |
+
+```
+define host {
+    use             generic-host
+    host_name       srv-bdd-01
+    display_name    Base de données des commandes
+    notes           Redémarrage sur accord de l'équipe commandes
+    notes_url       https://wiki.example.com/supervision/$HOSTNAME$
+    action_url      https://courbes.example.com/hote?nom=$HOSTNAME$
+    icon_image      base-de-donnees.png
+}
+```
+
+Les macros simples, comme `$HOSTNAME$`, sont remplacées : une seule ligne dans un modèle
+donne à chaque hôte sa propre page. Elles ne sont pas encodées : évitez `$SERVICEDESC$` dans
+une adresse si le nom contient des espaces ou des accents. Dans un message de notification,
+la procédure est `$HOSTNOTESURL$` ou `$SERVICENOTESURL$`.
+
 ## Actions depuis Thruk
 
 Depuis la page d'un hôte ou d'un service, le panneau *Commands* permet de :
