@@ -154,6 +154,10 @@ services:
     <<: *shinken
     command: ["receiver"]
 
+  # --- Pile de métriques expérimentale : PAS POUR LA PRODUCTION ---------------
+  # Shinken n'écrit rien dans InfluxDB, donc les graphiques de Grafana restent vides :
+  # voir doc/admin/27-metriques.md. Ces deux services ne démarrent qu'avec
+  # « podman-compose --profile experimental-metrics up -d ».
   influxdb:
     profiles: ["experimental-metrics"]
     image: docker.io/library/influxdb:2.7-alpine
@@ -204,5 +208,6 @@ services:
 volumes:
   shinken-data:
   shinken-logs:
+  # Pile de métriques expérimentale
   influxdb-data:
   grafana-data:

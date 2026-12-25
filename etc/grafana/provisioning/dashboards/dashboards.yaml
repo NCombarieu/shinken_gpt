@@ -1,3 +1,6 @@
+# Tableaux de bord de la pile de métriques expérimentale (profil compose
+# « experimental-metrics »), voir doc/admin/27-metriques.md.
+# PAS POUR LA PRODUCTION : Shinken n'écrit rien dans InfluxDB, ils restent vides.
 apiVersion: 1
 
 providers:

@@ -12,6 +12,7 @@
       }
     ]
   },
+  "description": "Exemple vide, pas pour la production : Shinken n'écrit rien dans InfluxDB.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -187,7 +188,7 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "Shinken Monitoring Overview",
+  "title": "Shinken (exemple vide : rien n'écrit ces données)",
   "uid": "shinken-overview",
   "version": 0,
   "weekStart": ""

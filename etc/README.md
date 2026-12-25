@@ -59,6 +59,6 @@ dossier, git l'ignore : **ne l'ajoutez jamais à un dépôt**. Voir
 | `daemons/*.ini` | Paramètres de lancement de chaque daemon (port, secret, TLS, journaux, répertoires). L'arbiter n'en a pas : ses réglages sont dans `shinken.cfg`. |
 | `certs/`, `ssh_keys/` | Certificats et clés : **jamais versionnés** (voir les README). |
 | `discovery/` | Règles de l'outil de découverte réseau. |
-| `grafana/` | Provisionnement de la pile de métriques expérimentale. |
+| `grafana/` | Tableau de bord de la pile de métriques expérimentale. **Pas pour la production** : Shinken n'y écrit rien (voir [métriques](../doc/admin/27-metriques.md)). |
 
 Référence complète : [doc/README.md](../doc/README.md).
