@@ -242,8 +242,7 @@ class Shinken(BaseSatellite):
     })
 
     # Create the shinken class:
-    # Create a Pyro server (port = arvg 1)
-    # then create the interface for arbiter
+    # Create the interface for arbiter
     # Then, it wait for a first configuration
     def __init__(self, config_file, is_daemon, do_replace, debug, debug_file, profile=''):
 

@@ -845,7 +845,7 @@ class Daemon(object):
 
     # Main "go daemon" mode. Will launch the double fork(), close old file descriptor
     # and such things to have a true DAEMON :D
-    # use_pyro= open the TCP port for communication
+    # use_pyro= open the TCP port for communication (HTTP: the name is older)
     # fake= use for test to do not launch runonly feature, like the stats thread
     def do_daemon_init_and_start(self, use_pyro=True, fake=False):
         self.change_to_workdir()
@@ -889,7 +889,7 @@ class Daemon(object):
             self.http_thread.start()
 
 
-    # TODO: we do not use pyro anymore, change the function name....
+    # Open the port of the HTTP server. The name is from the time of Pyro, that is gone
     def setup_pyro_daemon(self):
         if hasattr(self, 'use_ssl'):  # "common" daemon
             ssl_conf = self
@@ -1183,7 +1183,7 @@ class Daemon(object):
                 os._exit(2)
 
 
-    # Wait up to timeout to handle the pyro daemon requests.
+    # Let the HTTP server handle its requests, up to timeout.
     # If suppl_socks is given it also looks for activity on that list of fd.
     # Returns a 3-tuple:
     # If timeout: first arg is 0, second is [], third is possible system time change value
