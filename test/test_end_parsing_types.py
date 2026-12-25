@@ -25,7 +25,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 import unittest2 as unittest
 
-import string
 
 from shinken_test import time_hacker
 from shinken.log import logger
@@ -128,17 +127,14 @@ class TestEndParsingType(unittest.TestCase):
 
         for objs in [self.conf.arbiters]:
             for obj in objs:
-                #print "=== obj : %s ===" % obj.__class__
                 for prop in obj.properties:
                     if hasattr(obj, prop):
                         value = getattr(obj, prop)
                         # We should get ride of None, maybe use the "neutral" value for type
                         if value is not None:
-                            #print("TESTING %s with value %s" % (prop, value))
                             self.assertIsInstance(value, self.map_type(obj.properties[prop]))
                         else:
                             print(("Skipping %s " % prop))
-                #print "==="
 
         # Manual check of several attr for self.conf.contacts
         # because contacts contains unicode attr

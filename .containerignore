@@ -5,10 +5,16 @@
 # Secrets : clés privées, certificats, mots de passe, réglages locaux
 etc/certs
 etc/ssh_keys
+etc/notify_by_xmpp.ini
 **/*.key
 **/*.pem
 **/*.p12
-**/*secret*
+# Le secret partagé des daemons et les fichiers de secrets. Pas « **/*secret* » :
+# ce motif retirerait aussi du code (shinken/misc/sharedsecret.py) sans message.
+etc/**/*secret*
+**/shared_secret
+**/*.secret
+secrets
 .env
 .env.*
 !.env.example
@@ -32,9 +38,11 @@ dist
 .venv
 venv
 
-# Inutiles dans l'image
+# Inutiles dans l'image (dummy_* : modules d'exemple pour les développeurs)
+modules/dummy_*
 doc
 test
 manpages
-inventory
 deploy
+packaging
+debian

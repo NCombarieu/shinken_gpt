@@ -5,58 +5,715 @@ Shinken ChangeLog
 
 2.4.3-py3 - Python 3 / Podman (en cours, non publiée)
 -----------------------------------------------------
-        Version dérivée de Shinken 2.4, portée en Python 3 et déployée par conteneurs.
+        Version dérivée de Shinken 2.4, portée en Python 3 et déployée par conteneurs
+        ou par paquets. Elle contient ce que Shinken 2.4.4 a ajouté.
+        Attention au numéro : 2.4.3 est aussi celui d'une ancienne version du projet
+        d'origine, et les étiquettes git 2.4* désignent ce projet, en Python 2. Le
+        numéro de la prochaine version n'est pas choisi.
         Les entrées « 3.0.03 » et antérieures ci-dessous sont l'historique du projet
-        d'origine. Guide de migration : doc/migration-depuis-shinken-master.md.
+        d'origine. Venir de Shinken 2.4 : doc/migration-depuis-shinken-master.md.
+        État avant et après, preuves et limites : doc/revue/06-etat-des-lieux.md.
+
+        À LIRE AVANT UNE MISE À JOUR
+
+        La procédure complète et les cas particuliers sont dans
+        doc/exploitation/06-mise-a-jour-retour-arriere.md.
+
+        À faire, dans cet ordre :
+        1. Sauvegardez la configuration.
+        2. Vérifiez votre configuration avec la nouvelle version, sans arrêter
+             l'ancienne. Avec les conteneurs, construisez d'abord la nouvelle image, puis :
+               SHINKEN_VERSION=<nouvelle> podman-compose run --rm --no-deps arbiter check
+             Sinon :
+               shinken-arbiter -v -c /etc/shinken/shinken.cfg
+             Des erreurs autrefois tues bloquent maintenant le démarrage :
+             - une valeur fausse dans un contact, un modèle utilisé, une escalade,
+               un groupe, un royaume, une commande, shinken.cfg ou un fichier .ini ;
+             - un objet sans son nom, une dépendance vers un hôte, un groupe ou une
+               période inconnus, un service_overrides sur une propriété inconnue ;
+             - une période avec une heure ou une date impossible. « 22:00-06:00 » se
+               coupe en deux : 22:00-24:00 ce jour-là, 00:00-06:00 le lendemain ;
+             - une règle métier ou une expression de groupes mal écrite, par exemple
+               « & » et « | » mêlés sans parenthèses ;
+             - une plage de duplicate_foreach invalide, un trigger en Python 2 ;
+             - un module sans module_type utilisé par un daemon ;
+             - un dossier de cfg_dir ou de triggers_dir que l'arbiter ne peut pas lire.
+        3. Corrigez ce qui change de sens sans donner d'erreur :
+             - check_external_commands=0 était sans effet. Il refuse maintenant toutes
+               les commandes, y compris les résultats passifs et les actions de Thruk ;
+             - un « define receiver » sans port est appelé sur 7773, et non plus 7772 ;
+             - avec use_ssl=1, ca_cert doit être la vraie autorité qui a signé les
+               certificats : elle est maintenant vérifiée (deploy/gen-certs.sh en crée
+               une). Un chemin absent vaut /etc/shinken/certs/ca.pem, server.cert ou
+               server.key. use_ssl de shinken.cfg vaut aussi pour les daemons
+               déclarés : écrivez use_ssl 0 dans ceux qui restent en HTTP ;
+             - un daemon refuse de tourner en root : donnez user et group dans son
+               fichier .ini, ou idontcareaboutsecurity=1 ;
+             - un script qui appelle le port HTTP d'un daemon doit envoyer l'en-tête
+               X-Shinken-Token, sauf pour /ping, /main_loop_age et /secret_problem ;
+             - un client Livestatus qui envoie plusieurs requêtes sur une connexion doit
+               ajouter « KeepAlive: on ». Hors conteneur, si Thruk est sur une autre
+               machine, mettez host et allowed_hosts dans livestatus.cfg.
+        4. Créez le secret partagé, avec la nouvelle version (rien à faire avec un seul
+             hôte de conteneurs ou une seule machine installée par paquets : il est créé
+             tout seul). L'ancienne version ignore ce fichier :
+               shinken-secret create --group shinken
+             puis copiez le fichier affiché, à l'identique, sur chaque machine qui
+             porte un daemon. Sans lui, un daemon démarre mais refuse tout échange,
+             et l'écrit au niveau CRITICAL.
+        5. Arrêtez tous les daemons, sur toutes les machines. Sauvegardez
+             /var/lib/shinken, puis mettez à jour toutes les machines. Un daemon récent
+             refuse les requêtes d'un daemon ancien.
+        6. Démarrez, puis contrôlez : shinken-healthcheck réussit pour chaque daemon,
+             et arbiterd.log ne contient ni « 401 » ni « shared secret ».
+
+        Ce qui change dans une installation qui marche :
+        - Des problèmes qui restaient sans message sont notifiés : attendez-vous à plus
+             d'alertes, surtout le premier jour. Un problème bloqué (période fermée,
+             downtime, hôte DOWN...) est notifié quand le blocage est fini. Après un
+             downtime ou une panne de l'hôte, Shinken attend d'abord un nouveau résultat.
+        - DISABLE_NOTIFICATIONS et les autres réglages faits par une commande externe
+             survivent à un redémarrage et gagnent sur la configuration. Annulez-les
+             après usage, ou mettez use_retained_program_state=0 pour les réglages
+             globaux.
+        - Un réglage d'hôte changé dans la configuration remplace celui de la
+             rétention, sauf s'il avait été modifié par une commande externe.
+        - Les caractères ` ~ \ $ & | ' " < > ; disparaissent des sorties de plugins
+             placées dans une commande : les mails perdent leurs apostrophes. Voir
+             illegal_macro_output_chars.
+        - « !hôte » dans une règle métier donne maintenant l'inverse de l'état. Une règle
+             à trois seuils peut devenir UNKNOWN là où elle restait OK.
+        - Le 1er mai et le 1er novembre deviennent fériés pour la période workhours
+             fournie. Un jour écrit dans une période remplace celui de son modèle au
+             lieu de s'y ajouter, et exclude est hérité.
+        - Des hôtes ayant une hostdependency mais pas de parent envoient des
+             notifications qu'ils n'envoyaient pas.
+        - Des commandes externes ignorées jusqu'ici agissent, comme
+             SEND_CUSTOM_SVC_NOTIFICATION. ADD_SIMPLE_POLLER est refusée.
+        - Avec plusieurs schedulers, des hôtes changent de scheduler une fois, surtout si
+             les weight sont différents. Ils perdent acquittements et downtimes si les
+             schedulers n'ont pas le même fichier de rétention.
+        - Livestatus : last_state et last_hard_state sont des nombres, une requête
+             fausse reçoit une erreur 45x au lieu d'être ignorée, GET log contient
+             plus de lignes, le socket Unix est en 0660.
+        - Un résultat passif d'hôte avec le code 1 veut dire DOWN, comme dans Nagios et dans
+             le formulaire de Thruk. Avant, l'hôte restait UP. Un script qui envoie 1 pour un
+             hôte UP doit envoyer 0.
+        - Livestatus : en JSON, impacts et source_problems donnent les services sous la forme
+             hôte/service. Un filtre sur custom_variables compare le nom et la valeur :
+             « Filter: custom_variables = SITE Lyon ».
+        - allow_commands ou allowed_hosts changés en redémarrant le broker puis l'arbiter,
+             comme la documentation le disait, ont pu rester sans effet : lancez
+             shinken-reload, puis redémarrez le broker.
+        - Les conteneurs sont en lecture seule, limités à 4 Go et 1024 processus
+             (8192 pour le poller et le reactionner) : voir .env.example. Ils repartent
+             tous au démarrage de la machine si podman-restart.service est activé.
+        - Quadlets et compose.yaml : recopiez les fichiers fournis, ou reportez leurs
+             changements dans les vôtres. L'ancien poller ne démarre pas avec un Podman sans
+             root. Lancés par root sur une machine avec AppArmor, les anciens conteneurs
+             n'enregistrent rien à l'arrêt : avant la mise à jour, faites enregistrer le
+             scheduler. La commande est dans la page de mise à jour.
+        - Le test de santé échoue si un daemon est bloqué depuis 180 s
+             (SHINKEN_MAX_LOOP_AGE, 0 pour l'éviter), s'il n'a pas de secret partagé, ou
+             si d'autres refusent celui de l'arbiter depuis 5 minutes.
+        - Les journaux et les fichiers d'état ne sont plus lisibles par tous (0640) :
+             mettez un collecteur de journaux dans le groupe des daemons.
+        - Les journaux des pollers et des reactionners grossissent plus vite ; la
+             console suit log_level (WARNING). Plusieurs textes de messages ont
+             changé : vérifiez une surveillance fondée sur eux.
+        - Notifications XMPP : le compte est lu dans /etc/shinken/notify_by_xmpp.ini, et non
+             plus dans le dossier des scripts. Copiez-y votre fichier avant la mise à jour.
+        - La commande check_snmp_time n'est plus fournie : son script ne l'était pas. Si un
+             de vos services l'utilise, écrivez sa définition, sinon l'arbiter ne démarre pas.
+             La macro $LDAPBASE$ n'est plus fournie : absente, elle vaut un texte vide.
+        - InfluxDB et Grafana (profil experimental-metrics) sont retirés de compose.yaml. Rien
+             ne les remplissait. Les volumes qui existent ne sont pas supprimés.
+        - Avec stalking_options, un hôte écrit maintenant les textes qui changent. Il
+             écrivait ceux qui ne changeaient pas.
+        - Un module tiers qui importe shinken.db*, shinken.memoized, shinken.webui ou
+             Pyro5 doit être adapté. Des fonctions sans utilisateur ont aussi disparu : la
+             liste est dans la page de mise à jour.
+        Un retour en arrière reste possible : le fichier de rétention se lit dans les
+        deux sens. Seules les valeurs données par les commandes CHANGE_* et les réglages
+        globaux faits par une commande externe sont alors perdus, et l'état des hôtes qui
+        changent de scheduler si les schedulers n'ont pas le même fichier de rétention.
 
         PORTAGE PYTHON 3
-        Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.13 (sans six).
+        Enh: cœur, six daemons et échanges réseau portés en Python 3.11 à 3.14 (sans six).
         Enh: transport HTTP Cheroot (serveur) et pycurl (client) ; arguments POST
              base64(zlib(pickle)), incompatible avec les daemons Python 2 (bascule
              de tous les daemons en une fois).
         Fix: désérialisation réseau systématiquement filtrée par SafeUnpickler.
+        Fix: Python 3.14 : les daemons démarrent (méthode « fork » conservée).
         Fix: commandes externes de Livestatus perdues (broker sans
              get_external_commands, bytes/str), alias RESTART_PROCESS pour Thruk.
         Fix: blocage des modules externes au fork, Host.display_name vide.
-        Enh: options de journalisation --verbose, --debug, --json-logs, --logfile.
 
-        MODULES
+        ÉCHANGES ENTRE DAEMONS ET SÉCURITÉ
+        Fix: les configurations de plus de 100 Ko passent entre l'arbiter et les autres
+             daemons : la limite est de 1 Gio, un refus (413) est expliqué dans le journal.
+        Add: secret partagé entre daemons (shared_secret_file, http_allow_unauthenticated)
+             et commande shinken-secret (create, check).
+        Add: deploy/gen-certs.sh, qui crée l'autorité et les certificats des daemons.
+        Enh: avec use_ssl=1, le certificat des autres daemons est vérifié avec ca_cert ;
+             TLS 1.2 au minimum ; un ca_cert vide désactive la vérification.
+        Fix: use_ssl=1 suffit pour activer TLS : ca_cert, server_cert et server_key ont
+             une valeur par défaut, dans /etc/shinken/certs/.
+        Fix: un client sans le secret partagé ne peut ni bloquer un daemon par des
+             connexions muettes ou lentes, ni remplir sa mémoire ou son journal.
+        Fix: en TLS, une connexion muette (répartiteur, scan de ports) ne bloque plus le
+             daemon 10 secondes, et un client parti trop tôt ne fait plus échouer la
+             connexion suivante. Une rafale de connexions n'est plus retardée.
+        Fix: en TLS, un client qui part pendant la connexion n'est plus signalé par « TLS
+             connection from ... refused: None ». Sur Debian 12, chaque sonde TCP donnait ce
+             message.
+        Enh: les échanges ne suivent plus de redirection et ignorent http_proxy.
+        Enh: get_objects_properties ne donne que six tables, sans mots de passe ni
+             communautés SNMP ; moins de classes sont acceptées dans un pickle.
+        Enh: configurations envoyées en pickle binaire : plus petites, plus rapides.
+        Fix: idontcareaboutsecurity était inversé ; fichiers des daemons en 0640.
+        Fix: erreurs des appels HTTP écrites dans le journal ; un argument illisible
+             répond 400 et non 500 ; un certificat inutilisable est expliqué en une ligne,
+             et non plus signalé comme « port is not free » ; un refus TLS donne sa raison.
+        Fix: les fichiers de diagnostic (SIGUSR2) sont privés et complets.
+        Del: appel HTTP get_config, qui ne pouvait pas fonctionner, et /profiling_data, qui
+             répondait toujours un texte vide. Pour mesurer un daemon : option --profile.
+
+        EXÉCUTION DES CHECKS ET DAEMONS
+        Fix: une commande qui laisse un processus en arrière-plan ne bloque plus le
+             worker ; sa sortie n'est plus perdue.
+        Fix: la sortie d'un plugin est limitée en mémoire (1 Mio par flux, ou 4 fois
+             max_plugins_output_length) ; une commande vide ou mal écrite donne UNKNOWN.
+        Fix: les accents des plugins qui n'écrivent pas en UTF-8 sont gardés.
+        Fix: les actions d'un worker mort sont reprises : un check est relancé une fois ;
+             une notification est signalée en échec, sans être relancée.
+        Fix: un poller sans descripteurs, processus ou mémoire attend et réessaie, au lieu
+             de donner CRITICAL pour des checks qu'il n'a pas lancés.
+        Fix: max_workers, processes_by_worker, max_plugins_output_length et use_timezone
+             s'appliquent dès le rechargement, aussi aux workers déjà lancés.
+        Fix: un worker ou un module ne reste plus bloqué à son démarrage à cause d'une ligne
+             de journal en cours d'écriture ou d'une connexion de son daemon.
+        Fix: poller_tags, reactionner_tags et module_types sont comparés exactement.
+        Fix: une réponse illisible, un scheduler en panne ou un module en erreur
+             n'arrêtent plus un poller, un reactionner ou un broker.
+        Fix: après un rechargement, le broker garde les broks des satellites et oublie un
+             scheduler retiré.
+        Fix: un daemon dont la boucle principale échoue se termine avec le code 1.
+        Fix: un daemon s'arrête en quelques secondes même si un autre ne répond pas ; un
+             poller donne d'abord ses derniers résultats, un reactionner finit d'envoyer
+             ses mails (10 secondes au plus) au lieu de les envoyer en retard ou deux fois.
+        Fix: quand l'heure du système change, les daemons, Livestatus et l'archive de
+             l'historique continuent de travailler et s'arrêtent normalement.
+        Fix: un fichier PID resté d'un arrêt brutal n'empêche plus un daemon de démarrer ;
+             --replace ne tue plus le daemon qui démarre, arrête proprement l'ancien
+             (rétention comprise) et attend sa fin, 60 secondes au plus. Un daemon bloqué est
+             ensuite tué avec ses processus.
+        Fix: un daemon dont le processus des files d'attente des modules est tué (manque de
+             mémoire) s'arrête avec une erreur claire, pour être relancé. Avant, Livestatus ne
+             revenait jamais. L'arbiter et le scheduler, qui n'en ont pas besoin, continuent.
+        Enh: le conteneur et l'unité systemd du scheduler ont MALLOC_ARENA_MAX=2 : sa mémoire
+             ne grossit plus à chaque rechargement (290 Mo au lieu de 1 Go après
+             32 rechargements, avec 1 000 hôtes et 4 500 services). Si vous le lancez
+             autrement, donnez-lui cette variable.
+        Fix: statsd_enabled=1 n'arrête plus les daemons ; les jauges gardent leurs
+             décimales, et le receiver envoie ses files d'attente.
+        Fix: --profile fonctionne dans les six daemons.
+        Enh: lancer un check consomme environ 8 fois moins de processeur.
+
+        NOTIFICATIONS
+        Fix: un problème confirmé pendant un blocage (période fermée, contact hors de sa
+             période, downtime, hôte DOWN, acquittement, flapping, notifications
+             désactivées) est notifié quand le blocage est fini, même avec
+             notification_interval 0. Avant, il attendait le rappel suivant, ou n'était
+             jamais notifié.
+        Enh: après un downtime, un acquittement, un flapping ou une panne de l'hôte, Shinken
+             attend le résultat du check prévu, pour ne pas notifier un problème déjà fini.
+             Sans check prévu, il attend 30 minutes, sans compter les blocages : un hôte
+             qui perd un ping de temps en temps ne retarde pas ses alertes sans fin.
+        Fix: avec notification_interval 0, le passage de WARNING à CRITICAL est notifié,
+             chaque échec d'un service volatile aussi, et un objet dont le retour à la
+             normale n'avait pas été annoncé n'est plus muet pour toujours.
+        Fix: la période d'un contact est comparée à l'heure de l'envoi, et non plus à celle
+             du dernier check.
+        Fix: un service encore en panne après le retour de l'hôte ou du service dont il
+             dépend est notifié ; ses rappels s'arrêtent pendant la panne du maître ;
+             dependency_period est respectée.
+        Fix: avec max_check_attempts 1, le tout premier échec est HARD et notifié.
+        Fix: les services d'un hôte sans check actif ni résultat sont notifiés ; un objet
+             passif jamais vérifié est périmé après freshness_threshold, et non plus
+             quelques secondes après sa création.
+        Fix: first_notification_delay n'est plus repoussé par chaque nouveau résultat : un
+             service volatile, ou qui change sans cesse de gravité, est enfin notifié. Il
+             compte toujours depuis l'état HARD, même si la gravité a changé pendant les états
+             SOFT. Il est aussi respecté sans notification_period.
+        Fix: un retour à la normale, retardé par la notification_period, n'est plus envoyé
+             pendant que l'objet est de nouveau en panne.
+        Fix: quand un problème finit avant l'envoi de son message, ni le problème ni le
+             retour à la normale ne sont envoyés. Seul le second pouvait partir.
+        Fix: un contact prévenu par deux reactionners, par mail et par SMS par exemple, reçoit
+             le retour à la normale des deux côtés, même si l'un des deux s'est absenté.
+        Fix: une notification_period changée s'applique aussi aux problèmes en attente.
+        Fix: la date de la dernière notification ne vient plus de l'horloge du reactionner,
+             qui peut être fausse.
+        Enh: l'option s de service_notification_options d'un contact est lue.
+
+        PLANIFICATION ET COMMANDES EXTERNES
+        Fix: annuler un downtime futur ne rend plus l'objet muet ; une valeur fausse déjà
+             enregistrée est réparée au redémarrage.
+        Fix: une commande externe mal formée ne fait plus perdre les autres ni n'arrête
+             un daemon ; sept commandes qui échouaient toujours sont réparées. Pour un hôte ou
+             un service inconnu, le journal donne le nom de la commande, une fois par heure au
+             plus.
+        Add: SEND_CUSTOM_*_NOTIFICATION, SCHEDULE_AND_PROPAGATE_*, notifications d'un hôte
+             et de ses enfants, SET_*_NOTIFICATION_NUMBER, CHANGE_GLOBAL_*_EVENT_HANDLER
+             et SAVE_STATE_INFORMATION. Les autres commandes sans effet le disent dans le
+             journal.
+        Add: macros NOTIFICATIONAUTHOR, NOTIFICATIONAUTHORNAME, NOTIFICATIONAUTHORALIAS et
+             NOTIFICATIONCOMMENT renseignées.
+        Add: allow_add_simple_poller (0 par défaut) pour ADD_SIMPLE_POLLER.
+        Add: CHANGE_HOST_NOTIFICATION_TIMEPERIOD.
+        Enh: ce que les commandes externes ont changé survit au redémarrage du scheduler :
+             valeurs des commandes CHANGE_*, réglages des contacts, downtimes des contacts,
+             réglages globaux comme DISABLE_NOTIFICATIONS. Le scheduler rappelle les
+             réglages globaux à chaque démarrage.
+        Fix: CHANGE_HOST_MODATTR agit ; la valeur 0 rend sa configuration à un hôte ou à un
+             service.
+        Fix: check_external_commands=0 refuse vraiment les commandes externes.
+        Fix: DISABLE_HOST_CHECK et PROCESS_HOST_OUTPUT ne remettent plus UP un hôte DOWN.
+        Fix: un résultat passif d'hôte avec le code 1 met l'hôte DOWN (formulaire de Thruk,
+             clients NSCA).
+        Fix: RELOAD_CONFIG et RESTART_PROGRAM ne bloquent plus l'arbiter pendant leur
+             commande.
+        Fix: un résultat passif daté dans le futur ne bloque plus les suivants ; les
+             résultats reçus juste avant un rechargement ou un arrêt ne sont plus perdus.
+        Fix: plusieurs résultats passifs du même objet, reçus avant que le scheduler ne les
+             lise, sont tous traités, ceux des hôtes d'abord, avant l'envoi des messages. Seul le
+             dernier l'était : un service volatil perdait des événements, et une panne suivie
+             aussitôt de sa fin ne laissait aucune trace.
+        Fix: un hôte seulement passif n'est plus jamais vérifié par le poller quand l'un de ses
+             services est en panne. Il pouvait passer DOWN à tort.
+        Fix: un résultat passif n'est plus remplacé par celui du poller arrivé au même moment ;
+             un check forcé juste après un résultat passif est lancé ; PROCESS_SERVICE_OUTPUT et
+             PROCESS_HOST_OUTPUT gardent l'état du résultat qui précède.
+        Fix: les commandes écrites dans nagios.cmd juste avant l'arrêt ou le rechargement de
+             l'arbiter ne sont plus perdues, même une rafale de 20 000. Un script qui écrit
+             encore pendant l'arrêt reçoit une erreur.
+        Fix: l'arbiter, et un receiver avec direct_routing, ne jettent plus de commandes au-delà
+             de 10 000 quand le scheduler répond.
+        Fix: Livestatus ne reste plus sans port (Address already in use) quand Linux a donné le
+             port 50000 à une connexion d'un daemon. Le processus de chaque daemon qui garde les
+             files de ses modules n'ouvre plus de port.
+        Fix: un receiver ou un arbiter s'arrête même si un script écrit sans pause dans
+             nagios.cmd. Le receiver restait bloqué plus de 90 secondes.
+        Fix: à son arrêt, l'arbiter ne dit plus perdues des commandes que le scheduler a peut-être
+             exécutées sans répondre à temps : il demande de regarder son journal.
+        Fix: un check prévu trop loin par une machine dont l'horloge était fausse est planifié
+             de nouveau au chargement de la rétention. Avant, plus aucun check ne partait jusqu'à
+             cette date. Un check planifié à la main au-delà d'un intervalle est donc lancé plus
+             tôt après un rechargement.
+        Fix: maintenance_check_command : une commande impossible à lancer ne met plus l'objet
+             en maintenance ; une commande absente n'arrête plus le scheduler ; la
+             maintenance se termine quand plus aucun check ne la confirme.
+        Fix: un downtime flexible démarre si l'objet est déjà en problème HARD ; un downtime
+             déclenché démarre si l'autre est déjà en cours.
+        Fix: les notifications qu'un reactionner avait prises avant de disparaître sont
+             renvoyées même si time_to_orphanage ou check_for_orphaned_* vaut 0. Ce 0 ne
+             vaut que pour les checks et les event handlers.
+        Fix: ocsp_command et ochp_command qui dépassent leur délai n'arrêtent plus le
+             scheduler, et respectent reactionner_tag.
+        Enh: l'échec d'un event handler, d'un snapshot, ou d'une commande de performance ou
+             d'obsession est écrit dans schedulerd.log.
+        Fix: receiver avec direct_routing : plus de commande perdue sur les contacts, les
+             groupes et les commandes globales, ni au redémarrage du receiver ou d'un
+             scheduler, ni quand un rechargement change les hôtes des schedulers ; un
+             scheduler lent n'exécute plus deux fois les mêmes.
+        Fix: receiver avec direct_routing et accept_passive_unknown_check_results : les
+             résultats passifs d'un hôte dont le scheduler est mort attendent dans
+             l'arbiter, au lieu d'être perdus comme ceux d'un hôte inconnu.
+        Fix: DELAY_*_NOTIFICATION décale la prochaine notification, pas toutes.
+        Fix: START_OBSESSING_* sans commande ocsp ou ochp, files pleines, actions prises
+             deux fois ou vues comme orphelines après une coupure, mauvais use_ssl d'un
+             reactionner, réponse illisible d'un satellite passif.
+        Fix: rétention : DISABLE_HOST_EVENT_HANDLER est gardée ; les commentaires d'un
+             downtime ou d'un acquittement terminé sont supprimés.
+
+        PÉRIODES DE TEMPS
+        Fix: une période sans horaire valide dans l'année n'arrête plus le scheduler ;
+             l'objet n'est pas planifié et le journal le dit.
+        Fix: toutes les lignes d'une période sont gardées, même plusieurs du même mois.
+        Fix: les dates sans année restent justes après le Nouvel An, les intervalles à
+             cheval sur deux mois ou deux ans aussi, et la semaine du changement d'heure.
+        Fix: les exclusions sont respectées dans tous les cas ; exclude est hérité des
+             modèles (+ pour ajouter, null pour refuser).
+        Add: l'intervalle des dates de Nagios : « 2026-01-01 / 7 », « day 1 - 15 / 5 ».
+
+        CONFIGURATION, MACROS ET RÈGLES MÉTIER
+        Fix: les objets d'un même modèle ne partagent plus leurs listes (contacts,
+             groupes) ; le chargement d'une grosse configuration est bien plus rapide.
+        Fix: les boucles entre modèles, royaumes ou exclusions sont signalées.
+        Fix: les erreurs nomment l'objet, la directive et le fichier, aussi pour un trigger
+             mal écrit, une commande inconnue ou null sur un nombre.
+        Fix: la raison du refus d'un moyen de notification, d'une escalade ou d'une modulation
+             est une erreur, que shinken-reload affiche. C'était un avertissement ou une
+             information.
+        Fix: un contact sans alias prend son nom. Avant, Thruk écrivait « none » comme auteur
+             de ses commandes.
+        Fix: une commande facultative inconnue (ocsp_command, snapshot_command...) est
+             ignorée avec un avertissement, au lieu d'arrêter le scheduler.
+        Fix: un dossier de configuration illisible n'est plus ignoré sans rien dire : erreur
+             pour cfg_dir et triggers_dir, avertissement pour un sous-dossier.
+        Fix: un module sans module_type utilisé par un daemon est refusé par la vérification.
+        Enh: shinken-arbiter -v signale les options sans effet, les groupes non déclarés, les
+             tags sans poller ni reactionner et les listes duplicate_foreach douteuses.
+        Fix: servicedependency entre un groupe et un hôte : seuls les dépendants écrits sont
+             liés. Une virgule en trop dans un servicedependency est ignorée.
+        Fix: « + » est accepté dans un service attaché à un modèle d'hôte ; 3d_coords d'un
+             hostextinfo est transmis à l'hôte ; un receiver sans port vaut 7773.
+        Fix: un hostextinfo peut nommer plusieurs hôtes. Il était ignoré sans message.
+        Fix: une directive inconnue avec un « + », écrite deux fois dans un objet, n'arrête
+             plus l'arbiter. L'ancien nom hostgroup d'un hôte accepte aussi le « + ».
+        Fix: triggers_dir ne donne plus d'avertissement à chaque chargement.
+        Fix: cfg_dir est lu dans l'ordre alphabétique ; les listes gardent l'ordre écrit.
+        Fix: duplicate_foreach développe toutes les plages, et une liste mal écrite ne bloque
+             plus l'arbiter ; null annule aussi l'héritage des listes ; une valeur peut
+             commencer par + ; plusieurs serviceextinfo d'un hôte sont pris en compte ; les
+             groupes sans alias prennent leur nom.
+        Add: conflict_policy (loose ou strict) et
+             enable_problem_impacts_states_reprocessing.
+        Add: shinken-arbiter --dump_conf FICHIER écrit la configuration résolue en JSON,
+             avec les mots de passe : fichier lisible par son seul propriétaire.
+        Enh: les hôtes sont répartis entre schedulers selon leur charge et leur poids. Avant,
+             les parts des poids étaient données dans l'ordre inverse.
+        Fix: sécurité, les sorties des plugins, auteurs et commentaires sont filtrés dans
+             les commandes, et une macro écrite dans une sortie n'est jamais résolue.
+        Fix: un service avec checkmodulations ne plante plus le scheduler ; address0 à
+             address31 arrivent aux schedulers.
+        Fix: règles métier : « !hôte », règle mal écrite, barre oblique inverse, modulations
+             de macros ; « O,W,C of: » est UNKNOWN quand des éléments UNKNOWN l'empêchent
+             d'être OK.
+        Fix: $STATUS$ et $SHORTSTATUS$ d'un hôte qui porte une règle métier donnent l'état
+             qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE. Pour un hôte comme
+             pour un service, une resultmodulation est prise en compte.
+        Fix: à la fin d'une businessimpactmodulation, une panne reprend son importance. Avant,
+             elle gardait la plus haute jusqu'à la fin de la panne, et pouvait envoyer un SMS
+             hors de la production. Même chose quand un objet touché perd de l'importance.
+        Fix: triggers, resultmodulation sans période, macros à la demande, macros des
+             groupes, compteurs et dates du programme, enable_environment_macros 0.
+        Fix: detailled-host-by-email et detailled-service-by-email acceptent
+             _DETAILLEDDESC et _DETAILLEDESC.
+        Fix: notify_by_email.py : -S hôte:port, en-têtes d'envoi automatique, mode sombre.
+        Del: use_multiprocesses_serializer, qui arrêtait l'arbiter avec deux royaumes
+             (ignorée si elle est présente), et l'option --migrate, qui plantait.
+
+        ARBITER ET HAUTE DISPONIBILITÉ
+        Fix: l'arbiter de secours charge la configuration du maître, prend et rend la
+             main, y compris une deuxième fois. Il la rend aussi quand seul le lien entre les
+             deux arbiters est coupé, et ne la prend pas s'il se réveille après un gel.
+        Fix: l'arbiter de secours ne prend plus la main pendant un long tour de boucle du
+             maître : il lui demande d'abord s'il travaille encore (appel HTTP /is_leading).
+             Il doit donc joindre le port de l'arbiter maître. Il prend quand même la main si
+             le maître ne joint ni lui, ni aucun scheduler pour une partie des hôtes.
+        Fix: quand une machine entière ne répond plus, la seconde reprend tout le travail.
+        Enh: un daemon qui refuse le secret partagé de l'arbiter est déclaré mort, et son
+             secours prend sa place.
+        Fix: les commandes écrites dans le nagios.cmd d'un arbiter de secours en attente sont
+             supprimées avec un avertissement, et non plus exécutées à la bascule suivante.
+             Celles qui suivent la mort du maître sont exécutées à la fin de la bascule, sauf
+             s'il revient avant.
+        Fix: mise à jour machine par machine : l'arbiter de secours déjà à jour ne s'arrête
+             plus quand il prend la main avec la configuration d'un maître plus ancien.
+        Fix: un scheduler vivant garde ses hôtes quand l'arbiter redémarre pendant la panne
+             d'un autre, quand une machine ne revient pas après un arrêt complet, et quand
+             un scheduler est ajouté ou retiré dans un autre realm.
+        Fix: un poller ou un reactionner passif ne travaille plus pour un scheduler que
+             l'arbiter a remplacé.
+        Fix: un poller ou un reactionner ne s'arrête plus quand l'arbiter lui redonne un
+             scheduler, puis le remplace aussitôt.
+        Fix: fuite de mémoire de l'arbiter due au lien vers l'arbiter de secours.
+        Fix: l'arbiter ne tourne plus en boucle quand un broker refuse les données ; un
+             daemon muet ne le bloque plus ; un seul délai dépassé ne fait plus basculer
+             un scheduler.
+        Fix: quand une machine démarre, l'arbiter attend quelques secondes les daemons dont
+             le port est encore fermé. Il donnait leur travail à un secours, qui le gardait.
+        Fix: un broker prend sa nouvelle configuration à la fin de sa boucle en cours. Il
+             pouvait faire attendre l'arbiter 10 secondes ou plus.
+        Fix: Livestatus ne montre plus, pendant quelques secondes après un rechargement ou une
+             bascule, les problèmes acquittés comme non acquittés.
+        Fix: les commandes externes destinées à un scheduler arrêté sont gardées, puis
+             envoyées à lui ou à son secours. Un rechargement ou un arrêt ne perd plus les
+             dernières commandes de l'arbiter, du receiver et du broker, sauf si personne
+             ne les prend en 5 secondes : leur nombre est alors écrit dans le journal.
+        Enh: un daemon revenu est vu en 5 secondes.
+        Fix: SIGTERM est pris en compte pendant une requête ; à l'arrêt, rien n'est relancé.
+
+        JOURNAUX
+        Enh: options --verbose, --debug, --json-logs et --logfile ; elles gagnent sur
+             log_level, et set_log_level prend effet.
+        Add: log_backup_count, nombre de jours gardés (5 par défaut, 0 = tous).
+        Fix: un poller ou un reactionner ne remplit plus son journal quand un scheduler est
+             arrêté : un avertissement par minute, et non plus un à trois par seconde.
+        Fix: après minuit, tous les processus écrivent dans le nouveau journal.
+        Fix: le jour du passage à l'heure d'hiver, le journal de la veille garde son nom et
+             son contenu. Sur Debian 12 (Python 3.11.2), un daemon muet entre minuit et
+             3 heures effaçait le journal de l'avant-veille, et un daemon redémarré dans la
+             nuit effaçait celui de la veille. Sur les autres systèmes, deux jours pouvaient
+             être dans le même fichier.
+        Fix: les mots de passe des commandes ne sont plus écrits hors du niveau DEBUG. Pour
+             une notification, un event handler ou un snapshot, le journal et l'historique
+             donnent le nom de la commande sans ses arguments, comme Nagios.
+        Fix: la console ne contient que des lignes de journal, sans points. Le broker et le
+             receiver n'y écrivent plus chaque ligne deux fois, et suivent log_level.
+        Add: shinken-healthcheck --max-loop-age et appel HTTP /main_loop_age : une boucle
+             principale bloquée est vue par le test de santé.
+        Add: shinken-healthcheck signale un daemon sans secret partagé (appel HTTP
+             /secret_problem). L'arbiter signale ceux qui refusent le sien depuis 5 minutes.
+        Add: shinken-healthcheck --auth-user CONTACT : l'état des hôtes vu par un contact.
+        Fix: stalking_options sur un hôte écrivait les textes qui ne changeaient pas. La ligne
+             nomme maintenant l'hôte et le service. « d » vaut pour tout check qui met l'hôte
+             DOWN. Les états sont ceux d'après les resultmodulations.
+        Fix: SIGUSR2 : les daemons autres que le scheduler n'annoncent plus un fichier qu'ils
+             n'écrivent pas. Des lignes DEBUG fausses du broker et du receiver sont corrigées.
+        Fix: les messages des commandes gardent leurs accents dans un terminal en UTF-8.
+        Del: la ligne « Using min workers ». min_workers est accepté, sans effet.
+        Del: envoi vers shinken.io ; api_key, secret et http_proxy sont sans effet.
+
+        MODULES ET DÉCOUVERTE
         Add: Livestatus porté en Python 3 (modules/livestatus).
-        Add: page d'état minimale du broker (status_webui : /, /api/status, /healthz).
         Add: logstore-sqlite (historique Livestatus), retention-pickle (rétention du
              scheduler, relit les fichiers Shinken 2.4), named-pipe (nagios.cmd).
+        Add: page d'état minimale du broker (status_webui : /, /api/status, /healthz). Elle
+             publie une liste fixe de champs, sans macros ni contacts.
+        Add: Livestatus : allow_commands, allowed_hosts en IPv4 et IPv6, socket_mode,
+             require_authuser, max_connections, max_request_size, max_regex_length,
+             idle_timeout, max_wait_time ; format wrapped_json, StatsNegate,
+             WaitConditionNegate, suminv et avginv.
+        Add: Livestatus : colonne staleness, demandée par NagVis pour les groupes.
+        Enh: Livestatus : écoute sur 127.0.0.1 dans la configuration fournie ; chaque
+             commande reçue est tracée avec l'adresse du client.
+        Fix: Livestatus : un séparateur Unicode dans un commentaire ne permet plus
+             d'injecter une commande externe.
+        Fix: Livestatus : réponses complètes pendant un rechargement et avec des accents ;
+             délais, attentes, cache, « Or », « Stats: avg » et « std », Filter et Limit
+             sur toutes les tables ; AuthUser limite aussi commentaires, downtimes et
+             historique.
+        Fix: Livestatus : après une panne, un scheduler sans secours est de nouveau suivi à
+             son retour ; en attendant, ses hôtes gardent leur dernier état. Après une
+             bascule, la table status n'a plus de ligne pour le scheduler mort.
+        Fix: Livestatus : après un redémarrage du module, tous les hôtes reviennent en
+             quelques secondes, sans mélange entre schedulers. Un hôte qui change de
+             scheduler reste visible pendant un rechargement.
+        Fix: Livestatus : les tables des daemons sont remplies après un redémarrage du broker
+             et oublient les daemons retirés ; les colonnes host_worst_service_state,
+             host_worst_service_hard_state et celles des downtimes ne sont plus vides ; un
+             service dont le nom contient « / » garde ses liens.
+        Fix: Livestatus montre tout de suite ce que changent les commandes CHANGE_*.
+        Fix: Livestatus : recherche par variable personnalisée, type d'acquittement, date de
+             la prochaine notification, nombre de connexions et de requêtes, variables
+             personnalisées des contacts.
+        Fix: Livestatus : l'en-tête Separators peut venir après un Filter sur une liste, comme
+             services_with_state. En JSON, rien n'était trouvé.
+        Fix: Livestatus montre le dernier état d'un hôte ou d'un service qui reçoit deux
+             commandes à la fois. Après un acquittement, les notifications coupées restaient
+             affichées actives, et un commentaire ajouté n'apparaissait pas.
+        Fix: les alertes et les notifications levées pendant un arrêt du broker arrivent dans
+             l'historique à son retour (10 000 lignes par scheduler, ou 5 par hôte et
+             service si c'est plus).
+        Fix: une requête sur l'historique pendant l'archivage quotidien ne perd plus de
+             journée et ne double plus de ligne.
+        Fix: un disque plein ou un broker tué pendant l'archivage quotidien ne font plus
+             perdre la journée. brokerd.log dit quand des lignes n'ont pas pu être écrites.
+        Enh: Livestatus : AuthUser beaucoup plus rapide sur un grand groupe, nombreux clients
+             en même temps, avertissement si le paquet Python regex manque.
+        Fix: un poller, un reactionner ou un receiver muet ne retarde plus Livestatus.
+        Enh: la page d'état oublie les hôtes d'un scheduler retiré et prévient quand un
+             scheduler est sans nouvelles depuis 60 secondes ; /api/status contient
+             schedulers et without_news ; /healthz ne compte que les schedulers.
+        Fix: un fichier de rétention illisible n'est plus écrasé (.corrupt-<date>, .bak) ;
+             une base d'historique endommagée est mise de côté.
+        Fix: plusieurs schedulers peuvent avoir le même fichier de rétention, comme dans une
+             pile de conteneurs. À l'arrêt, chacun effaçait l'état des hôtes des autres :
+             acquittements et downtimes perdus, notifications renvoyées. Chacun garde
+             maintenant les hôtes des autres (verrou retention.dat.lock). Un hôte supprimé
+             de la configuration y est oublié ; ceux d'un scheduler arrêté restent 30 jours,
+             ceux qui changent de scheduler attendent le nouveau 1 h 15. Un secours qui
+             remplace deux schedulers l'un après l'autre garde l'état des hôtes des deux.
+             Les schedulers n'enregistrent plus tous à la même minute.
+        Fix: un serveur NFS arrêté ou muet ne bloque plus le scheduler qui y a sa rétention :
+             les checks et les notifications continuent, et un rechargement garde l'état. Il
+             faut plusieurs schedulers, secours compris. Au démarrage, le scheduler attend le
+             serveur 2 minutes. Voir doc/admin/25-retention.md.
+        Fix: un scheduler de secours dont l'horloge avance ne fait plus perdre les acquittements
+             et les downtimes quand le premier scheduler revient.
+        Fix: pendant une mise à jour machine par machine, un scheduler récent enregistre sa
+             rétention même si l'arbiter est encore ancien. Les acquittements, commentaires et
+             downtimes de cette période étaient perdus, et des problèmes notifiés deux fois.
+        Fix: un hôte venu d'un autre scheduler ne mélange plus ses commentaires et ses
+             notifications en cours avec ceux d'un autre hôte.
+        Fix: avec plusieurs schedulers, effacer un commentaire ou un downtime n'efface plus
+             celui d'un autre hôte : leurs numéros sont tous différents. Les commentaires
+             déjà posés gardent leur petit numéro.
+        Fix: DEL_CONTACT_DOWNTIME enlève le même downtime de contact dans tous les
+             schedulers.
+        Fix: Livestatus : dans l'historique, la colonne options donne le texte entier d'une
+             ligne. Il était coupé au deuxième « : ».
+        Fix: Livestatus dit qu'un dossier pnp_path n'existe pas, au lieu de « not readable ».
+        Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
+        Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
+             le plus ancien se chargent à plusieurs.
+        Fix: shinken-discovery fonctionne de nouveau et filtre ce qu'il lit sur le réseau. Il
+             écrit les parents trouvés par un scan nmap avec --traceroute, et trouve les
+             modules de etc/modules avec --db et --backend.
+        Enh: shinken install --local et update --local : dossier ou archive tar ou zip.
+        Add: --authfile (découverte VMware), --password-file et SHINKEN_SMB_PASSWORD
+             (découverte des partages Windows) : le mot de passe n'apparaît plus dans la
+             liste des processus.
+        Del: commandes shinken publish, search, doc-serve et doc-compile ; modules
+             shinken.db*, pyro_wrapper, memoized, easter, webui et timeseries_adapter ;
+             dépendance Pyro5 ; extras sqlite, mysql et oracle ; paramètre debug_queries de
+             Livestatus, sans effet ; règles de découverte fs_*, aux modèles absents.
+        Del: libexec : external_mapping.py, link_libvirt_host_vm.py, link_vmware_host_vm.py,
+             link_xen_host_vm.py et dump_vmware_hosts.py, faits pour le module
+             hot_dependencies, absent de cette version ; service_dependency_mapping.py, qui
+             plantait à chaque lancement.
 
         DÉPLOIEMENT
         Add: image conteneur unique (Containerfile), compose.yaml, quadlets Podman
              (deploy/), point d'entrée avec rôle « check », shinken-healthcheck.
+        Add: paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), unités systemd :
+             packaging/README.md.
+        Add: pages de manuel shinken-reload(8), shinken-secret(8) et shinken-healthcheck(8).
+        Add: shinken-reload vérifie la configuration et essaie le démarrage (secret partagé,
+             TLS, adresse, dossiers, compte) avant d'arrêter l'arbiter. Il affiche aussi les
+             avertissements.
+        Add: requirements.lock et requirements-build.lock, dépendances vérifiées par
+             sha256 ; image de base désignée par son empreinte.
+        Add: variables SHINKEN_LIVESTATUS_HOST, SHINKEN_STATUS_WEBUI_HOST,
+             SHINKEN_MEM_LIMIT, SHINKEN_PIDS_LIMIT, SHINKEN_WORKERS_PIDS_LIMIT,
+             SHINKEN_LOG_DRIVER et SHINKEN_LOG_SIZE.
         Add: dossier plugins-local/ pour les scripts de check de l'administrateur
              ($LOCALPLUGINSDIR$), relais SMTP paramétrable pour notify_by_email.py.
+        Enh: conteneurs en lecture seule, 60 s pour s'arrêter proprement.
+        Fix: compose.yaml utilise restart: always. Avec unless-stopped,
+             podman-restart.service ne relançait rien après un redémarrage de la machine.
+        Fix: conteneurs : un fichier illisible dans etc/, un lien symbolique ou une
+             configuration en lecture seule n'arrête plus les six daemons ; modules_dir est
+             adapté dans tous les fichiers .cfg et .ini.
+        Fix: quadlets : un daemon arrêté est relancé après 5 secondes, et systemd n'abandonne
+             plus l'arbiter après cinq échecs rapides.
+        Fix: le poller démarre avec un Podman sans root (compose.yaml et quadlet) : la plage
+             net.ipv4.ping_group_range est limitée au groupe de l'image.
+        Fix: conteneurs lancés par root sur une machine avec AppArmor (Debian 13) : un arrêt
+             enregistre de nouveau l'état du scheduler, et shinken-reload marche. compose.yaml
+             et les quadlets demandent apparmor=unconfined.
+        Fix: SELinux : les six conteneurs ont le même niveau (SecurityLabelLevel=s0,
+             label=level:s0) et lisent les fichiers créés par les autres, comme le secret
+             partagé.
+        Fix: conteneur du broker : le port 50000 est réservé, une connexion sortante ne peut
+             plus empêcher Livestatus de démarrer.
+        Fix: première installation : la configuration est vérifiée avec podman run.
+             podman-compose, avant la version 1.4, refusait la commande de la page.
+        Fix: restauration à chaud : la page explique de supprimer l'ancien
+             livestatus.db-wal, qui abîmait la base restaurée.
+        Fix: restauration avec Podman 5 : la page crée le volume avec les droits du compte
+             shinken. Avant, les daemons ne pouvaient plus rien enregistrer. L'image avertit si
+             le dossier de données n'est pas accessible en écriture.
+        Fix: page de restauration : l'image est rechargée avant l'étape qui s'en sert.
+        Enh: image : la bibliothèque standard de Python est compilée, chaque commande démarre
+             plus vite.
+        Fix: quadlets lus correctement à partir de Podman 5.0 ; shinken-healthcheck suit
+             l'adresse, le port et le TLS du daemon.
+        Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
+             bin/shinken-*.py et external_commands/.
+        Del: InfluxDB et Grafana dans compose.yaml (profil experimental-metrics).
+        Del: le code pour Windows, Android et Python 2, et environ 2 700 lignes sans
+             utilisateur.
 
         CONFIGURATION D'EXEMPLE ET DOCUMENTATION
         Fix: etc/ remplacé par une configuration d'exemple neutre (un hôte localhost,
              contact admin@example.com, exemples commentés en 192.0.2.0/24), commentaires
              en français corrigés, PKI de démonstration et données personnelles retirées.
         Add: commandes HTTP/TLS, DNS, SNMP, bases de données, SSH, check_dummy ;
-             jours fériés français ; rechargement par signal au conteneur arbiter.
-        Add: documentation française complète dans doc/ (administrateur simple,
-             avancé et expert, recettes, référence générée depuis le code,
-             exploitation, migration, développeur).
-        Del: DEPLOYMENT.md et pages de documentation inexactes (ARCHITECTURE,
-             DATABASE, LOGGING, METRICS anglais).
+             jours fériés français.
+        Add: check_https_verified et check_https_certificate_verified, qui refusent un
+             certificat autosigné, expiré ou au nom d'un autre site.
+        Fix: check_by_ssh n'est plus UNKNOWN au premier check d'un serveur, ni avec un
+             serveur qui affiche une bannière.
+        Del: notify-host-by-android-sms et notify-service-by-android-sms, qui ne pouvaient
+             pas fonctionner.
         Add: libexec/check_api_json.py (check d'API JSON : valeur attendue, seuils
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
-        Add: documentation de l'exécution des checks (actifs, passifs), des checks
-             à distance (comptes, clés SSH, secrets), recette API REST, partie
-             Thruk (conteneur, connexion Livestatus, droits, dépannage), processus
-             et ressources, déploiement géré par Puppet.
+        Add: un exemple complet de configuration, doc/exemples/fromagerie-vauquelin/ : une
+             entreprise fictive sur deux sites, tous les types d'objets, 82 cas d'usage. Un
+             tableau donne pour chacun le fichier et la page du guide.
+        Fix: les exemples commentés de etc/ se chargent une fois décommentés. Celui de
+             maintenance_period, dans generic-host, coupait toutes les notifications pendant
+             les heures ouvrées : il est retiré.
+        Enh: les fichiers daemons/*.ini ont les mêmes lignes, dans le même ordre, et des
+             commentaires en français. Aucune valeur ne change.
+        Fix: notify_by_xmpp.ini se place dans /etc/shinken : le dossier des scripts est
+             lisible par tous, et remplacé à chaque mise à jour des paquets.
+        Del: réglages sans effet de etc/ (min_workers, http_backend, hard_ssl_name_check et
+             modulesdir des .ini, log_file et lock_file de discovery.cfg), la commande
+             check_snmp_time, sans son script, la macro $LDAPBASE$ et broker-timeseries.cfg.
+        Add: documentation française complète dans doc/ : administrateur (simple, avancé,
+             expert), recettes, référence générée depuis le code, exploitation, Thruk,
+             migration, développeur, journal des décisions.
+        Add: mesures de référence avec 1 000 hôtes et 10 000 services :
+             doc/admin/24-performances.md.
+        Fix: documentation de Thruk, essayée avec un vrai Thruk 3.30. Il n'envoie jamais
+             AuthUser : require_authuser 1 vide toutes ses pages et service_authorization n'y
+             change rien. Utilisez son option use_strict_host_authorization.
+        Fix: le playbook d'exemple de Thruk changeait un mot de passe qui contient un $, et
+             arrêtait le conteneur avec un guillemet. Remplacez sa ligne set_admin_password
+             par celle de doc/thruk/01-conteneur.md.
+        Fix: documentation : seul un objet avec « register 0 » est un modèle ; après un
+             changement de allow_commands, lancez shinken-reload puis redémarrez le broker.
+        Del: DEPLOYMENT.md, Governance.md et pages de documentation inexactes (ARCHITECTURE,
+             DATABASE, LOGGING, METRICS anglais).
+
+        TESTS
+        Enh: suite complète sur Python 3.11 à 3.14 et avec le Python 3.11.2 de Debian 12,
+             même résultat dans n'importe quel ordre ; un test ignoré sans raison connue est
+             un échec. Les tests ne dépendent plus de l'heure ni du changement d'heure.
+        Add: integration/thruk-lab.sh : Shinken avec un vrai Thruk 3.30, à chaque pull request.
+        Add: integration/quadlet-lab.sh : installe les quadlets sur une machine avec systemd et
+             Podman 5, puis les essaie, à chaque pull request.
+        Add: integration/e2e_smoke.py (six daemons, HTTP ou --tls), integration/e2e_ha.py
+             (haute disponibilité, neuf puis dix daemons, perte d'une machine),
+             integration/e2e_broker.py (Livestatus et page d'état),
+             integration/e2e_retention.py (rétention commune à trois schedulers), et
+             integration/packages-lab.sh (paquets).
+        Enh: la CI lance ces essais avec de vrais daemons, impose que les tests parcourent
+             80 % de shinken/, et refuse un import ou une variable qui ne sert pas.
+        Enh: l'archive source contient tous les fichiers, et les tests passent à partir d'elle.
+             test/requirements.txt est retiré : pip install -e ".[test]".
 
         LIMITES CONNUES
         - Modules tiers de Shinken 2.4 non portés : webui, graphite, mongodb,
           ws-arbiter, nsca, simple-log…
-        - Directives 2.4.4 conflict_policy et enable_problem_impacts_states_reprocessing,
-          option --dump_conf de l'arbiter : non prises en charge.
-        - Échanges entre daemons sans authentification : réseau privé obligatoire.
+        - Livestatus n'a pas d'authentification : AuthUser est déclaré par le client.
+          Limitez l'accès à son port. Sort et Offset n'existent pas.
+        - Le secret partagé ne chiffre rien : sans TLS, gardez les daemons sur un réseau
+          privé.
+        - Un scheduler et son secours doivent partager leur fichier de rétention. Un
+          scheduler seul dont la rétention est sur NFS n'est pas protégé d'un serveur muet :
+          gardez-lui un fichier local. Un scheduler qui démarre pendant une panne du serveur
+          NFS de plus de 2 minutes repart sans état.
+        - La haute disponibilité et TLS ont été essayés entre deux machines virtuelles Debian,
+          pas sur du vrai matériel ni avec plus de deux machines.
+        - Pendant une coupure du réseau entre deux machines, un problème est notifié deux
+          fois. Au retour, l'état d'un seul des deux schedulers est gardé. Voir
+          doc/exploitation/15-haute-disponibilite.md.
+        - Une notification peut partir deux fois si le reactionner disparaît, ou si le
+          scheduler redémarre pendant l'envoi. Une commande externe peut être exécutée
+          deux fois si un scheduler meurt juste après l'avoir exécutée.
+        - Un event handler que le reactionner n'a pas encore pris est perdu au
+          rechargement.
+        - Un rechargement perd le résultat des checks en cours : le suivant vient à l'heure
+          normale. Un problème fini avant l'envoi de son message reste dans l'historique
+          comme notifié, mais rien n'est envoyé.
+        - Images et paquets non signés ; rpm non essayé sur AlmaLinux 9.
 
 
 3.0.03 - X/X/2017

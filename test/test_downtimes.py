@@ -26,9 +26,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 
-#time.time = original_time_time
-#time.sleep = original_time_sleep
-
 class TestDowntime(ShinkenTest):
 
     def test_schedule_fixed_svc_downtime(self):
@@ -248,7 +245,6 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
         self.show_actions()
         print("Launch worker loop")
-        #self.worker_loop()
         self.show_actions()
         print("After both launchs")
         time.sleep(20)
@@ -352,7 +348,6 @@ class TestDowntime(ShinkenTest):
         self.sched.run_external_command(cmd)
         self.sched.update_downtimes_and_comments()
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
-        #self.worker_loop() # push the downtime notification
         time.sleep(10)
         #----------------------------------------------------------------
         # check if a downtime object exists (scheduler and host)
@@ -431,18 +426,54 @@ class TestDowntime(ShinkenTest):
         # host is down and in downtime. what about service eventhandlers?
 
     def test_notification_after_cancel_flexible_svc_downtime(self):
-        # schedule flexible downtime
-        # good check
+        host = self.sched.hosts.find_by_name("test_host_0")
+        host.act_depend_of = []  # ignore the router
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.act_depend_of = []  # no hostchecks on critical checkresults
+
+        def logs_after(*checks):
+            """What the service logged with these checks, one per minute"""
+            self.clear_logs()
+            self.scheduler_loop(1, [list(check) for check in checks], do_sleep=True)
+            for brok in self.sched.broks:
+                if brok.type == 'log':
+                    brok.prepare()
+            return [line.split('] ', 1)[1].strip() for line in self.get_log_match('SERVICE')]
+
+        # schedule flexible downtime, then a good check: it waits for a problem
+        now = time.time()
+        cmd = "[%lu] SCHEDULE_SVC_DOWNTIME;test_host_0;test_ok_0;%d;%d;0;0;%d;lausser;blablub" % (now, now, now + 3600, 3600)
+        self.sched.run_external_command(cmd)
+        self.assertEqual([], logs_after((host, 0, 'UP'), (svc, 0, 'OK')))
+        self.assertFalse(svc.in_scheduled_downtime)
         # bad check -> SOFT;1
-        #  eventhandler SOFT;1
-        # bad check -> HARD;2
-        #  downtime alert
-        #  eventhandler HARD;2
+        self.assertEqual([
+            'SERVICE ALERT: test_host_0;test_ok_0;CRITICAL;SOFT;1;BAD',
+            'SERVICE EVENT HANDLER: test_host_0;test_ok_0;CRITICAL;SOFT;1;eventhandler',
+        ], logs_after((svc, 2, 'BAD')))
+        # bad check -> HARD;2, the downtime starts and nobody hears about the problem
+        self.assertEqual([
+            'SERVICE ALERT: test_host_0;test_ok_0;CRITICAL;HARD;2;BAD',
+            'SERVICE DOWNTIME ALERT: test_host_0;test_ok_0;STARTED; '
+            'Service has entered a period of scheduled downtime',
+            'SERVICE EVENT HANDLER: test_host_0;test_ok_0;CRITICAL;HARD;2;eventhandler',
+            'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;DOWNTIMESTART (CRITICAL);'
+            'notify-service;BAD',
+        ], logs_after((svc, 2, 'BAD')))
+        self.assertTrue(svc.in_scheduled_downtime)
+        for _ in range(3):  # longer than the notification_interval
+            self.assertEqual([], logs_after((svc, 2, 'BAD')))
         # cancel downtime
-        # bad check -> HARD;2
-        #  notification critical
-        #
-        pass
+        cmd = "[%lu] DEL_SVC_DOWNTIME;%d" % (now, svc.downtimes[0].id)
+        self.sched.run_external_command(cmd)
+        self.assertFalse(svc.in_scheduled_downtime)
+        # bad check -> the notification of the problem, that is still here
+        cancelled, problem = (
+            'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;%s;notify-service;BAD' % state
+            for state in ('DOWNTIMECANCELLED (CRITICAL)', 'CRITICAL'))
+        self.assertEqual([cancelled, problem], logs_after((svc, 2, 'BAD')))
+        self.assertEqual([problem], logs_after((svc, 2, 'BAD')))
+
 
 if __name__ == '__main__':
     unittest.main()

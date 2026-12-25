@@ -24,27 +24,19 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import time
+import zlib
 from shinken.log import logger
 
 """ TODO: Add some comment about this class for the doc"""
 class ContactDowntime:
-    id = 1
-
     # Just to list the properties we will send as pickle
     # so to others daemons, so all but NOT REF
     properties = {
-        # 'activate_me':  None,
-        # 'entry_time':   None,
-        # 'fixed':        None,
         'start_time':   None,
-        # 'duration':     None,
-        # 'trigger_id':   None,
         'end_time':     None,
-        # 'real_end_time': None,
         'author':       None,
         'comment':      None,
         'is_in_effect': None,
-        # 'has_been_triggered': None,
         'can_be_deleted': None,
     }
 
@@ -52,8 +44,10 @@ class ContactDowntime:
     # one because we got a beginning, and an end. That's all for running.
     # got also an author and a comment for logging purpose.
     def __init__(self, ref, start_time, end_time, author, comment):
-        self.id = self.__class__.id
-        self.__class__.id += 1
+        # Each scheduler has its copy of this downtime, and DEL_CONTACT_DOWNTIME gives only a
+        # number to all of them: it must be the same one everywhere. It comes from the command
+        key = (ref.get_name(), start_time, end_time, author, comment)
+        self.id = zlib.crc32(repr(key).encode())
         self.ref = ref  # pointer to srv or host we are apply
         self.start_time = start_time
         self.end_time = end_time
@@ -61,11 +55,13 @@ class ContactDowntime:
         self.comment = comment
         self.is_in_effect = False
         self.can_be_deleted = False
-        # self.add_automatic_comment()
 
 
     # Check if we came into the activation of this downtime
     def check_activation(self):
+        # Cancelled or over: it only waits for its removal, do not start it again
+        if self.can_be_deleted:
+            return
         now = time.time()
         was_is_in_effect = self.is_in_effect
         self.is_in_effect = (self.start_time <= now <= self.end_time)
@@ -78,6 +74,9 @@ class ContactDowntime:
         # Same for exit purpose
         if was_is_in_effect and not self.is_in_effect:
             self.exit()
+        elif now > self.end_time:
+            # Over before we could see it active
+            self.can_be_deleted = True
 
     def in_scheduled_downtime(self):
         return self.is_in_effect
@@ -101,7 +100,6 @@ class ContactDowntime:
     # Call by pickle to dataify the comment
     # because we DO NOT WANT REF in this pickleisation!
     def __getstate__(self):
-        # print "Asking a getstate for a downtime on", self.ref.get_dbg_name()
         cls = self.__class__
         # id is not in *_properties
         res = [self.id]
@@ -119,5 +117,3 @@ class ContactDowntime:
         for prop in cls.properties:
             val = state.pop()
             setattr(self, prop, val)
-        if self.id >= cls.id:
-            cls.id = self.id + 1

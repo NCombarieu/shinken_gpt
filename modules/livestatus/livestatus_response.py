@@ -30,17 +30,17 @@ import csv
 from io import StringIO
 
 try:
-    from ujson import dumps, loads
+    from ujson import dumps
 except ImportError:
     try:
-        from simplejson import dumps, loads, JSONEncoder
+        from simplejson import dumps, JSONEncoder
         # ujson's dumps() cannot handle a separator parameter, which is
         # needed to avoid unnecessary spaces in the json output
         # That's why simplejson and json manipulate the encoder class
         JSONEncoder.item_separator = ','
         JSONEncoder.key_separator = ':'
     except ImportError:
-        from json import dumps, loads, JSONEncoder
+        from json import dumps, JSONEncoder
         JSONEncoder.item_separator = ','
         JSONEncoder.key_separator = ':'
 
@@ -53,6 +53,13 @@ from .livestatus_query_error import LiveStatusQueryError
 
 Separators = namedtuple('Separators',
                         ('line', 'field', 'list', 'pipe')) # pipe is used within livestatus_broker.mapping 
+
+
+def encode_part(part):
+    ''' The bytes sent to the client for one part of a response.
+    :param part: str or bytes
+    '''
+    return part if isinstance(part, bytes) else part.encode('utf-8', 'replace')
 
 
 class LiveStatusListResponse(list):
@@ -70,7 +77,7 @@ recursively iter of the values of eventual sub-LiveStatusListResponse. '''
 
     def total_len(self):
         '''
-        :return: The total "len" of what's contained in this LiveStatusListResponse instance.
+        :return: The total size, in bytes once encoded, of what's contained in this LiveStatusListResponse instance.
 If this instance contains others LiveStatusListResponse instances then their total_len() will also be summed
 If this instance contains generators then they will be exhausted and their generated data will replace the
 generator value at its index in this list.
@@ -82,22 +89,13 @@ generator value at its index in this list.
                 newlist = LiveStatusListResponse()
                 for generated_data in value:
                     newlist.append(generated_data)
-                    tot += len(generated_data)
+                    tot += len(encode_part(generated_data))
                 self[idx] = newlist
             elif isinstance(value, LiveStatusListResponse):
                 tot += value.total_len()
             else:
-                tot += len(value)
+                tot += len(encode_part(value))
         return tot
-
-    def clean(self):
-        idx = len(self) - 1
-        while idx >= 0:
-            v = self[idx]
-            if isinstance(v, LiveStatusListResponse):
-                v.clean()
-            idx -= 1
-        del self[:]
 
 
 class LiveStatusResponse:
@@ -112,10 +110,13 @@ class LiveStatusResponse:
 
     separators = Separators('\n', ';', ',', '|')
 
-    def __init__(self, responseheader='off', outputformat='csv', keepalive='off', columnheaders='off', separators=separators):
+    def __init__(self, responseheader='off', outputformat='csv', keepalive='off', columnheaders=None, separators=separators):
         self.responseheader = responseheader
         self.outputformat = outputformat
+        # The json output in an object which tells the columns and the number of rows too
+        self.wrapped_json = False
         self.keepalive = keepalive
+        # None: not asked, so only for a csv answer without a Columns header
         self.columnheaders = columnheaders
         self.separators = separators
         self.statuscode = 200
@@ -140,7 +141,7 @@ class LiveStatusResponse:
             rsp = self.output
         return ( rsp.total_len()
                  if isinstance(rsp, LiveStatusListResponse)
-                 else len(rsp) )
+                 else len(encode_part(rsp)) )
 
     def respond(self):
         if self.responseheader == 'fixed16':
@@ -163,9 +164,6 @@ class LiveStatusResponse:
         else:
             try:
                 return str(value)
-            except UnicodeEncodeError as err:
-                logger.warning('UnicodeEncodeError on str() of: %r : %s' % (value, err))
-                return value.encode('utf-8', 'replace')
             except Exception as err:
                 logger.warning('Unexpected error on str() of: %r : %s' % (value, err))
                 return ''
@@ -183,17 +181,7 @@ class LiveStatusResponse:
         return (',' if line_nr else '') + dumps(row)
 
     def _python_end_row(self, row, line_nr=0):
-        ret = [',' if line_nr else '']
-        ret.append('[')
-        for item in row:
-            if isinstance(item, str):
-                item = item.encode('UTF-8')
-            ret.append(repr(item))
-            ret.append(', ')
-        if row:
-            del ret[-1] # skip last ','
-        ret.append(']')
-        return ''.join(ret)
+        return (',' if line_nr else '') + repr(list(row))
 
     _format_2_value_handler = {
         'csv':      (_csv_end_row, _format_csv_value),
@@ -214,6 +202,9 @@ class LiveStatusResponse:
             # There is no pre-selected list of columns. In this case
             # we output all columns.
 
+        table_class = self.query.table_class_map[self.query.table][1]
+        functions = [getattr(table_class, 'lsm_' + col, None) for col in columns]
+
         headers = list((aliases[col] for col in columns)
                         if len(aliases)
                         else columns)
@@ -226,12 +217,13 @@ class LiveStatusResponse:
             has_no_item = True
 
         if self.outputformat != 'csv':
+            showheader = self.columnheaders == 'on' and not self.wrapped_json
+        elif has_no_item:
             showheader = self.columnheaders == 'on'
-        else: # csv has a somehow more complicated showheader rule than json or python..
-            showheader = (
-            (has_no_item and self.columnheaders == 'on')
-                or (not has_no_item and (self.columnheaders != 'off'
-                                     or not query_with_columns)))
+        elif self.columnheaders is None:
+            showheader = not query_with_columns
+        else:
+            showheader = self.columnheaders != 'off'
 
         line_nr = 0
         if showheader:
@@ -245,20 +237,9 @@ class LiveStatusResponse:
         #for item in result: # little trick, can you see it ? (hint: item)
         while True:
             # Construct one line of output for each object found
-            l = []
-            for c in columns:
-                attribute = 'lsm_' + c
-                try:
-                    value = getattr(item, attribute)(self.query)
-                except Exception as err:
-                    #logger.warning('Error on getattr(item, attribute)(query) with item=%r attribute=%r : %s ; falling back on default..' % (
-                    #    item, attribute, err))
-                    if hasattr(item, attribute):
-                        value = getattr(item.__class__, attribute).default
-                    else:
-                        # If nothing else helps, leave the column blank
-                        value = ''
-                l.append(row_item_handler(self, value))
+            # An unknown column is blank
+            l = [row_item_handler(self, self.query.get_value(function, item) if function else '')
+                 for function in functions]
 
             yield row_handler(self, l, line_nr)
 
@@ -270,16 +251,22 @@ class LiveStatusResponse:
 
 
     def make_live_data_generator(self, result, columns, aliases):
-        assert self.outputformat in ('csv', 'json', 'python')
+        rows = self.make_live_data_generator2(result, columns, aliases)
+        if self.outputformat == 'csv':
+            yield from rows
+            return
 
-        if self.outputformat in ('json', 'python'):
-            yield '['
+        # If the first row is an error, there must not be a bracket before it
+        first_row = next(rows, '')
+        yield ('{"data":[' if self.wrapped_json else '[') + first_row
+        yield from rows
+        yield ']'
+        if self.wrapped_json:
+            yield self._end_of_wrapped_json(
+                columns or self.query.table_class_map[self.query.table][1].lsm_columns)
 
-        for value in self.make_live_data_generator2(result, columns, aliases):
-            yield value
-
-        if self.outputformat in ('json', 'python'):
-            yield ']'
+    def _end_of_wrapped_json(self, columns):
+        return ',"total_count":%d,"columns":%s}' % (self.query.total_count, dumps(list(columns)))
 
     def format_live_data(self, result, columns, aliases):
         '''
@@ -290,9 +277,19 @@ class LiveStatusResponse:
         :return:
         '''
         if self.query.stats_query:
+            if self.wrapped_json:
+                names = [aliases[c] if isinstance(c, int) and c < len(aliases) else str(c)
+                         for c in columns]
+                self.output.append('{"data":' + dumps([[row[c] for c in columns] for row in result])
+                                   + self._end_of_wrapped_json(names))
+                return
             return self.format_live_data_stats(result, columns, aliases)
 
-        self.output.append(self.make_live_data_generator(result, columns, aliases))
+        parts = self.make_live_data_generator(result, columns, aliases)
+        first_part = next(parts, None)  # with it come most of the errors
+        if first_part is not None:
+            self.output.append(first_part)
+            self.output.append(parts)
 
 
     def format_live_data_stats(self, result, columns, aliases):
@@ -312,9 +309,6 @@ class LiveStatusResponse:
                     else:
                         try:
                             l.append(str(value))
-                        except UnicodeEncodeError as err:
-                            logger.warning('UnicodeEncodeError on str() of: %r : %s' % (value, err))
-                            l.append(value.encode("utf-8", "replace"))
                         except Exception as err:
                             logger.warning('Unexpected error on str() of: %r : %s' % (value, err))
                             l.append("")
@@ -328,34 +322,28 @@ class LiveStatusResponse:
                         showheader = True
                     else:
                         showheader = True
-                        if len(columns) == 0:
-                            # Show all available columns
-                            #columns = sorted(object.keys())
-                            pass
             elif self.columnheaders == 'on':
                 showheader = True
 
             if showheader:
                 lines.insert(0, self.separators.field.join(
-                    (str(aliases[col]) for col in columns) if len(aliases)
-                    else columns))
+                    self._stats_headers(columns, aliases)))
                 lines[0] += self.separators.line
 
             self.output.append(lines)
 
         elif self.outputformat == 'json' or self.outputformat == 'python':
-            encode = dumps if self.outputformat == 'json' else str
-            for item in result:
-                #lines = self._compact(lines)
-                rows = []
-                for c in columns:
-                    if isinstance(item[c], bool):
-                        rows.append(1 if item[c] else 0)
-                    else:
-                        rows.append(item[c])
-                lines.append(rows)
-
+            row_handler, row_item_handler = self._format_2_value_handler[self.outputformat]
+            rows = [[row_item_handler(self, item[c]) for c in columns] for item in result]
             if self.columnheaders == 'on':
-                lines.insert(0, (str(aliases[col]) for col in columns) if len(aliases) else columns)
+                rows.insert(0, self._stats_headers(columns, aliases))
 
-            self.output.append(encode(lines))
+            self.output.append('[%s]' % ''.join(
+                row_handler(self, row, line_nr) for line_nr, row in enumerate(rows)))
+
+    def _stats_headers(self, columns, aliases):
+        ''' The column headers of statsified results: a Stats column is known by its
+        number, a Columns or StatsGroupBy column by its name.
+        '''
+        return [aliases[col] if isinstance(col, int) and col < len(aliases) else str(col)
+                for col in columns]

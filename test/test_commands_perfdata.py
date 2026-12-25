@@ -99,7 +99,6 @@ class TestConfig(ShinkenTest):
 
         # We want an eventhandelr (the perfdata command) to be put in the actions dict
         # after we got a service check
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

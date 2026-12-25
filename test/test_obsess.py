@@ -101,7 +101,6 @@ class TestConfig(ShinkenTest):
         # retry_interval 2
         # critical notification
         # run loop -> another notification
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -126,6 +125,20 @@ class TestConfig(ShinkenTest):
         # the router does not obsess (host definition)
         # but it's class does (shinken.cfg)
         self.assertTrue(router.__class__.obsess_over)
+
+class TestObsessWithoutCommand(ShinkenTest):
+    """The default configuration has no ocsp_command and no ochp_command"""
+
+    def test_start_obsessing_without_command(self):
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        self.sched.run_external_command('[%d] START_OBSESSING_OVER_SVC_CHECKS' % time.time())
+        self.sched.run_external_command('[%d] START_OBSESSING_OVER_HOST_CHECKS' % time.time())
+        self.assertTrue(host.__class__.obsess_over)
+        self.assertTrue(svc.__class__.obsess_over)
+        self.scheduler_loop(1, [[host, 0, 'UP'], [svc, 0, 'OK']])
+        self.assertEqual('OK', svc.output)
+        self.assertEqual(0, self.count_actions())
 
 
 if __name__ == '__main__':

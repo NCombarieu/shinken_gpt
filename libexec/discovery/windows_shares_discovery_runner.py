@@ -20,8 +20,11 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from shinken.cli_compat import optparse
+import os
 import subprocess
+import sys
+
+from shinken.cli_compat import optparse
 
 VERSION = '1.0'
 
@@ -39,15 +42,27 @@ def get_elements(line):
     return elements
 
 
+def read_password(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return handle.readline().rstrip('\r\n')
+    except (OSError, ValueError) as exp:
+        print('Error reading the password file %s: %s' % (path, exp))
+        sys.exit(2)
+
+
 parser = optparse.OptionParser(
-    "%prog [options] -H HOSTADRESS -u DOMAIN\\USER -p PASSWORD",
+    "%prog [options] -H HOSTADRESS -u DOMAIN\\USER --password-file FILE",
     version="%prog " + VERSION,
 )
 parser.add_option('-H', '--hostname', help='Hostname to scan')
 parser.add_option('-u', '--user', default='guest',
                   help="Username to scan with. Default to '%(default)s'")
-parser.add_option('-p', '--password', default='',
-                  help="Password of your user. Default to ''")
+parser.add_option('-p', '--password',
+                  help="Password of your user. Default to ''. All the users of this machine can "
+                  "see it in the list of the processes: prefer --password-file, or the "
+                  "SHINKEN_SMB_PASSWORD environment variable")
+parser.add_option('--password-file', help='File with the password in its first line')
 parser.add_option('-d', '--debug', action='store_true', help='Debug mode')
 
 opts, _args = parser.parse_args()
@@ -59,9 +74,20 @@ hostname = opts.hostname
 user = opts.user
 debug = opts.debug
 password = opts.password
+if password is None and opts.password_file is not None:
+    password = read_password(opts.password_file)
+if password is None:
+    password = os.environ.get('SHINKEN_SMB_PASSWORD', '')
 
-cred = '%s%%%s' % (user, password)
-cmd = ['smbclient', '--user', cred, '--grepable', '-L', hostname]
+# smbclient reads the password in its environment, that the other users of this machine
+# cannot see. Without a password, "user%" keeps it from asking for one.
+environment = dict(os.environ)
+environment.pop('PASSWD', None)
+if password:
+    environment['PASSWD'] = password
+else:
+    user += '%'
+cmd = ['smbclient', '--user', user, '--grepable', '-L', hostname]
 p_debug('Launching command %s' % cmd)
 
 try:
@@ -70,7 +96,7 @@ try:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        close_fds=True,
+        env=environment,
     )
 except OSError as exp:
     print('Error in launching command:', cmd, exp)

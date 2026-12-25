@@ -49,6 +49,7 @@ _PY2_MODULE_ALIASES = {
 # module -> names that may be resolved while unpickling.
 # Be sure to whitelist ONLY what really needs to be unpickled, so that a
 # crafted payload cannot reach other callables (bottle, os, importlib...).
+# Never a Borg: its state is shared, loading one rewrites that of the process.
 PICKLE_SAFE = {
     'copy_reg': frozenset(['_reconstructor']),
     'copyreg': frozenset(['_reconstructor']),
@@ -61,7 +62,6 @@ PICKLE_SAFE = {
 
     'shinken.acknowledge': frozenset(['Acknowledge']),
     'shinken.basemodule': frozenset(['BaseModule']),
-    'shinken.borg': frozenset(['Borg']),
     'shinken.brok': frozenset(['Brok']),
     'shinken.check': frozenset(['Check']),
     'shinken.commandcall': frozenset(['CommandCall', 'DummyCommandCall']),
@@ -77,21 +77,18 @@ PICKLE_SAFE = {
                                     'WeekDayDaterange',
                                     'MonthDayDaterange']),
     'shinken.dependencynode': frozenset(['DependencyNode']),
-    'shinken.discovery.discoverymanager': frozenset(['DiscoveredHost']),
     'shinken.downtime': frozenset(['Downtime']),
     'shinken.eventhandler': frozenset(['EventHandler']),
     'shinken.external_command': frozenset(['ExternalCommand']),
     'shinken.graph': frozenset(['Graph']),
     'shinken.message': frozenset(['Message']),
-    'shinken.modulesctx': frozenset(['ModulesContext']),
-    'shinken.modulesmanager': frozenset(['ModulesManager']),
     'shinken.notification': frozenset(['Notification']),
     'shinken.objects.arbiterlink': frozenset(['ArbiterLink', 'ArbiterLinks']),
     'shinken.objects.brokerlink': frozenset(['BrokerLink', 'BrokerLinks']),
     'shinken.objects.businessimpactmodulation': frozenset(['Businessimpactmodulation',
                                                            'Businessimpactmodulations']),
     'shinken.objects.checkmodulation': frozenset(['CheckModulation', 'CheckModulations']),
-    'shinken.objects.command': frozenset(['DummyCommand', 'Command', 'Commands']),
+    'shinken.objects.command': frozenset(['Command', 'Commands']),
     'shinken.objects.config': frozenset(['Config']),
     'shinken.objects.contact': frozenset(['Contact', 'Contacts']),
     'shinken.objects.contactgroup': frozenset(['Contactgroup', 'Contactgroups']),

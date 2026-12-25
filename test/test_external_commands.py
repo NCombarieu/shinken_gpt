@@ -27,8 +27,8 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 from shinken.external_command import ExternalCommandManager
-import os
 import pickle
+import threading
 
 
 class TestConfig(ShinkenTest):
@@ -38,15 +38,7 @@ class TestConfig(ShinkenTest):
         self.setup_with_file('etc/shinken_external_commands.cfg')
         time_hacker.set_real_time()
 
-    def send_cmd(self, line):
-        s = '[%d] %s\n' % (int(time.time()), line)
-        print("Writing %s in %s" % (s, self.conf.command_file))
-        fd = open(self.conf.command_file, 'wb')
-        fd.write(s)
-        fd.close()
-
     def test_external_commands(self):
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         router = self.sched.hosts.find_by_name("test_router_0")
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
@@ -124,13 +116,6 @@ class TestConfig(ShinkenTest):
         self.assertEqual('UP', host.state)
         self.assertEqual('Bob is also happy now!', host.output)
 
-        # Clean the command_file
-        #try:
-        #    os.unlink(self.conf.command_file)
-        #except:
-        #    pass
-
-
         # Now with PAST DATA. We take the router because it was not called from now.
         past = int(time.time() - 30)
         excmd = '[%d] PROCESS_HOST_CHECK_RESULT;test_router_0;2;Bob is not happy|rtt=9999;5;10;0;10000' % past
@@ -185,20 +170,30 @@ class TestConfig(ShinkenTest):
         # RESTART_PROGRAM
         excmd = '[%d] RESTART_PROGRAM' % int(time.time())
         self.sched.run_external_command(excmd)
-        self.scheduler_loop(2, [])
+        self.wait_for_admin_command()
         self.assert_any_log_match('RESTART')
-        self.assert_any_log_match('I awoke after sleeping 3 seconds')
+        self.assert_any_log_match('I awoke after sleeping 0.3 seconds')
 
         # RELOAD_CONFIG
         excmd = '[%d] RELOAD_CONFIG' % int(time.time())
         self.sched.run_external_command(excmd)
-        self.scheduler_loop(2, [])
+        self.wait_for_admin_command()
         self.assert_any_log_match('RELOAD')
-        self.assert_any_log_match('I awoke after sleeping 2 seconds')
+        self.assert_any_log_match('I awoke after sleeping 0.2 seconds')
 
         # Show recent logs
         self.show_logs()
 
+
+    # It runs while the scheduler goes on
+    def wait_for_admin_command(self):
+        for _ in range(200):
+            self.sched.check_admin_command()
+            if self.sched.external_command.admin_command is None:
+                return
+            # The time of the tests is not the real one
+            threading.Event().wait(0.05)
+        self.fail('the command does not end')
 
     # Tests sending passive check results for unconfigured hosts to a scheduler
     def test_unknown_check_result_command_scheduler(self):
@@ -234,7 +229,10 @@ class TestConfig(ShinkenTest):
         self.sched.run_external_command(excmd)
         broks = [b for b in self.sched.broks if b.type == 'unknown_service_check_result']
         self.assertTrue(len(broks) == 0)
-        self.assert_log_match(1, 'A command was received for service .* on host .*, but the service could not be found!')
+        self.assert_log_match(1, 'A command was received for service .* on host .*, but the service could not be found! It was PROCESS_SERVICE_CHECK_RESULT')
+        self.clear_logs()
+        self.sched.run_external_command('[%d] DEL_ALL_HOST_COMMENTS;unknownhost' % time.time())
+        self.assert_log_match(1, "A command was received for host 'unknownhost', but the host could not be found! It was DEL_ALL_HOST_COMMENTS")
         self.clear_logs()
 
 
@@ -296,6 +294,15 @@ class TestConfig(ShinkenTest):
         svc = self.conf.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         self.assertEqual(1, svc.modified_attributes)
         self.assertFalse(getattr(svc, DICT_MODATTR["MODATTR_NOTIFICATIONS_ENABLED"].attribute))
+
+    def test_change_modattr_of_the_perfdata(self):
+        """process_perf_data is the option of a service, process_performance_data the global one"""
+        svc = self.conf.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        for value, expected in ((64, False), (0, True)):
+            self.sched.run_external_command(
+                '[%d] CHANGE_SVC_MODATTR;test_host_0;test_ok_0;%d' % (time.time(), value))
+            self.assertEqual(value, svc.modified_attributes)
+            self.assertIs(expected, svc.process_perf_data)
 
     def test_change_retry_host_check_interval(self):
         excmd = '[%d] CHANGE_RETRY_HOST_CHECK_INTERVAL;test_host_0;42' % time.time()

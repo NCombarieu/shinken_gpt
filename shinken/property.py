@@ -224,11 +224,17 @@ class ListProp(Property):
 
 
 class LogLevelProp(StringProp):
-    """ A string property representing a logging level """
+    """ A logging level, given by its name in any case or by its number """
 
     def pythonize(self, val):
-        val = unique_value(val)
-        return logging.getLevelName(val)
+        val = str(unique_value(val)).strip()
+        if val.isdigit():
+            return int(val)
+        levels = logging.getLevelNamesMapping()
+        if val.upper() not in levels:
+            raise PythonizeError("'%s' is not a log level, use one of %s"
+                                 % (val, ', '.join(sorted(levels, key=levels.get))))
+        return levels[val.upper()]
 
 
 class DictProp(Property):

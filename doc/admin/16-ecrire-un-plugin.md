@@ -14,13 +14,14 @@ fonctionne tel quel.
 | Code | Service | Hôte |
 |---|---|---|
 | `0` | OK | UP |
-| `1` | WARNING | UP |
+| `1` | WARNING | UP (DOWN avec `use_aggressive_host_checking=1`) |
 | `2` | CRITICAL | DOWN |
 | `3` | UNKNOWN | DOWN |
 
-Utilisez `3` (UNKNOWN) quand la mesure est **impossible** (argument manquant,
-dépendance absente, réponse illisible), et non `2` : un CRITICAL doit
-toujours signifier « la chose surveillée est en panne ».
+Tout autre code devient UNKNOWN. Utilisez `3` (UNKNOWN) quand la mesure est
+**impossible** (argument manquant, dépendance absente, réponse illisible), et
+non `2` : un CRITICAL doit toujours signifier « la chose surveillée est en
+panne ».
 
 ### 2. La première ligne de sortie est le message
 
@@ -32,8 +33,9 @@ DISK WARNING - /var : 12 % libres (seuil 15 %)
 ```
 
 Les lignes suivantes forment la **sortie longue** (*long output*),
-affichée dans le détail du service. La sortie d'erreur (stderr) est
-ignorée : n'y mettez rien d'utile.
+affichée dans le détail du service. La sortie d'erreur (stderr) n'est affichée
+que si la sortie standard est vide : c'est là que vous verrez l'erreur d'un
+script qui plante. N'y mettez pas le message normal.
 
 ### 3. Les données de performance (perfdata)
 
@@ -43,7 +45,9 @@ Après un `|` sur la première ligne, des mesures chiffrées au format :
 'libellé'=valeur[unité];[warn];[crit];[min];[max]
 ```
 
-séparées par des espaces. Exemple complet :
+séparées par des espaces. Pour un `|` dans le message, écrivez `\|`. Dans la
+sortie longue, tout ce qui suit le premier `|` est aussi lu comme des mesures.
+Exemple complet :
 
 ```
 DISK WARNING - /var : 12 % libres|'var_libre'=12%;15;10;0;100 'var_utilise'=8800MB;;;0;10000
@@ -80,6 +84,12 @@ pour répondre proprement UNKNOWN :
 - `timeout 10 commande` en shell ;
 - `socket.setdefaulttimeout(10)` ou `timeout=` des bibliothèques en Python.
 
+Au dépassement, Shinken tue d'un coup le plugin et tous les programmes qu'il a
+lancés (`SIGKILL`) : aucun nettoyage n'est possible et ce qu'il avait déjà
+écrit est perdu. Une exception : un programme lancé sous un autre compte
+(`sudo`) n'est pas tué (`Cannot kill the command of the action …` dans le
+journal du poller).
+
 ### Bonnes pratiques
 
 - **Rapide** : quelques secondes au plus. Des centaines de checks tournent
@@ -90,7 +100,15 @@ pour répondre proprement UNKNOWN :
 - **Sans privilège** : il s'exécute sous l'utilisateur `shinken` (UID 10001),
   sans `sudo`, dans le conteneur poller. Écriture possible seulement dans
   `/tmp` et `/var/lib/shinken`.
-- **Texte UTF-8**, sortie limitée à `max_plugins_output_length` (64 Kio).
+- **Texte UTF-8.** Une sortie qui n'est pas en UTF-8 est lue comme du
+  Windows-1252.
+- **Sortie courte** : au-delà de `max_plugins_output_length` caractères (65 536
+  dans le `shinken.cfg` fourni), la fin est coupée. Écrivez les mesures sur la
+  première ligne : elles ne seront pas perdues.
+- **Pas de processus laissé en arrière-plan.** S'il en faut un, redirigez ses
+  sorties (`commande >/dev/null 2>&1 &`). Shinken lit la sortie jusqu'à sa fin, et
+  au plus une seconde après l'arrêt du plugin : un script bash qui écrit par
+  `exec > >(tee fichier)` ne perd donc rien.
 - **Arguments plutôt que valeurs en dur** : seuils, hôte et port en options,
   pour réutiliser le plugin.
 
@@ -232,16 +250,24 @@ conteneur (perdu à chaque recréation) :
 
 ```dockerfile
 # Containerfile.local
-FROM localhost/shinken:latest
+FROM localhost/shinken:<version>
 USER root
+# Un module Python : avec pip. Le Python de l'image ne voit pas les paquets
+# Debian python3-*.
+RUN python -m pip install --no-cache-dir requests
+# Un programme : avec apt.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-requests \
+    && apt-get install -y --no-install-recommends nmap \
     && rm -rf /var/lib/apt/lists/*
 USER 10001:10001
 ```
 
-Voir [mise à jour](../exploitation/06-mise-a-jour-retour-arriere.md) pour
-taguer et utiliser cette image.
+```bash
+podman build -t localhost/shinken:<version>-local -f Containerfile.local .
+```
+
+Mettez ensuite `SHINKEN_VERSION=<version>-local` dans `.env`. Voir
+[mise à jour](../exploitation/06-mise-a-jour-retour-arriere.md#image-dérivée-plugins-supplémentaires).
 
 ## Déclarer la commande et le service
 
@@ -292,8 +318,11 @@ remplacez vous-même les macros (`$NAGIOSPLUGINSDIR$` =
 
 | Symptôme | Cause probable |
 |---|---|
-| `(No output returned from plugin)` ou UNKNOWN immédiat | fichier non exécutable, mauvais chemin, interpréteur absent (`#!` incorrect), fins de ligne Windows (`\r`) |
-| `Permission denied` | droits `700`/`750` : passer en `755` |
+| CRITICAL immédiat, `[Errno 2] No such file or directory: '…'` | mauvais chemin, interpréteur absent (`#!` incorrect) ou fins de ligne Windows (`\r`) |
+| CRITICAL immédiat, `[Errno 13] Permission denied: '…'` | fichier non exécutable, ou droits `700`/`750` : passer en `755` |
+| UNKNOWN, `/bin/sh: 1: …: not found` | mauvais chemin, dans une commande qui passe par le shell |
+| WARNING, `Traceback (most recent call last):` | le script Python a planté : Python rend alors le code 1. La fin de la trace est dans la sortie longue. Pour un hôte, le code 1 vaut **UP** : attrapez les erreurs et rendez 3 |
+| UNKNOWN, `Abnormal termination with code: N` | code retour hors de 0 à 3 et aucune sortie ; un nombre négatif est le numéro du signal qui a tué le plugin |
 | `(Service Check Timed Out)` | plugin trop lent : ajouter un délai interne, vérifier le réseau depuis le poller |
 | fonctionne sur le serveur mais pas dans Shinken | le plugin tourne dans le conteneur poller : réseau, DNS et fichiers ne sont pas ceux de l'hôte |
 | macro vide dans la commande | faute de frappe ou macro personnalisée non définie (voir [macros](11-macros.md)) |

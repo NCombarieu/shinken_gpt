@@ -26,8 +26,14 @@ Test default values for item types.
 
 from __future__ import print_function
 from __future__ import absolute_import
-import __import_shinken
-from shinken.property import UnusedProp, none_object
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
+from shinken.daemons.brokerdaemon import Broker
+from shinken.daemons.pollerdaemon import Poller
+from shinken.daemons.reactionnerdaemon import Reactionner
+from shinken.daemons.receiverdaemon import Receiver
+from shinken.daemons.schedulerdaemon import Shinken
+from shinken.objects.receiverlink import ReceiverLink
+from shinken.property import UnusedProp
 import shinken.daemon
 
 # TODO: clean import *
@@ -82,8 +88,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         'temp_file', 'status_file', 'status_update_interval',
         'command_check_interval', 'external_command_buffer_slots',
         'check_for_updates', 'bare_update_checks',
-        'retain_state_information', 'use_retained_program_state',
-        'use_retained_scheduling_info',
+        'retain_state_information', 'use_retained_scheduling_info',
         'retained_host_attribute_mask',
         'retained_service_attribute_mask',
         'retained_process_host_attribute_mask',
@@ -98,7 +103,8 @@ class TestConfig(PropertiesTester, ShinkenTest):
         'free_child_process_memory', 'child_processes_fork_twice',
         'admin_email', 'admin_pager', 'event_broker_options',
         'debug_file', 'debug_level', 'debug_verbosity',
-        'max_debug_file_size']
+        'max_debug_file_size', 'use_multiprocesses_serializer',
+        'api_key', 'secret', 'http_proxy']
 
     without_default = []
 
@@ -107,8 +113,10 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('workdir', '/var/run/shinken/'),
         ('config_base_dir', ''),
         ('modules_dir', '/var/lib/shinken/modules'),
+        ('conflict_policy', 'loose'),
         ('use_local_log', True),
         ('log_level', 'WARNING'),
+        ('log_backup_count', 5),
         ('local_log', '/var/log/shinken/arbiterd.log'),
         ('resource_file', '/tmp/resources.txt'),
         ('shinken_user', shinken.daemon.get_cur_user()),
@@ -126,6 +134,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('lock_file', '/var/run/shinken/arbiterd.pid'),
         ('state_retention_file', ''),
         ('retention_update_interval', 60),
+        ('use_retained_program_state', True),
         ('use_syslog', False),
         ('log_notifications', True),
         ('log_service_retries', True),
@@ -133,6 +142,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('log_event_handlers', True),
         ('log_initial_states', True),
         ('log_external_commands', True),
+        ('allow_add_simple_poller', False),
         ('log_passive_checks', True),
         ('global_host_event_handler', ''),
         ('global_service_event_handler', ''),
@@ -193,7 +203,7 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('date_format', None),
         ('use_timezone', ''),
         ('illegal_object_name_chars', '`~!$%^&*"|\'<>?,()='),
-        ('illegal_macro_output_chars', ''),
+        ('illegal_macro_output_chars', '`~\\$&|\'"<>;'),
         ('use_regexp_matching', False),
         ('use_true_regexp_matching', None),
         ('broker_module', ''),
@@ -210,14 +220,17 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('cleaning_queues_interval', 900),
         ('disable_old_nagios_parameters_whining', False),
         ('enable_problem_impacts_states_change', False),
+        ('enable_problem_impacts_states_reprocessing', False),
         ('resource_macros_names', []),
 
         # SSL part
         ('use_ssl', False),
-        ('server_key', 'etc/certs/server.key'),
-        ('ca_cert', 'etc/certs/ca.pem'),
-        ('server_cert', 'etc/certs/server.cert'),
+        ('server_key', '/etc/shinken/certs/server.key'),
+        ('ca_cert', '/etc/shinken/certs/ca.pem'),
+        ('server_cert', '/etc/shinken/certs/server.cert'),
         ('hard_ssl_name_check', False),
+        ('shared_secret_file', ''),
+        ('http_allow_unauthenticated', False),
         ('http_backend', 'auto'),
 
         ('human_timestamp_log', False),
@@ -232,15 +245,9 @@ class TestConfig(PropertiesTester, ShinkenTest):
         ('webui_port', 8080),
         ('webui_host', '0.0.0.0'),
 
-        ('use_multiprocesses_serializer', False),
         ('daemon_thread_pool_size', 16),
         ('enable_environment_macros', True),
         ('timeout_exit_status', 2),
-
-        # kernel.shinken.io part
-        ('api_key', ''),
-        ('secret', ''),
-        ('http_proxy', ''),
 
         # statsd part
         ('statsd_host', 'localhost'),
@@ -608,7 +615,7 @@ class TestHost(PropertiesTester, ShinkenTest):
         ('business_rule_host_notification_options', []),
         ('business_rule_service_notification_options', []),
         ('priority', 100),
-        ])
+        ] + [('address%d' % i, '') for i in range(32)])
 
     def setUp(self):
         from shinken.objects.host import Host
@@ -967,6 +974,16 @@ class TestTrigger(PropertiesTester, ShinkenTest):
     def setUp(self):
         from shinken.objects.trigger import Trigger
         self.item = Trigger()
+
+
+class TestPorts(unittest.TestCase):
+
+    def test_a_declaration_has_the_default_port_of_its_daemon(self):
+        for link, daemon in ((SchedulerLink, Shinken), (PollerLink, Poller),
+                             (ReactionnerLink, Reactionner), (BrokerLink, Broker),
+                             (ReceiverLink, Receiver)):
+            self.assertEqual(daemon.properties['port'].default, link.properties['port'].default,
+                             link.my_type)
 
 
 if __name__ == '__main__':

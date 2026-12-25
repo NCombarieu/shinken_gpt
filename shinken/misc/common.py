@@ -21,7 +21,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import time
 from collections import namedtuple
+
+from shinken.log import logger
 
 ModAttr = namedtuple('ModAttr', ['modattr', 'attribute', 'value'])
 
@@ -49,13 +52,17 @@ DICT_MODATTR = {
     "failure_prediction_enabled":
         ModAttr("MODATTR_FAILURE_PREDICTION_ENABLED", "failure_prediction_enabled", 32),
     "MODATTR_PERFORMANCE_DATA_ENABLED":
-        ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_performance_data", 64),
+        ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_perf_data", 64),
     "process_performance_data":
         ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_performance_data", 64),
+    "process_perf_data":
+        ModAttr("MODATTR_PERFORMANCE_DATA_ENABLED", "process_perf_data", 64),
     "MODATTR_OBSESSIVE_HANDLER_ENABLED":
         ModAttr("MODATTR_OBSESSIVE_HANDLER_ENABLED", "obsess_over_service", 128),
     "obsess_over_service":
         ModAttr("MODATTR_OBSESSIVE_HANDLER_ENABLED", "obsess_over_service", 128),
+    "obsess_over_host":
+        ModAttr("MODATTR_OBSESSIVE_HANDLER_ENABLED", "obsess_over_host", 128),
     "MODATTR_EVENT_HANDLER_COMMAND": ModAttr("MODATTR_EVENT_HANDLER_COMMAND", "event_handler", 256),
     "event_handler": ModAttr("MODATTR_EVENT_HANDLER_COMMAND", "event_handler", 256),
     "MODATTR_CHECK_COMMAND": ModAttr("MODATTR_CHECK_COMMAND", "check_command", 512),
@@ -82,5 +89,64 @@ DICT_MODATTR = {
 
 try:
     from setproctitle import setproctitle
-except ImportError as err:
+except ImportError:
     setproctitle = lambda s: None
+
+
+class RateLimiter(object):
+    """Tell whether a repeated message can be logged again.
+
+    Requests come many times per second: the same problem is worth one line per
+    period.
+    """
+
+    MIN_LIMIT = 100
+
+    def __init__(self, period=60):
+        self.period = period
+        self.last_times = {}
+        # How many times each subject was refused since it was allowed
+        self.refusals = {}
+        # Above this number of subjects, forget the old ones
+        self.limit = self.MIN_LIMIT
+
+    def allows(self, subject):
+        now = time.monotonic()
+        if now - self.last_times.get(subject, -self.period) < self.period:
+            self.refusals[subject] = self.refusals.get(subject, 0) + 1
+            return False
+        self.last_times[subject] = now
+        if len(self.last_times) > self.limit:
+            self.forget_old_subjects(now)
+        return True
+
+    def pop_refusals(self, subject):
+        """Return how many messages were not logged, to call when this one is allowed."""
+        return self.refusals.pop(subject, 0)
+
+    def forget_old_subjects(self, now):
+        """The table does not grow for ever. Not called for each new subject: it is long."""
+        # copy() is atomic: another thread can be adding a subject. No lock, a process that is
+        # forked at the wrong time would wait for ever.
+        self.last_times = {subject: last for subject, last in self.last_times.copy().items()
+                           if now - last < self.period}
+        self.refusals = {subject: count for subject, count in self.refusals.copy().items()
+                         if subject in self.last_times}
+        self.limit = max(self.MIN_LIMIT, 2 * len(self.last_times))
+
+
+# One warning per hour and per queue
+_full_queues = RateLimiter(period=3600)
+
+
+def limit_queue(queue, maximum, description):
+    """Drop the oldest elements of a list that waits for a daemon, if it is too long.
+
+    :param str description: what is in the queue and for whom, for the warning
+    """
+    if len(queue) <= maximum:
+        return
+    del queue[:-maximum]
+    if _full_queues.allows(description):
+        logger.warning('More than %d %s are waiting: the oldest ones are dropped',
+                       maximum, description)

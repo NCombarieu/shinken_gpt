@@ -25,21 +25,43 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import os
+import socket
+import sys
 import time
+from unittest import mock
 
 from shinken_test import (
     ShinkenTest, time_hacker, unittest
 )
 
+from shinken.daemon import Daemon
 from shinken.modulesmanager import ModulesManager
 from shinken.objects.module import Module
 
 modules_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), '..', 'modules')
 
+
 class TestModuleManager(ShinkenTest):
     def setUp(self):
         self.setup_with_file('etc/shinken_1r_1h_1s.cfg')
         time_hacker.set_real_time()
+
+    # The examples given to the developers of modules
+    @mock.patch.object(sys, 'path', sys.path + [modules_dir])
+    def test_dummy_modules(self):
+        for name in sorted(os.listdir(modules_dir)):
+            if name.startswith('dummy_'):
+                loaded = ModulesManager.try_load(name)
+                instance = loaded.get_instance(Module({'module_name': name, 'module_type': name}))
+                self.assertEqual(name, instance.get_name())
+
+    # A closed socket: the error must say what happens
+    def test_get_socks_activity(self):
+        sock = socket.socket()
+        descriptor = sock.fileno()
+        sock.close()
+        with self.assertRaises(OSError):
+            Daemon.get_socks_activity(None, [descriptor], 0)
 
     # Try to see if the module manager can manage modules
     def test_modulemanager(self):

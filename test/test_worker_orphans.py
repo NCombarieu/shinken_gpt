@@ -15,10 +15,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Workers of a daemon killed with SIGKILL must not survive it.
+"""Workers and modules of a daemon killed with SIGKILL must not survive it.
 
-Orphan workers used to keep the copy of the daemon listening socket, so
-the restarted poller failed with PortNotFree.
+Orphan workers and external modules used to keep the copy of the daemon
+listening socket, so the restarted daemon failed with PortNotFree.
 """
 
 import os
@@ -44,9 +44,47 @@ threading.Thread(target=daemon.run, daemon=True).start()
 deadline = time.time() + 20
 while getattr(daemon.srv.srv, 'socket', None) is None and time.time() < deadline:
     time.sleep(0.05)
-w = Worker(1, Queue(), Queue(), 1, mortal=False, loaded_into='test', http_daemon=daemon)
+w = Worker(1, Queue(), Queue(), 1, loaded_into='test', http_daemon=daemon)
 w.start()
 print(w._process.pid, flush=True)
+time.sleep(600)
+'''
+
+FAKE_DAEMON_WITH_MODULE = r'''
+import os, socket, sys, threading, time
+import shinken.http_daemon
+from shinken.basemodule import BaseModule
+from shinken.http_daemon import HTTPDaemon
+from shinken.log import logger, BrokHandler
+from shinken.objects.module import Module
+
+port = int(sys.argv[1])
+
+class ExternalModule(BaseModule):
+    def main(self):
+        kept = 0
+        for fd in os.listdir('/proc/self/fd'):
+            try:
+                sock = socket.socket(fileno=os.dup(int(fd)))
+            except OSError:
+                continue
+            kept += sock.family == socket.AF_INET and sock.getsockname()[1] == port
+            sock.close()
+        kept_handlers = len([h for h in logger.handlers if isinstance(h, BrokHandler)])
+        print(os.getpid(), kept, kept_handlers, flush=True)
+        while True:
+            time.sleep(1)
+
+daemon = HTTPDaemon('127.0.0.1', port, 'cheroot', False, None, None, None, False, 2)
+shinken.http_daemon.daemon_inst = daemon
+threading.Thread(target=daemon.run, daemon=True).start()
+deadline = time.time() + 20
+while getattr(daemon.srv.srv, 'socket', None) is None and time.time() < deadline:
+    time.sleep(0.05)
+logger.addHandler(BrokHandler(None))
+conf = Module({'module_name': 'external', 'module_type': 'external'})
+conf.properties = {'external': True}
+ExternalModule(conf).start()
 time.sleep(600)
 '''
 
@@ -92,36 +130,54 @@ def port_is_free(port):
 @unittest.skipUnless(hasattr(os, 'fork'), 'POSIX only')
 class TestWorkerOrphans(unittest.TestCase):
 
-    def test_workers_die_with_killed_daemon(self):
+    def check_child_dies_with_killed_daemon(self, code):
+        """Run a fake daemon that prints the pid of its child, then kill it.
+
+        Return what the daemon printed after the pid.
+        """
         port = free_port()
         env = dict(os.environ)
         env['PYTHONPATH'] = ROOT + os.pathsep + env.get('PYTHONPATH', '')
-        parent = subprocess.Popen([sys.executable, '-c', FAKE_DAEMON, str(port)],
+        parent = subprocess.Popen([sys.executable, '-c', code, str(port)],
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                   env=env, cwd=ROOT)
-        worker_pid = None
+        child_pid = None
         try:
-            line = parent.stdout.readline()
-            worker_pid = int(line.strip())
-            self.assertTrue(pid_alive(worker_pid))
+            # The logs of the module are written on the same output
+            line = b''
+            while not line[:1].isdigit():
+                line = parent.stdout.readline()
+                self.assertTrue(line, 'the daemon did not start')
+            child_pid, *others = [int(word) for word in line.split()]
+            self.assertTrue(pid_alive(child_pid))
             self.assertFalse(port_is_free(port))
 
             parent.send_signal(signal.SIGKILL)
             parent.wait(timeout=10)
 
             deadline = time.monotonic() + 15
-            while time.monotonic() < deadline and (pid_alive(worker_pid) or
+            while time.monotonic() < deadline and (pid_alive(child_pid) or
                                                     not port_is_free(port)):
                 real_sleep(0.1)
-            self.assertFalse(pid_alive(worker_pid), 'worker survived its daemon')
+            self.assertFalse(pid_alive(child_pid), 'the child survived its daemon')
             self.assertTrue(port_is_free(port), 'daemon port still bound')
+            return others
         finally:
             if parent.poll() is None:
                 parent.kill()
                 parent.wait()
-            if worker_pid is not None and pid_alive(worker_pid):
-                os.kill(worker_pid, signal.SIGKILL)
+            if child_pid is not None and pid_alive(child_pid):
+                os.kill(child_pid, signal.SIGKILL)
             parent.stdout.close()
+
+    def test_workers_die_with_killed_daemon(self):
+        self.check_child_dies_with_killed_daemon(FAKE_DAEMON)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'needs /proc')
+    def test_external_modules_die_with_killed_daemon(self):
+        sockets, brok_handlers = self.check_child_dies_with_killed_daemon(FAKE_DAEMON_WITH_MODULE)
+        self.assertEqual(0, sockets, 'the module kept the listening socket')
+        self.assertEqual(0, brok_handlers, 'the module kept its logs as broks in memory')
 
 
 if __name__ == '__main__':

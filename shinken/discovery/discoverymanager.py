@@ -29,19 +29,11 @@ import sys
 import os
 import re
 import time
-import copy
-import random
-# Always initialize random...
-random.seed(time.time())
-try:
-    import uuid
-except ImportError:
-    uuid = None
 
 try:
-    from pymongo.connection import Connection
+    from pymongo import MongoClient
 except ImportError:
-    Connection = None
+    MongoClient = None
 
 from shinken.log import logger
 from shinken.objects import *
@@ -49,13 +41,6 @@ from shinken.objects.config import Config
 from shinken.macroresolver import MacroResolver
 from shinken.modulesmanager import ModulesManager
 
-
-
-def get_uuid(self):
-    if uuid:
-        return uuid.uuid1().hex
-    # Ok for old python like 2.4, we will lie here :)
-    return int(random.random() * sys.maxsize)
 
 
 # Look if the name is a IPV4 address or not
@@ -67,13 +52,93 @@ def is_ipv4_addr(name):
 
 
 
-def by_order(r1, r2):
-    if r1.discoveryrule_order == r2.discoveryrule_order:
-        return 0
-    if r1.discoveryrule_order > r2.discoveryrule_order:
-        return 1
-    if r1.discoveryrule_order < r2.discoveryrule_order:
-        return -1
+# What the runners write comes from the network: names of the DNS, banners, shares...
+# Anybody can choose them, so they are filtered before they go in the command line
+# of the next runner, in the name of a file or in a configuration file.
+
+def clean_value(value):
+    """Make a discovered value safe for a command line and a configuration file."""
+    value = MacroResolver().clean_output(value)
+    # Whatever illegal_macro_output_chars is: no macro, no comment, no end of
+    # definition and no continuation line
+    value = re.sub(r'[$;{}\\]', '', value)
+    # A carriage return is a new line for the configuration
+    return ''.join(c if c.isprintable() else ' ' for c in value).strip()
+
+
+def clean_name(name):
+    """Make a discovered host name safe, void if nothing remains of it."""
+    # -name would be an option for the next runner, and .. is a directory
+    return re.sub(r'[^\w .:@/-]', '', clean_value(name)).lstrip(' .-/')
+
+
+def get_host_name(name, strip_fqdn):
+    """The name of the host in the configuration, void if nothing remains of it."""
+    name = name.strip()
+    # We can choose to keep only the basename of the nameid, so strip the fqdn
+    # But not if it's a plain ipv4 addr
+    if strip_fqdn and not is_ipv4_addr(name):
+        name = name.split('.', 1)[0]
+    return clean_name(name)
+
+
+def get_file_name(name):
+    """The name of the file, or of the directory, of an object."""
+    return name.replace('/', '_')
+
+
+def parse_disco_line(line, strip_fqdn):
+    """Cut a "name::key=value" line in (name, key, value).
+
+    The name is None if there is nothing to read in the line, and the key is None if
+    there is only a name.
+    """
+    name, sep, data = line.partition('::')
+    if not sep:
+        return None, None, None
+    name = get_host_name(name, strip_fqdn)
+    if not name:
+        print('Bad host name, I ignore the line %r' % line)
+        return None, None, None
+    key, sep, value = data.partition('=')
+    key = key.strip()
+    if sep and not re.match(r'[^\s$;{}#\\]+$', key):
+        print('Bad key, I ignore the line %r' % line)
+        sep = ''
+    return name, key if sep else None, value.strip()
+
+
+def split_values(value):
+    """The elements of a value like "linux, http"."""
+    # A list if the property is several times in the definition
+    if isinstance(value, list):
+        value = ','.join(value)
+    return [elt.strip() for elt in value.split(',') if elt.strip()]
+
+
+def apply_rules(props, rules):
+    """Write in props the properties of the rules, one rule after the other.
+
+    A property replaces the previous value, +property adds its elements to it, and
+    -property removes them, after the ones that the rule adds.
+    """
+    for rule in rules:
+        for (key, value) in rule.writing_properties.items():
+            if key.startswith('+'):
+                elts = split_values(props.get(key[1:], ''))
+                elts.extend(elt for elt in split_values(value) if elt not in elts)
+                props[key[1:]] = ','.join(elts)
+            elif not key.startswith('-'):
+                props[key] = ','.join(value) if isinstance(value, list) else value
+        for (key, value) in rule.writing_properties.items():
+            if key.startswith('-') and key[1:] in props:
+                removed = split_values(value)
+                elts = [elt for elt in split_values(props[key[1:]]) if elt not in removed]
+                if elts:
+                    props[key[1:]] = ','.join(elts)
+                else:
+                    del props[key[1:]]
+
 
 class DiscoveredHost(object):
     my_type = 'host'  # we fake our type for the macro resolving
@@ -82,9 +147,12 @@ class DiscoveredHost(object):
         'HOSTNAME':          'name',
     }
 
-    def __init__(self, name, rules, runners, merge=False, first_level_only=False):
+    def __init__(self, name, rules, runners, merge=False, strip_fqdn=True,
+                 runners_timeout=3600):
         self.name = name
         self.data = {}
+        # The names of the hosts of the configuration, known at the end
+        self.parents = []
         self.rules = rules
         self.runners = runners
         self.merge = merge
@@ -94,74 +162,39 @@ class DiscoveredHost(object):
 
         self.in_progress_runners = []
         self.properties = {}
+        self.matching_datas = {}
         self.customs = {}
-        self.first_level_only = first_level_only
+        self.strip_fqdn = strip_fqdn
+        self.runners_timeout = runners_timeout
 
     # In final phase, we keep only _ properties and
     # rule based one
     def update_properties(self, final_phase=False):
         d = {}
-        if final_phase:
-            for (k, v) in self.data.items():
-                if k.startswith('_'):
-                    d[k] = v
-        else:
-            d = copy.copy(self.data)
+        for (k, v) in self.data.items():
+            if k.startswith('_') or not final_phase:
+                d[k] = clean_value(v)
 
         d['host_name'] = self.name
         # Set address directive if an ip exists
         if 'ip' in self.data:
-            d['address'] = self.data['ip']
+            d['address'] = clean_value(self.data['ip'])
+        if final_phase and self.parents:
+            d['parents'] = ','.join(self.parents)
 
-        self.matched_rules.sort(by_order)
-
-        for r in self.matched_rules:
-            for k, v in r.writing_properties.items():
-                # If it's a + (add) property, append
-                if k.startswith('+'):
-                    kprop = k[1:]
-                    # If the d do not already have this prop,
-                    # create list
-                    if kprop not in d:
-                        print('New prop', kprop)
-                        d[kprop] = []
-
-                elif not k.startswith('-'):
-                    kprop = k
-                    if kprop not in d:
-                        print('New prop', kprop)
-                    else:
-                        print('Prop', kprop, 'reset with new value')
-                    d[kprop] = []
-
-                for prop in v.split(','):
-                    prop = prop.strip()
-                    # checks that prop does not already exist and adds
-                    if prop not in d[kprop]:
-                        if len(d[kprop]) > 0:
-                            print('Already got', ','.join(d[kprop]), 'add', prop)
-                        else:
-                            print('Add', prop)
-                        d[kprop].append(prop)
-
-            # Now look for - (rem) property
-            for k, v in r.writing_properties.items():
-                if k.startswith('-'):
-                    kprop = k[1:]
-                    if kprop in d:
-                        for prop in v.split(','):
-                            prop = prop.strip()
-                            if prop in d[kprop]:
-                                print('Already got', ','.join(d[kprop]), 'rem', prop)
-                                d[kprop].remove(prop)
-
-        # Change join prop list in string with a ',' separator
-        for (k, v) in d.items():
-            if isinstance(d[k], list):
-                d[k] = ','.join(d[k])
+        self.matched_rules.sort(key=lambda rule: rule.discoveryrule_order)
+        # The rules of the services are for their own files
+        apply_rules(d, [r for r in self.matched_rules if r.creation_type == 'host'])
 
         self.properties = d
         print('Update our properties', self.name, d)
+
+        # The filters of the runners, like the ones of the rules, are for the data as
+        # they were discovered
+        self.matching_datas = dict(d)
+        for (k, v) in self.data.items():
+            if d.get(k) == clean_value(v):
+                self.matching_datas[k] = v
 
         # For macro-resolving, we should have our macros too
         self.customs = {}
@@ -179,9 +212,6 @@ class DiscoveredHost(object):
     def get_to_run(self):
         self.in_progress_runners = []
 
-        if self.first_level_only:
-            return
-
         for r in self.runners:
             # If we already launched it, we don't want it :)
             if r in self.launched_runners:
@@ -192,8 +222,9 @@ class DiscoveredHost(object):
                 print('Sorry', r.get_name(), 'is first level')
                 continue
             # And of course it must match our data
-            print('Is ', r.get_name(), 'matching??', r.is_matching_disco_datas(self.properties))
-            if r.is_matching_disco_datas(self.properties):
+            is_matching = r.is_matching_disco_datas(self.matching_datas)
+            print('Is ', r.get_name(), 'matching??', is_matching)
+            if is_matching:
                 self.in_progress_runners.append(r)
 
 
@@ -222,53 +253,28 @@ class DiscoveredHost(object):
     def read_disco_buf(self, buf):
         print('Read buf in', self.name)
         for l in buf.split('\n'):
-            # print ""
-            # If it's not a disco line, bypass it
-            if not re.search('::', l):
+            name, key, value = parse_disco_line(l, self.strip_fqdn)
+            if name is None:
                 continue
-            # print "line", l
-            elts = l.split('::', 1)
-            if len(elts) <= 1:
-                # print "Bad discovery data"
-                continue
-            name = elts[0].strip()
-
-            # We can choose to keep only the basename
-            # of the nameid, so strip the fqdn
-            # But not if it's a plain ipv4 addr
-            # TODO : gt this! if self.conf.strip_idname_fqdn:
-            if not is_ipv4_addr(name):
-                name = name.split('.', 1)[0]
-
-            data = '::'.join(elts[1:])
 
             # Maybe it's not me?
             if name != self.name:
                 if not self.merge:
                     print('Bad data for me? I bail out data!')
-                    data = ''
-                else:
-                    print("Bad data for me? Let's switch !")
-                    self.name = name
+                    continue
+                print("Bad data for me? Let's switch !")
+                self.name = name
 
-            # Now get key,values
-            if '=' not in data:
-                continue
-
-            elts = data.split('=', 1)
-            if len(elts) <= 1:
-                continue
-
-            key = elts[0].strip()
-            value = elts[1].strip()
-            print("INNER -->", name, key, value)
-            self.data[key] = value
+            if key is not None:
+                print("INNER -->", name, key, value)
+                self.data[key] = value
 
 
     def launch_runners(self):
         for r in self.in_progress_runners:
-            print("I", self.name, " is launching", r.get_name(), "with a %d seconds timeout" % 3600)
-            r.launch(timeout=3600, ctx=[self])
+            print("I", self.name, " is launching", r.get_name(),
+                  "with a %d seconds timeout" % self.runners_timeout)
+            r.launch(timeout=self.runners_timeout, ctx=[self])
             self.launched_runners.append(r)
 
 
@@ -279,11 +285,9 @@ class DiscoveredHost(object):
             all_ok = True
             for r in self.in_progress_runners:
                 if not r.is_finished():
-                    # print "Check finished of", r.get_name()
                     r.check_finished()
                 b = r.is_finished()
                 if not b:
-                    # print r.get_name(), "is not finished"
                     all_ok = False
             time.sleep(0.1)
 
@@ -308,51 +312,43 @@ class DiscoveredHost(object):
 
 class DiscoveryManager:
     def __init__(self, path, macros, overwrite, runners, output_dir=None,
-                 dbmod='', db_direct_insert=False, only_new_hosts=False,
-                 backend=None, modules_path='', merge=False, conf=None, first_level_only=False):
+                 dbmod='', backend=None, modules_path='', merge=False):
         # i am arbiter-like
         self.log = logger
         self.overwrite = overwrite
         self.runners = runners
         self.output_dir = output_dir
         self.dbmod = dbmod
-        self.db_direct_insert = db_direct_insert
-        self.only_new_hosts = only_new_hosts
         self.log.load_obj(self)
         self.merge = merge
         self.config_files = [path]
         # For specific backend, to override the classic file/db behavior
         self.backend = backend
         self.modules_path = modules_path
-        self.first_level_only = first_level_only
 
-        if not conf:
-            self.conf = Config()
+        self.conf = Config()
 
+        buf = self.conf.read_config(self.config_files)
 
-            buf = self.conf.read_config(self.config_files)
+        # Add macros on the end of the buf so they will
+        # overwrite the resource.cfg ones
+        for (m, v) in macros:
+            buf += '\n$%s$=%s\n' % (m, v)
 
-            # Add macros on the end of the buf so they will
-            # overwrite the resource.cfg ones
-            for (m, v) in macros:
-                buf += '\n$%s$=%s\n' % (m, v)
-
-            raw_objects = self.conf.read_config_buf(buf)
-            self.conf.create_objects_for_type(raw_objects, 'arbiter')
-            self.conf.create_objects_for_type(raw_objects, 'module')
-            self.conf.early_arbiter_linking()
-            self.conf.create_objects(raw_objects)
-            self.conf.linkify_templates()
-            self.conf.apply_inheritance()
-            self.conf.explode()
-            self.conf.apply_implicit_inheritance()
-            self.conf.fill_default()
-            self.conf.remove_templates()
-            self.conf.linkify()
-            self.conf.apply_dependencies()
-            self.conf.is_correct()
-        else:
-            self.conf = conf
+        raw_objects = self.conf.read_config_buf(buf)
+        self.conf.create_objects_for_type(raw_objects, 'arbiter')
+        self.conf.create_objects_for_type(raw_objects, 'module')
+        self.conf.early_arbiter_linking()
+        self.conf.create_objects(raw_objects)
+        self.conf.linkify_templates()
+        self.conf.apply_inheritance()
+        self.conf.explode()
+        self.conf.apply_implicit_inheritance()
+        self.conf.fill_default()
+        self.conf.remove_templates()
+        self.conf.linkify()
+        self.conf.apply_dependencies()
+        self.conf.is_correct()
 
         self.discoveryrules = self.conf.discoveryrules
         self.discoveryruns = self.conf.discoveryruns
@@ -362,8 +358,6 @@ class DiscoveryManager:
 
         # Hash = name, and in it (key, value)
         self.disco_data = {}
-        # Hash = name, and in it rules that apply
-        self.disco_matches = {}
 
         self.init_database()
         self.init_backend()
@@ -373,46 +367,53 @@ class DiscoveryManager:
         pass
 
 
+    # The module of the configuration that an option names. Without it the results
+    # would be lost, so do not begin.
+    def find_module(self, name):
+        for mod in self.conf.modules:
+            if mod.get_name() == name:
+                return mod
+        print("ERROR : cannot find the module %s" % name)
+        sys.exit(2)
+
+
     # We try to init the database connection
     def init_database(self):
         self.dbconnection = None
         self.db = None
 
-        if self.dbmod == '':
+        if not self.dbmod:
             return
 
-        for mod in self.conf.modules:
-            if getattr(mod, 'module_name', '') == self.dbmod:
-                if Connection is None:
-                    print("ERROR : cannot use Mongodb database : please install the pymongo library")
-                    break
-                # Now try to connect
-                try:
-                    uri = mod.uri
-                    database = mod.database
-                    self.dbconnection = Connection(uri)
-                    self.db = getattr(self.dbconnection, database)
-                    print("Connection to Mongodb:%s:%s is OK" % (uri, database))
-                except Exception as exp:
-                    logger.error('Database init : %s', exp)
+        mod = self.find_module(self.dbmod)
+        if MongoClient is None:
+            print("ERROR : cannot use Mongodb database : please install the pymongo library")
+            sys.exit(2)
+        # Now try to connect
+        try:
+            self.dbconnection = MongoClient(mod.uri)
+            self.dbconnection.server_info()
+            self.db = self.dbconnection[mod.database]
+        except Exception as exp:
+            logger.error('Database init : %s', exp)
+            sys.exit(2)
+        print("Connection to Mongodb:%s is OK" % mod.database)
 
 
     # We try to init the backend if we got one
     def init_backend(self):
-        if not self.backend or not isinstance(self.backend, basestring):
+        if not self.backend or not isinstance(self.backend, str):
             return
 
         print("Doing backend init")
-        for mod in self.conf.modules:
-            if getattr(mod, 'module_name', '') == self.backend:
-                print("We found our backend", mod.get_name())
-                self.backend = mod
-        if not self.backend:
-            print("ERROR : cannot find the module %s" % self.backend)
-            sys.exit(2)
-        self.modules_manager = ModulesManager('discovery', self.modules_path, [])
+        mod = self.find_module(self.backend)
+        self.modules_manager = ModulesManager('discovery',
+                                              self.modules_path or self.conf.modules_dir, [])
         self.modules_manager.set_modules([mod])
         self.modules_manager.load_and_init()
+        if not self.modules_manager.instances:
+            print("ERROR : cannot load the module %s" % self.backend)
+            sys.exit(2)
         self.backend = self.modules_manager.instances[0]
         print("We got our backend!", self.backend)
 
@@ -440,27 +441,10 @@ class DiscoveryManager:
 
 
     def read_disco_buf(self):
-        buf = self.raw_disco_data
-        for l in buf.split('\n'):
-            # print ""
-            # If it's not a disco line, bypass it
-            if not re.search('::', l):
+        for l in self.raw_disco_data.split('\n'):
+            name, key, value = parse_disco_line(l, self.conf.strip_idname_fqdn)
+            if name is None:
                 continue
-            # print "line", l
-            elts = l.split('::', 1)
-            if len(elts) <= 1:
-                # print "Bad discovery data"
-                continue
-            name = elts[0].strip()
-
-            # We can choose to keep only the basename
-            # of the nameid, so strip the fqdn
-            # But not if it's a plain ipv4 addr
-            if self.conf.strip_idname_fqdn:
-                if not is_ipv4_addr(name):
-                    name = name.split('.', 1)[0]
-
-            data = '::'.join(elts[1:])
 
             # Register the name
             if name not in self.disco_data:
@@ -468,21 +452,12 @@ class DiscoveryManager:
                                                        self.discoveryrules,
                                                        self.discoveryruns,
                                                        merge=self.merge,
-                                                       first_level_only=self.first_level_only)
+                                                       strip_fqdn=self.conf.strip_idname_fqdn,
+                                                       runners_timeout=self.conf.runners_timeout)
 
-            # Now get key,values
-            if '=' not in data:
-                continue
-
-            elts = data.split('=', 1)
-            if len(elts) <= 1:
-                continue
-
-            dh = self.disco_data[name]
-            key = elts[0].strip()
-            value = elts[1].strip()
-            print("-->", name, key, value)
-            dh.data[key] = value
+            if key is not None:
+                print("-->", name, key, value)
+                self.disco_data[name].data[key] = value
 
 
     # Now we try to match all our hosts with the rules
@@ -495,9 +470,6 @@ class DiscoveryManager:
                     continue
                 if r.is_matching_disco_datas(dh.data):
                     dh.matched_rules.append(r)
-                    if name not in self.disco_matches:
-                        self.disco_matches[name] = []
-                    self.disco_matches[name].append(r)
                     print("Generating", name, r.writing_properties)
             dh.update_properties()
 
@@ -509,11 +481,9 @@ class DiscoveryManager:
         if '*' in self.runners:
             return True
 
-        # print self.runners
         # If we match the name, ok
         for r in self.runners:
             r_name = r.strip()
-            # print "Look", r_name, name
             if r_name == name:
                 return True
 
@@ -521,8 +491,10 @@ class DiscoveryManager:
         return False
 
 
+    # The other runners need the data of a host: loop_discovery() launches them
     def allowed_runners(self):
-        return [r for r in self.discoveryruns if self.is_allowing_runners(r.get_name())]
+        return [r for r in self.discoveryruns
+                if r.is_first_level() and self.is_allowing_runners(r.get_name())]
 
 
     def launch_runners(self):
@@ -541,17 +513,6 @@ class DiscoveryManager:
     def wait_for_runners_ends(self):
         all_ok = False
         while not all_ok:
-            '''
-            all_ok = True
-            for r in self.allowed_runners():
-                if not r.is_finished():
-                    #print "Check finished of", r.get_name()
-                    r.check_finished()
-                b = r.is_finished()
-                if not b:
-                    #print r.get_name(), "is not finished"
-                    all_ok = False
-            '''
             all_ok = self.is_all_ok()
             time.sleep(0.1)
 
@@ -560,11 +521,9 @@ class DiscoveryManager:
         all_ok = True
         for r in self.allowed_runners():
             if not r.is_finished():
-                # print "Check finished of", r.get_name()
                 r.check_finished()
             b = r.is_finished()
             if not b:
-                # print r.get_name(), "is not finished"
                 all_ok = False
         return all_ok
 
@@ -585,49 +544,41 @@ class DiscoveryManager:
                 print("DBG", r.current_launch)
 
 
+    # Give to each host the parents that will be in the configuration: a host with an
+    # unknown parent, or with itself as parent, would be refused.
+    def link_parents(self):
+        # With merge, a runner can give another name to a host
+        final_names = {name: dh.name for (name, dh) in self.disco_data.items()}
+        parents = {}
+        for dh in self.disco_data.values():
+            names = parents.setdefault(dh.name, [])
+            for name in split_values(dh.data.get('parents', '')):
+                name = get_host_name(name, self.conf.strip_idname_fqdn)
+                name = final_names.get(name, name)
+                if name in final_names.values() and name not in names and name != dh.name:
+                    names.append(name)
+        for dh in self.disco_data.values():
+            dh.parents = parents[dh.name]
+
+
     # Write all configuration we've got
     def write_config(self):
-        # Store host to del in a separate array to remove them after look over items
-        items_to_del = []
-        still_duplicate_items = True
-        managed_element = True
-        while still_duplicate_items:
-            # If we didn't work in the last loop, bail out
-            if not managed_element:
-                still_duplicate_items = False
-            print("LOOP")
-            managed_element = False
-            for name in self.disco_data:
-                if name in items_to_del:
-                    continue
-                managed_element = True
-                print('Search same host to merge.')
-                dha = self.disco_data[name]
-                # Searching same host and update host macros
-                for oname in self.disco_data:
-                    dhb = self.disco_data[oname]
-                    # When same host but different properties are detected
-                    if dha.name == dhb.name and dha.properties != dhb.properties:
-                        for (k, v) in dhb.properties.items():
-                            # Merge host macros if their properties are different
-                            if k.startswith('_') and \
-                                    k in dha.properties and dha.properties[k] != dhb.properties[k]:
-                                dha.data[k] = dha.properties[k] + ',' + v
-                                print('Merged host macro:', k, dha.properties[k])
-                                items_to_del.append(oname)
+        self.link_parents()
+        # With merge, several entries can have the same final name: only keep the
+        # first one, with the macros of the others
+        hosts = {}
+        for dh in self.disco_data.values():
+            first = hosts.setdefault(dh.name, dh)
+            if first is dh:
+                continue
+            print('Search same host to merge: %s' % dh.name)
+            for (k, v) in dh.properties.items():
+                if k.startswith('_') and first.properties.get(k) != v:
+                    first.data[k] = ','.join(filter(None, (first.properties.get(k), v)))
+                    print('Merged host macro:', k, first.data[k])
+            first.update_properties()
+        self.disco_data = hosts
 
-                        print('Merged ' + oname + ' in ' + name)
-                        dha.update_properties()
-                    else:
-                        still_duplicate_items = False
-
-        # Removing merged element
-        for item in items_to_del:
-            print('Deleting ' + item)
-            del self.disco_data[item]
-
-        # New loop to reflect changes in self.disco_data since it isn't possible
-        # to modify a dict object when reading it.
         for name in self.disco_data:
             print("Writing", name, "configuration")
             self.write_host_config(name)
@@ -648,7 +599,7 @@ class DiscoveryManager:
             self.write_host_config_to_file(final_host, d)
 
         # Maybe we want a database insert
-        if self.db:
+        if self.db is not None:
             self.write_host_config_to_db(final_host, d)
 
         if self.backend:
@@ -657,16 +608,16 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the file
     def write_host_config_to_file(self, host, d):
-        p = os.path.join(self.output_dir, host)
+        p = os.path.join(self.output_dir, get_file_name(host))
         print("Want to create host path", p)
         try:
             os.mkdir(p)
+        except FileExistsError:
+            pass
         except OSError as exp:
-            # If directory already exist, it's not a problem
-            if not exp.errno != '17':
-                print("Cannot create the directory '%s' : '%s'" % (p, exp))
-                return
-        cfg_p = os.path.join(p, host + '.cfg')
+            print("Cannot create the directory '%s' : '%s'" % (p, exp))
+            return
+        cfg_p = os.path.join(p, get_file_name(host) + '.cfg')
         if os.path.exists(cfg_p) and not self.overwrite:
             print("The file '%s' already exists" % cfg_p)
             return
@@ -675,9 +626,8 @@ class DiscoveryManager:
 
         # Ok, we create it so (or overwrite)
         try:
-            fd = open(cfg_p, 'w')
-            fd.write(buf)
-            fd.close()
+            with open(cfg_p, 'w', encoding='utf-8') as fd:
+                fd.write(buf)
         except OSError as exp:
             print("Cannot create the file '%s' : '%s'" % (cfg_p, exp))
             return
@@ -695,12 +645,9 @@ class DiscoveryManager:
                         srv_rules[desc] = []
                     srv_rules[desc].append(r)
 
-        # print "Generate services for", host
-        # print srv_rules
         for (desc, rules) in srv_rules.items():
             d = {'service_description': desc, 'host_name': host}
-            for r in rules:
-                d.update(r.writing_properties)
+            apply_rules(d, rules)
             print("Generating", desc, d)
 
             # Maybe we do not got a directory output, but
@@ -712,15 +659,15 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the file
     def write_service_config_to_file(self, host, desc, d):
-        p = os.path.join(self.output_dir, host)
+        p = os.path.join(self.output_dir, get_file_name(host))
 
         # The host conf should already exist
-        cfg_host_p = os.path.join(p, host + '.cfg')
+        cfg_host_p = os.path.join(p, get_file_name(host) + '.cfg')
         if not os.path.exists(cfg_host_p):
             print("No host configuration available, I bail out")
             return
 
-        cfg_p = os.path.join(p, desc + '.cfg')
+        cfg_p = os.path.join(p, get_file_name(desc) + '.cfg')
         if os.path.exists(cfg_p) and not self.overwrite:
             print("The file '%s' already exists" % cfg_p)
             return
@@ -729,9 +676,8 @@ class DiscoveryManager:
 
         # Ok, we create it so (or overwrite)
         try:
-            fd = open(cfg_p, 'w')
-            fd.write(buf)
-            fd.close()
+            with open(cfg_p, 'w', encoding='utf-8') as fd:
+                fd.write(buf)
         except OSError as exp:
             print("Cannot create the file '%s' : '%s'" % (cfg_p, exp))
             return
@@ -749,31 +695,15 @@ class DiscoveryManager:
     # Will wrote all properties/values of d for the host
     # in the database
     def write_host_config_to_db(self, host, d):
-        table = None
-        # Maybe we directly insert/enable the hosts,
-        # or in the SkonfUI we want to go with an intermediate
-        # table to select/enable only some
-        if self.db_direct_insert:
-            table = self.db.hosts
-        else:
-            table = self.db.discovered_hosts
-        cur = table.find({'host_name': host})
-        exists = cur.count() > 0
+        table = self.db.discovered_hosts
+        exists = table.count_documents({'host_name': host}) > 0
         if exists and not self.overwrite:
             print("The host '%s' already exists in the database table %s" % (host, table))
             return
 
-        # It can be the same check if db_direct_insert but whatever
-        if self.only_new_hosts:
-            for t in [self.db.hosts, self.db.discovered_hosts]:
-                r = table.find({'_id': host})
-                if r.count() > 0:
-                    print("This is not a new host on", self.db.hosts)
-                    return
-
         print("Saving in database", d)
         d['_id'] = host
         d['_discovery_state'] = 'discovered'
-        table.save(d)
+        table.replace_one({'_id': host}, d, upsert=True)
         print("saved")
         del d['_id']

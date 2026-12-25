@@ -15,6 +15,9 @@ définie une fois, dans `etc/resource.d/snmp.cfg` :
 $SNMPCOMMUNITYREAD$=public
 ```
 
+SNMP v1 et v2c ne chiffrent rien : la communauté passe en clair sur le réseau.
+Utilisez [SNMP v3](#4-snmp-v3) si ce réseau n'est pas dédié.
+
 Remplacez `public` par la communauté réelle de votre parc. Le modèle
 `generic-host` la reprend dans sa macro personnalisée `_SNMPCOMMUNITY` ;
 un hôte qui a une autre communauté la redéfinit :
@@ -53,7 +56,7 @@ define service {
 define service {
     use                     generic-service
     host_name               sw-coeur-01
-    service_description     Port 24 (liaison serveur)
+    service_description     Port 24 liaison serveur
     check_command           check_snmp_interface!24
 }
 ```

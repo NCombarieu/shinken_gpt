@@ -38,7 +38,6 @@ class TestServiceDepAndGroups(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc_postfix = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "POSTFIX")
         self.assertIsNot(svc_postfix, None)
@@ -74,7 +73,6 @@ class TestServiceDepAndGroups(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         svc_postfix = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "POSTFIX_BYSSH")
         self.assertIsNot(svc_postfix, None)
         

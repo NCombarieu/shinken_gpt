@@ -24,7 +24,7 @@
 
 from __future__ import absolute_import, division, print_function, unicode_literals
 
-from shinken_test import unittest, ShinkenTest, time
+from shinken_test import unittest, ShinkenTest, time, time_hacker
 from shinken.objects.timeperiod import Timeperiod
 import re
 
@@ -32,6 +32,12 @@ import re
 class TestMaintenaceCheck(ShinkenTest):
 
     def setUp(self):
+        # Just before 12:01, always: some tests build a period with the minutes to come, and
+        # it can not go over midnight
+        now = time.time()
+        noon = time.mktime(time.localtime(now)[:3] + (12, 0, 50, 0, 0, -1))
+        time_hacker.time_warp(noon - now)
+        self.addCleanup(time_hacker.time_warp, now - noon)
         self.setup_with_file("etc/shinken_maintenance_check.cfg")
 
     def check_object_status(self, obj, wanted_downtime, wanted_notifications):
@@ -340,7 +346,6 @@ class TestMaintenaceCheck(ShinkenTest):
         self.assertEqual(hst2.downtimes[0].end_time, t_end)
         self.assertEqual(svc22.downtimes[0].end_time, t_end)
 
-        #time.sleep(180)
         self.scheduler_loop(180, [
             {
                 "item": hst2,
@@ -448,9 +453,9 @@ class TestMaintenaceCheck(ShinkenTest):
             },
         ], do_sleep=True, sleep_time=1)
 
-        # Get the arbiter's log broks
-        [b.prepare() for b in self.broks if b.type == 'log']
-        logs = [b.data['log'] for b in self.broks if b.type == 'log']
+        # Get the scheduler's log broks
+        [b.prepare() for b in self.sched.broks if b.type == 'log']
+        logs = [b.data['log'] for b in self.sched.broks if b.type == 'log']
         self.assertEqual(3, len([log for log in logs if re.search('got an invalid return code', log)]))
 
         # Invalid returcode should get the item back to production state

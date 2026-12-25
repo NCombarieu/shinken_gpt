@@ -136,20 +136,32 @@ L'argument (`check_load`) est la commande envoyée : ignorée avec un
 ```bash
 podman-compose exec poller /usr/lib/nagios/plugins/check_by_ssh \
     -H 192.0.2.10 -l supervision -i /etc/shinken/ssh_keys/id_ed25519 \
-    -o StrictHostKeyChecking=accept-new -t 15 -C check_load
+    -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -t 15 -C check_load
 ```
 
 La première connexion enregistre la clé d'hôte du serveur dans
-`/var/lib/shinken/.ssh/known_hosts` (volume persistant) ; une clé d'hôte qui
-change ensuite fait échouer le check, ce qui est voulu.
+`/var/lib/shinken/.ssh/known_hosts` (volume persistant). Une clé d'hôte qui change
+ensuite fait échouer le check, ce qui est voulu.
 
 ## Dépannage
 
+`check_by_ssh` n'affiche que la **première** ligne de l'erreur, après
+`Remote command execution failed:`. Pour tout voir, lancez `ssh` lui-même :
+
+```bash
+podman-compose exec poller ssh -i /etc/shinken/ssh_keys/id_ed25519 \
+    supervision@192.0.2.10 check_load
+```
+
 | Message | Cause |
 |---|---|
+| `Warning: Permanently added …`, ou la bannière du serveur | commande maison, ou fournie par une version précédente, sans `-o LogLevel=ERROR` : ajoutez l'option |
+| `Remote command '…' returned status 255` | `ssh` a échoué sans que `LogLevel=ERROR` laisse passer la raison, par exemple un serveur trop ancien (`Unable to negotiate … no matching key exchange method`) : lancez `ssh` lui-même |
+| `@@@@@@@@@@` (une ligne de `@`) | un avertissement d'OpenSSH, à lire avec `ssh` : soit la clé d'hôte du serveur a changé (`REMOTE HOST IDENTIFICATION HAS CHANGED`), soit la clé privée est lisible par d'autres (`UNPROTECTED PRIVATE KEY FILE`) |
 | `Permission denied (publickey)` | clé publique absente ou mal copiée, droits de `~/.ssh` trop ouverts côté serveur supervisé |
-| `Load key ...: Permission denied` ou `bad permissions` | droits de la clé privée : refaire l'étape 1 avec `podman unshare`, puis `podman-compose restart poller` |
-| `Host key verification failed` | la clé d'hôte du serveur a changé : vérifier, puis retirer l'ancienne ligne de `known_hosts`. **Dès le premier check** : la commande n'a pas `-o StrictHostKeyChecking=accept-new` (commande maison) et l'hôte n'est pas dans `known_hosts` |
-| `UNPROTECTED PRIVATE KEY FILE` puis `Permission denied (publickey)` | clé privée lisible par le groupe ou les autres (`0640`, `0750`…, souvent posé par un outil de déploiement) : mode `600` obligatoire |
+| `Load key ...: Permission denied` | la clé privée n'appartient pas à l'UID 10001 : refaire l'étape 1 avec `podman unshare` |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | la clé d'hôte du serveur a changé : vérifier qu'il a bien été réinstallé, puis `podman-compose exec poller ssh-keygen -R 192.0.2.10` |
+| `Host key verification failed` | commande maison sans `-o StrictHostKeyChecking=accept-new`, et serveur absent de `known_hosts` |
+| `UNPROTECTED PRIVATE KEY FILE` | clé privée lisible par le groupe ou les autres (`0640`, `0750`…, souvent posé par un outil de déploiement) : mode `600` obligatoire |
 | `Connection refused` / délai dépassé | pare-feu, ou adresse non joignable **depuis le conteneur poller** |
 | Joindre le serveur Podman lui-même | utiliser l'adresse `host.containers.internal` (Podman 4.7 et plus) et autoriser le trafic des conteneurs dans le pare-feu de l'hôte |

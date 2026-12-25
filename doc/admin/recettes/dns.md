@@ -38,9 +38,10 @@ podman-compose exec poller /usr/lib/nagios/plugins/check_dns \
 `check_icmp`, qui envoie de vrais paquets ICMP. Il lui faut la capacité
 `NET_RAW`, accordée **au seul conteneur poller** dans `compose.yaml`.
 
-`check_ping` mesure aussi la qualité de la liaison (temps de réponse,
-pertes) : adaptez ses seuils dans `etc/commands/check_ping.cfg` ou créez une
-variante avec `-w <ms>,<pertes>% -c <ms>,<pertes>%`.
+`check_ping` mesure aussi la qualité de la liaison (temps de réponse, pertes),
+mais ses seuils fournis n'alertent qu'à 100 % de pertes ou au-delà de 3 secondes.
+Adaptez-les dans `etc/commands/check_ping.cfg`, ou créez une variante avec
+`-w <ms>,<pertes>% -c <ms>,<pertes>%`, par exemple `-w 200,20% -c 500,60%`.
 
 ## Port TCP
 

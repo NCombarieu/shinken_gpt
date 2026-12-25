@@ -3,11 +3,18 @@
 *.egg-info
 build
 dist
-INSTALLED_FILES
+# dpkg-buildpackage
+debian/.debhelper
+debian/debhelper-build-stamp
+debian/files
+debian/shinken/
+debian/shinken-*/
+debian/tmp
+debian/*.debhelper
+debian/*.substvars
 .project
 .pydevproject
 .settings
-.ropeproject
 __pycache__/
 .venv/
 venv/
@@ -38,23 +45,8 @@ Thumbs.db
 \#*#
 
 *.debug
-*pack_distribution.dat
 test/tmp/*dat
 env/
-
-# Documentation #
-#################
-docs/build
-docs/tools/media/
-docs/tools/pages/
-
-
-# test and coverage
-test/tmp/.cov*
-
-
-# Pbr
-pbr-*.egg/
 
 # Secrets: real certs/keys dropped in etc/certs or etc/ssh_keys for
 # check_nrpe_ssl / check_by_ssh should never end up in this public repo.
@@ -62,6 +54,10 @@ etc/certs/*
 !etc/certs/README.md
 etc/ssh_keys/*
 !etc/ssh_keys/README.md
+# Secret shared by the daemons, when it is given with the configuration
+etc/shared_secret
+# Account of the notifications by XMPP
+etc/notify_by_xmpp.ini
 
 
 # Local deployment settings (copy .env.example to .env)

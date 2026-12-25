@@ -35,6 +35,7 @@ import html
 import logging
 import mimetypes
 import os
+import re
 import smtplib
 import socket
 import ssl
@@ -58,9 +59,9 @@ th, td {font-family: Verdana, sans-serif; font-size: 10pt; text-align: left;
         padding: 2px 6px;}
 th {white-space: nowrap;}
 th.title {background-color: #004488; color: #ffffff;}
-tr.odd th, tr.odd td {background-color: #F2F2F2;}
-tr.even th {background-color: #D9D9D9;}
-tr.even td {background-color: #FFFFFF;}
+tr.odd th, tr.odd td {background-color: #F2F2F2; color: #000000;}
+tr.even th {background-color: #D9D9D9; color: #000000;}
+tr.even td {background-color: #FFFFFF; color: #000000;}
 """
 
 log = logging.getLogger("notify_by_email")
@@ -91,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     smtp = parser.add_argument_group("SMTP relay")
     smtp.add_argument("-S", "--smtp-server", "--SMTP", dest="smtp_server", default="localhost",
-                      help="SMTP relay host name; 'None' to use %s instead "
+                      help="SMTP relay, as host or host:port; 'None' to use %s instead "
                            "(default: localhost)" % SENDMAIL)
     smtp.add_argument("--smtp-port", type=int, default=None,
                       help="SMTP relay port (default: 25, or 465 with --smtp-ssl)")
@@ -117,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     shinken.add_argument("-o", "--objectmacros",
                          help='service: "$SERVICEDESC$,,$SERVICESTATE$,,$SERVICEOUTPUT$,,'
                               '$SERVICEDURATION$" ; host: "$HOSTSTATE$,,$HOSTDURATION$"')
-    shinken.add_argument("-d", "--detailleddesc", help="$_SERVICEDETAILLEDESC$ custom macro")
+    shinken.add_argument("-d", "--detailleddesc", help="$_SERVICEDETAILLEDDESC$ custom macro")
     shinken.add_argument("-i", "--impact", help="$_SERVICEIMPACT$ custom macro")
     shinken.add_argument("-a", "--action", dest="fixaction",
                          help="$_SERVICEFIXACTIONS$ custom macro")
@@ -234,6 +235,9 @@ def build_message(opts, receivers: list[str]) -> EmailMessage:
     msg["Message-ID"] = make_msgid(domain=sender.rpartition("@")[2].strip("<> ") or None)
     msg["X-Shinken-Notification"] = "%s %s" % (opts.notification_object,
                                                 common.get("Notification type", ""))
+    # No out-of-office reply to the address of the monitoring
+    msg["Precedence"] = "bulk"
+    msg["Auto-Submitted"] = "auto-generated"
 
     text = [MAIL_WELCOME, ""]
     text += ["%s: %s" % (key, value) for key, value in fields.items()]
@@ -292,15 +296,28 @@ def read_password(opts) -> str | None:
     return None
 
 
+def get_relay(opts) -> tuple[str, int]:
+    """Return the host and the port of the SMTP relay.
+
+    smtplib only reads "host:port" when it is not given a port. An IPv6 address needs
+    brackets to have one: "[2001:db8::1]:587".
+    """
+    host, port = opts.smtp_server, None
+    match = re.fullmatch(r"(?:\[(.+)\]|([^:]+))(?::(\d+))?", host)
+    if match:
+        host = match.group(1) or match.group(2)
+        port = int(match.group(3)) if match.group(3) else None
+    return host, opts.smtp_port or port or (465 if opts.smtp_ssl else 25)
+
+
 def send_smtp(opts, msg: EmailMessage, receivers: list[str], password: str | None) -> None:
-    port = opts.smtp_port or (465 if opts.smtp_ssl else 25)
+    host, port = get_relay(opts)
     context = ssl.create_default_context()
-    log.debug("Connecting to %s:%d", opts.smtp_server, port)
+    log.debug("Connecting to %s:%d", host, port)
     if opts.smtp_ssl:
-        client = smtplib.SMTP_SSL(opts.smtp_server, port, timeout=opts.smtp_timeout,
-                                  context=context)
+        client = smtplib.SMTP_SSL(host, port, timeout=opts.smtp_timeout, context=context)
     else:
-        client = smtplib.SMTP(opts.smtp_server, port, timeout=opts.smtp_timeout)
+        client = smtplib.SMTP(host, port, timeout=opts.smtp_timeout)
     with client:
         client.ehlo_or_helo_if_needed()
         if opts.smtp_starttls:
@@ -356,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
             target = SENDMAIL
         else:
             send_smtp(opts, msg, receivers, password)
-            target = "%s:%s" % (opts.smtp_server, opts.smtp_port or (465 if opts.smtp_ssl else 25))
+            target = "%s:%d" % get_relay(opts)
     except (OSError, smtplib.SMTPException, subprocess.SubprocessError) as exp:
         log.error("Failed to send notification to %s via %s: %s: %s",
                   ", ".join(receivers), opts.smtp_server, type(exp).__name__, exp)

@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""shinken-reload: check the configuration, then restart the arbiter to load it.
+
+Shinken has no hot reload: the arbiter reads the configuration once, at its
+start. This command stops it properly, and its container (restart policy) or
+its systemd unit (Restart=always) starts it again. The other daemons go on
+working meanwhile, and receive the new configuration.
+
+When the arbiter could not start again, nothing is stopped: the errors are
+printed and the exit code is 1. They come from the configuration, or from what
+the arbiter needs at its start: its account, its address, its directories, the
+shared secret, the TLS certificate. The check has the command line of the
+running arbiter and, run by root, its account. With less rights than the
+arbiter, only the configuration is checked. The warnings of a valid
+configuration are printed too.
+
+Used by the commands reload-shinken and restart-shinken (RELOAD_CONFIG and
+RESTART_PROGRAM, sent by the buttons of Thruk) and by hand, on the machine or
+in the container of the arbiter:
+
+    podman exec <arbiter container> shinken-reload
+
+No dependency beyond the Python 3 standard library.
+"""
+
+import argparse
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+# More lines would hide the first errors, which are the useful ones
+MAX_LINES = 20
+
+
+def config_folder():
+    return os.environ.get("SHINKEN_CONFIG") or "/etc/shinken"
+
+
+def default_config():
+    return os.path.join(config_folder(), "shinken.cfg")
+
+
+def in_container():
+    return shutil.which("shinken-entrypoint") is not None
+
+
+def container_copy():
+    """Return the folder where the entrypoint copies the configuration, to adapt it."""
+    return os.environ.get("SHINKEN_RUNTIME_CONFIG") or "/tmp/shinken-config"
+
+
+def move(path, source, target):
+    """Return the same file in another folder, or path if it is not in source."""
+    return target + path[len(source):] if path.startswith(source + "/") else path
+
+
+def mounted(path):
+    """Return the file of the configuration that the entrypoint copied there, else path."""
+    if in_container():
+        path = move(path, container_copy(), config_folder())
+    return os.path.realpath(path)
+
+
+def find_arbiter(config):
+    """Return the pid and the arguments of the running arbiter.
+
+    Its pid is in the lock_file of its configuration. Raise OSError or ValueError when
+    it does not run.
+    """
+    pidfile = "/var/run/shinken/arbiterd.pid"
+    if os.path.exists(config):
+        with open(config, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                key, _, value = line.partition(";")[0].partition("=")
+                if key.strip() == "lock_file":
+                    pidfile = value.strip()
+    try:
+        with open(pidfile, encoding="ascii") as handle:
+            pid = int(handle.read())
+        with open("/proc/%d/cmdline" % pid, "rb") as handle:
+            command = os.fsdecode(handle.read()).rstrip("\0").split("\0")
+        for index, word in enumerate(command):
+            if "shinken-arbiter" in word:
+                return pid, command[index + 1:]
+        # After a crash, the number may be the one of any other process
+        raise ValueError("process %d is not an arbiter" % pid)
+    except (OSError, ValueError) as exp:
+        raise ValueError("The arbiter does not run here (%s): %s" % (pidfile, exp)) from exp
+
+
+def main_options(arguments):
+    """Return the main files that the arbiter reads, and will read again, and its name.
+
+    Both are empty when unknown.
+    """
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-c", "--config", action="append", default=[])
+    parser.add_argument("-n", "--name")
+    # The options that can be joined to them, as in -dc
+    parser.add_argument("-d", "--daemon", "-r", "--replace", action="store_true")
+    options = parser.parse_known_args(arguments)[0]
+    # Unknown when setproctitle hides the arguments, or when they depend on a folder
+    # that the arbiter left since
+    return options.config if all(map(os.path.isabs, options.config)) else [], options.name
+
+
+def secret_variable(pid, proc="/proc"):
+    """Return the variable that gives the shared secret to the arbiter, for our environment.
+
+    In a systemd unit for example. In a container, the entrypoint chooses it at each start.
+    """
+    if in_container():
+        return {}
+    try:
+        with open("%s/%d/environ" % (proc, pid), "rb") as handle:
+            variables = os.fsdecode(handle.read()).split("\0")
+    except OSError:
+        # The one of another account
+        return {}
+    return dict(line.split("=", 1) for line in variables
+                if line.startswith("SHINKEN_SHARED_SECRET_FILE="))
+
+
+def account_of(pid, proc="/proc"):
+    """Return the uid, the gid, the set of groups and the capabilities of a process."""
+    with open("%s/%s/status" % (proc, pid), encoding="utf-8") as handle:
+        status = dict(line.split(":", 1) for line in handle)
+    uid, gid = (int(status[name].split()[0]) for name in ("Uid", "Gid"))
+    return uid, gid, {gid, *map(int, status["Groups"].split())}, int(status["CapEff"], 16)
+
+
+def become_user_of(pid, proc="/proc"):
+    """As root, take the account of the arbiter: it may not read what root reads."""
+    uid, gid, groups, _ = account_of(pid, proc)
+    if os.geteuid() != 0 or uid == 0:
+        return
+    try:
+        # It will also have at its start the groups that its user received since
+        groups.update(os.getgrouplist(pwd.getpwuid(uid).pw_name, gid))
+    except KeyError:
+        # A container can run with a uid that has no name
+        pass
+    try:
+        os.setgroups(sorted(groups))
+        os.setgid(gid)
+        os.setuid(uid)
+    except OSError as exp:
+        sys.exit("Cannot check the configuration as the arbiter reads it: %s. Run this "
+                 "command with its account (uid %d) instead of root" % (exp, uid))
+
+
+def has_rights_of(pid, proc="/proc"):
+    """Whether what fails for us would fail for the arbiter too.
+
+    Not with its account, by hand, when its systemd unit gives it a group
+    (SupplementaryGroups=) or a capability (AmbientCapabilities=).
+    """
+    uid, _, groups, capabilities = account_of(pid, proc)
+    our_uid, _, our_groups, ours = account_of("self", proc)
+    return uid == our_uid and groups <= our_groups and capabilities & ~ours == 0
+
+
+def check_configuration(files, options, env):
+    """Check these main files, or the usual one, with these options of the arbiter.
+
+    Return whether they are valid, and the lines to show: the errors, or the warnings.
+    """
+    with tempfile.TemporaryDirectory(prefix="shinken-reload-") as folder:
+        copy = os.path.join(folder, "config")
+        if in_container():
+            # Check what the entrypoint will give to the arbiter: a new copy, since
+            # the one in use dates from the last start
+            files = [move(path, container_copy(), copy) for path in files]
+            env = {**env, "SHINKEN_RUNTIME_CONFIG": copy}
+            command = ["shinken-entrypoint", "check"]
+        else:
+            # The arbiter installed with this script, even when it is not in the PATH
+            arbiter = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                   "shinken-arbiter")
+            command = [arbiter if os.path.exists(arbiter) else "shinken-arbiter", "-v"]
+            files = files or [default_config()]
+        command += options
+        for path in files:
+            command += ["-c", path]
+        try:
+            result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    check=False)
+        except OSError as exp:
+            return False, ["cannot run %s: %s" % (command[0], exp)]
+    # The files to correct are in the configuration, not in the copy of the entrypoint
+    lines = [line.replace(copy, config_folder())
+             for line in result.stdout.decode("utf-8", "replace").splitlines()]
+    if result.returncode != 0:
+        errors = [line for line in lines if re.search("ERROR|CRITICAL", line)]
+        # No such line when the check itself crashed: the reason is at the end
+        return False, errors[:MAX_LINES] or lines[-MAX_LINES:]
+    # Also the errors that stop nothing
+    warnings = [line for line in lines if re.search(r"\b(WARNING|ERROR|CRITICAL): ", line)]
+    if len(warnings) > MAX_LINES:
+        warnings[MAX_LINES:] = ["... and %d others" % (len(warnings) - MAX_LINES)]
+    return True, warnings
+
+
+def is_restarted(pid, proc="/proc"):
+    """Whether something starts the arbiter again after its end."""
+    if in_container():
+        return True
+    with open("%s/%d/cgroup" % (proc, pid), encoding="utf-8") as handle:
+        return any(line.rstrip().endswith(".service") for line in handle)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-c", "--config", metavar="FILE",
+                        help="main configuration file of the running arbiter, to find it by "
+                             "its lock_file (default: shinken.cfg in $SHINKEN_CONFIG, else "
+                             "in /etc/shinken)")
+    parser.add_argument("--force", action="store_true",
+                        help="stop the arbiter even if neither a container nor a systemd "
+                             "service starts it again. The configuration is checked anyway")
+    args = parser.parse_args()
+
+    given = [os.path.abspath(args.config)] if args.config else []
+    pid, files, options, env, notes = None, [], [], dict(os.environ), []
+    try:
+        pid, arguments = find_arbiter(given[0] if given else default_config())
+        files, name = main_options(arguments)
+        options = ["-n", name] if name else []
+        env.update(secret_variable(pid))
+        become_user_of(pid)
+        if has_rights_of(pid):
+            # Also try what it does at its start
+            options.append("--try-start")
+        else:
+            notes = ["Its start was not tried, because it has more rights than this account: "
+                     "use root for that"]
+    except (OSError, ValueError) as exp:
+        problem = exp
+    if given and files and mounted(given[0]) not in map(mounted, files):
+        sys.exit("The arbiter (pid %d) does not read %s, but %s" % (
+            pid, args.config, ", ".join(files)))
+
+    valid, lines = check_configuration(files or given, options, env)
+    if pid is None:
+        sys.exit("\n".join([str(problem), *(
+            [] if valid else ["The configuration has errors:"]), *lines]))
+    if not valid:
+        sys.exit("\n".join(["The configuration has errors, the arbiter keeps the current one:",
+                            *lines]))
+    if not args.force and not is_restarted(pid):
+        sys.exit("The configuration is valid, but the arbiter (pid %d) is not in a systemd "
+                 "service: nothing would start it again. Restart it yourself, or use --force "
+                 "if another supervisor does it" % pid)
+    # Before the signal: the arbiter may run this command, and wait for its output to log it
+    print("\n".join(["The configuration is valid, the arbiter (pid %d) restarts" % pid,
+                     *notes, *lines]), flush=True)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as exp:
+        sys.exit("Cannot stop the arbiter (pid %d): %s" % (pid, exp))
+
+
+if __name__ == "__main__":
+    main()

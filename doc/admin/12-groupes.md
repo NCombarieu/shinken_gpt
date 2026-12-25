@@ -10,10 +10,13 @@ groupe dans Thruk), **appliquer** un service à un ensemble d'hôtes, et
 
 ```
 define hostgroup {
-    hostgroup_name      linux
-    alias               Serveurs Linux
+    hostgroup_name      prod
+    alias               Serveurs de production
 }
 ```
+
+La configuration fournie déclare déjà `linux`, `windows`, `reseau`, `web` et
+`shinken` dans `etc/hostgroups/hostgroups.cfg`.
 
 Deux façons d'y mettre des hôtes, au choix :
 
@@ -22,6 +25,13 @@ Deux façons d'y mettre des hôtes, au choix :
 - depuis le groupe : `members  srv-app-01,srv-app-02`.
 
 Un groupe peut contenir d'autres groupes : `hostgroup_members  linux,windows`.
+
+> **Attention** — Un hôte qui nomme un groupe non déclaré (`hostgroups
+> linus`) le crée : il ne reçoit alors aucun des services du vrai groupe.
+> `shinken-arbiter -v` l'annonce par un avertissement, `[hostgroup::linus] this
+> group is not defined`. Il en est de même pour `servicegroups` et
+> `contactgroups`. L'inverse est une erreur : un service sur un groupe inconnu,
+> ou un membre inconnu dans un groupe.
 
 Appliquer un service à tout un groupe :
 
@@ -43,8 +53,15 @@ Expressions acceptées dans `hostgroup_name` :
 | `linux&!test` | membres de `linux` qui ne sont pas dans `test` |
 | `(linux\|web)&prod` | parenthèses pour grouper |
 | `*` | tous les hôtes |
+| `*&!test` | tous les hôtes sauf ceux de `test` |
+
+`&` passe avant `,` et `|` : `linux&prod,web` signifie « `linux` et `prod`, ou
+`web` ». Une expression qui ne fait que retirer (`!test`) est refusée : écrivez
+`*&!test`.
 
 Exclure un hôte précis : ajoutez `host_name  !srv-test` dans le même service.
+Un nom mal écrit après `!` n'est pas signalé. Dans `host_name`, un nom sans `!`
+s'ajoute aux hôtes du groupe.
 
 ## Groupes de services
 

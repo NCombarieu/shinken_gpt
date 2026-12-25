@@ -25,7 +25,9 @@
 from __future__ import print_function
 from __future__ import absolute_import
 import re
+from unittest import mock
 from shinken_test import *
+from shinken.dependencynode import DependencyNode, DependencyNodeFactory
 
 
 class TestBusinesscorrel(ShinkenTest):
@@ -40,7 +42,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -140,7 +141,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -246,7 +246,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -375,7 +374,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -968,7 +966,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -1166,7 +1163,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -1275,7 +1271,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -1449,7 +1444,6 @@ class TestBusinesscorrel(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_darthelmet")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -1503,8 +1497,35 @@ class TestBusinesscorrel(ShinkenTest):
         state = bp_rule.get_state()
         self.assertEqual(0, state)
 
+    # "!" inverts OK and CRITICAL, for a host like for a service. A host is
+    # CRITICAL when it is DOWN or UNREACHABLE.
+    def test_not_truth_table(self):
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "db1")
+        ok = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "db2")
+        ok.last_hard_state_id = 0
 
+        def get_state(rule):
+            fact = DependencyNodeFactory(host)
+            return fact.eval_cor_pattern(rule, self.sched.hosts, self.sched.services).get_state()
 
+        # state of the element -> value in a rule, value of the NOT
+        for (item, name, states) in (
+                (host, 'test_host_0', {0: (0, 2), 1: (2, 0), 2: (2, 0)}),
+                (svc, 'test_host_0,db1', {0: (0, 2), 1: (1, 1), 2: (2, 0), 3: (3, 3)})):
+            for (state, (value, reverse)) in states.items():
+                item.last_hard_state_id = state
+                for (rule, expected) in (
+                        ('%s', value), ('!%s', reverse), ('! %s', reverse),
+                        ('(%s)', value), ('!(%s)', reverse), ('(!%s)', reverse),
+                        ('!(!%s)', value), ('!(!(!%s))', reverse),
+                        ('!%s & test_host_0,db2', reverse),
+                        ('test_host_0,db2 & !%s', reverse),
+                        ('!%s | !test_host_0,db2', min(reverse, 2)),
+                        ('!%s | test_host_0,db2', 0),
+                        ('!%s & !%s', reverse)):
+                    rule = rule.replace('%s', name)
+                    self.assertEqual(expected, get_state(rule), (rule, state))
 
 
 class TestConfigBroken(ShinkenTest):
@@ -1552,6 +1573,37 @@ class TestConfigBroken(ShinkenTest):
         self.assertEqual(3, len([log for log in logs if re.search('my business rule is invalid', log)]) )
 
 
+class TestOfWithThreeThresholds(unittest.TestCase):
+
+    def state(self, thresholds, states, not_value=False):
+        node = DependencyNode()
+        node.operand = 'of:'
+        node.of_values = tuple(thresholds.split(','))
+        node.is_of_mul = len(node.of_values) == 3
+        node.not_value = not_value
+        node.sons = [mock.Mock(**{'get_state.return_value': 'OWCU'.index(s)}) for s in states]
+        return 'OWCU'[node.get_state()]
+
+    def test_unknown(self):
+        for thresholds, states, expected in (
+                # It was OK for these ones
+                ('3,1,2', 'UUU', 'U'),
+                ('3,1,2', 'OOU', 'U'),
+                ('100%,20%,40%', 'OOOOU', 'U'),
+                ('4,2,2', 'OOOWU', 'U'),
+                ('5,3,3', 'OOWCU', 'U'),
+                # Enough elements are OK
+                ('2,1,1', 'OOU', 'O'),
+                # As with one WARNING: not enough problems
+                ('3,2,2', 'OOU', 'O'),
+                ('3,2,2', 'OOW', 'O'),
+                # The WARNING and CRITICAL are enough
+                ('3,1,2', 'OWU', 'W'),
+                ('3,1,2', 'UCC', 'C'),
+                ('1,1,1', 'OUC', 'C')):
+            with self.subTest(thresholds=thresholds, states=states):
+                self.assertEqual(expected, self.state(thresholds, states))
+        self.assertEqual('U', self.state('3,1,2', 'UUU', not_value=True))
 
 if __name__ == '__main__':
     unittest.main()

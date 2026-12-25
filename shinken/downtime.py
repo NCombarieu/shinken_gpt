@@ -22,9 +22,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-import datetime
 import time
-from shinken.comment import Comment
+from shinken.comment import Comment, new_id
 from shinken.property import BoolProp, IntegerProp, StringProp
 from shinken.brok import Brok
 
@@ -59,6 +58,8 @@ class Downtime:
         'real_end_time':      IntegerProp(default=0),
         'author':             StringProp(default='', fill_brok=['full_status']),
         'comment':            StringProp(default=''),
+        # The automatic comment, see add_automatic_comment()
+        'comment_id':         IntegerProp(default=0),
         'is_in_effect':       BoolProp(default=False),
         'has_been_triggered': BoolProp(default=False),
         'can_be_deleted':     BoolProp(default=False),
@@ -71,9 +72,7 @@ class Downtime:
 
 
     def __init__(self, ref, start_time, end_time, fixed, trigger_id, duration, author, comment):
-        now = datetime.datetime.now()
-        self.id = int(time.mktime(now.timetuple()) * 1e6 + now.microsecond)
-        self.__class__.id = self.id + 1
+        self.id = new_id(self.__class__, ref)
         self.ref = ref  # pointer to srv or host we are apply
         self.activate_me = []  # The other downtimes i need to activate
         self.entry_time = int(time.time())
@@ -128,20 +127,39 @@ class Downtime:
 
     # The referenced host/service object enters now a (or another) scheduled
     # downtime. Write a log message only if it was not already in a downtime
+    # ref.scheduled_downtime_depth is the number of downtimes of the object that
+    # are in effect: a downtime counts once, and only while it exists. A deleted
+    # downtime may still be known by the downtime that triggers it.
     def enter(self):
         res = []
+        if self.is_in_effect or self.can_be_deleted:
+            return res
         self.is_in_effect = True
         if self.fixed is False:
             now = time.time()
             self.real_end_time = now + self.duration
         if self.ref.scheduled_downtime_depth == 0:
             self.ref.raise_enter_downtime_log_entry()
-            self.ref.create_notifications('DOWNTIMESTART')
+            self.ref.create_notifications('DOWNTIMESTART', author=self.author,
+                                          comment=self.comment)
         self.ref.scheduled_downtime_depth += 1
         self.ref.in_scheduled_downtime = True
+        self.ref.broks.append(self.ref.get_update_status_brok())
         for dt in self.activate_me:
             res.extend(dt.enter())
         return res
+
+
+    # This downtime was in effect and is not any more
+    def leave(self):
+        self.is_in_effect = False
+        self.ref.scheduled_downtime_depth = max(0, self.ref.scheduled_downtime_depth - 1)
+        self.ref.in_scheduled_downtime = self.ref.scheduled_downtime_depth > 0
+        # when a downtime ends and the service was critical
+        # a notification is sent with the next critical check
+        # So we should set a flag here which signals consume_result
+        # to send a notification
+        self.ref.in_scheduled_downtime_during_last_check = True
 
 
     # The end of the downtime was reached.
@@ -149,39 +167,33 @@ class Downtime:
         res = []
         if self.is_in_effect is True:
             # This was a fixed or a flexible+triggered downtime
-            self.is_in_effect = False
-            self.ref.scheduled_downtime_depth -= 1
-            if self.ref.scheduled_downtime_depth <= 0:
+            self.leave()
+            if self.ref.scheduled_downtime_depth == 0:
                 self.ref.raise_exit_downtime_log_entry()
-                self.ref.create_notifications('DOWNTIMEEND')
-                self.ref.in_scheduled_downtime = False
+                self.ref.create_notifications('DOWNTIMEEND', author=self.author,
+                                              comment=self.comment)
         else:
             # This was probably a flexible downtime which was not triggered
             # In this case it silently disappears
             pass
         self.del_automatic_comment()
         self.can_be_deleted = True
-        # when a downtime ends and the service was critical
-        # a notification is sent with the next critical check
-        # So we should set a flag here which signals consume_result
-        # to send a notification
-        self.ref.in_scheduled_downtime_during_last_check = True
         return res
 
 
     # A scheduled downtime was prematurely canceled
     def cancel(self):
         res = []
-        self.is_in_effect = False
-        self.ref.scheduled_downtime_depth -= 1
-        if self.ref.scheduled_downtime_depth == 0:
-            self.ref.raise_cancel_downtime_log_entry()
-            self.ref.in_scheduled_downtime = False
+        # Like in Nagios, cancelling a downtime that is not in effect (future, or
+        # flexible and not triggered) changes nothing for the host/service
+        if self.is_in_effect:
+            self.leave()
+            if self.ref.scheduled_downtime_depth == 0:
+                self.ref.raise_cancel_downtime_log_entry()
+                self.ref.create_notifications('DOWNTIMECANCELLED', author=self.author,
+                                              comment=self.comment)
         self.del_automatic_comment()
         self.can_be_deleted = True
-        self.ref.in_scheduled_downtime_during_last_check = True
-        # Nagios does not notify on canceled downtimes, but we does
-        self.ref.create_notifications('DOWNTIMECANCELLED')
         # Also cancel other downtimes triggered by me
         for dt in self.activate_me:
             res.extend(dt.cancel())
@@ -225,7 +237,6 @@ class Downtime:
         # TODO: remove it in a future version when every one got upgrade
         if self.extra_comment is not None:
             self.extra_comment.can_be_deleted = True
-            # self.ref.del_comment(self.comment_id)
 
 
     # Fill data with info of item by looking at brok_type
@@ -234,9 +245,8 @@ class Downtime:
         cls = self.__class__
         # Now config properties
         for prop, entry in cls.properties.items():
-            if hasattr(prop, 'fill_brok'):
-                if brok_type in entry['fill_brok']:
-                    data[prop] = getattr(self, prop)
+            if brok_type in entry.fill_brok:
+                data[prop] = getattr(self, prop)
 
 
     # Get a brok with initial status

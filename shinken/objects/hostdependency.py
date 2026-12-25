@@ -26,6 +26,7 @@ from .item import Item, Items
 
 from shinken.property import BoolProp, StringProp, ListProp
 from shinken.log import logger
+from shinken.util import strip_and_uniq
 
 
 class Hostdependency(Item):
@@ -86,37 +87,51 @@ class Hostdependencies(Items):
         hostdeps = list(self.items.keys())
         for id in hostdeps:
             hd = self.items[id]
+            hstdep_to_remove.append(id)
+            # The copies do not have its errors
+            self.report_errors_of(hd)
+            source = self.get_source(hd)
+            for prop in ('dependent_host_name', 'host_name'):
+                if not strip_and_uniq(getattr(hd, prop, '').split(',')) and \
+                        not hasattr(hd, prop.replace('host_', 'hostgroup_')):
+                    self.configuration_errors.append(
+                        "The hostdependency%s has no %s" % (source, prop))
+
             # We explode first the dependent (son) part
             dephnames = []
             if hasattr(hd, 'dependent_hostgroup_name'):
-                dephg_names = [n.strip() for n in hd.dependent_hostgroup_name.split(',')]
+                dephg_names = strip_and_uniq(hd.dependent_hostgroup_name.split(','))
                 for dephg_name in dephg_names:
                     dephg = hostgroups.find_by_name(dephg_name)
                     if dephg is None:
-                        err = "ERROR: the hostdependency got " \
-                              "an unknown dependent_hostgroup_name '%s'" % dephg_name
-                        hd.configuration_errors.append(err)
+                        self.configuration_errors.append(
+                            "The hostdependency%s got an unknown dependent_hostgroup_name '%s'"
+                            % (source, dephg_name))
                         continue
-                    dephnames.extend([m.strip() for m in dephg.members])
+                    dephnames.extend([m.strip() for m in dephg.get_hosts()])
 
             if hasattr(hd, 'dependent_host_name'):
-                dephnames.extend([n.strip() for n in hd.dependent_host_name.split(',')])
+                dephnames.extend(strip_and_uniq(hd.dependent_host_name.split(',')))
 
             # Ok, and now the father part :)
             hnames = []
             if hasattr(hd, 'hostgroup_name'):
-                hg_names = [n.strip() for n in hd.hostgroup_name.split(',')]
+                hg_names = strip_and_uniq(hd.hostgroup_name.split(','))
                 for hg_name in hg_names:
                     hg = hostgroups.find_by_name(hg_name)
                     if hg is None:
-                        err = "ERROR: the hostdependency got" \
-                              " an unknown hostgroup_name '%s'" % hg_name
-                        hd.configuration_errors.append(err)
+                        self.configuration_errors.append(
+                            "The hostdependency%s got an unknown hostgroup_name '%s'"
+                            % (source, hg_name))
                         continue
-                    hnames.extend([m.strip() for m in hg.members])
+                    hnames.extend([m.strip() for m in hg.get_hosts()])
 
             if hasattr(hd, 'host_name'):
-                hnames.extend([n.strip() for n in hd.host_name.split(',')])
+                hnames.extend(strip_and_uniq(hd.host_name.split(',')))
+
+            if not dephnames or not hnames:
+                self.configuration_warnings.append(
+                    "The hostdependency%s is ignored, it matches no host" % source)
 
             # Loop over all sons and fathers to get S*F host deps
             for dephname in dephnames:
@@ -126,7 +141,6 @@ class Hostdependencies(Items):
                     new_hd.dependent_host_name = dephname
                     new_hd.host_name = hname
                     self.add_item(new_hd)
-            hstdep_to_remove.append(id)
 
         self.delete_hostsdep_by_id(hstdep_to_remove)
 
@@ -142,12 +156,13 @@ class Hostdependencies(Items):
                 dh_name = hd.dependent_host_name
                 h = hosts.find_by_name(h_name)
                 if h is None:
-                    err = "Error: the host dependency got a bad host_name definition '%s'" % h_name
+                    err = "Error: the host dependency%s got a bad host_name definition '%s'" % \
+                          (self.get_source(hd), h_name)
                     hd.configuration_errors.append(err)
                 dh = hosts.find_by_name(dh_name)
                 if dh is None:
-                    err = "Error: the host dependency got " \
-                          "a bad dependent_host_name definition '%s'" % dh_name
+                    err = "Error: the host dependency%s got a bad dependent_host_name " \
+                          "definition '%s'" % (self.get_source(hd), dh_name)
                     hd.configuration_errors.append(err)
                 hd.host_name = h
                 hd.dependent_host_name = dh
@@ -162,6 +177,12 @@ class Hostdependencies(Items):
             try:
                 tp_name = hd.dependency_period
                 tp = timeperiods.find_by_name(tp_name)
+                if tp is None and tp_name:
+                    err = "The hostdependency%s got an unknown dependency_period '%s'" % \
+                          (self.get_source(hd), tp_name)
+                    # The copies of one definition have the same error
+                    if err not in self.configuration_errors:
+                        self.configuration_errors.append(err)
                 hd.dependency_period = tp
             except AttributeError as exp:
                 logger.error("[hostdependency] fail to linkify by timeperiod: %s", exp)

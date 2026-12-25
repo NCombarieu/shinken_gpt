@@ -23,41 +23,11 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import queue
-from shinken.log import logger
+from .livestatus_query_error import LiveStatusQueryError
 
 
-class MyLifoQueue(queue.Queue):
-    """A class that implements a Fifo.
-
-    Python versions < 2.5 do not have the Queue.LifoQueue class.
-    MyLifoQueue overwrites methods of the Queue.Queue class and
-    then behaves like Queue.LifoQueue.
-
-    """
-
-    def _init(self, maxsize):
-        self.maxsize = maxsize
-        self.queue = []
-
-    def _qsize(self, len=len):
-        return len(self.queue)
-
-    def _put(self, item):
-        self.queue.append(item)
-
-    def _get(self):
-        return self.queue.pop()
-
-
-class TopBaseLiveStatusStack(queue.LifoQueue, object):
-    pass
-
-
-class LiveStatusStack(TopBaseLiveStatusStack):
+class LiveStatusStack(queue.LifoQueue):
     """A Lifo queue for filter functions.
-
-    This class inherits either from MyLifoQueue or Queue.LifoQueue
-    whatever is available with the current python version.
 
     Public functions:
     and_elements -- takes a certain number (given as argument)
@@ -72,28 +42,23 @@ class LiveStatusStack(TopBaseLiveStatusStack):
 
     """
 
-    def __xinit__(self, *args, **kw):
-        self.type = 'lambda'
-        logger.info("[Livestatus Stack] I am a %s", type(self))
-        logger.info("[Livestatus Stack] My parents are %s",
-                    str([c.__name__ for c in self.__class__.__bases__]))
-        logger.info("[Livestatus Stack] My first parent is %s",
-                    str(self.__class__.__bases__[0].__name__))
-        if self.__class__.__name__ == 'LiveStatusStack':
-            self.__class__.__bases__[0].__init__(self, *args, **kw)
-
     def not_elements(self):
-        top_filter = self.get_stack()
+        top_filter, = self.take(1)
         def negate_filter(ref):
             return not top_filter(ref)
         self.put_stack(negate_filter)
 
+    def take(self, num):
+        """Take num elements from the stack. The number comes from the client."""
+        if num > self.qsize():
+            raise LiveStatusQueryError(
+                452, 'cannot combine %d filters, there are only %d' % (num, self.qsize()))
+        return [self.get() for _ in range(num)]
+
     def and_elements(self, num):
         """Take num filters from the stack, and them and put the result back"""
         if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
+            filters = self.take(num)
 
             # Take from the stack:
             # Make a combined anded function
@@ -114,9 +79,7 @@ class LiveStatusStack(TopBaseLiveStatusStack):
     def or_elements(self, num):
         """Take num filters from the stack, or them and put the result back"""
         if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
+            filters = self.take(num)
 
             def or_filter(ref):
                 myfilters = filters
@@ -141,8 +104,3 @@ class LiveStatusStack(TopBaseLiveStatusStack):
     def put_stack(self, element):
         """Wrapper for a stack put operation which corresponds to get_stack"""
         self.put(element)
-
-
-# Python 3's stdlib always has queue.LifoQueue, so TopBaseLiveStatusStack
-# inherits it directly above instead of the old Python 2.4/2.5 runtime
-# __bases__ swap (which Python 3 refuses: incompatible deallocators).

@@ -9,16 +9,11 @@
 from shinken.cli_compat import optparse
 import os
 import subprocess
-import sys
 import tempfile
-from xml.etree.ElementTree import ElementTree
+from xml.etree.ElementTree import ElementTree, ParseError
 
 VERSION = '0.1.1'
-DEFAULT_CMD = (
-    'sudo nmap %s -sU -sS --min-rate %d --max-retries %d -T4 -O -oX %s'
-    if os.name != 'nt'
-    else 'nmap %s -sU -sS --min-rate %d --max-retries %d -T4 -O -oX %s'
-)
+DEFAULT_CMD = ['sudo', 'nmap']
 
 parser = optparse.OptionParser(
     '%prog [options] -t nmap scanning targets', version='%prog ' + VERSION
@@ -76,14 +71,6 @@ class DetectedHost:
 
     def get_name(self):
         return self.host_name or self.ip or None
-
-    def is_vmware_esx(self):
-        if self.mac_vendor.lower() != 'vmware':
-            return False
-        return all(port in self.open_ports for port in [22, 80, 443, 902, 903, 5989])
-
-    def is_vmware_vm(self):
-        return not self.is_vmware_esx() and self.mac_vendor.lower() == 'vmware'
 
     def add_os_possibility(self, os_name, osgen, accuracy, os_type, vendor):
         try:
@@ -153,12 +140,15 @@ class DetectedHost:
 def run_nmap():
     fd, tmp_path = tempfile.mkstemp()
     os.close(fd)
-    cmd = DEFAULT_CMD % (' '.join(targets), min_rate, max_retries, tmp_path)
-    print('Launching command,', cmd)
+    # Without a shell: the target of a second level runner comes from the network
+    cmd = DEFAULT_CMD + ' '.join(targets).split() + [
+        '-sU', '-sS', '--min-rate', str(min_rate), '--max-retries', str(max_retries),
+        '-T4', '-O', '-oX', tmp_path]
+    print('Launching command,', ' '.join(cmd))
     try:
         process = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            close_fds=False, shell=True, text=True,
+            text=True,
         )
     except OSError as exp:
         print('Debug: Error in launching command:', cmd, exp)
@@ -175,7 +165,7 @@ xml_input = simulate or run_nmap()
 try:
     tree = ElementTree()
     tree.parse(xml_input)
-except (OSError, ValueError) as exp:
+except (OSError, ValueError, ParseError) as exp:
     print("Error opening file '%s': %s" % (xml_input, exp))
     raise SystemExit(2)
 

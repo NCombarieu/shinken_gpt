@@ -50,6 +50,37 @@ class TestCommand(ShinkenTest):
         self.assertEqual(c, cc.command)
         self.assertEqual('DMZ', cc.poller_tag)
 
+    # The values of the configuration files are strings
+    def test_types_of_the_properties(self):
+        c = Command({'command_name': 'typed', 'command_line': 'x', 'timeout': '5',
+                     'priority': '50', 'enable_environment_macros': '0'})
+        self.assertEqual((5, 50, False), (c.timeout, c.priority, c.enable_environment_macros))
+        c = Command({'command_name': 'default', 'command_line': 'x'})
+        self.assertEqual((-1, 100, False), (c.timeout, c.priority, c.enable_environment_macros))
+        self.assertEqual([], c.configuration_errors)
+
+    def test_bad_types(self):
+        c = Command({'command_name': 'bad', 'command_line': 'x', 'timeout': 'five',
+                     'enable_environment_macros': 'maybe'})
+        with self.assertLogs(logger, 'ERROR') as logs:
+            self.assertFalse(Commands([c]).is_correct())
+        for prop in ('timeout', 'enable_environment_macros'):
+            self.assertEqual(1, len([l for l in logs.output if "parameter '%s'" % prop in l]))
+
+    # The option of the command enables the environment macros, if the global one does not
+    def test_enable_environment_macros(self):
+        host = self.sched.hosts.find_by_name('test_host_0')
+        host.__class__.enable_environment_macros = False
+        self.addCleanup(setattr, host.__class__, 'enable_environment_macros', True)
+        for (params, expected) in (({}, False),
+                                   ({'enable_environment_macros': '0'}, False),
+                                   ({'enable_environment_macros': '1'}, True)):
+            command = Command(dict(params, command_name='env', command_line='x'))
+            host.check_command = CommandCall(Commands([command]), 'env')
+            host.checks_in_progress = []
+            host.actions = []
+            host.launch_check(0, force=True)
+            self.assertEqual(expected, bool(host.actions[0].env), params)
 
 
 if __name__ == '__main__':

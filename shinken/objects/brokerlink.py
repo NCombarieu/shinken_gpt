@@ -24,6 +24,7 @@
 
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
 from shinken.property import IntegerProp, StringProp
+from shinken.http_client import HTTPExceptions
 
 
 class BrokerLink(SatelliteLink):
@@ -38,11 +39,30 @@ class BrokerLink(SatelliteLink):
         'harakiri_threshold': StringProp(default=None, fill_brok=['full_status'], to_send=True),
     })
 
+    # When the arbiter gave it the state of all the daemons (time.monotonic), None if it does
+    # not have them
+    daemons_sent_at = None
+
+    def put_conf(self, conf):
+        # Maybe it needs one because it was restarted
+        self.daemons_sent_at = None
+        return super().put_conf(conf)
+
     def get_name(self):
         return self.broker_name
 
     def register_to_my_realm(self):
         self.realm.brokers.append(self)
+
+    # The broker keeps the objects of this configuration, but it must not ask broks to
+    # its scheduler any more
+    def scheduler_is_down(self, sched_id):
+        try:
+            with self.connection() as con:
+                con.get('scheduler_is_down', {'sched_id': sched_id})
+            return True
+        except HTTPExceptions:
+            return False
 
 
 class BrokerLinks(SatelliteLinks):

@@ -50,7 +50,6 @@ class LiveStatusLogStoreNull(BaseModule):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        self.plugins = []
 
     def load(self, app):
         self.app = app
@@ -59,7 +58,8 @@ class LiveStatusLogStoreNull(BaseModule):
         pass
 
     def open(self):
-        logger.info("[Logstore Null] Open LiveStatusLogStoreNull ok")
+        # Each query of a client opens it
+        logger.debug("[Logstore Null] Open LiveStatusLogStoreNull ok")
 
     def close(self):
         pass

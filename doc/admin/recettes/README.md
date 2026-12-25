@@ -19,4 +19,7 @@ entrent en jeu : [superviser à distance](../06-checks-a-distance.md).
 
 Dans toutes les recettes, les commandes de test s'exécutent **dans le
 conteneur poller** (`podman-compose exec poller …`) : c'est de là que
-partent les vrais checks, avec son réseau et ses résolutions DNS.
+partent les vrais checks, avec son réseau et ses résolutions DNS. Avec les
+paquets, remplacez `podman-compose exec poller` par `sudo -u shinken`, sur la
+machine du poller. Le dossier des plugins est alors celui de
+`$NAGIOSPLUGINSDIR$` dans `/etc/shinken/resource.d/paths.cfg`.

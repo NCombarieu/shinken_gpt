@@ -1,3 +1,4 @@
-# Volume persistant des données (rétention, Livestatus, nagios.cmd)
+# Volume persistant des données (rétention, Livestatus, nagios.cmd), commun aux
+# six daemons : il contient aussi leur secret partagé, créé au premier démarrage.
 [Volume]
 VolumeName=shinken-data

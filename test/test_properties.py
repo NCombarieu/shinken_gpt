@@ -24,7 +24,7 @@ Test shinken.property
 
 
 from __future__ import absolute_import
-import __import_shinken
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
 
 import sys
 PY3 = sys.version_info >= (3,)
@@ -189,10 +189,6 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
     prop_class = shinken.property.LogLevelProp
 
     def test_pythonize(self):
-        # TODO: fix for python3
-        if PY3:
-            return
-        
         p = self.prop_class()
         self.assertEqual(p.pythonize("NOTSET"), 0)
         self.assertEqual(p.pythonize("DEBUG"), 10)
@@ -200,21 +196,13 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
         self.assertEqual(p.pythonize("WARN"), 30)
         self.assertEqual(p.pythonize("WARNING"), 30)
         self.assertEqual(p.pythonize("ERROR"), 40)
-        ## 'FATAL' is not defined in std-module `logging._levelNames`
-        #self.assertEqual(p.pythonize("FATAL"), 50)
         self.assertEqual(p.pythonize("CRITICAL"), 50)
         self.assertEqual(p.pythonize(["NOTSET", "CRITICAL"]), 50)
-
-
-## :todo: fix DictProp error if no `elts_prop` are passed
-## class TestDictProp(PropertyTests, ShinkenTest):
-##     """Test the DictProp class"""
-##
-##     prop_class = shinken.property.DictProp
-##
-##     def test_pythonize(self):
-##         p = self.prop_class()
-##         self.assertEqual(p.pythonize(""), "")
+        self.assertEqual(p.pythonize(" info "), 20)
+        self.assertEqual(p.pythonize("20"), 20)
+        self.assertEqual(p.pythonize(20), 20)
+        for bad in ("FOO", "", "-1"):
+            self.assertRaises(shinken.property.PythonizeError, p.pythonize, bad)
 
 
 class TestAddrProp(PropertyTests, ShinkenTest):

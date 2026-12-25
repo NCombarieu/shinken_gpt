@@ -31,7 +31,7 @@ no use in running part
 from .item import Item, Items
 
 from shinken.autoslots import AutoSlots
-from shinken.property import StringProp, ListProp
+from shinken.property import StringProp
 
 # AutoSlots create the __slots__ with properties and
 # running_properties names
@@ -86,7 +86,6 @@ class ServiceExtInfo(Item, metaclass=AutoSlots):
     # host_name is needed
     def is_correct(self):
         state = True
-        cls = self.__class__
 
         return state
 
@@ -115,7 +114,7 @@ class ServiceExtInfo(Item, metaclass=AutoSlots):
 # Class for the hosts lists. It's mainly for configuration
 # part
 class ServicesExtInfo(Items):
-    name_property = "host_name"  # use for the search by name
+    name_property = "host_name"  # not a key: there is one object for each service
     inner_class = ServiceExtInfo  # use for know what is in items
 
     # Merge extended host information into host
@@ -124,8 +123,20 @@ class ServicesExtInfo(Items):
             if hasattr(ei, 'register') and not getattr(ei, 'register'):
                 # We don't have to merge template
                 continue
+            if not getattr(ei, 'service_description', ''):
+                self.configuration_errors.append(
+                    "a serviceextinfo has been defined without service_description%s"
+                    % self.get_source(ei))
+                continue
+            if not getattr(ei, 'host_name', ''):
+                # Not an error, like for a hostextinfo: it never was
+                self.configuration_warnings.append(
+                    "a serviceextinfo has been defined without host_name%s, it is ignored"
+                    % self.get_source(ei))
+                continue
             hosts_names = ei.get_name().split(",")
             for host_name in hosts_names:
+                host_name = host_name.strip()
                 s = services.find_srv_by_name_and_hostname(host_name, ei.service_description)
                 if s is not None:
                     # FUUUUUUUUUUsion

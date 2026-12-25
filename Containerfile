@@ -2,16 +2,23 @@
 # passé en argument (voir containers/entrypoint.sh).
 #
 #   podman build --format docker -t localhost/shinken:2.4.3 -t localhost/shinken:latest \
-#       --build-arg VCS_REF=$(git rev-parse --short HEAD) .
+#       --build-arg VCS_REF=$(git rev-parse --short HEAD) \
+#       --build-arg SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) .
 #
 # --format docker est nécessaire : le format OCI par défaut de Podman ignore
 # HEALTHCHECK (avertissement « HEALTHCHECK is not supported for OCI image format »).
 #
-# Base Debian 13 (trixie). Pour une construction reproductible, épinglez le
-# digest : --build-arg PYTHON_IMAGE=docker.io/library/python:3.13-slim-trixie@sha256:...
-ARG PYTHON_IMAGE=docker.io/library/python:3.13-slim-trixie
+# Même code Python à chaque construction : image de base donnée par son digest,
+# dépendances et outils par requirements.lock et requirements-build.lock (version
+# et sha256), dates de la wheel par SOURCE_DATE_EPOCH. Les paquets Debian ne sont
+# pas figés : ils reçoivent les correctifs de sécurité du jour de la construction.
+#
+# Base Debian 13 : python:3.13-slim-trixie du 2026-12-23. Pour la mettre à jour :
+#   podman pull docker.io/library/python:3.13-slim-trixie
+#   podman image inspect --format '{{.Digest}}' docker.io/library/python:3.13-slim-trixie
+ARG PYTHON_IMAGE=docker.io/library/python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
-# The tag is set by ARG PYTHON_IMAGE above (hadolint cannot resolve it).
+# The digest is in ARG PYTHON_IMAGE above (hadolint cannot resolve it).
 # hadolint ignore=DL3006
 FROM ${PYTHON_IMAGE} AS builder
 
@@ -27,17 +34,27 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-COPY pyproject.toml setup.py setup.cfg MANIFEST.in README.rst COPYING requirements.txt ./
+COPY requirements.lock requirements-build.lock ./
+# Toutes les dépendances sont construites ici en wheels : l'étape finale
+# installe hors ligne (--no-index) et n'a pas besoin de compilateur. Sans
+# isolation, une construction ne télécharge rien d'autre que les fichiers .lock.
+RUN python -m pip install --require-hashes -r requirements-build.lock \
+    && python -m pip wheel --require-hashes --no-build-isolation \
+        --wheel-dir /dist -r requirements.lock
+
+COPY pyproject.toml setup.py setup.cfg MANIFEST.in README.rst COPYING ./
 COPY shinken/ shinken/
 COPY bin/ bin/
-# Toutes les dépendances sont construites ici en wheels : l'étape finale
-# installe hors ligne (--no-index) et n'a pas besoin de compilateur.
-RUN python -m pip install "build>=1.2,<2" \
-    && python -m build --wheel --outdir /dist \
-    && python -m pip wheel --wheel-dir /dist -r requirements.txt
+# Même wheel à chaque construction : ses fichiers portent la date du commit si
+# elle est donnée, sinon le 1er janvier 1980, et leurs droits ne dépendent pas de
+# l'umask de la machine.
+ARG SOURCE_DATE_EPOCH=315532800
+RUN chmod -R go=rX . \
+    && SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+        python -m build --wheel --no-isolation --outdir /dist
 
 
-# The tag is set by ARG PYTHON_IMAGE above (hadolint cannot resolve it).
+# The digest is in ARG PYTHON_IMAGE above (hadolint cannot resolve it).
 # hadolint ignore=DL3006
 FROM ${PYTHON_IMAGE} AS runtime
 
@@ -95,11 +112,15 @@ RUN apt-get update \
     && install -d -o shinken -g shinken -m 0750 /etc/shinken /var/lib/shinken /var/log/shinken /run/shinken \
     && install -d -m 0755 /usr/local/lib/shinken /usr/local/lib/shinken/plugins-local
 
-COPY --from=builder /dist/ /tmp/dist/
 # Installation hors ligne des wheels construites ci-dessus (versions figées).
+# « livestatus » ajoute regex, qui borne la durée des recherches de Livestatus.
+# L'image de base n'a pas les fichiers .pyc de Python. Sans eux, chaque commande
+# recompile ce qu'elle importe : le test de santé, toutes les 30 secondes dans six
+# conteneurs, coûte trois fois plus de processeur.
 # hadolint ignore=DL3013
-RUN python -m pip install --no-index --find-links /tmp/dist shinken \
-    && rm -rf /tmp/dist
+RUN --mount=type=bind,from=builder,source=/dist,target=/tmp/dist \
+    python -m pip install --no-index --find-links /tmp/dist "shinken[livestatus]" \
+    && python -m compileall -q "$(python -c 'import argparse, os; print(os.path.dirname(argparse.__file__))')"
 
 # Code en lecture seule pour l'utilisateur shinken (propriétaire root).
 # - modules/ : modules des daemons (SHINKEN_MODULES_DIR, modules_dir des .ini)

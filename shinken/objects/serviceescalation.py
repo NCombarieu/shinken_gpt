@@ -75,6 +75,9 @@ class Serviceescalations(Items):
             for prop in properties:
                 if hasattr(es, prop):
                     creation_dict[prop] = getattr(es, prop)
-            # print "Creation an escalation with:", creation_dict
             s = Escalation(creation_dict)
             escalations.add_escalation(s)
+            escalations.report_errors_of(es)
+        # Our own errors, like the ones of the templates, are not looked at later
+        escalations.configuration_errors.extend(self.configuration_errors)
+        escalations.configuration_warnings.extend(self.configuration_warnings)

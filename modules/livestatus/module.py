@@ -48,18 +48,20 @@ def get_instance(plugin):
 #############################################################################
 
 import errno
-import select
+import ipaddress
+import selectors
 import socket
 import os
-import time
 import re
+import stat
+import sys
+import time
 import traceback
 import queue
 import threading
 
 #############################################################################
 
-from shinken.macroresolver import MacroResolver
 from shinken.basemodule import BaseModule
 from shinken.message import Message
 from shinken.log import logger
@@ -69,19 +71,22 @@ from shinken.daemon import Daemon
 from shinken.misc.datamanager import datamgr
 
 # Local import
+from . import livestatus_query
 from .livestatus_obj import LiveStatus
 from .livestatus_regenerator import LiveStatusRegenerator
 from .livestatus_query_cache import LiveStatusQueryCache
-from .livestatus_client_thread import LiveStatusClientThread
+from .livestatus_client_thread import (
+    LiveStatusClientThread,
+    IDLE_TIMEOUT,
+    MAX_REQUEST_SIZE,
+    MAX_WAIT_TIME,
+)
 
 # actually "sub-"imported by logstore_sqlite or some others
 # until they are corrected to import from the good place we need them here:
 
-from .livestatus_stack import LiveStatusStack
-from .log_line import (
-    Logline,
-    LOGCLASS_INVALID
-)
+from .livestatus_stack import LiveStatusStack  # noqa: F401
+from .log_line import Logline, LOGCLASS_INVALID  # noqa: F401
 
 #############################################################################
 
@@ -135,11 +140,57 @@ class BuiltinNullLogStore(BaseModule):
         return []
 
 
+def get_int_option(modconf, name, default):
+    """Read an option of the module which must be a positive integer."""
+    value = str(getattr(modconf, name, default)).strip()
+    if not value.isdecimal() or int(value) == 0:
+        raise ValueError("livestatus: %s must be a positive integer, not %r" % (name, value))
+    return int(value)
+
+
+def get_bool_option(modconf, name, default):
+    """Read an option of the module which must be a boolean."""
+    value = str(getattr(modconf, name, default)).strip().lower()
+    if value in ('1', 'on', 'true', 'yes'):
+        return True
+    if value in ('0', 'off', 'false', 'no'):
+        return False
+    raise ValueError("livestatus: %s must be 0 or 1, not %r" % (name, value))
+
+
+def is_loopback(host):
+    """Tell whether only the local machine can reach a listening address."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == 'localhost'
+
+
+def parse_allowed_hosts(value):
+    """Read the ``allowed_hosts`` option: IPv4 or IPv6 addresses and networks,
+    separated by commas.
+
+    An invalid item is an error: ignoring it could open the access to
+    everybody.
+    """
+    networks = []
+    for item in value.split(','):
+        item = item.strip()
+        if item:
+            try:
+                networks.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                raise ValueError("livestatus: invalid item %r in allowed_hosts: an IP address "
+                                 "or a network is expected" % item) from None
+    return networks
+
+
 def full_safe_close(socket):
     try:
         socket.shutdown(2)
     except Exception as err:
-        logger.warning('Error on socket shutdown: %s' % err)
+        if getattr(err, 'errno', None) != errno.ENOTCONN:  # else the client has already left
+            logger.warning('Error on socket shutdown: %s' % err)
     try:
         socket.close()
     except Exception as err:
@@ -152,9 +203,6 @@ class LiveStatus_broker(BaseModule, Daemon):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        # We can be in a scheduler. If so, we keep a link to it to speed up regenerator phase
-        self.scheduler = None
-        self.plugins = []
         self.host = getattr(modconf, 'host', '127.0.0.1')
         if self.host == '*':
             self.host = '0.0.0.0'
@@ -166,16 +214,18 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.port = int(self.port)
         if self.socket == 'none':
             self.socket = None
-        self.allowed_hosts = getattr(modconf, 'allowed_hosts', '')
-        ips = [ip.strip() for ip in self.allowed_hosts.split(',') if ip]
-        self.allowed_hosts = [ip for ip in ips if re.match(r'^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$', ip)]
-        if len(ips) != len(self.allowed_hosts):
-            logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(ips))
-            logger.warning("[Livestatus Broker] Warning: the list of allowed hosts is invalid. %s" % str(self.allowed_hosts))
-            raise
+        mode = str(getattr(modconf, 'socket_mode', '0660'))
+        if not re.match(r'^0?[0-7]{3}$', mode):
+            raise ValueError("livestatus: socket_mode must be an octal mode like 0660, not %r" % mode)
+        self.socket_mode = int(mode, 8)
+        self.allowed_hosts = parse_allowed_hosts(getattr(modconf, 'allowed_hosts', ''))
+        self.allow_commands = get_bool_option(modconf, 'allow_commands', '1')
+        self.max_connections = get_int_option(modconf, 'max_connections', 200)
+        self.max_request_size = get_int_option(modconf, 'max_request_size', MAX_REQUEST_SIZE)
+        self.idle_timeout = get_int_option(modconf, 'idle_timeout', IDLE_TIMEOUT)
+        self.max_wait_time = get_int_option(modconf, 'max_wait_time', MAX_WAIT_TIME)
         self.pnp_path = getattr(modconf, 'pnp_path', '')
         self.debug = getattr(modconf, 'debug', None)
-        self.debug_queries = (getattr(modconf, 'debug_queries', '0') == '1')
         self.use_query_cache = (getattr(modconf, 'query_cache', '0') == '1')
         if getattr(modconf, 'service_authorization', 'loose') == 'strict':
             self.service_authorization_strict = True
@@ -199,13 +249,19 @@ class LiveStatus_broker(BaseModule, Daemon):
         # We need to have our regenerator now because it will need to load
         # data from scheduler before main() if in scheduler of course
         self.rg = LiveStatusRegenerator(self.service_authorization_strict, self.group_authorization_strict)
+        self.rg.require_authuser = str(getattr(modconf, 'require_authuser', '0')).lower() in (
+            '1', 'true', 'yes', 'on')
+        self.rg.max_regex_length = int(getattr(modconf, 'max_regex_length', 2048))
 
         self.client_connections = {}  # keys will be socket of client,
         # values are LiveStatusClientThread instances
 
         self.db = None
         self.listeners = []
-        self._listening_thread = threading.Thread(target=self._listening_thread_run)
+        self._bound_socket = None  # path and stat() of our unix socket
+        self._stopped = False  # see do_stop()
+        self._next_refusal_log = 0  # monotonic time, see _log_refusal()
+        self._listening_thread = None  # created by _main_loop()
 
     @staticmethod
     def _is_logstore(inst):
@@ -315,9 +371,12 @@ class LiveStatus_broker(BaseModule, Daemon):
     # Conf from arbiter!
     def init(self):
         logger.info("[Livestatus Broker] Init of the Livestatus '%s'" % self.name)
+        if livestatus_query.regex is None:
+            logger.warning(
+                "[Livestatus Broker] The Python package 'regex' is missing: a query with a badly "
+                "chosen regular expression can block Livestatus for a very long time. To limit "
+                "it to 10 seconds: %s -m pip install regex", sys.executable)
         self.prepare_pnp_path()
-        m = MacroResolver() # TODO: don't know/think these 2 lines are necessary..
-        m.output_macros = ['HOSTOUTPUT', 'HOSTPERFDATA', 'HOSTACKAUTHOR', 'HOSTACKCOMMENT', 'SERVICEOUTPUT', 'SERVICEPERFDATA', 'SERVICEACKAUTHOR', 'SERVICEACKCOMMENT']
         self.rg.load_external_queue(self.from_q)
 
     # This is called only when we are in a scheduler
@@ -326,7 +385,7 @@ class LiveStatus_broker(BaseModule, Daemon):
     # will be in another process, so we will be able to hack objects
     # if need)
     def hook_pre_scheduler_mod_start(self, sched):
-        logger.info("[Livestatus Broker] pre_scheduler_mod_start: %s", sched.__dict__)
+        logger.info("[Livestatus Broker] pre_scheduler_mod_start")
         self.rg.load_from_scheduler(sched)
 
     # In a scheduler we will have a filter of what we really want as a brok
@@ -337,9 +396,14 @@ class LiveStatus_broker(BaseModule, Daemon):
         if not self.pnp_path:
             self.pnp_path = False
         elif not os.access(self.pnp_path, os.R_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s is not readable" % self.pnp_path)
-        elif not os.access(self.pnp_path, os.F_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s does not exist" % self.pnp_path)
+            problem = 'is not readable'
+            try:
+                os.stat(self.pnp_path)
+            except FileNotFoundError:
+                problem = 'does not exist'
+            except OSError:  # a directory above it is closed
+                pass
+            logger.warning("[Livestatus Broker] PNP perfdata path %s %s" % (self.pnp_path, problem))
         if self.pnp_path and not self.pnp_path.endswith('/'):
             self.pnp_path += '/'
 
@@ -407,14 +471,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.setup_logstore()
         self.open_logstore()
 
-        self.load_plugins()
         self.main_thread_run()
-
-    # Here we will load all plugins (pages) under the webui/plugins
-    # directory. Each one can have a page, views and htdocs dir that we must
-    # route correctly
-    def load_plugins(self):
-        pass
 
     def manage_brok(self, brok):
         """We use this method mostly for the unit tests"""
@@ -431,29 +488,37 @@ class LiveStatus_broker(BaseModule, Daemon):
                 self.modules_manager.set_to_restart(mod)
 
     def do_stop(self):
+        # Called at the end of main_thread_run(), then by BaseModule._main()
+        if self._stopped:
+            return
+        self._stopped = True
+        self.interrupted = True
         logger.info("[Livestatus Broker] So I quit")
-        # client threads could be stopped and joined by the listening_thread..
-        for client in list(self.client_connections.values()):
-            assert isinstance(client, LiveStatusClientThread)
+        # The listening thread first: no new client after this
+        if self._listening_thread and self._listening_thread.is_alive():
+            self._listening_thread.join()
+        for listener in self.listeners:
+            full_safe_close(listener)
+        self.listeners = []
+        if self._bound_socket:
+            self._remove_unix_socket()
+        for client in self.client_connections.values():
             client.request_stop()
-        for client in list(self.client_connections.values()):
-            assert isinstance(client, LiveStatusClientThread)
+        for client in self.client_connections.values():
             client.join()
         self.client_connections.clear()
-        if self._listening_thread:
-            self._listening_thread.join()
-        # inputs must be closed after listening_thread
-        for s in self.listeners:
-            full_safe_close(s)
         try:
             self.db.close()
         except Exception as err:
             logger.warning('Error on db close: %s' % err)
 
     def create_listeners(self):
-        backlog = 5
+        # A dashboard opens a lot of connections together. The ones that are not in this
+        # queue wait one second for another try, or are reset.
+        backlog = 128
         if self.port:
-            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            family = socket.AF_INET6 if ':' in self.host else socket.AF_INET
+            server = socket.socket(family, socket.SOCK_STREAM)
             server.setblocking(0)
             if hasattr(socket, 'SO_REUSEPORT'):
                 try:
@@ -466,74 +531,159 @@ class LiveStatus_broker(BaseModule, Daemon):
             server.listen(backlog)
             self.listeners.append(server)
             logger.info("[Livestatus Broker] listening on tcp port: %d" % self.port)
+            if self.allow_commands and not self.allowed_hosts and not is_loopback(self.host):
+                logger.warning(
+                    "[Livestatus Broker] Every machine which can reach %s:%d may send external "
+                    "commands: Livestatus has no authentication. Listen on 127.0.0.1, set "
+                    "allowed_hosts, or set allow_commands to 0.", self.host, self.port)
         if self.socket:
-            if os.path.exists(self.socket):
-                os.remove(self.socket)
-            # I f the socket dir is not existing, create it
-            if not os.path.exists(os.path.dirname(self.socket)):
-                os.mkdir(os.path.dirname(self.socket))
-            os.umask(0)
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.setblocking(0)
-            sock.bind(self.socket)
+            sock = self._create_unix_socket()
             sock.listen(backlog)
             self.listeners.append(sock)
             logger.info("[Livestatus Broker] listening on unix socket: %s" % str(self.socket))
 
+    def _create_unix_socket(self):
+        """Bind the unix socket. Who may write to it may send commands, so it is
+        never open to everybody, not even for a short time."""
+        path = os.path.abspath(self.socket)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            if not stat.S_ISSOCK(os.stat(path).st_mode):
+                raise OSError(errno.EEXIST, 'exists and is not a socket: not removed', path)
+            os.remove(path)  # left by a previous run
+        except FileNotFoundError:
+            pass
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setblocking(0)
+        previous_umask = os.umask(0o177)
+        try:
+            sock.bind(path)
+        finally:
+            os.umask(previous_umask)
+        os.chmod(path, self.socket_mode)
+        self._bound_socket = (path, os.stat(path))
+        return sock
+
+    def _remove_unix_socket(self):
+        """Remove the file of our unix socket, unless another process has
+        already bound its own one at the same place."""
+        path, status = self._bound_socket
+        try:
+            if os.path.samestat(os.stat(path), status):
+                os.remove(path)
+        except OSError as err:
+            logger.warning("[Livestatus Broker] Cannot remove the unix socket: %s", err)
+        self._bound_socket = None
+
     def _listening_thread_run(self):
-        while not self.interrupted:
-            # Check for pending livestatus new connection..
-            inputready, _, exceptready = select.select(self.listeners, [], [], 1)
+        with selectors.PollSelector() as selector:
+            for listener in self.listeners:
+                selector.register(listener, selectors.EVENT_READ)
+            while not self.interrupted:
+                # Whatever happens to one connection, go on with the others
+                try:
+                    for key, _ in selector.select(1):
+                        self._accept_client(key.fileobj)
+                    self._forget_finished_clients()
+                except Exception:
+                    logger.exception("[Livestatus Broker] Error in the listening thread")
+                    time.sleep(1)
 
-            if len(exceptready) > 0:
-                pass  # TODO ?
+    def _accept_client(self, listener):
+        """Accept one connection and start its thread."""
+        try:
+            sock, address = listener.accept()
+        except (BlockingIOError, ConnectionAbortedError):
+            return  # the client has already left
+        except OSError as err:
+            # Too many open files, for example. The connection stays in the
+            # queue of the listener: give the clients some time to leave.
+            self._log_refusal("Cannot accept a connection: %s", err)
+            time.sleep(0.5)
+            return
 
-            for s in inputready:
-                # handle the server socket
-                sock, address = s.accept()
-                if isinstance(address, tuple):
-                    client_ip, _ = address
-                    if self.allowed_hosts and client_ip not in self.allowed_hosts:
-                        logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s" % str(client_ip))
-                        full_safe_close(sock)
-                        continue
+        if isinstance(address, tuple) and not self._is_allowed(address[0]):
+            logger.warning("[Livestatus Broker] Connection attempt from illegal ip address %s",
+                           address[0])
+            full_safe_close(sock)
+            return
 
-                new_client = self.client_connections[sock] = LiveStatusClientThread(sock, address, self)
-                new_client.start()
-                self.livestatus.count_event('connections')
-            # end for s in inputready:
+        self._forget_finished_clients()
+        if len(self.client_connections) >= self.max_connections:
+            self._log_refusal("Connection refused: there are already %d connections "
+                              "(max_connections)", self.max_connections)
+            full_safe_close(sock)
+            return
 
-            # At the end of this loop we probably will discard connections
-            kick_connections = []
-            for sock, client in list(self.client_connections.items()):
-                assert isinstance(client, LiveStatusClientThread)
-                if not client.is_alive():
-                    kick_connections.append(sock)
+        try:
+            new_client = LiveStatusClientThread(sock, address, self)
+            new_client.start()
+        except Exception as err:  # no thread available, for example
+            self._log_refusal("Cannot start the thread of a connection: %s", err)
+            sock.close()
+            return
+        self.client_connections[sock] = new_client
+        self.livestatus.count_event('connections')
 
-            for sock in kick_connections:
+    def _is_allowed(self, client_ip):
+        """Tell whether allowed_hosts accepts this address."""
+        if not self.allowed_hosts:
+            return True
+        address = ipaddress.ip_address(client_ip)
+        # IPv4 client of an IPv6 listener (::ffff:192.0.2.1)
+        address = getattr(address, 'ipv4_mapped', None) or address
+        return any(address in network for network in self.allowed_hosts)
+
+    def _forget_finished_clients(self):
+        for sock, client in list(self.client_connections.items()):
+            if not client.is_alive():
                 del self.client_connections[sock]
+
+    def _log_refusal(self, message, *args):
+        """Log an error of the listening thread, once per minute at most: the
+        clients try again as fast as they can."""
+        now = time.monotonic()
+        if now >= self._next_refusal_log:
+            self._next_refusal_log = now + 60
+            logger.error("[Livestatus Broker] " + message, *args)
+
+    def main_thread_run(self):
+        try:
+            self._main_loop()
+        finally:
+            # Also after an error: a remaining thread would keep the process
+            # alive, and the broker would not start the module again.
+            self.interrupted = True
+            self.do_stop()
 
     # It's the thread function that will get broks
     # and update data. Will lock the whole thing
     # while updating
-    def main_thread_run(self):
+    def _main_loop(self):
         logger.info("[Livestatus Broker] Livestatus query thread started")
         self.db.open()  # make sure to open the db in this thread..
         # This is the main object of this broker where the action takes place
         self.livestatus = LiveStatus(self.datamgr, self.query_cache, self.db, self.pnp_path, self.from_q)
         self.create_listeners()
+        # Not in __init__(), which runs before the fork: up to Python 3.12, a
+        # thread object created there always looks dead in the new process.
+        self._listening_thread = threading.Thread(target=self._listening_thread_run)
         self._listening_thread.start()
 
-        db_commit_next_time = time.time()
+        db_commit_next_time = time.monotonic()
 
         while not self.interrupted:
-            now = time.time()
+            if not self._listening_thread.is_alive() and not self.interrupted:
+                # Leave: the broker starts the module again
+                raise RuntimeError('the listening thread is dead')
+            now = time.monotonic()
 
             self.livestatus.counters.calc_rate()
 
             if db_commit_next_time < now:
                 db_commit_next_time = now + 3  # only commit every ~3 secs
                 self.db.commit_and_rotate_log_db()
+                self.modules_manager.try_to_restart_deads()
 
             try:
                 l = self.to_q.get(True, 1)
@@ -559,6 +709,3 @@ class LiveStatus_broker(BaseModule, Daemon):
                 # just to have eventually more broks accumulated
                 # in our input queue:
                 time.sleep(0.1)
-
-        # end: while not self.interrupted:
-        self.do_stop()

@@ -2,40 +2,54 @@ Notes pour les empaqueteurs
 ===========================
 
 Mode de distribution principal : l'image conteneur construite par le
-Containerfile (voir doc/exploitation/01-installation.md). Ces notes
-concernent un paquet système (deb, rpm).
+Containerfile (voir doc/exploitation/01-installation.md).
+
+Les paquets deb et rpm sont dans ce dépôt : packaging/README.md dit comment
+les construire. Ces notes sont pour un autre format ou une autre
+distribution. packaging/stage.sh installe tout dans un dossier, et peut servir
+de base.
 
 Paquet Python
 -------------
 - Python 3.11 ou plus. Métadonnées et dépendances dans pyproject.toml
-  (Bottle, Cheroot, pycurl).
+  (Bottle, Cheroot, pycurl). regex est facultatif : il limite la durée des
+  expressions régulières des requêtes Livestatus. setproctitle aussi : il
+  donne un nom clair aux processus.
+- requirements.lock donne les versions testées, avec leurs empreintes.
 - « python -m build » produit une wheel pure Python. Elle installe la
-  bibliothèque « shinken » et les commandes shinken-arbiter,
+  bibliothèque « shinken » et les commandes shinken, shinken-arbiter,
   shinken-scheduler, shinken-poller, shinken-reactionner, shinken-broker,
-  shinken-receiver et shinken-healthcheck.
+  shinken-receiver, shinken-discovery, shinken-healthcheck, shinken-reload et
+  shinken-secret.
 - La wheel ne modifie RIEN dans le système : pas de /etc, pas de /var, pas
   d'utilisateur, pas de service. C'est au paquet système de le faire.
 
 Ce que le paquet système doit fournir
 -------------------------------------
-- un utilisateur et un groupe « shinken » sans shell ;
+- un utilisateur et un groupe « shinken » sans shell :
+  packaging/sysusers.d/shinken.conf ;
 - /etc/shinken : copie de etc/ (configuration d'exemple, à marquer comme
-  fichiers de configuration) ;
+  fichiers de configuration), fermé aux autres comptes ;
 - /var/lib/shinken (état : rétention, historique Livestatus),
-  /var/log/shinken, /var/run/shinken, appartenant à shinken ;
-- les modules de modules/ dans le dossier désigné par modules_dir
-  (etc/shinken.cfg et etc/daemons/*.ini, /var/lib/shinken/modules par
-  défaut) ;
+  /var/log/shinken et /run/shinken, appartenant à shinken :
+  packaging/tmpfiles.d/shinken.conf. Pas de logrotate : Shinken fait la
+  rotation de ses journaux ;
+- le secret partagé des daemons, créé à l'installation s'il n'existe pas :
+    shinken-secret create --file /etc/shinken/shared_secret --group shinken
+  Il est propre à chaque site : ne jamais le livrer dans le paquet ;
+- les modules de modules/, sans les exemples dummy_*, dans le dossier désigné
+  par modules_dir (etc/shinken.cfg et etc/daemons/*.ini,
+  /var/lib/shinken/modules par défaut) ;
 - les scripts de libexec/ dans le dossier de la macro $PLUGINSDIR$
   (etc/resource.d/paths.cfg) ;
+- les commandes de cli/, utilisées par « shinken » ;
 - une dépendance vers les monitoring-plugins ($NAGIOSPLUGINSDIR$) ;
-- une unité systemd par daemon, de type « simple », sans l'option -d,
-  exécutée sous l'utilisateur shinken, par exemple :
-    ExecStart=/usr/bin/shinken-scheduler -c /etc/shinken/daemons/schedulerd.ini
-    ExecStart=/usr/bin/shinken-arbiter -c /etc/shinken/shinken.cfg
+- une unité systemd par daemon : packaging/systemd/. Les daemons y restent au
+  premier plan, sans l'option -d. Restart=always est nécessaire à l'arbiter :
+  shinken-reload l'arrête pour lui faire relire sa configuration ;
 - les pages de manuel de manpages/manpages/.
 
 Vérification
 ------------
-  shinken-arbiter -v -c /etc/shinken/shinken.cfg
-  python -m pytest -q test        (depuis les sources)
+  shinken-arbiter -v -c /etc/shinken/shinken.cfg    (avec le compte shinken)
+  python -m pytest -q test                          (depuis les sources)

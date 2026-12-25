@@ -37,7 +37,7 @@ import sys
 import importlib.util
 
 try:
-    import shinken
+    import shinken  # noqa: F401 (only checks that it is found)
 except ImportError:
     parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sys.path.insert(0, parent_dir)

@@ -23,7 +23,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from shinken.log import logger
+import re
+
 from shinken.util import strip_and_uniq
 
 
@@ -77,12 +78,11 @@ class ComplexExpressionNode(object):
     def is_valid(self):
         if self.leaf:
             return not self.configuration_errors
-        if not self.sons:
-            return False
-        valid = True
+        valid = bool(self.sons) and not self.configuration_errors
         for son in self.sons:
             if not son.is_valid():
-                self.configuration_errors.extend(son.configuration_errors)
+                self.configuration_errors.extend(
+                    [e for e in son.configuration_errors if e not in self.configuration_errors])
                 valid = False
         return valid
 
@@ -93,73 +93,89 @@ class ComplexExpressionFactory(object):
         self.grps = grps
         self.all_elements = all_elements
 
+    # Parse an expression like "linux&(web|file)&!test,win":
+    #   , |  hosts of one of the groups
+    #   & +  hosts of all the groups, comes before the previous ones
+    #   !    removes the hosts of the group or of the parentheses that follow
+    # Always return a node: if the pattern is wrong, it has configuration_errors
     def eval_cor_pattern(self, pattern):
-        pattern = pattern.strip()
-        complex_node = any(m in pattern for m in '()+&|,')
-        node = ComplexExpressionNode()
+        tokens = [t.strip() for t in re.split(r'([()&+|,])', pattern)]
+        tokens = [t for t in tokens if t]
+        try:
+            node = self._eval_union(tokens)
+            if tokens:
+                raise ValueError("a ')' without '('")
+            # The host_name of a service template can be "!host", to remove it from its
+            # hostgroup_name: this is not the name of a template, so it has no host.
+            if node.not_value and (self.ctx == 'hostgroups' or node.resolve_elements()):
+                raise ValueError("only hosts to remove: write '*&!...' for all the other ones")
+        except ValueError as exp:
+            node = ComplexExpressionNode()
+            node.configuration_errors.append(
+                "the %s expression '%s' has %s" % (self.ctx, pattern.strip(), exp))
+        return node
 
-        if not complex_node:
-            if pattern.startswith('!'):
-                node.not_value = True
-                pattern = pattern[1:]
+    # The next functions consume the tokens they know at the start of the list
+    def _eval_union(self, tokens):
+        return self._eval_operation('|', (',', '|'), self._eval_intersection, tokens)
+
+    def _eval_intersection(self, tokens):
+        return self._eval_operation('&', ('&', '+'), self._eval_element, tokens)
+
+    def _eval_operation(self, operand, operators, eval_son, tokens):
+        sons = []
+        while True:
+            # A list can have a void element, like "linux,,win,"
+            while tokens and tokens[0] in operators:
+                tokens.pop(0)
+            if tokens and tokens[0] != ')' and not (operand == '&' and tokens[0] in (',', '|')):
+                sons.append(eval_son(tokens))
+            if not tokens or tokens[0] not in operators:
+                break
+        if not sons:
+            raise ValueError("an operator or parentheses without element")
+        # "(linux)" or "(!linux)" are the same without the parentheses
+        return sons[0] if len(sons) == 1 else self._get_operation(operand, sons)
+
+    def _eval_element(self, tokens):
+        token = tokens.pop(0)
+        name = token.lstrip('! ')
+        not_value = (token[:len(token) - len(name)].count('!') % 2 == 1)
+        if token == '(' or (not name and tokens and tokens[0] == '('):
+            if token != '(':
+                tokens.pop(0)
+            node = self._eval_union(tokens)
+            if not tokens:
+                raise ValueError("a '(' without ')'")
+            tokens.pop(0)
+        elif not name:
+            raise ValueError("a '!' without element")
+        else:
+            node = ComplexExpressionNode()
             node.operand = self.ctx
             node.leaf = True
-            obj, error = self.find_object(pattern)
-            if obj is not None:
+            obj, error = self.find_object(name)
+            if error is None:
                 node.content = obj
             else:
                 node.configuration_errors.append(error)
-            return node
+        if tokens and tokens[0] not in ('&', '+', ',', '|', ')'):
+            raise ValueError("no operator before '%s'" % tokens[0])
+        # It can already be a NOT: !(!linux) is linux
+        node.not_value = (node.not_value != not_value)
+        return node
 
-        in_par = False
-        tmp = ''
-        stacked_par = 0
-        for c in pattern:
-            if c == ',' or c == '|':
-                if in_par:
-                    tmp += c
-                else:
-                    tmp = tmp.strip()
-                    node.operand = '|'
-                    if tmp != '':
-                        node.sons.append(self.eval_cor_pattern(tmp))
-                    tmp = ''
-            elif c == '&' or c == '+':
-                if in_par:
-                    tmp += c
-                else:
-                    tmp = tmp.strip()
-                    node.operand = '&'
-                    if tmp != '':
-                        node.sons.append(self.eval_cor_pattern(tmp))
-                    tmp = ''
-            elif c == '(':
-                stacked_par += 1
-                in_par = True
-                tmp = tmp.strip()
-                if stacked_par == 1 and tmp != '':
-                    logger.error("ERROR : bad expression near: %s" % tmp)
-                    continue
-                if stacked_par > 1:
-                    tmp += c
-            elif c == ')':
-                stacked_par -= 1
-                if stacked_par < 0:
-                    logger.error("Error : bad expression near %s: too much ')' " % tmp)
-                    continue
-                if stacked_par == 0:
-                    tmp = tmp.strip()
-                    node.sons.append(self.eval_cor_pattern(tmp))
-                    in_par = False
-                    tmp = ''
-                    continue
-                tmp += c
-            else:
-                tmp += c
-
-        tmp = tmp.strip()
-        if tmp != '':
-            node.sons.append(self.eval_cor_pattern(tmp))
+    def _get_operation(self, operand, sons):
+        node = ComplexExpressionNode()
+        node.operand = operand
+        node.sons = sons
+        # "!linux&!win" is "!(linux|win)". So a node always has something to remove
+        # hosts from, or is itself removed from another one.
+        if all(son.not_value for son in sons):
+            node.operand = '|'
+            node.not_value = True
+            for son in sons:
+                son.not_value = False
         return node
 
     def find_object(self, pattern):
@@ -173,9 +189,8 @@ class ComplexExpressionFactory(object):
 
         if self.ctx == 'hostgroups':
             hg = self.grps.find_by_name(pattern)
-            if not hg:
-                error = "Error : cannot find the %s of the expression '%s'" % (self.ctx, pattern)
-                return hg, error
+            if hg is None:
+                return None, "the hostgroup '%s' is unknown" % pattern
             elts = strip_and_uniq(hg.get_hosts())
             if '*' in elts:
                 elts.extend([h.host_name for h in self.all_elements.items.values()

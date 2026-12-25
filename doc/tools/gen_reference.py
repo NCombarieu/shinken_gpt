@@ -1,482 +1,540 @@
 #!/usr/bin/env python3
 """Generate the configuration reference pages of doc/admin/reference/.
 
-The lists of directives, macros and external commands are read from the
-code itself (``properties`` of the configuration objects, ``macros`` of the
-macro resolver and of the objects, ``ExternalCommandManager.commands``), so
-the reference cannot drift from what the arbiter really accepts. Short French
-descriptions of the most common directives are maintained in DESCRIPTIONS
-below.
+The names, the types and the default values are read from the code itself (``properties``
+of the configuration objects and of the daemons, ``macros`` of the macro resolver and of
+the objects, ``ExternalCommandManager``), so the reference cannot drift from what the
+daemons really accept. The French texts are in reference_texts.py.
 
-Usage (from the repository root, with the package importable)::
+The generation fails when a name of the code has no text, or when a text describes a name
+that is gone. The pages do not depend on the account nor on the machine that writes them.
+
+Usage (from the repository root, with the dependencies of Shinken installed)::
 
     python doc/tools/gen_reference.py            # rewrite the pages
     python doc/tools/gen_reference.py --check    # exit 1 if a page is stale
 """
 
 import argparse
+import configparser
+import inspect
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import reference_texts as texts  # noqa: E402
+
+from shinken.daemon import Daemon  # noqa: E402
+from shinken.daemons.brokerdaemon import Broker  # noqa: E402
+from shinken.daemons.pollerdaemon import Poller  # noqa: E402
+from shinken.daemons.reactionnerdaemon import Reactionner  # noqa: E402
+from shinken.daemons.receiverdaemon import Receiver  # noqa: E402
+from shinken.daemons.schedulerdaemon import Shinken  # noqa: E402
 from shinken.external_command import ExternalCommandManager  # noqa: E402
 from shinken.macroresolver import MacroResolver  # noqa: E402
+from shinken.notification import Notification  # noqa: E402
 from shinken.objects.config import Config  # noqa: E402
 from shinken.property import UnusedProp, none_object  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, 'doc', 'admin', 'reference')
 
-HEADER = ("<!-- Page générée par doc/tools/gen_reference.py depuis le code : "
-          "ne pas modifier à la main. -->\n\n")
+HEADER = ("<!-- Page générée par doc/tools/gen_reference.py : ne pas la modifier à la main. "
+          "Les textes sont dans doc/tools/reference_texts.py. -->\n")
+
+BACK = "Retour à l'[index de la référence](README.md)."
+
+MINUTES = ("Les durées en minutes sont comptées en unités de `interval_length` secondes "
+           "([shinken.cfg](directives-shinken-cfg.md)) : 60 par défaut.")
 
 TYPE_NAMES = {
     'StringProp': 'texte',
     'ToGuessProp': 'texte',
     'PathProp': 'chemin',
-    'ConfigPathProp': 'chemin',
     'AddrProp': 'adresse',
     'IntegerProp': 'entier',
     'FloatProp': 'décimal',
-    'BoolProp': 'booléen (0/1)',
+    'BoolProp': '0 ou 1',
     'CharProp': 'caractère',
     'ListProp': 'liste',
-    'IntListProp': 'liste d\'entiers',
-    'DictProp': 'dictionnaire',
-    'LogLevelProp': 'niveau de log',
-    'UnusedProp': 'ignorée',
+    'IntListProp': "liste d'entiers",
+    'DictProp': 'liste',
+    'LogLevelProp': 'niveau',
 }
 
-# Object types documented, in the order of the index page, with a title.
-OBJECTS = [
-    ('host', 'Hôte (host)'),
-    ('service', 'Service (service)'),
-    ('contact', 'Contact (contact)'),
-    ('command', 'Commande (command)'),
-    ('timeperiod', 'Période de temps (timeperiod)'),
-    ('hostgroup', "Groupe d'hôtes (hostgroup)"),
-    ('servicegroup', 'Groupe de services (servicegroup)'),
-    ('contactgroup', 'Groupe de contacts (contactgroup)'),
-    ('notificationway', 'Mode de notification (notificationway)'),
-    ('hostdependency', "Dépendance d'hôte (hostdependency)"),
-    ('servicedependency', 'Dépendance de service (servicedependency)'),
-    ('escalation', 'Escalade (escalation)'),
-    ('hostescalation', "Escalade d'hôte (hostescalation)"),
-    ('serviceescalation', 'Escalade de service (serviceescalation)'),
-    ('realm', 'Realm (realm)'),
-    ('module', 'Module (module)'),
-    ('arbiter', 'Daemon arbiter (arbiter)'),
-    ('scheduler', 'Daemon scheduler (scheduler)'),
-    ('poller', 'Daemon poller (poller)'),
-    ('reactionner', 'Daemon reactionner (reactionner)'),
-    ('broker', 'Daemon broker (broker)'),
-    ('receiver', 'Daemon receiver (receiver)'),
-    ('checkmodulation', 'Modulation de check (checkmodulation)'),
-    ('macromodulation', 'Modulation de macros (macromodulation)'),
-    ('resultmodulation', 'Modulation de résultat (resultmodulation)'),
-    ('businessimpactmodulation', "Modulation d'impact métier (businessimpactmodulation)"),
-    ('hostextinfo', "Informations étendues d'hôte (hostextinfo)"),
-    ('serviceextinfo', 'Informations étendues de service (serviceextinfo)'),
-    ('discoveryrule', 'Règle de découverte (discoveryrule)'),
-    ('discoveryrun', 'Exécution de découverte (discoveryrun)'),
-]
-
-# Short French descriptions of the most used directives. Key: directive name,
-# valid for every object type that has it, unless a "type:directive" key is
-# more specific.
-DESCRIPTIONS = {
-    # common
-    'use': "Modèle(s) dont l'objet hérite, séparés par des virgules (le premier est prioritaire).",
-    'name': "Nom du modèle, utilisé par « use » dans les autres objets.",
-    'register': "0 = l'objet est un modèle et n'est pas instancié.",
-    'alias': 'Nom long affiché dans les interfaces.',
-    'notes': 'Texte libre affiché dans les interfaces.',
-    'notes_url': "URL d'une documentation, affichée dans les interfaces.",
-    'action_url': "URL d'action, affichée dans les interfaces.",
-    'icon_image': "Image affichée dans les interfaces.",
-    'icon_set': "Jeu d'icônes pour les interfaces (server, database, network_service, disk…).",
-    'realm': "Realm auquel l'objet appartient (supervision distribuée).",
-    'imported_from': 'Renseigné automatiquement : fichier source de la définition.',
-    # host / service
-    'host_name': "Nom unique de l'hôte (pour un service : hôte(s) auquel il est rattaché).",
-    'address': "Adresse IP ou nom DNS utilisé par les checks ($HOSTADDRESS$).",
-    'address:host': "Adresse IP ou nom DNS utilisé par les checks ($HOSTADDRESS$). Déduite de host_name si absente.",
-    'alias:host': 'Nom long affiché dans les interfaces. Déduit de host_name si absent.',
-    'display_name': "Nom affiché dans les interfaces (par défaut le nom de l'objet).",
-    'parents': "Hôtes parents dans la topologie réseau : si tous sont DOWN, l'hôte devient UNREACHABLE.",
-    'hostgroups': "Groupes d'hôtes dont l'hôte fait partie.",
-    'hostgroup_name': "Groupe(s) d'hôtes auxquels le service est appliqué.",
-    'service_description': "Nom du service, unique pour un hôte. Caractères interdits : voir illegal_object_name_chars.",
-    'servicegroups': 'Groupes de services dont le service fait partie.',
-    'check_command': "Commande de check et ses arguments séparés par « ! » (ex. check_tcp!443).",
-    'check_interval': 'Minutes entre deux checks quand l\'état est stable (OK/UP ou HARD).',
-    'retry_interval': 'Minutes entre deux checks pendant un état SOFT.',
-    'max_check_attempts': 'Nombre de checks en échec consécutifs avant de passer en état HARD.',
-    'check_period': 'Période pendant laquelle les checks actifs sont exécutés.',
-    'active_checks_enabled': 'Exécuter des checks actifs (planifiés par Shinken).',
-    'passive_checks_enabled': 'Accepter les résultats de checks passifs.',
-    'check_freshness': 'Vérifier que des résultats passifs arrivent bien (fraîcheur).',
-    'freshness_threshold': 'Âge maximal (secondes) du dernier résultat avant de déclencher un check actif.',
-    'obsess_over_host': 'Directive Nagios (OCHP), sans effet dans Shinken.',
-    'obsess_over_service': 'Directive Nagios (OCSP), sans effet dans Shinken.',
-    'event_handler': 'Commande lancée à chaque changement d\'état (SOFT et HARD).',
-    'event_handler_enabled': 'Active le gestionnaire d\'événements.',
-    'flap_detection_enabled': 'Active la détection du flapping.',
-    'flap_detection_options': 'États pris en compte pour le flapping (o,d,u pour un hôte ; o,w,c,u pour un service).',
-    'low_flap_threshold': 'Seuil bas (%) de changements d\'état : sous ce seuil, fin du flapping.',
-    'high_flap_threshold': 'Seuil haut (%) de changements d\'état : au-dessus, début du flapping.',
-    'process_perf_data': 'Transmettre les données de performance (perfdata) aux modules.',
-    'retain_status_information': 'Conserver l\'état au redémarrage (nécessite un module de rétention).',
-    'retain_nonstatus_information': 'Conserver commentaires et réglages au redémarrage.',
-    'contacts': 'Contacts notifiés et autorisés à voir l\'objet.',
-    'contact_groups': 'Groupes de contacts notifiés et autorisés à voir l\'objet.',
-    'notification_interval': 'Minutes entre deux rappels de notification (0 = une seule notification).',
-    'first_notification_delay': 'Minutes d\'attente avant la première notification.',
-    'notification_period': 'Période pendant laquelle les notifications sont envoyées.',
-    'notification_options': 'Événements notifiés (hôte : d,u,r,f,s,n ; service : w,u,c,r,f,s,n).',
-    'notifications_enabled': 'Active les notifications.',
-    'stalking_options': 'États pour lesquels toute variation de sortie est journalisée.',
-    'is_volatile': 'Service volatil : chaque résultat en problème déclenche une notification.',
-    'initial_state': 'État supposé avant le premier check (o, d, u pour un hôte ; o, w, c, u pour un service).',
-    'business_impact': 'Importance métier de 0 (faible) à 5 (critique) ; 2 par défaut.',
-    'maintenance_period': 'Période de maintenance récurrente : l\'objet est traité comme en downtime.',
-    'poller_tag': 'Seuls les pollers portant ce tag exécutent les checks de l\'objet.',
-    'reactionner_tag': 'Seuls les reactionners portant ce tag exécutent les notifications et event handlers.',
-    'escalations': 'Escalades (objets escalation) appliquées à l\'objet.',
-    'service_dependencies': 'Services dont dépend ce service, sous la forme hôte,service.',
-    'host_dependency_enabled': 'Le service dépend implicitement de son hôte.',
-    'duplicate_foreach': 'Crée une copie du service pour chaque valeur d\'une macro d\'hôte (ex. _DISKS).',
-    'default_value': 'Valeur par défaut des clés de duplicate_foreach.',
-    'trigger': 'Code de trigger (fonction avancée héritée, non validée en Python 3).',
-    'trigger_name': 'Nom d\'un fichier de trigger (fonction avancée héritée, non validée en Python 3).',
-    'checkmodulations': 'Modulations de check (commande différente selon la période).',
-    'macromodulations': 'Modulations de macros (valeurs différentes selon la période).',
-    'resultmodulations': 'Modulations du code retour (ex. CRITICAL ramené à WARNING la nuit).',
-    'business_impact_modulations': 'Modulations de l\'impact métier selon la période.',
-    'labels': 'Étiquettes utilisables dans les business rules (l:<label>).',
-    'service_overrides': 'Redéfinit une directive d\'un service hérité pour cet hôte (service,directive valeur).',
-    'service_excludes': 'Services hérités à ne pas créer sur cet hôte.',
-    'service_includes': 'Seuls ces services hérités sont créés sur cet hôte.',
-    'business_rule_output_template': 'Modèle de sortie d\'une business rule.',
-    'business_rule_smart_notifications': 'Ne pas notifier une business rule si ses problèmes sont acquittés ou en downtime.',
-    'business_rule_downtime_as_ack': 'Traiter les éléments en downtime comme acquittés dans la business rule.',
-    'time_to_orphanage': 'Secondes après lesquelles un check non revenu est déclaré orphelin.',
-    'custom_views': 'Vues personnalisées (interfaces web).',
-    'snapshot_command': 'Commande de capture lancée lors d\'un problème (fonction avancée).',
-    'snapshot_enabled': 'Active la commande de capture.',
-    'snapshot_period': 'Période pendant laquelle les captures sont autorisées.',
-    'snapshot_criteria': 'États qui déclenchent une capture.',
-    'snapshot_interval': 'Minutes minimales entre deux captures.',
-    # contact
-    'contact_name': 'Identifiant unique du contact ; doit correspondre au login dans Thruk.',
-    'contactgroups': 'Groupes de contacts dont le contact fait partie.',
-    'email': 'Adresse e-mail ($CONTACTEMAIL$).',
-    'pager': 'Numéro de téléphone ou de pager ($CONTACTPAGER$).',
-    'password': 'Mot de passe pour les interfaces qui s\'authentifient auprès de Shinken.',
-    'is_admin': 'Droits d\'administration dans les interfaces qui l\'exploitent.',
-    'can_submit_commands': 'Autorise l\'envoi de commandes (acquittement, downtime…) depuis les interfaces.',
-    'notificationways': 'Modes de notification (objets notificationway) du contact.',
-    'host_notifications_enabled': 'Active les notifications d\'hôte pour ce contact.',
-    'service_notifications_enabled': 'Active les notifications de service pour ce contact.',
-    'host_notification_period': 'Période des notifications d\'hôte.',
-    'service_notification_period': 'Période des notifications de service.',
-    'host_notification_options': 'Événements d\'hôte notifiés (d,u,r,f,s,n).',
-    'service_notification_options': 'Événements de service notifiés (w,u,c,r,f,s,n).',
-    'host_notification_commands': 'Commandes de notification d\'hôte.',
-    'service_notification_commands': 'Commandes de notification de service.',
-    'min_business_impact': 'Impact métier minimal des objets pour lesquels ce contact ou ce mode est notifié.',
-    'notificationway_name': 'Nom unique du mode de notification.',
-    # command
-    'command_name': 'Nom unique de la commande, utilisé dans check_command, event_handler…',
-    'command_line': 'Ligne exécutée ; macros ($HOSTADDRESS$, $ARG1$, $USER1$…) remplacées avant exécution.',
-    'module_type': 'Fait exécuter la commande par un module du poller ou du reactionner au lieu d\'un processus.',
-    'timeout': 'Durée maximale d\'exécution en secondes (-1 = valeur globale).',
-    'enable_environment_macros': 'Exporter les macros en variables d\'environnement pour cette commande.',
-    # timeperiod
-    'timeperiod_name': 'Nom unique de la période.',
-    'exclude': 'Périodes retirées de celle-ci (ex. jours fériés).',
-    'dateranges': 'Plages de dates et d\'heures (lignes « monday 09:00-18:00 », « 2027-03-29 00:00-24:00 »…).',
-    # groups
-    'hostgroup_name:hostgroup': 'Nom unique du groupe.',
-    'servicegroup_name': 'Nom unique du groupe de services.',
-    'contactgroup_name': 'Nom unique du groupe de contacts.',
-    'members': 'Membres du groupe (pour un groupe de services : couples hôte,service).',
-    'hostgroup_members': 'Groupes d\'hôtes inclus dans ce groupe.',
-    'servicegroup_members': 'Groupes de services inclus dans ce groupe.',
-    'contactgroup_members': 'Groupes de contacts inclus dans ce groupe.',
-    # dependencies
-    'dependent_host_name': 'Hôte(s) dépendant(s).',
-    'dependent_hostgroup_name': 'Groupe(s) d\'hôtes dépendant(s).',
-    'dependent_service_description': 'Service(s) dépendant(s).',
-    'execution_failure_criteria': 'États du maître qui suspendent les checks du dépendant (o,d,u,p,n ou o,w,u,c,p,n).',
-    'notification_failure_criteria': 'États du maître qui suspendent les notifications du dépendant.',
-    'dependency_period': 'Période pendant laquelle la dépendance s\'applique.',
-    'inherits_parent': 'Le dépendant hérite aussi des dépendances du maître.',
-    # escalations
-    'escalation_name': 'Nom unique de l\'escalade.',
-    'first_notification': 'Numéro de la première notification concernée.',
-    'last_notification': 'Numéro de la dernière notification concernée (0 = sans fin).',
-    'first_notification_time': 'Minutes de problème à partir desquelles l\'escalade s\'applique.',
-    'last_notification_time': 'Minutes de problème après lesquelles l\'escalade cesse (0 = sans fin).',
-    'escalation_period': 'Période pendant laquelle l\'escalade s\'applique.',
-    'escalation_options': 'États concernés par l\'escalade.',
-    # realm / daemons
-    'realm_name': 'Nom unique du realm.',
-    'realm_members': 'Sous-realms de ce realm.',
-    'default': 'Realm par défaut des objets qui n\'en précisent pas.',
-    'port': 'Port TCP du daemon.',
-    'spare': '1 = daemon de secours, activé si le daemon principal tombe.',
-    'manage_sub_realms': 'Prend aussi en charge les sous-realms.',
-    'manage_arbiters': 'Ce broker reçoit aussi les broks de l\'arbiter.',
-    'modules': 'Modules chargés (noms définis par module_name).',
-    'poller_tags': 'Tags traités par ce poller (« None » = objets sans tag).',
-    'reactionner_tags': 'Tags traités par ce reactionner.',
-    'passive': 'Le daemon ne se connecte pas aux schedulers : c\'est le scheduler qui lui pousse le travail.',
-    'min_workers': 'Nombre minimal de processus d\'exécution (0 = un par processeur).',
-    'max_workers': 'Nombre maximal de processus d\'exécution (0 = un par processeur).',
-    'processes_by_worker': 'Nombre de checks traités en parallèle par processus.',
-    'polling_interval': 'Secondes entre deux demandes de travail au scheduler.',
-    'use_ssl': 'Chiffre les échanges avec ce daemon (nécessite une vraie PKI).',
-    'hard_ssl_name_check': 'Vérifie le nom du certificat présenté.',
-    'weight': 'Poids du scheduler dans la répartition des hôtes.',
-    'skip_initial_broks': 'Ne pas envoyer l\'état initial complet aux brokers.',
-    'satellitemap': 'Adresses à utiliser pour joindre les satellites (NAT).',
-    'check_interval:scheduler': 'Secondes entre deux tests de vie du daemon par l\'arbiter.',
-    'max_check_attempts:scheduler': 'Tests de vie en échec avant de déclarer le daemon mort.',
-    'timeout:scheduler': 'Délai (secondes) d\'un test de vie.',
-    'data_timeout': 'Délai (secondes) des envois de données.',
-    'direct_routing': 'Le receiver envoie directement les commandes au scheduler qui gère l\'hôte.',
-    'accept_passive_unknown_check_results': 'Accepter les résultats passifs d\'hôtes ou services inconnus.',
-    # module
-    'module_name': 'Nom unique du module, référencé par la directive modules des daemons.',
-}
-for _daemon in ('arbiter', 'poller', 'reactionner', 'broker', 'receiver'):
-    for _key in ('check_interval', 'max_check_attempts', 'timeout'):
-        DESCRIPTIONS['%s:%s' % (_key, _daemon)] = DESCRIPTIONS['%s:scheduler' % _key]
-
-# shinken.cfg (Config.properties) descriptions
-CONFIG_DESCRIPTIONS = {
-    'cfg_dir': 'Dossier dont tous les fichiers .cfg sont chargés (récursivement).',
-    'cfg_file': 'Fichier de configuration supplémentaire à charger.',
-    'resource_file': 'Fichier de macros $USERn$ (on préfère cfg_dir=resource.d).',
-    'retention_update_interval': 'Minutes entre deux sauvegardes de l\'état par le module de rétention (0 = seulement à l\'arrêt).',
-    'max_service_check_spread': 'Minutes sur lesquelles sont étalés les premiers checks de services au démarrage.',
-    'max_host_check_spread': 'Minutes sur lesquelles sont étalés les premiers checks d\'hôtes au démarrage.',
-    'service_check_timeout': 'Durée maximale (s) d\'un check de service.',
-    'host_check_timeout': 'Durée maximale (s) d\'un check d\'hôte.',
-    'event_handler_timeout': 'Durée maximale (s) d\'un event handler.',
-    'notification_timeout': 'Durée maximale (s) d\'une commande de notification.',
-    'timeout_exit_status': 'Code retour attribué à un check qui dépasse son délai (2 = CRITICAL).',
-    'flap_history': 'Nombre d\'états mémorisés pour la détection du flapping.',
-    'max_plugins_output_length': 'Taille maximale (octets) de la sortie conservée d\'un plugin.',
-    'enable_problem_impacts_states_change': 'Les éléments impactés par un parent en panne passent en UNREACHABLE/UNKNOWN.',
-    'disable_old_nagios_parameters_whining': '1 = ne plus avertir des paramètres Nagios ignorés.',
-    'use_timezone': 'Fuseau horaire des daemons (ex. Europe/Paris).',
-    'enable_environment_macros': 'Exporter les macros en variables d\'environnement des plugins (coûteux).',
-    'log_initial_states': 'Journaliser l\'état initial de chaque objet au démarrage.',
-    'no_event_handlers_during_downtimes': 'Ne pas lancer d\'event handler pendant un downtime.',
-    'pack_distribution_file': 'Fichier mémorisant la répartition des hôtes entre schedulers.',
-    'command_file': 'Tube nommé des commandes externes (nagios.cmd), créé par le module named-pipe.',
-    'lock_file': 'Fichier PID de l\'arbiter.',
-    'local_log': 'Journal local de l\'arbiter.',
-    'log_level': 'Niveau de journalisation de l\'arbiter.',
-    'modules_dir': 'Répertoire des modules.',
-    'daemon_enabled': '0 = ne pas lancer l\'arbiter.',
-    'use_ssl': 'Chiffrer les échanges de l\'arbiter.',
-    'http_backend': 'Conservé pour compatibilité : le serveur HTTP est toujours Cheroot.',
-    'enable_notifications': 'Interrupteur global des notifications.',
-    'execute_service_checks': 'Interrupteur global des checks actifs de services.',
-    'execute_host_checks': 'Interrupteur global des checks actifs d\'hôtes.',
-    'accept_passive_service_checks': 'Interrupteur global des résultats passifs de services.',
-    'accept_passive_host_checks': 'Interrupteur global des résultats passifs d\'hôtes.',
-    'enable_event_handlers': 'Interrupteur global des event handlers.',
-    'enable_flap_detection': 'Interrupteur global de la détection du flapping.',
-    'check_external_commands': 'Accepter les commandes externes.',
-    'log_external_commands': 'Journaliser les commandes externes reçues.',
-    'log_notifications': 'Journaliser les notifications.',
-    'log_passive_checks': 'Journaliser les résultats passifs.',
-    'low_service_flap_threshold': 'Seuil bas global du flapping des services (%).',
-    'high_service_flap_threshold': 'Seuil haut global du flapping des services (%).',
-    'low_host_flap_threshold': 'Seuil bas global du flapping des hôtes (%).',
-    'high_host_flap_threshold': 'Seuil haut global du flapping des hôtes (%).',
-    'check_service_freshness': 'Interrupteur global de la vérification de fraîcheur des services.',
-    'check_host_freshness': 'Interrupteur global de la vérification de fraîcheur des hôtes.',
-    'service_freshness_check_interval': 'Secondes entre deux vérifications de fraîcheur des services.',
-    'host_freshness_check_interval': 'Secondes entre deux vérifications de fraîcheur des hôtes.',
-    'interval_length': 'Durée en secondes d\'une « unité de temps » des intervalles (60 par défaut).',
-    'illegal_object_name_chars': 'Caractères interdits dans les noms d\'objets.',
-    'illegal_macro_output_chars': 'Caractères retirés des macros de sortie avant usage dans une commande.',
-    'statsd_enabled': 'Envoi des statistiques internes vers StatsD.',
-    'statsd_host': 'Serveur StatsD.',
-    'statsd_port': 'Port UDP StatsD.',
-    'statsd_prefix': 'Préfixe des métriques.',
-    'accept_passive_unknown_check_results': 'Accepter les résultats passifs d\'objets inconnus (crée un brok).',
-    'max_concurrent_checks': 'Ignorée par Shinken (la charge se règle dans les pollers).',
-    'conflict_policy': 'Non prise en charge dans cette version (directive Shinken 2.4.4).',
-}
+# The daemons that have a file in etc/daemons, in the order of the pages
+INI_DAEMONS = [('schedulerd', Shinken), ('pollerd', Poller), ('reactionnerd', Reactionner),
+               ('brokerd', Broker), ('receiverd', Receiver)]
 
 
-def describe(obj_type, prop_name):
-    return (DESCRIPTIONS.get('%s:%s' % (prop_name, obj_type))
-            or DESCRIPTIONS.get(prop_name, ''))
+class ReferenceError(Exception):
+    """A text is missing, or describes something that does not exist."""
 
 
-def fmt_default(prop):
-    if isinstance(prop, UnusedProp):
-        return ''
+def same_names(what, in_code, in_texts):
+    """Refuse a name of the code without a text, and a text without its name."""
+    missing = sorted(set(in_code) - set(in_texts))
+    unknown = sorted(set(in_texts) - set(in_code))
+    if missing:
+        raise ReferenceError('%s: no text in reference_texts.py for %s'
+                             % (what, ', '.join(missing)))
+    if unknown:
+        raise ReferenceError('%s: described in reference_texts.py, but not in the code: %s'
+                             % (what, ', '.join(unknown)))
+
+
+# --------------------------------------------------------------------------- Markdown
+
+def code(value):
+    """Return ``value`` as a code span."""
+    if '`' in value:
+        return '`` %s ``' % value
+    return '`%s`' % value
+
+
+def code_list(names):
+    """Return a code span for each of the names, which are separated by commas."""
+    return ', '.join(code(name) for name in names.split(', '))
+
+
+def table(titles, rows):
+    """Return the lines of a table. Even in a code span, a `|` would start a new cell."""
+    lines = ['| %s |' % ' | '.join(titles), '|%s' % ('---|' * len(titles))]
+    return lines + ['| %s |' % ' | '.join(
+        cell.replace('|', '\\|') or ' ' for cell in row) for row in rows]
+
+
+def page(title, *parts):
+    """Join the parts, a text or a list of lines, with an empty line between them."""
+    blocks = [HEADER, '# %s' % title] + [part if isinstance(part, str) else '\n'.join(part)
+                                         for part in parts if part] + [BACK]
+    return '\n\n'.join(block.strip('\n') for block in blocks) + '\n'
+
+
+# ------------------------------------------------------------------------- directives
+
+def fmt_type(prop):
+    return TYPE_NAMES[prop.__class__.__name__]
+
+
+def fmt_default(prop, absent=None):
+    """Return the default value of a property, or the text that tells what replaces it."""
+    if absent is not None:
+        return absent
     if prop.default is none_object:
         return '**obligatoire**'
     value = prop.default
-    if isinstance(value, bool):
-        return '1' if value else '0'
-    if value is None:
+    if value is None or value == {}:
         return ''
+    if isinstance(value, bool):
+        value = '1' if value else '0'
     if isinstance(value, (list, tuple)):
         value = ','.join(str(v) for v in value)
-    if isinstance(value, dict):
-        return ''
     value = str(value)
-    if value == '':
-        return ''
-    return '`%s`' % value.replace('|', '\\|').replace('`', "'")
+    return code(value) if value else ''
 
 
-def esc(text):
-    return text.replace('|', '\\|')
+def documented(cls):
+    """Return the properties of a class that an administrator can write in a file."""
+    return {name: prop for name, prop in cls.properties.items()
+            if not name.startswith(('_', '$')) and name not in texts.INTERNAL}
 
 
-def prop_rows(obj_type, properties, descriptions=None):
-    rows = []
-    for name in sorted(properties):
+def describe(obj_type, name):
+    return texts.DESCRIPTIONS.get('%s:%s' % (name, obj_type), texts.DESCRIPTIONS.get(name))
+
+
+def object_rows(obj_type, cls):
+    """Return the rows of the directives that are read, then of the ones that are not."""
+    properties = documented(cls)
+    unread = texts.UNREAD.get(obj_type, set())
+    absent = texts.ABSENT.get(obj_type, {})
+    for what, names in (('UNREAD', unread), ('ABSENT', absent)):
+        unknown = sorted(set(names) - set(properties))
+        if unknown:
+            raise ReferenceError('%s of %s: not a directive: %s'
+                                 % (what, obj_type, ', '.join(unknown)))
+    # address0 to address31 are one row
+    more_addresses = [name for name in properties
+                      if obj_type == 'host' and re.match(r'address\d+$', name)]
+    read, not_read = [], []
+    for name in sorted(properties, key=lambda n: (n[0].isdigit(), n)):
         prop = properties[name]
-        if name.startswith('_') or name in ('id',):
+        if name in more_addresses:
+            if name != 'address0':
+                continue
+            name = 'address0 … address31'
+            assert len(more_addresses) == 32
+        if name in unread:
+            note = texts.UNREAD_NOTES.get('%s:%s' % (name, obj_type),
+                                          texts.UNREAD_NOTES.get(name, ''))
+            not_read.append((code(name), note))
             continue
-        type_name = TYPE_NAMES.get(prop.__class__.__name__, prop.__class__.__name__)
-        if descriptions is not None:
-            desc = descriptions.get(name, '')
-        else:
-            desc = describe(obj_type, name)
-        if isinstance(prop, UnusedProp):
-            desc = desc or 'Paramètre Nagios accepté pour compatibilité, sans effet dans Shinken.'
-        rows.append('| `%s` | %s | %s | %s |' % (name, type_name, fmt_default(prop), esc(desc)))
-    return rows
+        text = describe(obj_type, name)
+        if text is None:
+            raise ReferenceError('%s: no text for the directive %s' % (obj_type, name))
+        read.append((code(name), fmt_type(prop), fmt_default(prop, absent.get(name)), text))
+    return read, not_read
 
 
 def page_object(obj_type, title, cls):
-    lines = [HEADER, '# %s\n' % title,
-             "Directives acceptées dans un bloc `define %s { ... }`. "
-             "Une directive absente prend la valeur par défaut indiquée ; "
-             "« obligatoire » signifie qu'aucune valeur par défaut n'est prévue : la définir "
-             "(directement ou par un modèle), sauf si la description indique qu'elle est déduite.\n"
-             % obj_type,
-             "Toute directive commençant par `_` est une macro personnalisée "
-             "(voir [macros](macros.md)).\n" if obj_type in ('host', 'service', 'contact') else '',
-             '| Directive | Type | Défaut | Description |',
-             '|---|---|---|---|']
-    lines += prop_rows(obj_type, cls.properties)
-    lines.append('\nRetour à l\'[index de la référence](README.md).')
-    return '\n'.join(line for line in lines if line != '') + '\n'
+    read, not_read = object_rows(obj_type, cls)
+    intro = ("Directives d'un bloc `define %s { ... }`. La colonne « Défaut » dit ce que vaut "
+             "une directive absente ; vide = rien. « Obligatoire » : sans elle, "
+             "la configuration est refusée. Elle peut venir d'un modèle (`use`)." % obj_type)
+    customs = ("Une directive qui commence par `_` est une macro personnalisée : voir "
+               "[macros](macros.md)." if obj_type in ('host', 'service', 'contact') else '')
+    uses_minutes = any(row[3].startswith('Minutes') for row in read)
+    parts = [intro, texts.NOTES.get(obj_type, ''), MINUTES if uses_minutes else '', customs,
+             table(['Directive', 'Type', 'Défaut', 'Effet'], read)]
+    if not_read:
+        warned = ', '.join(code(name) for name, prop in sorted(documented(cls).items())
+                           if not prop.managed)
+        parts += ['## Directives sans effet',
+                  "Shinken les accepte, mais rien ne les lit." + (
+                      " `shinken-arbiter -v` avertit quand la valeur de %s demande autre chose "
+                      "que ce qui est toujours fait." % warned if warned else ''),
+                  table(['Directive', 'Remarque'], not_read)]
+    return page(title, *parts)
 
 
 def page_config():
-    lines = [HEADER, '# Directives de shinken.cfg\n',
-             "Paramètres globaux acceptés dans `shinken.cfg` (et dans tout fichier chargé "
-             "en dehors d'un bloc `define`). Les directives marquées « ignorée » sont "
-             "des paramètres Nagios acceptés pour compatibilité mais sans effet.\n",
-             '| Directive | Type | Défaut | Description |',
-             '|---|---|---|---|']
-    lines += prop_rows('config', Config.properties, CONFIG_DESCRIPTIONS)
-    lines.append('\nRetour à l\'[index de la référence](README.md).')
-    return '\n'.join(lines) + '\n'
+    properties = documented(Config)
+    dropped = {name for name, prop in properties.items() if isinstance(prop, UnusedProp)}
+    in_files = [row[0] for row in texts.FILE_DIRECTIVES]
+    same_names('shinken.cfg', set(properties) - dropped - set(in_files),
+               set(texts.CONFIG_DESCRIPTIONS) | set(texts.UNREAD_CONFIG)
+               | (set(texts.MISSING_MODULE_CONFIG) - dropped))
+    read = [(code(name), fmt_type(properties[name]),
+             fmt_default(properties[name], texts.CONFIG_ABSENT.get(name)), text)
+            for name, text in sorted(texts.CONFIG_DESCRIPTIONS.items())]
+    files = [(code(name), type_name, text) for name, type_name, text in texts.FILE_DIRECTIVES]
+    missing = [(code(name), code(module)) for name, module
+               in sorted(texts.MISSING_MODULE_CONFIG.items(), key=lambda item: item[::-1])]
+    return page(
+        'Directives de shinken.cfg',
+        "Paramètres globaux, lus par l'arbiter. Il en transmet une partie aux autres daemons. "
+        "Ils s'écrivent `directive=valeur`, hors d'un bloc `define`, dans `shinken.cfg` ou dans "
+        "un fichier qu'il charge. La colonne « Défaut » dit ce que vaut une directive absente ; "
+        "vide = rien. Elle peut différer de la valeur écrite dans le `shinken.cfg` livré.",
+        "Un paramètre inconnu donne l'avertissement « Guessing the property … type ». Une valeur "
+        "invalide fait refuser la configuration.",
+        '## Fichiers à charger',
+        "Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), pas dans "
+        "les fichiers qu'il charge. Un chemin relatif part du dossier de ce fichier. Un fichier "
+        "ou un dossier absent ou illisible fait refuser la configuration.",
+        table(['Directive', 'Type', 'Effet'], files),
+        "Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les commandes : "
+        "voir [macros](macros.md). Les plus connues sont `$USER1$` à `$USER256$`.",
+        '## Directives prises en compte',
+        table(['Directive', 'Type', 'Défaut', 'Effet'], read),
+        '## Directives sans effet',
+        "Shinken les accepte, mais rien ne les lit. `shinken-arbiter -v` les nomme sous "
+        "l'avertissement « The following parameter(s) are not currently managed ».",
+        table(['Directive', 'Remarque'], [(code(name), note) for name, note
+                                          in sorted(texts.UNREAD_CONFIG.items())]),
+        '## Directives qui demandent un module absent',
+        "Chacune ajoute aux brokers, ou aux schedulers pour `state_retention_file`, un module que "
+        "cette version ne contient pas. L'arbiter écrit « The module … is autogenerated », puis "
+        "le daemon « The module type … was not found in modules! ». À retirer, sauf si vous avez "
+        "installé ce module dans `modules_dir`.",
+        table(['Directive', 'Type du module'], missing),
+        '## Paramètres Nagios abandonnés',
+        "Shinken les ignore et écrit « The parameter … is useless and can be removed from the "
+        "configuration », sauf avec `disable_old_nagios_parameters_whining=1`.",
+        ', '.join(code(name) for name in sorted(dropped - set(texts.MISSING_MODULE_CONFIG))) + '.')
 
 
-ARG_NAMES = {
-    'host': '<host_name>',
-    'service': '<host_name>;<service_description>',
-    'host_group': '<hostgroup_name>',
-    'service_group': '<servicegroup_name>',
-    'contact': '<contact_name>',
-    'contact_group': '<contactgroup_name>',
-    'time_period': '<timeperiod_name>',
-    'command': '<command_name>',
-    'author': '<auteur>',
-    'to_int': '<entier>',
-    'to_bool': '<0|1>',
-    None: '<valeur>',
-}
+# --------------------------------------------------------------------- daemons/*.ini
+
+def shipped_ini(name):
+    """Return the options of a file of etc/daemons, with the values that it sets."""
+    parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(';',),
+                                       strict=False)
+    path = os.path.join(ROOT, 'etc', 'daemons', name + '.ini')
+    with open(path, encoding='utf-8') as handle:
+        parser.read_file(handle)
+    return dict(parser['daemon'])
+
+
+def page_ini():
+    own = {'pidfile', 'port', 'local_log'}
+    shipped = {name: shipped_ini(name) for name, _ in INI_DAEMONS}
+    properties = {}
+    for name, cls in INI_DAEMONS:
+        properties.update(cls.properties)
+        if set(cls.properties) != set(Daemon.properties) | own:
+            raise ReferenceError('%s has options of its own' % name)
+    same_names('daemons/*.ini', properties, set(texts.INI_DESCRIPTIONS) | set(texts.UNREAD_INI))
+
+    common, not_read = [], []
+    for name in sorted(properties):
+        if name in own:
+            continue
+        if name in texts.UNREAD_INI:
+            not_read.append((code(name), texts.UNREAD_INI[name]))
+            continue
+        prop = properties[name]
+        default = fmt_default(prop, texts.INI_ABSENT.get(name))
+        # The value written in the files, and the files that have it if there are others
+        files = {}
+        for daemon, ini in shipped.items():
+            if name in ini and code(ini[name].rstrip('/')) != default.replace('/`', '`'):
+                files.setdefault(code(ini[name]), []).append(code(daemon + '.ini'))
+        written = ', '.join(value if len(daemons) == len(shipped)
+                            else '%s (%s)' % (value, ', '.join(daemons))
+                            for value, daemons in files.items())
+        common.append((code(name), fmt_type(prop), default, written,
+                       texts.INI_DESCRIPTIONS[name]))
+    each = [(code(name + '.ini'),) + tuple(
+        fmt_default(cls.properties[option]) for option in ('port', 'pidfile', 'local_log'))
+        for name, cls in INI_DAEMONS]
+    return page(
+        'Options des daemons (daemons/*.ini)',
+        "Chaque daemon, sauf l'arbiter, lit son fichier au démarrage : `schedulerd.ini`, "
+        "`pollerd.ini`, `reactionnerd.ini`, `brokerd.ini`, `receiverd.ini`. Ce fichier règle le "
+        "processus. Le travail du daemon se règle dans sa déclaration, lue par l'arbiter : "
+        "[scheduler](objet-scheduler.md), [poller](objet-poller.md), "
+        "[reactionner](objet-reactionner.md), [broker](objet-broker.md), "
+        "[receiver](objet-receiver.md). Les options de l'arbiter sont dans "
+        "[shinken.cfg](directives-shinken-cfg.md).",
+        "Les options s'écrivent `option=valeur` dans la section `[daemon]`. `%(workdir)s` y "
+        "reprend la valeur d'une autre option. Un commentaire commence par `#` en début de "
+        "ligne, ou par `;`. Une valeur invalide arrête le daemon. Redémarrer le daemon après une "
+        "modification : recharger la configuration ne suffit pas.",
+        '## Options communes',
+        "La colonne « Fichier livré » est remplie quand les fichiers de `etc/daemons/` donnent "
+        "une autre valeur que le défaut.",
+        table(['Option', 'Type', 'Défaut', 'Fichier livré', 'Effet'], common),
+        '## Options dont la valeur change avec le daemon',
+        table(['Option', 'Effet'],
+              [(code(name), texts.INI_DESCRIPTIONS[name]) for name in ('port', 'pidfile',
+                                                                       'local_log')]),
+        table(['Fichier', '`port`', '`pidfile`', '`local_log`'], each),
+        "Un chemin relatif part de `workdir`. Les fichiers livrés donnent des chemins complets : "
+        "`/var/run/shinken` pour le numéro de processus, `/var/log/shinken` pour le journal.",
+        '## Options sans effet',
+        "Le daemon les accepte, mais ne s'en sert pas. Une autre valeur que le défaut donne "
+        "l'avertissement « The parameter … has no effect ».",
+        table(['Option', 'Remarque'], not_read))
+
+
+# --------------------------------------------------------------------------- modules
+
+def page_modules():
+    here = sorted(name for name in os.listdir(os.path.join(ROOT, 'modules'))
+                  if os.path.isfile(os.path.join(ROOT, 'modules', name, 'module.py')))
+    same_names('modules', here, [module['dir'] for module in texts.MODULES]
+               + list(texts.EXAMPLE_MODULES))
+    parts = [
+        "Paramètres des modules livrés. Ils s'écrivent dans le bloc `define module` du module, "
+        "avec `module_name` et `module_type` : voir [module](objet-module.md). Les fichiers sont "
+        "dans `etc/modules/`. L'arbiter les lit et envoie les paramètres au daemon : après une "
+        "modification, redémarrer l'arbiter, puis le daemon qui charge le module.",
+        "Aucun autre module n'est livré. En particulier, `webui`, `syslog`, `simple_log`, "
+        "`graphite` et `nsca` n'existent pas dans cette version."]
+    for module in texts.MODULES:
+        if not os.path.isfile(os.path.join(ROOT, 'etc', 'modules', module['file'])):
+            raise ReferenceError('no file etc/modules/%s' % module['file'])
+        parts += ['## %s' % module['type'].replace('_', '\\_'), module['text'],
+                  "Fichier : `etc/modules/%s`. Chargé par : %s." % (module['file'],
+                                                                    module['daemon'])]
+        if module['params']:
+            parts.append(table(['Paramètre', 'Défaut', 'Effet'], [
+                (code_list(names), default, text) for names, default, text in module['params']]))
+        else:
+            parts.append("Aucun paramètre.")
+    parts += ['## Modules d\'exemple',
+              "Les modules %s servent de modèle aux développeurs : voir "
+              "[écrire un module](../../dev/ecrire-un-module.md). Ne pas les charger en "
+              "production." % ', '.join(code(name) for name in texts.EXAMPLE_MODULES)]
+    return page('Paramètres des modules', *parts)
+
+
+# ------------------------------------------------------------------------- variables
+
+def page_environment():
+    return page(
+        "Variables d'environnement",
+        "Variables lues par les daemons, leurs outils et le conteneur au démarrage. Pour les "
+        "régler dans un déploiement, et pour celles du fichier `.env` (ports, limites), voir "
+        "[configuration du déploiement](../../exploitation/02-configuration.md).",
+        "Une variable à 0 ou 1 accepte aussi `true`, `yes`, `on`, `false`, `no` et `off`. Une "
+        "autre valeur arrête le conteneur.",
+        table(['Variable', 'Lue par', 'Défaut', 'Effet'],
+              [(code(name), reader, default, text)
+               for name, reader, default, text in texts.ENVIRONMENT]))
+
+
+# ----------------------------------------------------------------- external commands
+
+def command_arguments(name):
+    """Return the arguments of a command, from the parameters of its method."""
+    parameters = list(inspect.signature(getattr(ExternalCommandManager, name)).parameters)
+    arguments = [parameter for parameter in parameters if parameter != 'self']
+    try:
+        return ';'.join(texts.ARGUMENTS[argument] for argument in arguments)
+    except KeyError as exp:
+        raise ReferenceError('%s: no text for the argument %s' % (name, exp)) from exp
 
 
 def page_external_commands():
-    lines = [HEADER, '# Commandes externes\n',
-             "Commandes reconnues par Shinken (`shinken/external_command.py`). Elles "
-             "s'envoient sous la forme `[<horodatage>] NOM;arg1;arg2;...` : par Livestatus "
-             "(`COMMAND [...]`), par le tube nommé `nagios.cmd` ou depuis Thruk. Voir "
-             "[checks passifs et commandes externes](../15-checks-passifs-commandes-externes.md).\n",
-             "« Globale » : la commande concerne toute la supervision et est traitée par "
-             "l'arbiter ou envoyée à tous les schedulers.\n",
-             '| Commande | Arguments | Globale |',
-             '|---|---|---|']
-    for name in sorted(ExternalCommandManager.commands):
-        entry = ExternalCommandManager.commands[name]
-        args = ';'.join(ARG_NAMES.get(a, '<%s>' % a) for a in entry['args'])
-        args = args.replace('|', '\\|')
-        lines.append('| `%s` | %s | %s |' % (name, '`%s`' % args if args else '—',
-                                             'oui' if entry.get('global') else ''))
-    lines.append('\nRetour à l\'[index de la référence](README.md).')
-    return '\n'.join(lines) + '\n'
+    commands = ExternalCommandManager.commands
+    unsupported = sorted(name for name, entry in commands.items() if entry.get('unsupported'))
+    without_method = sorted(name for name in commands if name not in unsupported
+                            and not hasattr(ExternalCommandManager, name))
+    if without_method:
+        raise ReferenceError('no method for the commands %s' % ', '.join(without_method))
+    described = {}
+    for _, _, effects in texts.COMMANDS:
+        described.update(effects)
+    same_names('external commands', set(commands) - set(unsupported), described)
 
+    sections = []
+    for title, text, effects in texts.COMMANDS:
+        sections += ['## %s' % title, text, table(['Commande', 'Arguments', 'Effet'], [
+            (code(name), code(command_arguments(name)) if command_arguments(name) else '',
+             effects[name]) for name in effects])]
+    return page(
+        'Commandes externes',
+        "Une commande externe s'écrit `[<horodatage>] COMMANDE;argument;argument`. Elle arrive "
+        "par Livestatus (`COMMAND [...]`), par le tube nommé `nagios.cmd` ou par Thruk : voir "
+        "[checks passifs et commandes externes]"
+        "(../15-checks-passifs-commandes-externes.md).",
+        "Un nom d'hôte, de service ou de groupe s'écrit comme dans la configuration, majuscules "
+        "comprises. Un `;` s'écrit `\\;`, sauf dans le dernier argument.",
+        "Une commande refusée est écrite dans le journal du daemon qui la lit : « Unknown "
+        "external command » (nom inconnu), « Malformed external command » (forme incorrecte), "
+        "ou « is ignored: it has a missing argument, or the name of an unknown object ».",
+        '## Arguments',
+        table(['Argument', 'Valeur'],
+              [(code_list(names), text) for names, text in texts.ARGUMENT_LEGEND]),
+        *sections,
+        '## Commandes Nagios non prises en charge',
+        "Shinken les reconnaît, écrit « is not supported by Shinken, it does nothing » et ne fait "
+        "rien : %s." % ', '.join(code(name) for name in unsupported),
+        "Toute autre commande de Nagios est inconnue de Shinken.")
+
+
+# ---------------------------------------------------------------------------- macros
 
 def page_macros():
-    lines = [HEADER, '# Macros\n',
-             "Les macros `$NOM$` sont remplacées dans les lignes de commande avant "
-             "exécution. Voir [macros](../11-macros.md) pour leur usage.\n",
-             '## Macros sans objet (globales)\n',
-             '| Macro | Source |', '|---|---|']
-    for name in sorted(MacroResolver.macros):
-        lines.append('| `$%s$` | %s |' % (name, MacroResolver.macros[name]))
-    lines += ['',
-              '## Autres macros spéciales\n',
-              '| Macro | Valeur |', '|---|---|',
-              '| `$ARG1$` … `$ARGn$` | Arguments passés à la commande après « ! » dans check_command. |',
-              '| `$USER1$` … `$USERn$`, `$NOM$` | Macros de ressource définies dans `resource.d/*.cfg`. |',
-              '| `$_HOSTNOM$`, `$_SERVICENOM$`, `$_CONTACTNOM$` | Macro personnalisée `_NOM` de l\'hôte, du service ou du contact. |',
-              '| `$HOSTSTATE:hôte$`, `$SERVICESTATE:hôte:service$` | Macro « à la demande » : valeur prise sur un autre objet. |',
-              '']
-    from shinken.objects.config import Config as _C
-    for obj_type, title in (('host', 'hôte'), ('service', 'service'), ('contact', 'contact'),
-                            ('hostgroup', "groupe d'hôtes"), ('servicegroup', 'groupe de services'),
-                            ('contactgroup', 'groupe de contacts')):
-        cls = _C.types_creations[obj_type][0]
-        lines += ['## Macros de %s\n' % title, '| Macro | Directive ou valeur source |', '|---|---|']
-        for name in sorted(cls.macros):
-            lines.append('| `$%s$` | `%s` |' % (name, cls.macros[name]))
-        lines.append('')
-    lines.append('Retour à l\'[index de la référence](README.md).')
-    return '\n'.join(lines) + '\n'
+    # The macros of the lines "$NAME$=value" are read from a property of the same name
+    config_macros = {name for name, source in Config.macros.items()
+                     if not source.startswith('$')}
+    empty = sorted(name for name in config_macros if not Config.macros[name])
+    same_names('global macros', set(MacroResolver.macros) | config_macros - set(empty),
+               texts.GLOBAL_MACROS)
+    same_names('notification macros', Notification.macros, texts.NOTIFICATION_MACROS)
 
+    sections = []
+    for obj_type, title in (('host', "Macros de l'hôte"), ('service', 'Macros du service'),
+                            ('contact', 'Macros du contact'),
+                            ('hostgroup', "Macros d'un groupe d'hôtes"),
+                            ('servicegroup', "Macros d'un groupe de services"),
+                            ('contactgroup', "Macros d'un groupe de contacts"),
+                            ('realm', "Macros d'un realm")):
+        cls = Config.types_creations[obj_type][0]
+        rows = []
+        for name, source in sorted(cls.macros.items()):
+            if source in texts.MACRO_SOURCES:
+                rows.append((code('$%s$' % name), texts.MACRO_SOURCES[source]))
+            elif source in cls.properties:
+                rows.append((code('$%s$' % name), 'Directive %s.' % code(source)))
+            else:
+                raise ReferenceError('%s: no text for the source %s of the macro %s'
+                                     % (obj_type, source, name))
+        sections += ['## %s' % title, table(['Macro', 'Valeur'], rows)]
+
+    def rows_of(described):
+        return [(code('$%s$' % name), text) for name, text in described.items()]
+
+    return page(
+        'Macros',
+        "Shinken remplace une macro `$NOM$` par sa valeur avant de lancer une commande. Voir "
+        "[macros](../11-macros.md) pour l'usage. Une macro inconnue est remplacée par du vide.",
+        "Les caractères de `illegal_macro_output_chars` "
+        "([shinken.cfg](directives-shinken-cfg.md)) sont retirés des macros qui viennent d'un "
+        "plugin ou d'un utilisateur : %s." % ', '.join(
+            code('$%s$' % name) for name in sorted(MacroResolver.output_macros)),
+        '## Macros particulières',
+        table(['Macro', 'Valeur'], [
+            ('`$ARG1$` … `$ARGn$`', "Arguments de la commande, écrits après `!` dans "
+                                    "`check_command`."),
+            ('`$USER1$` … `$USER256$`, `$NOM$`', "Macros de ressource, créées par une ligne "
+                                                 "`$NOM$=valeur` (dossier `resource.d`)."),
+            ('`$_HOSTNOM$`, `$_SERVICENOM$`, `$_CONTACTNOM$`',
+             "Macro personnalisée `_NOM` de l'hôte, du service ou du contact."),
+            ('`$HOSTSTATE:hôte$`, `$SERVICESTATE:hôte:service$`',
+             "Macro d'un autre objet, dont le nom suit le `:`."),
+        ]),
+        '## Macros globales',
+        table(['Macro', 'Valeur'], rows_of(texts.GLOBAL_MACROS)),
+        "Toujours vides, gardées pour les commandes écrites pour Nagios : %s."
+        % ', '.join(code('$%s$' % name) for name in empty),
+        '## Macros de notification',
+        "Elles n'existent que dans une commande de notification.",
+        table(['Macro', 'Valeur'], rows_of(texts.NOTIFICATION_MACROS)),
+        *sections)
+
+
+# ----------------------------------------------------------------------------- pages
 
 def page_index():
     lines = [HEADER, '# Référence de la configuration\n',
-             "Pages générées depuis le code de cette version. Pour comprendre les "
-             "concepts, commencer par le [parcours administrateur](../README.md).\n",
-             '- [Directives de shinken.cfg](directives-shinken-cfg.md)',
-             '- [Macros](macros.md)',
-             '- [Commandes externes](commandes-externes.md)',
-             '- [Glossaire](../../glossaire.md) et [FAQ](../../faq.md)',
+             "Pages générées depuis le code de cette version. Elles disent aussi ce que Shinken "
+             "accepte sans s'en servir. Pour comprendre les notions, commencer par le "
+             "[parcours administrateur](../README.md).\n",
+             "| Où l'écrire | Page |", '|---|---|',
+             "| `shinken.cfg` | [Directives de shinken.cfg](directives-shinken-cfg.md) |",
+             "| `daemons/*.ini` | [Options des daemons](options-daemons-ini.md) |",
+             "| `modules/*.cfg` | [Paramètres des modules](parametres-modules.md) |",
+             "| environnement, `.env` | "
+             "[Variables d'environnement](variables-environnement.md) |",
+             "| lignes de commande des objets `command` | [Macros](macros.md) |",
+             "| Livestatus, `nagios.cmd` | [Commandes externes](commandes-externes.md) |",
              '', '## Objets de configuration\n']
-    for obj_type, title in OBJECTS:
+    for obj_type, title in texts.OBJECTS:
         lines.append('- [%s](objet-%s.md)' % (title, obj_type))
-    lines.append('\nRégénérer ces pages : `python doc/tools/gen_reference.py`.')
+    lines += ['', "Les anciens noms `normal_check_interval`, `retry_check_interval`, `criticity` et "
+              "`min_criticity` sont encore acceptés, à la place de `check_interval`, "
+              "`retry_interval`, `business_impact` et `min_business_impact`. Dans `shinken.cfg`, "
+              "`nagios_user`, `nagios_group` et `modulesdir` valent `shinken_user`, "
+              "`shinken_group` et `modules_dir`."]
+    lines += ['', 'Voir aussi le [glossaire](../../glossaire.md) et la [FAQ](../../faq.md).', '',
+              'Régénérer ces pages après une modification du code : '
+              '`python doc/tools/gen_reference.py`.']
     return '\n'.join(lines) + '\n'
 
 
+def check_texts():
+    """Refuse the texts that describe nothing."""
+    names, typed = set(), set()
+    for obj_type, _ in texts.OBJECTS:
+        cls = Config.types_creations[obj_type][0]
+        names |= set(documented(cls))
+        typed |= {'%s:%s' % (name, obj_type) for name in documented(cls)}
+    names.add('address0 … address31')
+    for what in (texts.DESCRIPTIONS, texts.UNREAD_NOTES):
+        unknown = sorted(name for name in what if name not in (typed if ':' in name else names))
+        if unknown:
+            raise ReferenceError('not a directive: %s' % ', '.join(unknown))
+
+
 def build_pages():
+    """Return the content of each page, by name of file."""
+    check_texts()
     pages = {'README.md': page_index(),
              'directives-shinken-cfg.md': page_config(),
+             'options-daemons-ini.md': page_ini(),
+             'parametres-modules.md': page_modules(),
+             'variables-environnement.md': page_environment(),
              'commandes-externes.md': page_external_commands(),
              'macros.md': page_macros()}
-    for obj_type, title in OBJECTS:
+    for obj_type, title in texts.OBJECTS:
         cls = Config.types_creations[obj_type][0]
         pages['objet-%s.md' % obj_type] = page_object(obj_type, title, cls)
     return pages
@@ -487,9 +545,18 @@ def main():
     parser.add_argument('--check', action='store_true',
                         help='do not write, exit 1 if a generated page differs')
     args = parser.parse_args()
-    os.makedirs(OUT_DIR, exist_ok=True)
-    stale = []
-    for name, content in build_pages().items():
+    try:
+        pages = build_pages()
+    except ReferenceError as exp:
+        print('gen_reference.py: %s' % exp, file=sys.stderr)
+        return 2
+    # A page that this script wrote for an object that is gone
+    stale = sorted(name for name in os.listdir(OUT_DIR)
+                   if name.endswith('.md') and name not in pages)
+    if not args.check:
+        for name in stale:
+            os.remove(os.path.join(OUT_DIR, name))
+    for name, content in pages.items():
         path = os.path.join(OUT_DIR, name)
         current = None
         if os.path.exists(path):
@@ -502,7 +569,8 @@ def main():
             with open(path, 'w', encoding='utf-8') as handle:
                 handle.write(content)
     if args.check and stale:
-        print('Stale reference pages: %s' % ', '.join(stale))
+        print('Stale reference pages: %s. Run python doc/tools/gen_reference.py.'
+              % ', '.join(stale))
         return 1
     return 0
 

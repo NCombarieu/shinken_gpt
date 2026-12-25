@@ -24,7 +24,7 @@
 
 from __future__ import absolute_import
 import time
-from shinken_test import unittest, ShinkenTest, time_hacker
+from shinken_test import unittest, ShinkenTest
 from shinken.macroresolver import MacroResolver
 
 
@@ -161,6 +161,24 @@ class TestBusinesscorrelOutput(ShinkenTest):
         # Performs checks
         self.assertEqual(0, svc_cor.business_rule.get_state())
         self.assertEqual("OK all checks were successful.", svc_cor.output)
+
+    # The outputs of the children are inserted as they are. They are not a
+    # replacement pattern (backslashes) nor a template (macros).
+    def test_bprule_special_characters_in_children_output(self):
+        svc_cor = self.sched.services.find_srv_by_name_and_hostname(
+            "dummy", "formatted_bp_rule_output")
+        svc_cor.business_rule_output_template = "$STATUS$ {$($SERVICEOUTPUT$ $HOSTOUTPUT$)$} <-"
+        svc1 = self.sched.services.find_srv_by_name_and_hostname("test_host_01", "srv1")
+        svc1.last_hard_state_id = 2
+        for output in (r"C:\Data full", r"path \1", r"D:\new \g<0>", "$HOSTNAME$ $5 $$ \\", "it's"):
+            svc1.output = output
+            self.assertEqual("CRITICAL {%s} <-" % output, svc_cor.get_business_rule_output())
+            # And so does the check of the business rule
+            svc_cor.launch_check(time.time(), force=True)
+            c = svc_cor.checks_in_progress.pop()
+            svc_cor.manage_internal_check(self.sched.hosts, self.sched.services, c)
+            self.assertEqual(2, c.exit_status)
+            self.assertEqual("CRITICAL {%s} <-" % output, c.output)
 
 
 if __name__ == '__main__':

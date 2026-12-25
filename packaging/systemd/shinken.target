@@ -1,0 +1,6 @@
+[Unit]
+Description=All the Shinken daemons enabled on this machine
+Documentation=man:shinken(8)
+
+[Install]
+WantedBy=multi-user.target

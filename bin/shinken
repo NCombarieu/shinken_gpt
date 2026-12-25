@@ -31,14 +31,15 @@ Examples::
 
     shinken --init            # create/refresh ~/.shinken.ini
     shinken --list            # list available commands
-    shinken -h search         # help of one command
-    shinken search linux      # run one command
+    shinken -h install        # help of one command
+    shinken desc host         # run one command
     shinken                   # interactive prompt
 """
 
 import argparse
 import configparser
 import importlib.util
+import inspect
 import os
 import shlex
 import signal
@@ -79,13 +80,24 @@ signal.signal(signal.SIGINT, sig_handler)
 CONFIG = {}
 DEFAULT_CFG = os.path.expanduser("~/.shinken.ini")
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# cli/, modules/ and libexec/ of the container image, or else of the deb and rpm packages
+LIB_DIR = next((path for path in ("/usr/local/lib/shinken", "/usr/lib/shinken")
+                if os.path.isdir(os.path.join(path, "cli"))), "/usr/local/lib/shinken")
 # Where the cli/ plugins may live when ~/.shinken.ini does not say otherwise:
-# source checkout first, then the container image layout.
+# source checkout first, then the installed ones.
 CLI_DIR_CANDIDATES = (
     os.path.join(os.path.dirname(_SCRIPT_DIR), "cli"),
-    "/usr/local/lib/shinken/cli",
+    os.path.join(LIB_DIR, "cli"),
     "/var/lib/shinken/cli",
 )
+
+
+# The paths of the commands, when ~/.shinken.ini does not say otherwise
+DEFAULT_PATHS = {
+    "etc": "/etc/shinken", "lib": "/var/lib/shinken", "share": "%(lib)s/share",
+    "packs": "%(etc)s/packs", "modules": os.path.join(LIB_DIR, "modules"),
+    "inventory": "%(lib)s/inventory", "libexec": os.path.join(LIB_DIR, "libexec"),
+}
 
 
 def cprint(text, color=None, end="\n"):
@@ -140,20 +152,9 @@ class CLICommander:
     def __init__(self, config, cfg, opts):
         self.ini_defaults = {
             "paths": {
-                "comment": "# Set the paths according to your setup.",
-                "values": [
-                    ("etc", "/etc/shinken"), ("lib", "/var/lib/shinken"),
-                    ("share", "%(lib)s/share"), ("cli", default_cli_dir()),
-                    ("packs", "%(etc)s/packs"), ("modules", "/usr/local/lib/shinken/modules"),
-                    ("doc", "%(lib)s/doc"), ("inventory", "%(lib)s/inventory"),
-                    ("libexec", "/usr/local/lib/shinken/libexec"),
-                ],
-            },
-            "shinken.io": {
-                "comment": "# Options for the shinken.io package repository. "
-                           "proxy: curl style (http://user:password@server:3128); "
-                           "proxy_socks5: server:1080; api_key: needed to publish.",
-                "values": [("proxy", ""), ("proxy_socks5", ""), ("api_key", "")],
+                "comment": "# Set the paths according to your setup. "
+                           "modules: only used without modules_dir in shinken.cfg.",
+                "values": [*DEFAULT_PATHS.items(), ("cli", default_cli_dir())],
             },
         }
         self.keywords = {}
@@ -275,6 +276,10 @@ class CLICommander:
         cmd_opts = vars(command_parser.parse_args(command_args))
         positional = cmd_opts.pop("args")
         try:
+            inspect.signature(mod["f"]).bind(*positional, **cmd_opts)
+        except TypeError as exp:
+            command_parser.error(exp)
+        try:
             result = mod["f"](*positional, **cmd_opts)
         except OSError as exp:
             logger.error("%s: %s", keyword, exp)
@@ -322,15 +327,10 @@ def write_ini_file(cfg, cli, opts):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="shinken", add_help=False,
-        description="Shinken command line interface (packages, documentation, inventory).",
+        description="Shinken command line interface (local packages, properties of the objects).",
         epilog="Run 'shinken --list' to see the available commands and "
                "'shinken -h <command>' for the help of one command.")
     parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
-    parser.add_argument("--proxy", help="Proxy URI, like http://user:password@proxy-server:3128")
-    parser.add_argument("--proxy_socks5", "--proxy-socks5", dest="proxy_socks5",
-                        help="Socks5 proxy URI, like server:1080")
-    parser.add_argument("-A", "--api-key", dest="api_key",
-                        help="API key used to publish packages on shinken.io")
     parser.add_argument("-l", "--list", action="store_true", dest="do_list",
                         help="List available commands")
     parser.add_argument("--init", action="store_true", dest="do_init",
@@ -354,16 +354,19 @@ def main(custom_args=None):
         logger.setLevel("DEBUG")
 
     cfg = None
-    if os.path.exists(opts.iniconfig):
-        cfg = configparser.ConfigParser()
-        cfg.read(opts.iniconfig, encoding="utf-8")
-        for section in cfg.sections():
-            CONFIG.setdefault(section, {}).update(cfg.items(section))
-    shinken_io = CONFIG.setdefault("shinken.io", {})
-    if opts.api_key:
-        shinken_io["api_key"] = opts.api_key
-    shinken_io["proxy"] = opts.proxy or shinken_io.get("proxy") or None
-    shinken_io["proxy_socks5"] = opts.proxy_socks5 or shinken_io.get("proxy_socks5") or None
+    config = configparser.ConfigParser()
+    config.read_dict({"paths": DEFAULT_PATHS})
+    try:
+        if os.path.exists(opts.iniconfig):
+            cfg = configparser.ConfigParser()
+            for parsed in (cfg, config):
+                with open(opts.iniconfig, encoding="utf-8") as inifile:
+                    parsed.read_file(inifile)
+        for section in config.sections():
+            CONFIG.setdefault(section, {}).update(config.items(section))
+    except (OSError, ValueError, configparser.Error) as exp:
+        logger.error("Cannot read %s: %s", opts.iniconfig, exp)
+        return 2
 
     cli = CLICommander(CONFIG, cfg, opts)
 

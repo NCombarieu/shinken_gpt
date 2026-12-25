@@ -23,8 +23,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 from shinken.action import Action
 from shinken.property import BoolProp, IntegerProp, FloatProp
 from shinken.property import StringProp
@@ -32,11 +30,6 @@ from shinken.property import StringProp
 
 class Check(Action):
     """ ODO: Add some comment about this class for the doc"""
-    # AutoSlots create the __slots__ with properties and
-    # running_properties names
-
-    # FIXME : reenable AutoSlots if possible
-    # __metaclass__ = AutoSlots
 
     my_type = 'check'
 
@@ -65,6 +58,8 @@ class Check(Action):
         'internal':         BoolProp(default=False),
         'module_type':      StringProp(default='fork'),
         'worker':           StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':        IntegerProp(default=0),
         'from_trigger':     BoolProp(default=False),
         'check_variant':    StringProp(default='state'),
         'priority':         IntegerProp(default=100),
@@ -88,7 +83,6 @@ class Check(Action):
         self.output = ''
         self.long_output = ''
         self.ref = ref
-        # self.ref_type = ref_type
         self.t_to_go = t_to_go
         self.depend_on = []
         if dep_check is None:
@@ -107,11 +101,10 @@ class Check(Action):
         self.env = env
         # we keep the reference of the poller that will take us
         self.worker = 'none'
-        # If it's a business rule, manage it as a special check
-        if ref and ref.got_business_rule or command.startswith('_internal'):
-            self.internal = True
-        else:
-            self.internal = False
+        # The scheduler manages these ones itself. The object of a business rule can also have
+        # a real command: a maintenance check, a check modulation, CHANGE_HOST_CHECK_COMMAND...
+        self.internal = command.startswith('_internal') or bool(
+            ref and ref.got_business_rule and command.startswith('bp_'))
         self.from_trigger = from_trigger
         self.dependency_check = dependency_check
         self.check_variant = check_variant
@@ -124,7 +117,8 @@ class Check(Action):
         """
 
         # We create a dummy check with nothing in it, just defaults values
-        return self.copy_shell__(Check('', '', '', '', '', id=self.id))
+        return self.copy_shell__(Check('', '', '', '', '', id=self.id,
+                                       check_variant=self.check_variant))
 
     def get_return_from(self, c):
         self.exit_status = c.exit_status

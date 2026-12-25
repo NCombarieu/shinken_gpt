@@ -22,9 +22,11 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import copy
+
 from .item import Item, Items
 
-from shinken.util import strip_and_uniq
+from shinken.util import strip_and_uniq, uniq
 from shinken.property import BoolProp, IntegerProp, StringProp, ListProp
 from shinken.log import logger, naglog_result
 
@@ -52,10 +54,12 @@ class Contact(Item):
         'contact_name':     StringProp(fill_brok=['full_status']),
         'alias':            StringProp(default='none', fill_brok=['full_status']),
         'contactgroups':    ListProp(default=[], fill_brok=['full_status']),
-        'host_notifications_enabled': BoolProp(default=True, fill_brok=['full_status']),
-        'service_notifications_enabled': BoolProp(default=True, fill_brok=['full_status']),
-        'host_notification_period': StringProp(fill_brok=['full_status']),
-        'service_notification_period': StringProp(fill_brok=['full_status']),
+        'host_notifications_enabled':
+            BoolProp(default=True, fill_brok=['full_status'], retention=True),
+        'service_notifications_enabled':
+            BoolProp(default=True, fill_brok=['full_status'], retention=True),
+        'host_notification_period': StringProp(fill_brok=['full_status'], retention=True),
+        'service_notification_period': StringProp(fill_brok=['full_status'], retention=True),
         'host_notification_options': ListProp(default=[''], fill_brok=['full_status'],
                                               split_on_coma=True),
         'service_notification_options': ListProp(default=[''], fill_brok=['full_status'],
@@ -75,7 +79,9 @@ class Contact(Item):
         'can_submit_commands': BoolProp(default=False, fill_brok=['full_status']),
         'is_admin':         BoolProp(default=False, fill_brok=['full_status']),
         'expert':           BoolProp(default=False, fill_brok=['full_status']),
-        'retain_status_information': BoolProp(default=True, fill_brok=['full_status']),
+        'retain_status_information': BoolProp(
+            default=True, fill_brok=['full_status'], managed=False,
+            help='the retention always keeps the settings of a contact'),
         'notificationways': ListProp(default=[], fill_brok=['full_status']),
         'password':        StringProp(default='NOPASSWORDSET', fill_brok=['full_status']),
     })
@@ -83,7 +89,12 @@ class Contact(Item):
     running_properties = Item.running_properties.copy()
     running_properties.update({
         'modified_attributes': IntegerProp(default=0, fill_brok=['full_status'], retention=True),
+        'modified_host_attributes':
+            IntegerProp(default=0, fill_brok=['full_status'], retention=True),
+        'modified_service_attributes':
+            IntegerProp(default=0, fill_brok=['full_status'], retention=True),
         'downtimes': StringProp(default=[], fill_brok=['full_status'], retention=True),
+        'customs': StringProp(default={}, fill_brok=['full_status']),
     })
 
     # This tab is used to transform old parameters name into new ones
@@ -114,6 +125,13 @@ class Contact(Item):
             return self.contact_name
         except AttributeError:
             return 'UnnamedContact'
+
+    # The name of only one contactgroup, see get_groupnames() for all of them
+    def get_groupname(self):
+        return self.contactgroups[0] if self.contactgroups else ''
+
+    def get_groupnames(self):
+        return ','.join(self.contactgroups)
 
     # Search for notification_options with state and if t is
     # in service_notification_period
@@ -160,17 +178,31 @@ class Contact(Item):
     # Call to get our commands to launch a Notification
     def get_notification_commands(self, type):
         r = []
-        # service_notification_commands for service
-        notif_commands_prop = type + '_notification_commands'
         for nw in self.notificationways:
-            r.extend(getattr(nw, notif_commands_prop))
+            r.extend(nw.get_notification_commands(type))
         return r
+
+    def set_notification_period(self, prop, timeperiod):
+        """Change the ``prop`` notification period of the contact and of its notification ways."""
+        # The contact itself only has the name of the period, for the broks
+        setattr(self, prop, timeperiod.get_name())
+        # A notification way can be shared: give to this contact its own ones
+        self.notificationways = [copy.copy(nw) for nw in self.notificationways]
+        for nw in self.notificationways:
+            setattr(nw, prop, timeperiod)
 
     # Check is required prop are set:
     # contacts OR contactgroups is need
     def is_correct(self):
         state = True
         cls = self.__class__
+
+        # Raised all previously saw errors, like an unknown notificationway
+        for err in self.configuration_warnings:
+            logger.warning("[contact::%s] %s", self.get_name(), err)
+        for err in self.configuration_errors:
+            logger.error("[contact::%s] %s", self.get_name(), err)
+            state = False
 
         # All of the above are checks in the notificationways part
         for prop, entry in cls.properties.items():
@@ -196,6 +228,13 @@ class Contact(Item):
         else:
             if hasattr(self, 'alias'):  # take the alias if we miss the contact_name
                 self.contact_name = self.alias
+
+        # Set display_name if need
+        if getattr(self, 'display_name', '') == '':
+            self.display_name = self.get_name()
+        # Thruk writes the alias as the author of the commands
+        if getattr(self, 'alias', 'none') in ('', 'none'):
+            self.alias = self.get_name()
 
         return state
 
@@ -226,10 +265,6 @@ class Contacts(Items):
     inner_class = Contact
 
     def linkify(self, timeperiods, commands, notificationways):
-        # self.linkify_with_timeperiods(timeperiods, 'service_notification_period')
-        # self.linkify_with_timeperiods(timeperiods, 'host_notification_period')
-        # self.linkify_command_list_with_commands(commands, 'service_notification_commands')
-        # self.linkify_command_list_with_commands(commands, 'host_notification_commands')
         self.linkify_with_notificationways(notificationways)
 
     # We've got a notificationways property with , separated contacts names
@@ -248,7 +283,7 @@ class Contacts(Items):
                           (i.__class__.my_type, i.get_name(), nw_name)
                     i.configuration_errors.append(err)
             # Get the list, but first make elements uniq
-            i.notificationways = list(set(new_notificationways))
+            i.notificationways = uniq(new_notificationways)
 
     def late_linkify_c_by_commands(self, commands):
         for i in self:
@@ -271,8 +306,8 @@ class Contacts(Items):
         for c in self:
             if not (hasattr(c, 'contact_name') and hasattr(c, 'contactgroups')):
                 continue
-            for cg in c.contactgroups:
-                contactgroups.add_member(c.contact_name, cg.strip())
+            for cg in strip_and_uniq(c.contactgroups):
+                contactgroups.add_member(c.contact_name, cg, self.get_source(c))
 
         # Now create a notification way with the simple parameter of the
         # contacts
@@ -288,7 +323,6 @@ class Contacts(Items):
                     setattr(c, p, c.properties[p].default)
 
             if need_notificationway:
-                # print "Create notif way with", params
                 cname = getattr(c, 'contact_name', getattr(c, 'alias', ''))
                 nw_name = cname + '_inner_notificationway'
                 notificationways.new_inner_member(nw_name, params)

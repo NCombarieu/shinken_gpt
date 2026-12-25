@@ -21,49 +21,35 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-import os
-from http.server import SimpleHTTPRequestHandler
-from socketserver import TCPServer
+import sys
 
 from shinken.log import logger
-from shinken.objects import Host
-
-# Will be populated by the shinken CLI command
-CONFIG = None
 
 
-def serve(port):
-    port = int(port)
-    logger.info("Serving documentation at port %s", port)
-    doc_dir = CONFIG['paths']['doc']
-    html_dir = os.path.join(doc_dir, 'build', 'html')
-    os.chdir(html_dir)
-    try:
-        with TCPServer(("", port), SimpleHTTPRequestHandler) as httpd:
-            httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    except Exception as exp:
-        logger.error(exp)
+def do_desc(*types, cls='host'):
+    # It loads a lot of code, that the other commands do not need
+    from shinken.objects.config import Config
 
-
-def do_desc(cls='host'):
-    del cls
-    properties = Host.properties
-    for name in sorted(properties):
-        prop = properties[name]
-        if prop.has_default:
-            print(name, '(%s)' % prop.default)
-        else:
-            print(name)
+    known = {name: values[0] for name, values in Config.types_creations.items()}
+    known.update({values[2]: values[0] for values in Config.types_creations.values()})
+    for name in types or [cls]:
+        if name not in known:
+            logger.error("Unknown type %s, choose one of: %s", name,
+                         ', '.join(sorted(Config.types_creations)))
+            sys.exit(2)
+        if len(types) > 1:
+            print("%s:" % name)
+        for prop, entry in sorted(known[name].properties.items()):
+            print(prop, '(required)' if entry.required else '(%s)' % entry.default)
 
 
 exports = {
     do_desc: {
         'keywords': ['desc'],
         'args': [
-            {'name': '--cls', 'default': 'host', 'description': 'Object type to describe'},
+            {'name': 'types', 'description': 'Types of object: host, service, contact...'},
+            {'name': '--cls', 'default': 'host', 'description': 'The same, for one type'},
         ],
-        'description': 'List this object type properties'
+        'description': 'List the properties of a type of object, with their default values'
     },
 }

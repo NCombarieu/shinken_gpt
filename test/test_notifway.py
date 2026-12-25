@@ -49,13 +49,17 @@ class TestConfig(ShinkenTest):
 
         email_in_day = self.sched.notificationways.find_by_name('email_in_day')
         self.assertIn(email_in_day, contact.notificationways)
-        email_s_cmd = email_in_day.service_notification_commands.pop()
-        email_h_cmd = email_in_day.host_notification_commands.pop()
+        self.assertEqual(['notify-service'],
+                         [c.get_name() for c in email_in_day.service_notification_commands])
+        self.assertEqual(['notify-host'],
+                         [c.get_name() for c in email_in_day.host_notification_commands])
 
         sms_the_night = self.sched.notificationways.find_by_name('sms_the_night')
         self.assertIn(sms_the_night, contact.notificationways)
-        sms_s_cmd = sms_the_night.service_notification_commands.pop()
-        sms_h_cmd = sms_the_night.host_notification_commands.pop()
+        self.assertEqual(['notify-service-sms'],
+                         [c.get_name() for c in sms_the_night.service_notification_commands])
+        self.assertEqual(['notify-host-sms'],
+                         [c.get_name() for c in sms_the_night.host_notification_commands])
 
         # And check the criticity values
         self.assertEqual(0, email_in_day.min_business_impact)
@@ -106,6 +110,24 @@ class TestConfig(ShinkenTest):
         # We take the EMAIL test because SMS got the night ony, so we take a very low value for criticity here
         self.assertEqual(False, email_in_day.want_service_notification(now, 'WARNING', 'PROBLEM', -1) )
 
+        # Test the heritage for notification ways
+        host_template = self.sched.hosts.find_by_name("test_host_contact_template")
+        commands_contact_template_1 = host_template.contacts[0].get_notification_commands('host')
+        commands_contact_template_2 = host_template.contacts[1].get_notification_commands('host')
+
+        resp = sorted([sorted([command.get_name() for command in commands_contact_template_1]),
+                       sorted([command.get_name() for command in commands_contact_template_2])])
+
+        self.assertEqual([['notify-host', 'notify-host-work'], ['notify-host-sms', 'notify-host-work']], resp)
+
+        commands_contact_template_1 = host_template.contacts[0].get_notification_commands('service')
+        commands_contact_template_2 = host_template.contacts[1].get_notification_commands('service')
+
+        resp = sorted([sorted([command.get_name() for command in commands_contact_template_1]),
+                       sorted([command.get_name() for command in commands_contact_template_2])])
+
+        self.assertEqual([['notify-service', 'notify-service-work'], ['notify-service-sms', 'notify-service-work']],
+                         resp)
 
 
 if __name__ == '__main__':

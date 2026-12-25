@@ -1,225 +1,255 @@
-<!-- Page générée par doc/tools/gen_reference.py depuis le code : ne pas modifier à la main. -->
-
+<!-- Page générée par doc/tools/gen_reference.py : ne pas la modifier à la main. Les textes sont dans doc/tools/reference_texts.py. -->
 
 # Macros
 
-Les macros `$NOM$` sont remplacées dans les lignes de commande avant exécution. Voir [macros](../11-macros.md) pour leur usage.
+Shinken remplace une macro `$NOM$` par sa valeur avant de lancer une commande. Voir [macros](../11-macros.md) pour l'usage. Une macro inconnue est remplacée par du vide.
 
-## Macros sans objet (globales)
+Les caractères de `illegal_macro_output_chars` ([shinken.cfg](directives-shinken-cfg.md)) sont retirés des macros qui viennent d'un plugin ou d'un utilisateur : `$HOSTACKAUTHOR$`, `$HOSTACKAUTHORALIAS$`, `$HOSTACKAUTHORNAME$`, `$HOSTACKCOMMENT$`, `$HOSTOUTPUT$`, `$HOSTPERFDATA$`, `$LASTHOSTPERFDATA$`, `$LASTSERVICEPERFDATA$`, `$LONGHOSTOUTPUT$`, `$LONGSERVICEOUTPUT$`, `$NOTIFICATIONAUTHOR$`, `$NOTIFICATIONAUTHORALIAS$`, `$NOTIFICATIONAUTHORNAME$`, `$NOTIFICATIONCOMMENT$`, `$SERVICEACKAUTHOR$`, `$SERVICEACKAUTHORALIAS$`, `$SERVICEACKAUTHORNAME$`, `$SERVICEACKCOMMENT$`, `$SERVICEOUTPUT$`, `$SERVICEPERFDATA$`.
 
-| Macro | Source |
-|---|---|
-| `$DATE$` | _get_date |
-| `$EVENTSTARTTIME$` | _get_events_start_time |
-| `$LONGDATETIME$` | _get_long_date_time |
-| `$PROCESSSTARTTIME$` | _get_process_start_time |
-| `$SHORTDATETIME$` | _get_short_date_time |
-| `$TIME$` | _get_time |
-| `$TIMET$` | _get_timet |
-| `$TOTALHOSTPROBLEMS$` | _get_total_host_problems |
-| `$TOTALHOSTPROBLEMSUNHANDLED$` | _get_total_host_problems_unhandled |
-| `$TOTALHOSTSDOWN$` | _get_total_hosts_down |
-| `$TOTALHOSTSDOWNUNHANDLED$` | _get_total_hosts_unhandled |
-| `$TOTALHOSTSUNREACHABLE$` | _get_total_hosts_unreachable |
-| `$TOTALHOSTSUNREACHABLEUNHANDLED$` | _get_total_hosts_unreachable_unhandled |
-| `$TOTALHOSTSUP$` | _get_total_hosts_up |
-| `$TOTALSERVICEPROBLEMS$` | _get_total_service_problems |
-| `$TOTALSERVICEPROBLEMSUNHANDLED$` | _get_total_service_problems_unhandled |
-| `$TOTALSERVICESCRITICAL$` | _get_total_services_critical |
-| `$TOTALSERVICESCRITICALUNHANDLED$` | _get_total_services_critical_unhandled |
-| `$TOTALSERVICESOK$` | _get_total_service_ok |
-| `$TOTALSERVICESUNKNOWN$` | _get_total_services_unknown |
-| `$TOTALSERVICESUNKNOWNUNHANDLED$` | _get_total_services_unknown_unhandled |
-| `$TOTALSERVICESWARNING$` | _get_total_services_warning |
-| `$TOTALSERVICESWARNINGUNHANDLED$` | _get_total_services_warning_unhandled |
-
-## Autres macros spéciales
+## Macros particulières
 
 | Macro | Valeur |
 |---|---|
-| `$ARG1$` … `$ARGn$` | Arguments passés à la commande après « ! » dans check_command. |
-| `$USER1$` … `$USERn$`, `$NOM$` | Macros de ressource définies dans `resource.d/*.cfg`. |
+| `$ARG1$` … `$ARGn$` | Arguments de la commande, écrits après `!` dans `check_command`. |
+| `$USER1$` … `$USER256$`, `$NOM$` | Macros de ressource, créées par une ligne `$NOM$=valeur` (dossier `resource.d`). |
 | `$_HOSTNOM$`, `$_SERVICENOM$`, `$_CONTACTNOM$` | Macro personnalisée `_NOM` de l'hôte, du service ou du contact. |
-| `$HOSTSTATE:hôte$`, `$SERVICESTATE:hôte:service$` | Macro « à la demande » : valeur prise sur un autre objet. |
+| `$HOSTSTATE:hôte$`, `$SERVICESTATE:hôte:service$` | Macro d'un autre objet, dont le nom suit le `:`. |
 
-## Macros de hôte
+## Macros globales
 
-| Macro | Directive ou valeur source |
+| Macro | Valeur |
 |---|---|
-| `$FULLNAME$` | `get_full_name` |
-| `$HOSTACKAUTHOR$` | `get_ack_author_name` |
-| `$HOSTACKAUTHORALIAS$` | `get_ack_author_name` |
-| `$HOSTACKAUTHORNAME$` | `get_ack_author_name` |
-| `$HOSTACKCOMMENT$` | `get_ack_comment` |
-| `$HOSTACTIONURL$` | `action_url` |
-| `$HOSTADDRESS$` | `address` |
-| `$HOSTADDRESS0$` | `address0` |
-| `$HOSTADDRESS1$` | `address1` |
-| `$HOSTADDRESS10$` | `address10` |
-| `$HOSTADDRESS11$` | `address11` |
-| `$HOSTADDRESS12$` | `address12` |
-| `$HOSTADDRESS13$` | `address13` |
-| `$HOSTADDRESS14$` | `address14` |
-| `$HOSTADDRESS15$` | `address15` |
-| `$HOSTADDRESS16$` | `address16` |
-| `$HOSTADDRESS17$` | `address17` |
-| `$HOSTADDRESS18$` | `address18` |
-| `$HOSTADDRESS19$` | `address19` |
-| `$HOSTADDRESS2$` | `address2` |
-| `$HOSTADDRESS20$` | `address20` |
-| `$HOSTADDRESS21$` | `address21` |
-| `$HOSTADDRESS22$` | `address22` |
-| `$HOSTADDRESS23$` | `address23` |
-| `$HOSTADDRESS24$` | `address24` |
-| `$HOSTADDRESS25$` | `address25` |
-| `$HOSTADDRESS26$` | `address26` |
-| `$HOSTADDRESS27$` | `address27` |
-| `$HOSTADDRESS28$` | `address28` |
-| `$HOSTADDRESS29$` | `address29` |
-| `$HOSTADDRESS3$` | `address3` |
-| `$HOSTADDRESS30$` | `address30` |
-| `$HOSTADDRESS31$` | `address31` |
-| `$HOSTADDRESS4$` | `address4` |
-| `$HOSTADDRESS5$` | `address5` |
-| `$HOSTADDRESS6$` | `address6` |
-| `$HOSTADDRESS7$` | `address7` |
-| `$HOSTADDRESS8$` | `address8` |
-| `$HOSTADDRESS9$` | `address9` |
-| `$HOSTALIAS$` | `alias` |
-| `$HOSTATTEMPT$` | `attempt` |
-| `$HOSTBUSINESSIMPACT$` | `business_impact` |
-| `$HOSTCHECKCOMMAND$` | `get_check_command` |
-| `$HOSTDISPLAYNAME$` | `display_name` |
-| `$HOSTDOWNTIME$` | `get_downtime` |
-| `$HOSTDURATION$` | `get_duration` |
-| `$HOSTDURATIONSEC$` | `get_duration_sec` |
-| `$HOSTEVENTID$` | `current_event_id` |
-| `$HOSTEXECUTIONTIME$` | `execution_time` |
-| `$HOSTGROUPNAME$` | `get_groupname` |
-| `$HOSTGROUPNAMES$` | `get_groupnames` |
-| `$HOSTLATENCY$` | `latency` |
-| `$HOSTNAME$` | `host_name` |
-| `$HOSTNOTES$` | `notes` |
-| `$HOSTNOTESURL$` | `notes_url` |
-| `$HOSTOUTPUT$` | `output` |
-| `$HOSTPERCENTCHANGE$` | `percent_state_change` |
-| `$HOSTPERFDATA$` | `perf_data` |
-| `$HOSTPROBLEMID$` | `current_problem_id` |
-| `$HOSTREALM$` | `get_realm` |
-| `$HOSTSTATE$` | `state` |
-| `$HOSTSTATEID$` | `state_id` |
-| `$HOSTSTATETYPE$` | `state_type` |
-| `$LASTHOSTCHECK$` | `last_chk` |
-| `$LASTHOSTDOWN$` | `last_time_down` |
-| `$LASTHOSTEVENTID$` | `last_event_id` |
-| `$LASTHOSTPERFDATA$` | `last_perf_data` |
-| `$LASTHOSTPROBLEMID$` | `last_problem_id` |
-| `$LASTHOSTSTATE$` | `last_state` |
-| `$LASTHOSTSTATECHANGE$` | `last_state_change` |
-| `$LASTHOSTSTATEID$` | `last_state_id` |
-| `$LASTHOSTUNREACHABLE$` | `last_time_unreachable` |
-| `$LASTHOSTUP$` | `last_time_up` |
-| `$LONGHOSTOUTPUT$` | `long_output` |
-| `$MAXHOSTATTEMPTS$` | `max_check_attempts` |
-| `$SHORTSTATUS$` | `get_short_status` |
-| `$STATUS$` | `get_status` |
-| `$TOTALHOSTSERVICES$` | `get_total_services` |
-| `$TOTALHOSTSERVICESCRITICAL$` | `get_total_services_critical` |
-| `$TOTALHOSTSERVICESOK$` | `get_total_services_ok` |
-| `$TOTALHOSTSERVICESUNKNOWN$` | `get_total_services_unknown` |
-| `$TOTALHOSTSERVICESWARNING$` | `get_total_services_warning` |
+| `$LONGDATETIME$` | Date et heure : `Mon 04 Jan 14:05:09 CET 2027`. |
+| `$SHORTDATETIME$` | Date et heure : `04-01-2027 14:05:09`. |
+| `$DATE$` | Date : `04-01-2027`. |
+| `$TIME$` | Heure : `14:05:09`. |
+| `$TIMET$` | Horodatage Unix, en secondes. |
+| `$PROCESSSTARTTIME$` | Heure où le scheduler a chargé sa configuration (démarrage ou rechargement), en horodatage Unix. |
+| `$EVENTSTARTTIME$` | Identique à `$PROCESSSTARTTIME$`. |
+| `$TOTALHOSTSUP$` | Nombre d'hôtes UP. |
+| `$TOTALHOSTSDOWN$` | Nombre d'hôtes DOWN. |
+| `$TOTALHOSTSUNREACHABLE$` | Nombre d'hôtes UNREACHABLE. |
+| `$TOTALHOSTSDOWNUNHANDLED$` | Nombre d'hôtes DOWN, ni acquittés, ni en downtime. |
+| `$TOTALHOSTSUNREACHABLEUNHANDLED$` | Nombre d'hôtes UNREACHABLE, ni acquittés, ni en downtime. |
+| `$TOTALHOSTPROBLEMS$` | Nombre de problèmes d'hôtes. |
+| `$TOTALHOSTPROBLEMSUNHANDLED$` | Nombre de problèmes d'hôtes, ni acquittés, ni en downtime. |
+| `$TOTALSERVICESOK$` | Nombre de services OK. |
+| `$TOTALSERVICESWARNING$` | Nombre de services WARNING. |
+| `$TOTALSERVICESCRITICAL$` | Nombre de services CRITICAL. |
+| `$TOTALSERVICESUNKNOWN$` | Nombre de services UNKNOWN. |
+| `$TOTALSERVICESWARNINGUNHANDLED$` | Nombre de services WARNING, ni acquittés, ni en downtime. |
+| `$TOTALSERVICESCRITICALUNHANDLED$` | Nombre de services CRITICAL, ni acquittés, ni en downtime. |
+| `$TOTALSERVICESUNKNOWNUNHANDLED$` | Nombre de services UNKNOWN, ni acquittés, ni en downtime. |
+| `$TOTALSERVICEPROBLEMS$` | Nombre de problèmes de services. |
+| `$TOTALSERVICEPROBLEMSUNHANDLED$` | Nombre de problèmes de services, ni acquittés, ni en downtime. |
+| `$PREFIX$` | Directive `prefix` de shinken.cfg. |
+| `$COMMANDFILE$` | Directive `command_file` de shinken.cfg. |
 
-## Macros de service
+Toujours vides, gardées pour les commandes écrites pour Nagios : `$ADMINEMAIL$`, `$ADMINPAGER$`, `$COMMENTDATAFILE$`, `$DOWNTIMEDATAFILE$`, `$HOSTPERFDATAFILE$`, `$LOGFILE$`, `$MAINCONFIGFILE$`, `$OBJECTCACHEFILE$`, `$RESOURCEFILE$`, `$RETENTIONDATAFILE$`, `$SERVICEPERFDATAFILE$`, `$STATUSDATAFILE$`, `$TEMPFILE$`, `$TEMPPATH$`.
 
-| Macro | Directive ou valeur source |
+## Macros de notification
+
+Elles n'existent que dans une commande de notification.
+
+| Macro | Valeur |
 |---|---|
-| `$FULLNAME$` | `get_full_name` |
-| `$LASTSERVICECHECK$` | `last_chk` |
-| `$LASTSERVICECRITICAL$` | `last_time_critical` |
-| `$LASTSERVICEEVENTID$` | `last_event_id` |
-| `$LASTSERVICEOK$` | `last_time_ok` |
-| `$LASTSERVICEPERFDATA$` | `last_perf_data` |
-| `$LASTSERVICEPROBLEMID$` | `last_problem_id` |
-| `$LASTSERVICESTATE$` | `last_state` |
-| `$LASTSERVICESTATECHANGE$` | `last_state_change` |
-| `$LASTSERVICESTATEID$` | `last_state_id` |
-| `$LASTSERVICEUNKNOWN$` | `last_time_unknown` |
-| `$LASTSERVICEWARNING$` | `last_time_warning` |
-| `$LONGSERVICEOUTPUT$` | `long_output` |
-| `$MAXSERVICEATTEMPTS$` | `max_check_attempts` |
-| `$SERVICEACKAUTHOR$` | `get_ack_author_name` |
-| `$SERVICEACKAUTHORALIAS$` | `get_ack_author_name` |
-| `$SERVICEACKAUTHORNAME$` | `get_ack_author_name` |
-| `$SERVICEACKCOMMENT$` | `get_ack_comment` |
-| `$SERVICEACTIONURL$` | `action_url` |
-| `$SERVICEATTEMPT$` | `attempt` |
-| `$SERVICEBUSINESSIMPACT$` | `business_impact` |
-| `$SERVICECHECKCOMMAND$` | `get_check_command` |
-| `$SERVICEDESC$` | `service_description` |
-| `$SERVICEDISPLAYNAME$` | `display_name` |
-| `$SERVICEDOWNTIME$` | `get_downtime` |
-| `$SERVICEDURATION$` | `get_duration` |
-| `$SERVICEDURATIONSEC$` | `get_duration_sec` |
-| `$SERVICEEVENTID$` | `current_event_id` |
-| `$SERVICEEXECUTIONTIME$` | `execution_time` |
-| `$SERVICEGROUPNAME$` | `get_groupname` |
-| `$SERVICEGROUPNAMES$` | `get_groupnames` |
-| `$SERVICEISVOLATILE$` | `is_volatile` |
-| `$SERVICELATENCY$` | `latency` |
-| `$SERVICENOTES$` | `notes` |
-| `$SERVICENOTESURL$` | `notes_url` |
-| `$SERVICEOUTPUT$` | `output` |
-| `$SERVICEPERCENTCHANGE$` | `percent_state_change` |
-| `$SERVICEPERFDATA$` | `perf_data` |
-| `$SERVICEPROBLEMID$` | `current_problem_id` |
-| `$SERVICESTATE$` | `state` |
-| `$SERVICESTATEID$` | `state_id` |
-| `$SERVICESTATETYPE$` | `state_type` |
-| `$SHORTSTATUS$` | `get_short_status` |
-| `$STATUS$` | `get_status` |
+| `$NOTIFICATIONTYPE$` | `PROBLEM`, `RECOVERY`, `ACKNOWLEDGEMENT`, `CUSTOM`, `FLAPPINGSTART`, `FLAPPINGSTOP`, `FLAPPINGDISABLED`, `DOWNTIMESTART`, `DOWNTIMEEND` ou `DOWNTIMECANCELLED`. |
+| `$NOTIFICATIONRECIPIENTS$` | Nom du contact prévenu. |
+| `$NOTIFICATIONISESCALATED$` | `True` si une escalade s'applique, sinon `False`. |
+| `$NOTIFICATIONAUTHOR$` | Auteur de l'acquittement ou de la notification manuelle. |
+| `$NOTIFICATIONAUTHORNAME$` | `contact_name` de l'auteur. Vide si `$NOTIFICATIONAUTHOR$` n'est ni le nom ni l'alias d'un contact. |
+| `$NOTIFICATIONAUTHORALIAS$` | `alias` de l'auteur, dans le même cas. |
+| `$NOTIFICATIONCOMMENT$` | Commentaire de l'acquittement ou de la notification manuelle. |
+| `$HOSTNOTIFICATIONNUMBER$` | Numéro de la notification pour ce problème d'hôte. |
+| `$HOSTNOTIFICATIONID$` | Identifiant unique de la notification. |
+| `$SERVICENOTIFICATIONNUMBER$` | Numéro de la notification pour ce problème de service. |
+| `$SERVICENOTIFICATIONID$` | Identifiant unique de la notification. |
 
-## Macros de contact
+## Macros de l'hôte
 
-| Macro | Directive ou valeur source |
+| Macro | Valeur |
 |---|---|
-| `$CONTACTADDRESS1$` | `address1` |
-| `$CONTACTADDRESS2$` | `address2` |
-| `$CONTACTADDRESS3$` | `address3` |
-| `$CONTACTADDRESS4$` | `address4` |
-| `$CONTACTADDRESS5$` | `address5` |
-| `$CONTACTADDRESS6$` | `address6` |
-| `$CONTACTALIAS$` | `alias` |
-| `$CONTACTEMAIL$` | `email` |
-| `$CONTACTGROUPNAME$` | `get_groupname` |
-| `$CONTACTGROUPNAMES$` | `get_groupnames` |
-| `$CONTACTNAME$` | `contact_name` |
-| `$CONTACTPAGER$` | `pager` |
+| `$FULLNAME$` | Nom de l'hôte, ou `hôte/service`. |
+| `$HOSTACKAUTHOR$` | Auteur de l'acquittement en cours. |
+| `$HOSTACKAUTHORALIAS$` | Auteur de l'acquittement en cours. |
+| `$HOSTACKAUTHORNAME$` | Auteur de l'acquittement en cours. |
+| `$HOSTACKCOMMENT$` | Commentaire de l'acquittement en cours. |
+| `$HOSTACTIONURL$` | Directive `action_url`. |
+| `$HOSTADDRESS$` | Directive `address`. |
+| `$HOSTADDRESS0$` | Directive `address0`. |
+| `$HOSTADDRESS1$` | Directive `address1`. |
+| `$HOSTADDRESS10$` | Directive `address10`. |
+| `$HOSTADDRESS11$` | Directive `address11`. |
+| `$HOSTADDRESS12$` | Directive `address12`. |
+| `$HOSTADDRESS13$` | Directive `address13`. |
+| `$HOSTADDRESS14$` | Directive `address14`. |
+| `$HOSTADDRESS15$` | Directive `address15`. |
+| `$HOSTADDRESS16$` | Directive `address16`. |
+| `$HOSTADDRESS17$` | Directive `address17`. |
+| `$HOSTADDRESS18$` | Directive `address18`. |
+| `$HOSTADDRESS19$` | Directive `address19`. |
+| `$HOSTADDRESS2$` | Directive `address2`. |
+| `$HOSTADDRESS20$` | Directive `address20`. |
+| `$HOSTADDRESS21$` | Directive `address21`. |
+| `$HOSTADDRESS22$` | Directive `address22`. |
+| `$HOSTADDRESS23$` | Directive `address23`. |
+| `$HOSTADDRESS24$` | Directive `address24`. |
+| `$HOSTADDRESS25$` | Directive `address25`. |
+| `$HOSTADDRESS26$` | Directive `address26`. |
+| `$HOSTADDRESS27$` | Directive `address27`. |
+| `$HOSTADDRESS28$` | Directive `address28`. |
+| `$HOSTADDRESS29$` | Directive `address29`. |
+| `$HOSTADDRESS3$` | Directive `address3`. |
+| `$HOSTADDRESS30$` | Directive `address30`. |
+| `$HOSTADDRESS31$` | Directive `address31`. |
+| `$HOSTADDRESS4$` | Directive `address4`. |
+| `$HOSTADDRESS5$` | Directive `address5`. |
+| `$HOSTADDRESS6$` | Directive `address6`. |
+| `$HOSTADDRESS7$` | Directive `address7`. |
+| `$HOSTADDRESS8$` | Directive `address8`. |
+| `$HOSTADDRESS9$` | Directive `address9`. |
+| `$HOSTALIAS$` | Directive `alias`. |
+| `$HOSTATTEMPT$` | Numéro de l'essai en cours. |
+| `$HOSTBUSINESSIMPACT$` | Directive `business_impact`. |
+| `$HOSTCHECKCOMMAND$` | Commande de check. |
+| `$HOSTDISPLAYNAME$` | Directive `display_name`. |
+| `$HOSTDOWNTIME$` | Nombre de downtimes en cours. |
+| `$HOSTDURATION$` | Temps passé dans l'état : `01h 05m 09s`. |
+| `$HOSTDURATIONSEC$` | Temps passé dans l'état, en secondes. |
+| `$HOSTEVENTID$` | Identifiant du dernier changement d'état. |
+| `$HOSTEXECUTIONTIME$` | Durée du dernier check, en secondes. |
+| `$HOSTGROUPNAME$` | Premier groupe de l'objet. |
+| `$HOSTGROUPNAMES$` | Tous les groupes de l'objet, séparés par des virgules. |
+| `$HOSTLATENCY$` | Retard du dernier check, en secondes. |
+| `$HOSTNAME$` | Directive `host_name`. |
+| `$HOSTNOTES$` | Directive `notes`. |
+| `$HOSTNOTESURL$` | Directive `notes_url`. |
+| `$HOSTOUTPUT$` | Première ligne de la sortie du check. |
+| `$HOSTPERCENTCHANGE$` | Pourcentage de changements d'état, pour le flapping. |
+| `$HOSTPERFDATA$` | Données de performance du dernier check. |
+| `$HOSTPROBLEMID$` | Identifiant du problème en cours. 0 = aucun. |
+| `$HOSTREALM$` | Realm de l'hôte. |
+| `$HOSTSTATE$` | État : `UP`, `DOWN`, `UNREACHABLE`, ou `OK`, `WARNING`, `CRITICAL`, `UNKNOWN`. |
+| `$HOSTSTATEID$` | État, en nombre. Hôte : 0 UP, 1 DOWN, 2 UNREACHABLE. Service : 0 à 3. |
+| `$HOSTSTATETYPE$` | `SOFT` (pas encore confirmé) ou `HARD` (confirmé). |
+| `$LASTHOSTCHECK$` | Horodatage du dernier check. |
+| `$LASTHOSTDOWN$` | Horodatage du dernier état DOWN. |
+| `$LASTHOSTEVENTID$` | Identifiant du changement d'état précédent. |
+| `$LASTHOSTPERFDATA$` | Données de performance du check précédent. |
+| `$LASTHOSTPROBLEMID$` | Identifiant du problème précédent. |
+| `$LASTHOSTSTATE$` | État précédent. |
+| `$LASTHOSTSTATECHANGE$` | Horodatage du dernier changement d'état. |
+| `$LASTHOSTSTATEID$` | État précédent, en nombre. |
+| `$LASTHOSTUNREACHABLE$` | Horodatage du dernier état UNREACHABLE. |
+| `$LASTHOSTUP$` | Horodatage du dernier état UP. |
+| `$LONGHOSTOUTPUT$` | Lignes suivantes de la sortie du check, séparées par `\n`. |
+| `$MAXHOSTATTEMPTS$` | Directive `max_check_attempts`. |
+| `$SHORTSTATUS$` | État sur une lettre, pour `business_rule_output_template`. Hôte : `U`, `D`, `N`. Service : `O`, `W`, `C`, `U`. |
+| `$STATUS$` | État, pour `business_rule_output_template`. |
+| `$TOTALHOSTSERVICES$` | Nombre de services de l'hôte. |
+| `$TOTALHOSTSERVICESCRITICAL$` | Nombre de services CRITICAL de l'hôte. |
+| `$TOTALHOSTSERVICESOK$` | Nombre de services OK de l'hôte. |
+| `$TOTALHOSTSERVICESUNKNOWN$` | Nombre de services UNKNOWN de l'hôte. |
+| `$TOTALHOSTSERVICESWARNING$` | Nombre de services WARNING de l'hôte. |
 
-## Macros de groupe d'hôtes
+## Macros du service
 
-| Macro | Directive ou valeur source |
+| Macro | Valeur |
 |---|---|
-| `$HOSTGROUPACTIONURL$` | `action_url` |
-| `$HOSTGROUPALIAS$` | `alias` |
-| `$HOSTGROUPMEMBERS$` | `members` |
-| `$HOSTGROUPNOTES$` | `notes` |
-| `$HOSTGROUPNOTESURL$` | `notes_url` |
+| `$FULLNAME$` | Nom de l'hôte, ou `hôte/service`. |
+| `$LASTSERVICECHECK$` | Horodatage du dernier check. |
+| `$LASTSERVICECRITICAL$` | Horodatage du dernier état CRITICAL. |
+| `$LASTSERVICEEVENTID$` | Identifiant du changement d'état précédent. |
+| `$LASTSERVICEOK$` | Horodatage du dernier état OK. |
+| `$LASTSERVICEPERFDATA$` | Données de performance du check précédent. |
+| `$LASTSERVICEPROBLEMID$` | Identifiant du problème précédent. |
+| `$LASTSERVICESTATE$` | État précédent. |
+| `$LASTSERVICESTATECHANGE$` | Horodatage du dernier changement d'état. |
+| `$LASTSERVICESTATEID$` | État précédent, en nombre. |
+| `$LASTSERVICEUNKNOWN$` | Horodatage du dernier état UNKNOWN. |
+| `$LASTSERVICEWARNING$` | Horodatage du dernier état WARNING. |
+| `$LONGSERVICEOUTPUT$` | Lignes suivantes de la sortie du check, séparées par `\n`. |
+| `$MAXSERVICEATTEMPTS$` | Directive `max_check_attempts`. |
+| `$SERVICEACKAUTHOR$` | Auteur de l'acquittement en cours. |
+| `$SERVICEACKAUTHORALIAS$` | Auteur de l'acquittement en cours. |
+| `$SERVICEACKAUTHORNAME$` | Auteur de l'acquittement en cours. |
+| `$SERVICEACKCOMMENT$` | Commentaire de l'acquittement en cours. |
+| `$SERVICEACTIONURL$` | Directive `action_url`. |
+| `$SERVICEATTEMPT$` | Numéro de l'essai en cours. |
+| `$SERVICEBUSINESSIMPACT$` | Directive `business_impact`. |
+| `$SERVICECHECKCOMMAND$` | Commande de check. |
+| `$SERVICEDESC$` | Directive `service_description`. |
+| `$SERVICEDISPLAYNAME$` | Directive `display_name`. |
+| `$SERVICEDOWNTIME$` | Nombre de downtimes en cours. |
+| `$SERVICEDURATION$` | Temps passé dans l'état : `01h 05m 09s`. |
+| `$SERVICEDURATIONSEC$` | Temps passé dans l'état, en secondes. |
+| `$SERVICEEVENTID$` | Identifiant du dernier changement d'état. |
+| `$SERVICEEXECUTIONTIME$` | Durée du dernier check, en secondes. |
+| `$SERVICEGROUPNAME$` | Premier groupe de l'objet. |
+| `$SERVICEGROUPNAMES$` | Tous les groupes de l'objet, séparés par des virgules. |
+| `$SERVICEISVOLATILE$` | Directive `is_volatile`. |
+| `$SERVICELATENCY$` | Retard du dernier check, en secondes. |
+| `$SERVICENOTES$` | Directive `notes`. |
+| `$SERVICENOTESURL$` | Directive `notes_url`. |
+| `$SERVICEOUTPUT$` | Première ligne de la sortie du check. |
+| `$SERVICEPERCENTCHANGE$` | Pourcentage de changements d'état, pour le flapping. |
+| `$SERVICEPERFDATA$` | Données de performance du dernier check. |
+| `$SERVICEPROBLEMID$` | Identifiant du problème en cours. 0 = aucun. |
+| `$SERVICESTATE$` | État : `UP`, `DOWN`, `UNREACHABLE`, ou `OK`, `WARNING`, `CRITICAL`, `UNKNOWN`. |
+| `$SERVICESTATEID$` | État, en nombre. Hôte : 0 UP, 1 DOWN, 2 UNREACHABLE. Service : 0 à 3. |
+| `$SERVICESTATETYPE$` | `SOFT` (pas encore confirmé) ou `HARD` (confirmé). |
+| `$SHORTSTATUS$` | État sur une lettre, pour `business_rule_output_template`. Hôte : `U`, `D`, `N`. Service : `O`, `W`, `C`, `U`. |
+| `$STATUS$` | État, pour `business_rule_output_template`. |
 
-## Macros de groupe de services
+## Macros du contact
 
-| Macro | Directive ou valeur source |
+| Macro | Valeur |
 |---|---|
-| `$SERVICEGROUPACTIONURL$` | `action_url` |
-| `$SERVICEGROUPALIAS$` | `alias` |
-| `$SERVICEGROUPMEMBERS$` | `members` |
-| `$SERVICEGROUPNOTES$` | `notes` |
-| `$SERVICEGROUPNOTESURL$` | `notes_url` |
+| `$CONTACTADDRESS1$` | Directive `address1`. |
+| `$CONTACTADDRESS2$` | Directive `address2`. |
+| `$CONTACTADDRESS3$` | Directive `address3`. |
+| `$CONTACTADDRESS4$` | Directive `address4`. |
+| `$CONTACTADDRESS5$` | Directive `address5`. |
+| `$CONTACTADDRESS6$` | Directive `address6`. |
+| `$CONTACTALIAS$` | Directive `alias`. |
+| `$CONTACTEMAIL$` | Directive `email`. |
+| `$CONTACTGROUPNAME$` | Premier groupe de l'objet. |
+| `$CONTACTGROUPNAMES$` | Tous les groupes de l'objet, séparés par des virgules. |
+| `$CONTACTNAME$` | Directive `contact_name`. |
+| `$CONTACTPAGER$` | Directive `pager`. |
 
-## Macros de groupe de contacts
+## Macros d'un groupe d'hôtes
 
-| Macro | Directive ou valeur source |
+| Macro | Valeur |
 |---|---|
-| `$CONTACTGROUPALIAS$` | `alias` |
-| `$CONTACTGROUPMEMBERS$` | `get_members` |
+| `$HOSTGROUPACTIONURL$` | Directive `action_url`. |
+| `$HOSTGROUPALIAS$` | Directive `alias`. |
+| `$HOSTGROUPMEMBERS$` | Directive `members`. |
+| `$HOSTGROUPNOTES$` | Directive `notes`. |
+| `$HOSTGROUPNOTESURL$` | Directive `notes_url`. |
+
+## Macros d'un groupe de services
+
+| Macro | Valeur |
+|---|---|
+| `$SERVICEGROUPACTIONURL$` | Directive `action_url`. |
+| `$SERVICEGROUPALIAS$` | Directive `alias`. |
+| `$SERVICEGROUPMEMBERS$` | Directive `members`. |
+| `$SERVICEGROUPNOTES$` | Directive `notes`. |
+| `$SERVICEGROUPNOTESURL$` | Directive `notes_url`. |
+
+## Macros d'un groupe de contacts
+
+| Macro | Valeur |
+|---|---|
+| `$CONTACTGROUPALIAS$` | Directive `alias`. |
+| `$CONTACTGROUPMEMBERS$` | Directive `members`. |
+
+## Macros d'un realm
+
+| Macro | Valeur |
+|---|---|
+| `$REALMMEMBERS$` | Directive `members`. |
+| `$REALMNAME$` | Directive `realm_name`. |
 
 Retour à l'[index de la référence](README.md).

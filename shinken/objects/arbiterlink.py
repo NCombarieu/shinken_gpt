@@ -44,9 +44,6 @@ class ArbiterLink(SatelliteLink):
     def get_name(self):
         return self.arbiter_name
 
-    def get_config(self):
-        return self.con.get('get_config')
-
 
     # Look for ourself as an arbiter. If we search for a specific arbiter name, go forit
     # If not look be our fqdn name, or if not, our hostname
@@ -63,34 +60,23 @@ class ArbiterLink(SatelliteLink):
                 'use_ssl': self.use_ssl, 'hard_ssl_name_check': self.hard_ssl_name_check}
 
     def do_not_run(self):
-        if self.con is None:
-            self.create_connection()
         try:
-            self.con.get('do_not_run')
+            with self.connection() as con:
+                con.get('do_not_run')
             return True
         except HTTPExceptions:
-            self.con = None
             return False
 
-    def get_satellite_list(self, daemon_type):
-        if self.con is None:
-            self.create_connection()
+    # The same call, for the thread of a request: the main loop uses self.con, maybe now
+    def call_at_once(self):
         try:
-            r = self.con.get_satellite_list(daemon_type)
-            return r
-        except HTTPExceptions:
-            self.con = None
-            return []
+            self.get_new_connection().get('do_not_run')
+        except HTTPExceptions as exp:
+            logger.debug("[%s] No answer to do_not_run: %s", self.get_name(), exp)
 
-    def get_satellite_status(self, daemon_type, name):
-        if self.con is None:
-            self.create_connection()
-        try:
-            r = self.con.get_satellite_status(daemon_type, name)
-            return r
-        except HTTPExceptions:
-            self.con = None
-            return {}
+    # None if we do not know: no answer, or an older version
+    def is_leading(self):
+        return self.ask_boolean('is_leading', {})
 
     def get_all_states(self):
         if self.con is None:

@@ -95,6 +95,46 @@ def test_host_txt_notification(sink):
     assert "Notification type: RECOVERY" in msg.get_content()
 
 
+def test_automatic_mail_headers(sink):
+    """Without them, the out-of-office replies come back to the sender."""
+    for mail_format in ("txt", "html"):
+        proc = run("-t", "-S", "127.0.0.1", "--smtp-port", str(sink.port), "-f", mail_format,
+                   "-s", "shinken@example.com", "-r", "admin@example.org")
+        assert proc.returncode == 0, proc.stderr
+        msg = parse(sink.messages[-1][2])
+        assert msg["Precedence"] == "bulk"
+        assert msg["Auto-Submitted"] == "auto-generated"
+
+
+def test_rows_have_a_text_color():
+    """In dark mode, a mail client writes in white if we only give the background."""
+    for rule in re.findall(r"[^{}]+{([^}]*background-color[^}]*)}", notify.HTML_STYLE):
+        assert re.search(r"(^|;)\s*color: #[0-9a-f]{6};", rule), rule
+
+
+def test_relay_with_its_port(sink):
+    proc = run("-t", "-S", "127.0.0.1:%d" % sink.port, "-s", "shinken@example.com",
+               "-r", "admin@example.org")
+    assert proc.returncode == 0, proc.stderr
+    assert "via 127.0.0.1:%d" % sink.port in proc.stderr
+    assert len(sink.messages) == 1
+
+
+@pytest.mark.parametrize("args, relay", [
+    ((), ("localhost", 25)),
+    (("--smtp-ssl",), ("localhost", 465)),
+    (("-S", "relay.example.com"), ("relay.example.com", 25)),
+    (("-S", "relay.example.com:587"), ("relay.example.com", 587)),
+    (("-S", "relay.example.com:587", "--smtp-ssl"), ("relay.example.com", 587)),
+    (("-S", "relay.example.com:587", "--smtp-port", "2525"), ("relay.example.com", 2525)),
+    (("-S", "2001:db8::25"), ("2001:db8::25", 25)),
+    (("-S", "[2001:db8::25]:587"), ("2001:db8::25", 587)),
+    (("-S", "[2001:db8::25]"), ("2001:db8::25", 25)),
+])
+def test_relay(args, relay):
+    assert notify.get_relay(notify.build_parser().parse_args(args)) == relay
+
+
 def test_environment_macros_fallback(sink):
     env = {"NAGIOS_NOTIFICATIONTYPE": "PROBLEM", "NAGIOS_HOSTNAME": "env-host",
            "NAGIOS_HOSTADDRESS": "192.0.2.30", "NAGIOS_LONGDATETIME": "now",

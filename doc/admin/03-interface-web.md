@@ -18,7 +18,25 @@ conteneur broker) :
 |---|---|
 | `/` | tableau HTML des hôtes et services |
 | `/api/status` | le même contenu en JSON, pour des scripts |
-| `/healthz` | répond `ok` : sert au test de vie du conteneur |
+| `/healthz` | code 200 et `ok` si un scheduler a envoyé des données depuis moins de 5 minutes ; sinon code 503 et la raison |
+
+Elle ne publie que l'état et quelques champs des hôtes et services : ni macros
+personnalisées, ni commandes, ni contacts. Elle n'a **aucune
+authentification** : qui atteint le port voit tous les hôtes, leur adresse et
+les sorties des plugins.
+
+Quand un scheduler est arrêté, la page garde ses hôtes et ses services avec leur
+**dernier état connu**. Après une minute, un bandeau rouge le dit : `No news from
+the scheduler scheduler-master for 75 seconds about 12 hosts and 40 services`. Si
+le bandeau ajoute `It works, but with other hosts`, l'arbiter a donné d'autres hôtes à
+ce scheduler, et plus personne ne contrôle ceux-là.
+
+Dans `/api/status`, les dates sont en secondes depuis 1970 :
+
+| Clé | Contenu |
+|---|---|
+| `schedulers` | `last_news` : la date des dernières données de chaque scheduler |
+| `without_news` | les lignes du bandeau rouge : `scheduler`, `last_news`, et le nombre de `hosts` et de `services` qui ne sont plus à jour. Vide quand tout va bien : c'est la clé à surveiller. |
 
 Pour la consulter depuis votre poste, passez par un tunnel SSH
 (`ssh -L 8081:127.0.0.1:8081 serveur-supervision`) ou par un reverse proxy
@@ -38,10 +56,11 @@ pour Debian, Ubuntu et RHEL (voir le site de Thruk), ou image conteneur.
 ### 1. Vérifier que Livestatus répond
 
 ```bash
-printf 'GET status\nColumns: program_version\n\n' | nc 127.0.0.1 50000
+printf 'GET status\nColumns: program_version\n\n' | nc -N 127.0.0.1 50000
 ```
 
-ou, sans `nc` :
+(`-N` dépend de la version de `nc` : voir
+[Livestatus](26-livestatus.md#interroger-à-la-main).) Sans `nc` :
 
 ```bash
 podman-compose exec broker shinken-healthcheck --quiet
@@ -74,7 +93,7 @@ généralement pas être ajouté après coup.
 Thruk gère ses propres comptes (fichier `htpasswd` de Thruk). Deux règles :
 
 1. **Le login Thruk doit être identique à un `contact_name` Shinken.**
-   Livestatus ne montre à un utilisateur que les hôtes et services dont il
+   Thruk ne montre à un utilisateur que les hôtes et services dont il
    est contact (directement ou par un groupe). Un login sans contact
    correspondant voit une interface **vide**, sans message d'erreur.
 2. Les droits d'administration de Thruk (envoyer des commandes, voir la
@@ -108,19 +127,52 @@ Les vues les plus utiles au quotidien :
 - *Event Log* et *Notifications* : historique (fourni par le module
   `logstore-sqlite`, voir [Livestatus](26-livestatus.md)).
 
+### Ajouter un lien, une icône, un nom lisible
+
+Ces directives d'un hôte ou d'un service ne changent rien à la supervision : elles aident
+celui qui lit la page.
+
+| Directive | Ce qu'elle donne à l'interface |
+|---|---|
+| `notes` | une note libre |
+| `notes_url` | l'adresse d'une procédure |
+| `action_url` | l'adresse d'une autre page : courbes, console d'administration |
+| `icon_image` | le nom d'une image, que l'interface cherche dans son propre dossier d'images |
+| `display_name` | un nom lisible. Le nom de l'objet reste celui des commandes et de l'historique |
+
+```
+define host {
+    use             generic-host
+    host_name       srv-bdd-01
+    display_name    Base de données des commandes
+    notes           Redémarrage sur accord de l'équipe commandes
+    notes_url       https://wiki.example.com/supervision/$HOSTNAME$
+    action_url      https://courbes.example.com/hote?nom=$HOSTNAME$
+    icon_image      base-de-donnees.png
+}
+```
+
+Les macros simples, comme `$HOSTNAME$`, sont remplacées : une seule ligne dans un modèle
+donne à chaque hôte sa propre page. Elles ne sont pas encodées : évitez `$SERVICEDESC$` dans
+une adresse si le nom contient des espaces ou des accents. Dans un message de notification,
+la procédure est `$HOSTNOTESURL$` ou `$SERVICENOTESURL$`.
+
 ## Actions depuis Thruk
 
 Depuis la page d'un hôte ou d'un service, le panneau *Commands* permet de :
 
-- **forcer un check** (*Re-schedule the next check*), utile juste après un
-  rechargement pour ne pas attendre l'étalement des premiers checks ;
+- **forcer un check** (*Re-schedule the next check*), utile pour ne pas attendre le
+  premier check d'un nouvel objet ;
 - **acquitter** et **planifier un downtime** (voir
   [la page dédiée](04-acquitter-et-planifier-un-downtime.md)) ;
 - désactiver temporairement les checks ou les notifications.
 
 Le bouton *Restart the monitoring process* (page *Process Info*) recharge la
 configuration : il exécute la commande `restart-shinken`
-(`etc/commands/restart-shinken.cfg`), qui redémarre l'arbiter.
+(`etc/commands/restart-shinken.cfg`). Elle vérifie d'abord la configuration.
+Si elle contient une erreur, rien n'est redémarré et l'ancienne reste en
+service : Thruk n'affiche rien, les erreurs sont dans le journal de l'arbiter
+(`podman-compose exec arbiter tail -30 /var/log/shinken/arbiterd.log`).
 
 > **Note** — Thruk masque la ligne de commande exacte des checks aux
 > utilisateurs sans rôle de configuration. Pour l'afficher à tous :

@@ -21,29 +21,32 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: System :: Monitoring",
   "Topic :: System :: Networking :: Monitoring",
 ]
 dependencies = [
   "Bottle>=0.13.4,<0.14",
-  "cheroot>=11.1.2,<12",
+  "cheroot>=11.1.2,<11.2",
   "pycurl>=7.45.2",
-  "Pyro5>=5.15",
 ]
 
 [project.optional-dependencies]
-dev = [
+test = [
   "pytest>=8.0",
   "pytest-timeout>=2.1",
+  "trustme>=1.1",
+]
+dev = [
+  "shinken[test]",
   "pytest-cov>=4.1",
   "ruff>=0.6",
   "build>=1.0",
   "twine>=4.0",
   "wheel>=0.42",
 ]
-sqlite = ["pysqlite3>=2.6"]
-mysql = ["PyMySQL>=1.1"]
-oracle = ["cx_Oracle>=8.3"]
+# Bounds the time that the regular expressions of the Livestatus queries can take
+livestatus = ["regex>=2023.12.25"]
 setproctitle = ["setproctitle>=1.3"]
 
 [project.urls]
@@ -68,22 +71,48 @@ pythonpath = ["test"]
 addopts = "-ra --strict-config --strict-markers --import-mode=importlib"
 filterwarnings = [
   "default::DeprecationWarning",
+  # The modules named shinken* and livestatus* do not use what Python will remove
+  "error::DeprecationWarning:(shinken|livestatus)",
+  # Its successor needs a pycurl more recent than the one of the distributions
+  "ignore:HTTPPOST is deprecated:DeprecationWarning",
 ]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-exclude = ["doc", "inventory", "share"]
+exclude = ["doc"]
+# The programs of bin/ have no .py suffix
+extend-include = ["bin/shinken*"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "UP", "B", "SIM", "I"]
-ignore = ["E501"]
+# Only the rules that find real errors, and that the whole tree follows: the CI
+# runs "ruff check" without any option. Add a rule once the tree follows it.
+select = [
+  "E9", "F401", "F5", "F6", "F7", "F811", "F82", "F841", "PLE", "W605",
+  "B005", "B012", "B015", "B018", "B020", "B025", "B029", "B030", "B031", "B035",
+]
 
-[tool.ruff.lint.per-file-ignores]
-"test/**" = ["B011"]
+[tool.mypy]
+# The CI runs "mypy" to find calls that no longer exist in Python 3, as
+# list.sort(function): codes call-arg, call-overload and name-defined. The codes
+# below report too many false errors in code that sets its attributes at run time.
+files = ["shinken", "modules"]
+python_version = "3.11"
+ignore_missing_imports = true
+no_site_packages = true
+strict_optional = false
+check_untyped_defs = true
+disable_error_code = [
+  "arg-type", "assignment", "attr-defined", "dict-item", "has-type", "index", "misc",
+  "no-redef", "operator", "override", "union-attr", "var-annotated",
+]
+# Without this line, "misc" also turns call-arg off
+enable_error_code = ["call-arg"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["shinken"]
+[[tool.mypy.overrides]]
+module = "shinken.bin_utils"
+# optparse is an object there, not a module: see shinken/cli_compat.py
+disable_error_code = ["name-defined"]
 
 [tool.coverage.run]
 branch = true

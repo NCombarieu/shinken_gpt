@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = configure ]; then
+    if [ -z "$2" ]; then
+        # The configuration contains passwords: for root and the daemons only.
+        # At the first installation only, then the administrator decides.
+        chgrp shinken /etc/shinken /etc/shinken/certs
+        chmod 0750 /etc/shinken /etc/shinken/certs
+    fi
+    # The daemons only answer the requests that carry this secret. A file already
+    # there is the one of the other machines: never replaced.
+    if [ ! -e /etc/shinken/shared_secret ]; then
+        shinken-secret create --file /etc/shinken/shared_secret --group shinken >/dev/null
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        # The target alone: each daemon is started by its own package, once its
+        # files are in place
+        systemctl --job-mode=ignore-dependencies start shinken.target || true
+    fi
+fi

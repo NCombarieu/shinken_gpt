@@ -43,7 +43,7 @@ class EventHandler(Action, metaclass=AutoSlots):
         'output':         StringProp(default=''),
         'long_output':    StringProp(default=''),
         't_to_go':        StringProp(default=0),
-        'check_time':     StringProp(default=0),
+        'check_time':     IntegerProp(default=0),
         'execution_time': FloatProp(default=0),
         'u_time':         FloatProp(default=0.0),
         's_time':         FloatProp(default=0.0),
@@ -51,16 +51,16 @@ class EventHandler(Action, metaclass=AutoSlots):
         'perf_data':      StringProp(default=''),
         'sched_id':       IntegerProp(default=0),
         'timeout':        IntegerProp(default=10),
-        'check_time':     IntegerProp(default=0),
         'command':        StringProp(default=''),
         'module_type':    StringProp(default='fork'),
         'worker':         StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':      IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'is_snapshot':    BoolProp(default=False),
         'priority':       IntegerProp(default=100),
     }
 
-    # id = 0  #Is common to Actions
     def __init__(self, command, id=None, ref=None, timeout=10, env={},
                  module_type='fork', reactionner_tag='None',
                  is_snapshot=False, priority=100):
@@ -83,7 +83,7 @@ class EventHandler(Action, metaclass=AutoSlots):
         self.u_time = 0
         self.s_time = 0
         self.perf_data = ''
-        self.env = {}
+        self.env = env
         self.module_type = module_type
         self.worker = 'none'
         self.reactionner_tag = reactionner_tag

@@ -71,13 +71,19 @@ def _run(command, *, stderr=PIPE):
     return process, output
 
 
-def get_vmware_hosts(check_esx_path, vcenter, user, password):
+def get_auth(user, password, authfile):
+    """The options of check_esx3.pl: all the users see a password in the processes."""
+    if authfile:
+        return ['-f', authfile]
+    return ['-u', user, '-p', password]
+
+
+def get_vmware_hosts(check_esx_path, vcenter, auth):
     list_host_cmd = [
-        check_esx_path, '-D', vcenter, '-u', user, '-p', password,
+        check_esx_path, '-D', vcenter, *auth,
         '-l', 'runtime', '-s', 'listhost',
     ]
     print('Got host list')
-    print(' '.join(list_host_cmd))
     process, output = _run(list_host_cmd)
     print('Exit status', process.returncode)
 
@@ -88,14 +94,12 @@ def get_vmware_hosts(check_esx_path, vcenter, user, password):
     return [entry.strip().split('(')[0] for entry in hosts_raw.split(',') if entry.strip()]
 
 
-def get_vm_of_host(check_esx_path, vcenter, host, user, password):
+def get_vm_of_host(check_esx_path, vcenter, host, auth):
     print('Listing host', host)
     list_vm_cmd = [
-        check_esx_path, '-D', vcenter, '-H', host,
-        '-u', user, '-p', password,
+        check_esx_path, '-D', vcenter, '-H', host, *auth,
         '-l', 'runtime', '-s', 'list',
     ]
-    print(' '.join(list_vm_cmd))
     process, output = _run(list_vm_cmd, stderr=None)
     print('Exit status', process.returncode)
 
@@ -131,12 +135,13 @@ def write_output(result, path):
         raise SystemExit('Error writing the file %s: %s' % (path, exp))
 
 
-def main(check_esx_path, vcenter, user, password, rules):
+def main(check_esx_path, vcenter, user, password, rules, authfile):
+    auth = get_auth(user, password, authfile)
     rules = _split_rules(rules)
     result = {}
-    hosts = get_vmware_hosts(check_esx_path, vcenter, user, password)
+    hosts = get_vmware_hosts(check_esx_path, vcenter, auth)
     for host in hosts:
-        vms = get_vm_of_host(check_esx_path, vcenter, host, user, password)
+        vms = get_vm_of_host(check_esx_path, vcenter, host, auth)
         if vms:
             result[host] = vms
     print_all_links(result, rules)
@@ -152,7 +157,11 @@ if __name__ == '__main__':
     parser.add_option('-V', '--vcenter', '--Vcenter',
                       help='The IP/DNS address of your Vcenter host.')
     parser.add_option('-u', '--user', help='User name to connect to this Vcenter')
-    parser.add_option('-p', '--password', help='The password of this user')
+    parser.add_option('-p', '--password', help='The password of this user. All the users of this machine can see it '
+                      'in the list of the processes: prefer --authfile')
+    parser.add_option('-f', '--authfile',
+                      help='File given to check_esx3.pl instead of the user and the password, '
+                      'with two lines: username=<user> and password=<password>')
     parser.add_option(
         '-r', '--rules', default='',
         help=('Rules of name transformation. Valid names are: '
@@ -165,9 +174,9 @@ if __name__ == '__main__':
         parser.error('does not take any positional arguments')
     if opts.vcenter is None:
         parser.error('missing -V or --Vcenter option for the vcenter IP/DNS address')
-    if opts.user is None:
+    if opts.user is None and opts.authfile is None:
         parser.error('missing -u or --user option for the vcenter username')
-    if opts.password is None:
+    if opts.password is None and opts.authfile is None:
         parser.error('missing -p or --password option for the vcenter password')
     if opts.check_esx_path is None:
         opts.check_esx_path = search_for_check_esx3()

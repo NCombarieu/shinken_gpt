@@ -13,464 +13,292 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-import io
+"""Install packages from this machine: the shinken.io site does not exist any more.
+
+A package is a directory, or a tar or zip archive, with a package.json file (its name, at
+least) and one or several of these directories:
+
+* module/   the code of a module, installed in <modules_dir>/<name>
+* etc/      configuration files, merged in the configuration directory
+* pack/     a configuration pack, installed in <packs>/<name>
+* libexec/  plugins
+* share/    files for the web interfaces
+"""
+
 import json
 import os
+import re
 import shutil
 import stat
 import sys
 import tarfile
 import tempfile
-from urllib.parse import urlencode
+import zipfile
+import zlib
 
-import pycurl
-
-from shinken.log import cprint, logger
+from shinken.log import logger
 
 
 # Will be populated by the shinken CLI command.
 CONFIG = None
 
+DEFAULT_MODULES_DIR = "/var/lib/shinken/modules"
+IGNORED_FILES = re.compile(r"\.git|__pycache__$|.*~$")
 
-def read_package_json(fd):
+
+def fail(message, *args):
+    logger.error(message, *args)
+    sys.exit(2)
+
+
+def get_modules_dir():
+    """The directory where the daemons look for the modules."""
+    config_path = os.path.join(CONFIG["paths"]["etc"], "shinken.cfg")
     try:
-        buf = fd.read()
+        with open(config_path, encoding="utf-8", errors="replace") as config_file:
+            values = re.findall(r"^\s*modules_?dir\s*=([^;\n]*)", config_file.read(), re.M)
+    except FileNotFoundError:
+        return CONFIG["paths"]["modules"]
+    modules_dir = values[-1].strip() if values else DEFAULT_MODULES_DIR
+    return os.path.join(CONFIG["paths"]["etc"], modules_dir)
+
+
+def extract(archive, directory):
+    """Extract a tar or zip archive that maybe comes from somebody else."""
+    try:
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as zip_file:
+                for info in zip_file.infolist():
+                    if ".." in info.filename.split("/") or info.filename.startswith("/"):
+                        fail("Unsafe path in the archive: %s", info.filename)
+                    if stat.S_ISLNK(info.external_attr >> 16):
+                        fail("Links are not supported in an archive: %s", info.filename)
+                zip_file.extractall(directory)
+            return
+        if not hasattr(tarfile, "data_filter"):
+            fail("Python 3.11.4 or later is needed to extract a tar archive safely, "
+                 "please extract it and install the directory")
+        with tarfile.open(archive, "r:*") as tar_file:
+            for member in tar_file:
+                if member.issym() or member.islnk():
+                    fail("Links are not supported in an archive: %s", member.name)
+            tar_file.extractall(directory, filter="data")
+    except (tarfile.TarError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exp:
+        fail("Cannot extract the archive %s: %s", archive, exp)
+
+
+def get_package_directory(source, tmpdir):
+    """Return the directory of the package.json file of a directory or of an archive."""
+    if os.path.isdir(source):
+        directory = source
+    elif os.path.isfile(source):
+        extract(source, tmpdir)
+        directory = tmpdir
+        entries = os.listdir(tmpdir)
+        # All the files are often in one directory: name-1.0/
+        if len(entries) == 1 and "package.json" not in entries:
+            directory = os.path.join(tmpdir, entries[0])
+    else:
+        fail("No such directory or archive: %s", source)
+    if not os.path.isfile(os.path.join(directory, "package.json")):
+        fail("There is no package.json file in %s: this is not a shinken package", source)
+    return directory
+
+
+def read_package_name(directory):
+    try:
+        with open(os.path.join(directory, "package.json"), encoding="utf-8") as package_file:
+            name = json.load(package_file)["name"]
+    except (ValueError, KeyError, TypeError) as exp:
+        fail("Bad package.json file, it must be an object with a name: %r", exp)
+    # It is the name of the directories
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+        fail("Bad name in the package.json file: %r", name)
+    return name
+
+
+def copy_tree(source, destination, installed, keep_existing=False, executable=False):
+    """Copy the files in destination, and add their paths to the installed list.
+
+    They must be readable by the daemons, whatever the rights in the package are.
+    """
+    for directory, subdirs, files in os.walk(source):
+        subdirs[:] = [name for name in subdirs if not IGNORED_FILES.match(name)]
+        for name in subdirs:
+            if os.path.islink(os.path.join(directory, name)):
+                fail("Links to a directory are not supported: %s", os.path.join(directory, name))
+        target_dir = os.path.normpath(
+            os.path.join(destination, os.path.relpath(directory, source)))
+        if not os.path.isdir(target_dir):
+            os.makedirs(target_dir)
+            os.chmod(target_dir, 0o755)
+        for name in files:
+            if IGNORED_FILES.match(name):
+                continue
+            path, target = os.path.join(directory, name), os.path.join(target_dir, name)
+            if keep_existing and os.path.exists(target):
+                print("Kept: %s already exists (use --force to replace it)" % target)
+                continue
+            shutil.copyfile(path, target)
+            os.chmod(target, 0o755 if executable or os.access(path, os.X_OK) else 0o644)
+            installed.append(target)
+
+
+def install_module(source, destination, installed):
+    """Install the code of a module, or replace all the code of the previous version."""
+    modules_dir, name = os.path.split(destination)
+    os.makedirs(modules_dir, exist_ok=True)
+    # The daemons ignore the names that begin with a dot
+    tmpdir = tempfile.mkdtemp(prefix=".%s." % name, dir=modules_dir)
+    try:
+        files = []
+        copy_tree(source, os.path.join(tmpdir, "new"), files)
+        if os.path.exists(destination):
+            os.rename(destination, os.path.join(tmpdir, "old"))
+        os.rename(os.path.join(tmpdir, "new"), destination)
+        installed.extend(path.replace(os.path.join(tmpdir, "new"), destination, 1)
+                         for path in files)
     finally:
-        fd.close()
-    if isinstance(buf, bytes):
-        buf = buf.decode("utf8", "ignore")
-    try:
-        package_json = json.loads(buf)
-    except ValueError as exp:
-        logger.error("Bad package.json file : %s", exp)
-        sys.exit(2)
-    if not package_json:
-        logger.error("Bad package.json file")
-        sys.exit(2)
-    return package_json
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def _archive_filter(tarinfo):
-    name = tarinfo.name
-    if name.startswith("./.git") or name.startswith(".git") or name.endswith("~"):
-        return None
-    return tarinfo
+def install_package(source, update=False, force=False, modules_dir=None, etc_dir=None):
+    paths = CONFIG["paths"]
+    with tempfile.TemporaryDirectory(prefix="shinken-") as tmpdir:
+        package = get_package_directory(source, tmpdir)
+        name = read_package_name(package)
+        parts = [part for part in ("module", "etc", "pack", "libexec", "share")
+                 if os.path.isdir(os.path.join(package, part))]
+        if not parts:
+            fail("There is nothing to install in %s: no module, etc, pack, libexec nor share "
+                 "directory", source)
+        # This directory is also the name of a python package
+        module_dir = os.path.join(modules_dir or get_modules_dir(), re.sub(r"\W", "_", name))
+        if "module" in parts and os.path.exists(module_dir) and not update and not force:
+            fail("The module %s is already installed in %s. Use update to replace its code, or "
+                 "--force to also replace its configuration", name, module_dir)
+
+        installed = []
+        if "module" in parts:
+            install_module(os.path.join(package, "module"), module_dir, installed)
+        # An update does not touch the configuration
+        if "etc" in parts and not update:
+            copy_tree(os.path.join(package, "etc"), etc_dir or paths["etc"], installed,
+                      keep_existing=not force)
+        if "pack" in parts and not update:
+            copy_tree(os.path.join(package, "pack"), os.path.join(paths["packs"], name),
+                      installed, keep_existing=not force)
+        if "libexec" in parts:
+            copy_tree(os.path.join(package, "libexec"), paths["libexec"], installed,
+                      executable=True)
+        if "share" in parts:
+            copy_tree(os.path.join(package, "share"), paths["share"], installed)
+
+        inventory = os.path.join(paths["inventory"], name)
+        os.makedirs(inventory, exist_ok=True)
+        shutil.copyfile(os.path.join(package, "package.json"),
+                        os.path.join(inventory, "package.json"))
+        with open(os.path.join(inventory, "content.json"), "w", encoding="utf-8") as content_file:
+            json.dump([{"name": path, "type": "0"} for path in installed], content_file)
+
+    for path in installed:
+        print("Installed: %s" % path)
+    print("OK %s. Restart the daemons that use it." % name)
 
 
-def create_archive(to_pack):
-    to_pack = os.path.abspath(to_pack)
-    if not os.path.exists(to_pack):
-        logger.error("Error : the directory to pack is missing %s", to_pack)
-        sys.exit(2)
-    package_json_p = os.path.join(to_pack, "package.json")
-    if not os.path.exists(package_json_p):
-        logger.error("Error : Missing file %s", package_json_p)
-        sys.exit(2)
-    package_json = read_package_json(open(package_json_p, encoding="utf-8"))
-    name = package_json.get("name")
-    if not name:
-        logger.error("Missing name entry in the package.json file. Cannot pack")
-        sys.exit(2)
-
-    tmp_file = os.path.join(tempfile.gettempdir(), name + ".tar.gz")
-    with tarfile.open(tmp_file, "w:gz") as tar:
-        tar.add(to_pack, arcname=".", filter=_archive_filter)
-    logger.debug("Saved file %s", tmp_file)
-    return tmp_file
+def do_install(source=None, local=False, force=False, modules_dir=None, etc_dir=None):
+    if not local or not source:
+        fail("shinken.io does not exist any more: use shinken install --local "
+             "<directory or archive>")
+    install_package(source, force=force, modules_dir=modules_dir, etc_dir=etc_dir)
 
 
-def _curl_buffer():
-    return io.BytesIO()
+def do_update(source=None, local=False, modules_dir=None):
+    if not local or not source:
+        fail("shinken.io does not exist any more: use shinken update --local "
+             "<directory or archive>")
+    install_package(source, update=True, modules_dir=modules_dir)
 
 
-def _decode_response(response):
-    value = response.getvalue()
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return value
+def do_publish(*_):
+    fail("shinken.io does not exist any more: nothing can be published")
 
 
-def _configure_curl(curl, timeout=300):
-    proxy = CONFIG["shinken.io"]["proxy"]
-    proxy_socks5 = CONFIG["shinken.io"]["proxy_socks5"]
-    curl.setopt(curl.CONNECTTIMEOUT, 30)
-    curl.setopt(curl.TIMEOUT, timeout)
-    if proxy:
-        curl.setopt(curl.PROXY, proxy)
-    if proxy_socks5:
-        curl.setopt(curl.PROXY, proxy_socks5)
-        curl.setopt(curl.PROXYTYPE, curl.PROXYTYPE_SOCKS5)
+def do_search(*_):
+    fail("shinken.io does not exist any more: nothing can be searched")
 
 
-def publish_archive(archive):
-    api_key = CONFIG["shinken.io"]["api_key"]
-    c = pycurl.Curl()
-    c.setopt(c.POST, 1)
-    _configure_curl(c)
-    c.setopt(c.URL, "http://shinken.io/push")
-    c.setopt(
-        c.HTTPPOST,
-        [
-            ("api_key", api_key),
-            (
-                "data",
-                (c.FORM_FILE, str(archive), c.FORM_CONTENTTYPE, "application/x-gzip"),
-            ),
-        ],
-    )
-    response = _curl_buffer()
-    c.setopt(pycurl.WRITEFUNCTION, response.write)
-    try:
-        c.perform()
-    except pycurl.error as exp:
-        logger.error("There was a critical error : %s", exp)
-        sys.exit(2)
-    status_code = c.getinfo(pycurl.HTTP_CODE)
-    c.close()
-    response_text = _decode_response(response)
-    if status_code != 200:
-        logger.error("There was a critical error : %s", response_text)
-        sys.exit(2)
-    ret = json.loads(response_text.replace("\\/", "/"))
-    if ret.get("status") == 200:
-        logger.info(ret.get("text"))
-    else:
-        logger.error(ret.get("text"))
-        sys.exit(2)
-
-
-def do_publish(to_pack="."):
-    publish_archive(create_archive(to_pack))
-
-
-def search(look_at):
-    c = pycurl.Curl()
-    c.setopt(c.POST, 0)
-    _configure_curl(c)
-    args = {"keywords": ",".join(look_at)}
-    c.setopt(c.URL, "shinken.io/searchcli?" + urlencode(args))
-    response = _curl_buffer()
-    c.setopt(pycurl.WRITEFUNCTION, response.write)
-    try:
-        c.perform()
-    except pycurl.error as exp:
-        logger.error("There was a critical error : %s", exp)
-        return []
-    status_code = c.getinfo(pycurl.HTTP_CODE)
-    c.close()
-    response_text = _decode_response(response)
-    if status_code != 200:
-        logger.error("There was a critical error : %s", response_text)
-        return []
-    ret = json.loads(response_text.replace("\\/", "/"))
-    result = ret.get("result")
-    if ret.get("status") != 200:
-        logger.info(result)
-        return []
-    return result
-
-
-def print_search_matches(matches):
-    if not matches:
-        logger.warning("No match found in shinken.io")
-        return
-    packages = {package["name"]: package for package in matches}
-    for name in sorted(packages):
-        package = packages[name]
-        cprint("%s " % name, "green", end="")
-        cprint(
-            "(%s) [%s] : %s"
-            % (
-                package["user_id"],
-                ",".join(package["keywords"]),
-                package["description"],
-            )
-        )
-
-
-def do_search(*look_at):
-    if look_at == ("all",):
-        matches = search(("pack",)) + search(("module",))
-    else:
-        matches = search(look_at)
-    if not matches:
-        print('you are unlucky, use "shinken search all" for a complete list')
-    print_search_matches(matches)
-
-
-def inventor(look_at):
+def do_inventory(*names):
     inventory = CONFIG["paths"]["inventory"]
-    for package_name in os.listdir(inventory):
-        package_dir = os.path.join(inventory, package_name)
-        if not os.path.exists(os.path.join(package_dir, "package.json")):
+    packages = sorted(os.listdir(inventory)) if os.path.isdir(inventory) else []
+    for name in names:
+        if name not in packages:
+            fail("The package %s is not installed", name)
+    for name in packages:
+        if names and name not in names:
             continue
-        if not look_at or package_name in look_at:
-            print(package_name)
-        if look_at and package_name not in look_at:
-            continue
-        content_p = os.path.join(package_dir, "content.json")
-        if not os.path.exists(content_p):
-            logger.error("Missing %s file", content_p)
-            continue
+        content_p = os.path.join(inventory, name, "content.json")
+        print(name)
         try:
             with open(content_p, encoding="utf-8") as content_file:
-                content = json.load(content_file)
-        except (OSError, ValueError) as exp:
+                for entry in json.load(content_file):
+                    print(("(d)" if str(entry["type"]) == "5" else "(f)") + entry["name"])
+        except (OSError, ValueError, KeyError, TypeError) as exp:
             logger.error('Bad %s file "%s"', content_p, exp)
-            continue
-        for entry in content:
-            prefix = "(d)" if str(entry["type"]) == "5" else "(f)"
-            print(prefix + entry["name"])
 
 
-def do_inventory(*look_at):
-    inventor(look_at)
-
-
-def _copytree(src, dst, symlinks=False, ignore=None):
-    del symlinks, ignore
-    for item in os.listdir(src):
-        source = os.path.join(src, item)
-        destination = os.path.join(dst, item)
-        if os.path.isdir(source):
-            os.makedirs(destination, exist_ok=True)
-            _copytree(source, destination)
-        else:
-            shutil.copy2(source, destination)
-
-
-def _chmodplusx(directory):
-    for item in os.listdir(directory):
-        path = os.path.join(directory, item)
-        if os.path.isdir(path):
-            _chmodplusx(path)
-        else:
-            mode = os.stat(path).st_mode
-            os.chmod(path, mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-
-
-def grab_package(pname):
-    cprint("Grabbing : ", end="")
-    cprint(pname, "green")
-    c = pycurl.Curl()
-    c.setopt(c.POST, 0)
-    _configure_curl(c)
-    c.setopt(c.URL, "shinken.io/grab/%s" % pname)
-    response = _curl_buffer()
-    c.setopt(pycurl.WRITEFUNCTION, response.write)
-    try:
-        c.perform()
-    except pycurl.error as exp:
-        logger.error("There was a critical error : %s", exp)
-        sys.exit(2)
-    status_code = c.getinfo(pycurl.HTTP_CODE)
-    c.close()
-    if status_code != 200:
-        logger.error("There was a critical error : %s", _decode_response(response))
-        sys.exit(2)
-    raw = response.getvalue()
-    logger.debug("CURL result len : %d", len(raw))
-    return raw
-
-
-def grab_local(directory):
-    to_pack = os.path.abspath(directory)
-    if not os.path.exists(to_pack):
-        raise RuntimeError("Error : the directory to install is missing %s" % to_pack)
-    package_json_p = os.path.join(to_pack, "package.json")
-    if not os.path.exists(package_json_p):
-        logger.error("Error : Missing file %s", package_json_p)
-        sys.exit(2)
-    package_json = read_package_json(open(package_json_p, encoding="utf-8"))
-    pname = package_json.get("name")
-    if not pname:
-        raise RuntimeError("Missing name entry in the package.json file. Cannot install")
-
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        tar.add(to_pack, arcname=".", filter=_archive_filter)
-    return pname, buffer.getvalue()
-
-
-def _safe_members(tar_file):
-    for member in tar_file.getmembers():
-        normalized = os.path.normpath(member.name)
-        if os.path.isabs(member.name) or normalized.startswith(".."):
-            raise ValueError("unsafe archive path: %s" % member.name)
-        yield member
-
-
-def install_package(pname, raw, update_only=False):
-    if not raw:
-        logger.error("The package %s cannot be found", pname)
-        sys.exit(2)
-    tmpdir = os.path.join(tempfile.gettempdir(), pname)
-    shutil.rmtree(tmpdir, ignore_errors=True)
-    os.makedirs(tmpdir)
-
-    package_content = []
-    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as tar_file:
-        members = list(_safe_members(tar_file))
-        for member in members:
-            if member.name == ".":
-                continue
-            package_content.append(
-                {
-                    "name": member.name,
-                    "mode": member.mode,
-                    "type": member.type.decode("ascii") if isinstance(member.type, bytes) else member.type,
-                    "size": member.size,
-                }
-            )
-        tar_file.extractall(tmpdir, members=members)
-
-    package_json_p = os.path.join(tmpdir, "package.json")
-    if not os.path.exists(package_json_p):
-        logger.error("Error : bad archive : Missing file %s", package_json_p)
-        sys.exit(2)
-    package_json = read_package_json(open(package_json_p, encoding="utf-8"))
-    logger.debug("Package.json content %s", package_json)
-
-    paths = CONFIG["paths"]
-    modules_dir = paths["modules"]
-    share_dir = paths["share"]
-    packs_dir = paths["packs"]
-    etc_dir = paths["etc"]
-    doc_dir = paths["doc"]
-    inventory_dir = paths["inventory"]
-    libexec_dir = paths.get("libexec", os.path.join(paths["lib"], "libexec"))
-    test_dir = paths.get("test", "/__DONOTEXISTS__")
-
-    for directory in (modules_dir, share_dir, packs_dir, doc_dir, inventory_dir):
-        if not os.path.exists(directory):
-            logger.error("The installation directory %s is missing!", directory)
-            sys.exit(2)
-
-    p_share = os.path.join(tmpdir, "share")
-    if os.path.exists(p_share):
-        _copytree(p_share, share_dir)
-
-    p_module = os.path.join(tmpdir, "module")
-    if os.path.exists(p_module):
-        mod_dest = os.path.join(modules_dir, pname)
-        shutil.rmtree(mod_dest, ignore_errors=True)
-        shutil.copytree(p_module, mod_dest)
-
-    p_doc = os.path.join(tmpdir, "doc")
-    if os.path.exists(p_doc):
-        doc_dest = os.path.join(doc_dir, "source", "89_packages", pname)
-        shutil.rmtree(doc_dest, ignore_errors=True)
-        shutil.copytree(p_doc, doc_dest)
-
-    if not update_only:
-        p_pack = os.path.join(tmpdir, "pack")
-        if os.path.exists(p_pack):
-            pack_dest = os.path.join(packs_dir, pname)
-            shutil.rmtree(pack_dest, ignore_errors=True)
-            shutil.copytree(p_pack, pack_dest)
-        p_etc = os.path.join(tmpdir, "etc")
-        if os.path.exists(p_etc):
-            _copytree(p_etc, etc_dir)
-
-    p_tests = os.path.join(tmpdir, "test")
-    if os.path.exists(p_tests) and os.path.exists(test_dir):
-        _copytree(p_tests, test_dir)
-
-    p_libexec = os.path.join(tmpdir, "libexec")
-    if os.path.exists(p_libexec) and os.path.exists(libexec_dir):
-        _chmodplusx(p_libexec)
-        _copytree(p_libexec, libexec_dir)
-
-    p_inv = os.path.join(inventory_dir, pname)
-    os.makedirs(p_inv, exist_ok=True)
-    shutil.copy2(package_json_p, os.path.join(p_inv, "package.json"))
-    with open(os.path.join(p_inv, "content.json"), "w", encoding="utf-8") as content_file:
-        json.dump(package_content, content_file)
-
-    shutil.rmtree(tmpdir, ignore_errors=True)
-    cprint("OK ", "green", end="")
-    cprint(pname)
-
-
-def do_install(pname="", local=False, download_only=False):
-    if local:
-        pname, raw = grab_local(pname)
-    else:
-        if not pname:
-            logger.error("Please select a package to install")
-            return
-        raw = grab_package(pname)
-
-    if download_only:
-        tmpf = os.path.join(tempfile.gettempdir(), pname + ".tar.gz")
-        try:
-            with open(tmpf, "wb") as target:
-                target.write(raw)
-            cprint("Download OK: %s" % tmpf, "green")
-        except OSError as exp:
-            logger.error("Package save fail: %s", exp)
-            sys.exit(2)
-        return
-    install_package(pname, raw)
-
-
-def do_update(pname, local=False):
-    if local:
-        pname, raw = grab_local(pname)
-    else:
-        raw = grab_package(pname)
-    install_package(pname, raw, update_only=True)
-
+LOCAL_ARG = {
+    "name": "--local",
+    "description": "Install a directory or an archive (tar or zip). It is mandatory",
+    "type": "bool",
+}
+MODULES_DIR_ARG = {
+    "name": "--modules-dir",
+    "description": "Where the modules are. Default: modules_dir of shinken.cfg",
+}
 
 exports = {
-    do_publish: {
-        "keywords": ["publish"],
-        "args": [
-            {
-                "name": "to_pack",
-                "default": ".",
-                "description": "Package directory. Default to .",
-            }
-        ],
-        "description": "Publish a package on shinken.io. Valid api key required",
-    },
-    do_search: {
-        "keywords": ["search"],
-        "args": [],
-        "description": "Search a package on shinken.io by looking at its keywords",
-    },
     do_install: {
         "keywords": ["install"],
         "args": [
-            {"name": "pname", "description": "Package to install"},
+            {"name": "source", "description": "Directory or archive of the package"},
+            LOCAL_ARG,
             {
-                "name": "--local",
-                "description": "Use a local directory instead of the shinken.io version",
+                "name": "--force",
+                "description": "Replace the module and the configuration files that already exist",
                 "type": "bool",
             },
+            MODULES_DIR_ARG,
             {
-                "name": "--download-only",
-                "description": "Only download the package",
-                "type": "bool",
+                "name": "--etc-dir",
+                "description": "Where the configuration is. Default: etc in shinken.ini, "
+                               "or /etc/shinken",
             },
         ],
-        "description": "Grab and install a package from shinken.io",
+        "description": "Install a package from this machine",
     },
     do_update: {
         "keywords": ["update"],
         "args": [
-            {"name": "pname", "description": "Package to update"},
-            {
-                "name": "--local",
-                "description": "Use a local directory instead of the shinken.io version",
-                "type": "bool",
-            },
+            {"name": "source", "description": "Directory or archive of the package"},
+            LOCAL_ARG,
+            MODULES_DIR_ARG,
         ],
-        "description": "Grab and update a package from shinken.io without replacing configuration",
+        "description": "Update a package from this machine, without its configuration",
     },
     do_inventory: {
         "keywords": ["inventory"],
         "args": [],
         "description": "List locally installed packages",
+    },
+    do_publish: {
+        "keywords": ["publish"],
+        "args": [],
+        "description": "Removed: shinken.io does not exist any more",
+    },
+    do_search: {
+        "keywords": ["search"],
+        "args": [],
+        "description": "Removed: shinken.io does not exist any more",
     },
 }

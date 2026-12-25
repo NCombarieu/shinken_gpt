@@ -74,8 +74,6 @@ class DependencyNode(object):
     # We will get the state of this node, by looking at the state of
     # our sons, and apply our operand
     def get_state(self):
-        # print "Ask state of me", self
-
         # If we are a host or a service, wee just got the host/service
         # hard state
         if self.operand in ['host', 'service']:
@@ -88,23 +86,12 @@ class DependencyNode(object):
     # calculation is needed
     def get_simple_node_state(self):
         state = self.sons[0].last_hard_state_id
-        # print "Get the hard state (%s) for the object %s" % (state, self.sons[0].get_name())
         # Make DOWN look as CRITICAL (2 instead of 1)
         if self.operand == 'host' and state == 1:
             state = 2
         # Maybe we are a NOT node, so manage this
         if self.not_value:
-            # We inverse our states
-            if self.operand == 'host' and state == 1:
-                return 0
-            if self.operand == 'host' and state == 0:
-                return 1
-            # Critical -> OK
-            if self.operand == 'service' and state == 2:
-                return 0
-            # OK -> CRITICAL (warning is untouched)
-            if self.operand == 'service' and state == 0:
-                return 2
+            return self.get_reverse_state(state)
         return state
 
 
@@ -164,8 +151,7 @@ class DependencyNode(object):
         nb_ok = len([s for s in states if s == 0])
         nb_warn = len([s for s in states if s == 1])
         nb_crit = len([s for s in states if s == 2])
-
-        # print "NB:", nb_ok, nb_warn, nb_crit
+        nb_unknown = len([s for s in states if s == 3])
 
         # Ok and Crit apply with their own values
         # Warn can apply with warn or crit values
@@ -190,8 +176,6 @@ class DependencyNode(object):
         warn_apply = get_state_for(nb_sons, nb_warn + nb_crit, nb_search_warn)
         crit_apply = get_state_for(nb_sons, nb_crit, nb_search_crit)
 
-        # print "What apply?", ok_apply, warn_apply, crit_apply
-
         # return the worst state that apply
         if crit_apply:
             if self.not_value:
@@ -208,16 +192,19 @@ class DependencyNode(object):
                 return self.get_reverse_state(0)
             return 0
 
+        # An unknown element is a problem too, but we cannot say that it is a warning
+        if self.is_of_mul and get_state_for(nb_sons, nb_warn + nb_crit + nb_unknown,
+                                            nb_search_warn):
+            return 3
+
         # Maybe even OK is not possible, if so, it depends if the admin
         # ask a simple form Xof: or a multiple one A,B,Cof:
-        # the simple should give OK, the mult should give the worst state
+        # the mult should give OK, the simple should give the worst state
         if self.is_of_mul:
-            # print "Is mul, send 0"
             if self.not_value:
                 return self.get_reverse_state(0)
             return 0
         else:
-            # print "not mul, return worst", worse_state
             if 2 in states:
                 worst_state = 2
             else:
@@ -254,17 +241,15 @@ class DependencyNode(object):
         self.of_values = tuple(self.of_values)
 
 
-    # Check for empty (= not found) leaf nodes
+    # Check for syntax errors, and for empty (= not found) leaf nodes
     def is_valid(self):
 
-        valid = True
-        if not self.sons:
-            valid = False
-        else:
-            for s in self.sons:
-                if isinstance(s, DependencyNode) and not s.is_valid():
-                    self.configuration_errors.extend(s.configuration_errors)
-                    valid = False
+        valid = bool(self.sons) and not self.configuration_errors
+        for s in self.sons:
+            if isinstance(s, DependencyNode) and not s.is_valid():
+                self.configuration_errors.extend(
+                    [e for e in s.configuration_errors if e not in self.configuration_errors])
+                valid = False
         return valid
 
 
@@ -279,10 +264,25 @@ class DependencyNodeFactory(object):
         self.bound_item = bound_item
 
 
+    # Keep an error of the configuration, is_correct() will show it with the name of
+    # our host/service. As business rules are re-evaluated at run time on each
+    # scheduling loop, if the rule becomes invalid because of a badly written macro
+    # modulation, it should be notified upper for the error to be displayed in the
+    # check output.
+    def add_error(self, node, error, running):
+        if running:
+            raise Exception(error)
+        node.configuration_errors.append(error)
+
+
     # the () will be eval in a recursiv way, only one level of ()
+    # Always return a node: if the pattern is wrong, it has configuration_errors
     def eval_cor_pattern(self, pattern, hosts, services, running=False):
         pattern = pattern.strip()
-        # print "***** EVAL ", pattern
+        if not pattern:
+            node = DependencyNode()
+            self.add_error(node, "Business rule is empty, or has empty parentheses", running)
+            return node
         complex_node = False
 
         # Look if it's a complex pattern (with rule) or
@@ -305,7 +305,6 @@ class DependencyNodeFactory(object):
         r = re.compile(p)
         m = r.search(pattern)
         if m is not None:
-            # print "Match the of: thing N=", m.groups()
             node.operand = 'of:'
             g = m.groups()
             # We can have a Aof: rule, or a multiple A,B,Cof: rule.
@@ -324,8 +323,10 @@ class DependencyNodeFactory(object):
     # expressions in par, and so on.
     def eval_complex_cor_pattern(self, pattern, hosts, services, running=False):
         node = DependencyNode()
+        rule = pattern
         pattern = self.eval_xof_pattern(node, pattern)
 
+        nb_operators = 0
         in_par = False
         tmp = ''
         son_is_not = False  # We keep is the next son will be not or not
@@ -333,15 +334,15 @@ class DependencyNodeFactory(object):
         for c in pattern:
             if c == '(':
                 stacked_par += 1
-                # print "INCREASING STACK TO", stacked_par
 
                 in_par = True
                 tmp = tmp.strip()
                 # Maybe we just start a par, but we got some things in tmp
                 # that should not be good in fact !
                 if stacked_par == 1 and tmp != '':
-                    # TODO : real error
-                    continue
+                    self.add_error(node, "Business rule '%s' has no operator between '%s' and '('"
+                                   % (rule, tmp), running)
+                    return node
 
                 # If we are already in a par, add this (
                 # but not if it's the first one so
@@ -349,20 +350,20 @@ class DependencyNodeFactory(object):
                     tmp += c
 
             elif c == ')':
-                # print "Need closeing a sub expression?", tmp
                 stacked_par -= 1
 
                 if stacked_par < 0:
-                    # TODO : real error
-                    continue
+                    self.add_error(node, "Business rule '%s' has a ')' without '('" % rule,
+                                   running)
+                    return node
 
                 if stacked_par == 0:
-                    # print "THIS is closing a sub compress expression", tmp
                     tmp = tmp.strip()
                     o = self.eval_cor_pattern(tmp, hosts, services, running)
                     # Maybe our son was notted
                     if son_is_not:
-                        o.not_value = True
+                        # It can already be a NOT: !(!A) is A
+                        o.not_value = not o.not_value
                         son_is_not = False
                     node.sons.append(o)
                     in_par = False
@@ -384,27 +385,27 @@ class DependencyNodeFactory(object):
             # of a host or a host,service expression.
             elif c == '!':
                 tmp = tmp.strip()
-                if tmp and tmp[0] != '!':
-                    logger.error("Error : bad expression near %s wrong position for '!'" % tmp)
-                    continue
+                if tmp:
+                    self.add_error(node, "Business rule '%s' has a '!' at a wrong position, after "
+                                   "'%s'" % (rule, tmp), running)
+                    return node
                 # Flags next node not state
-                son_is_not = True
+                son_is_not = not son_is_not
                 # DO NOT keep the c in tmp, we consumed it
 
-            # print "MATCHING", c, pattern
             elif c == '&' or c == '|':
                 # Oh we got a real cut in an expression, if so, cut it
-                # print "REAL & for cutting"
                 tmp = tmp.strip()
                 # Look at the rule viability
                 if node.operand is not None and node.operand != 'of:' and c != node.operand:
-                    # Should be logged as a warning / info? :)
-                    return None
+                    self.add_error(node, "Business rule '%s' mixes & and |, use parentheses"
+                                   % rule, running)
+                    return node
+                nb_operators += 1
 
                 if node.operand != 'of:':
                     node.operand = c
                 if tmp != '':
-                    # print "Will analyse the current str", tmp
                     o = self.eval_cor_pattern(tmp, hosts, services, running)
                     # Maybe our son was notted
                     if son_is_not:
@@ -419,15 +420,24 @@ class DependencyNodeFactory(object):
 
         # Be sure to manage the trainling part when the line is done
         tmp = tmp.strip()
+        if stacked_par > 0:
+            self.add_error(node, "Business rule '%s' has a '(' without ')'" % rule, running)
+            return node
         if tmp != '':
-            # print "Managing trainling part", tmp
             o = self.eval_cor_pattern(tmp, hosts, services, running)
             # Maybe our son was notted
             if son_is_not:
                 o.not_value = True
                 son_is_not = False
-            # print "4end I've %s got new sons" % pattern , o
             node.sons.append(o)
+
+        if len(node.sons) > nb_operators + 1:
+            self.add_error(node, "Business rule '%s' has no operator between two elements"
+                           % rule, running)
+        elif len(node.sons) < nb_operators + 1 and not running:
+            # The other elements are still watched
+            logger.warning("[%s] Business rule '%s' has an operator without element",
+                           self.bound_item.get_full_name(), rule)
 
         # We got our nodes, so we can update 0 values of of_values
         # with the number of sons
@@ -440,14 +450,22 @@ class DependencyNodeFactory(object):
     # service, or expand a host or service expression.
     def eval_simple_cor_pattern(self, pattern, hosts, services, running=False):
         node = DependencyNode()
+        rule = pattern
         pattern = self.eval_xof_pattern(node, pattern)
 
-        # print "Try to find?", pattern
         # If it's a not value, tag the node and find
         # the name without this ! operator
         if pattern.startswith('!'):
             node.not_value = True
-            pattern = pattern[1:]
+            pattern = pattern[1:].strip()
+        if not pattern:
+            self.add_error(node, "Business rule '%s' has no element" % rule, running)
+            return node
+        # The comma only separates the host from its service
+        if pattern.count(',') > 1:
+            self.add_error(node, "Business rule '%s' has too many commas: write host,service, and "
+                           "put & or | between the elements" % rule, running)
+            return node
         # Is the pattern an expression to be expanded?
         if re.search(r"^([%s]+|\*):" % self.host_flags, pattern) or \
                 re.search(r",\s*([%s]+:.*|\*)$" % self.service_flags, pattern):
@@ -466,15 +484,7 @@ class DependencyNodeFactory(object):
                 node.operand = obj.__class__.my_type
                 node.sons.append(obj)
             else:
-                if running is False:
-                    node.configuration_errors.append(error)
-                else:
-                    # As business rules are re-evaluated at run time on
-                    # each scheduling loop, if the rule becomes invalid
-                    # because of a badly written macro modulation, it
-                    # should be notified upper for the error to be
-                    # displayed in the check output.
-                    raise Exception(error)
+                self.add_error(node, error, running)
         return node
 
 
@@ -482,7 +492,6 @@ class DependencyNodeFactory(object):
     # db1 service of the host db1, or just h1, that mean
     # the host h1.
     def find_object(self, pattern, hosts, services):
-        # print "Finding object", pattern
         obj = None
         error = None
         is_service = False
@@ -540,15 +549,7 @@ class DependencyNodeFactory(object):
 
         # Checks if we got result
         if error:
-            if running is False:
-                node.configuration_errors.append(error)
-            else:
-                # As business rules are re-evaluated at run time on
-                # each scheduling loop, if the rule becomes invalid
-                # because of a badly written macro modulation, it
-                # should be notified upper for the error to be
-                # displayed in the check output.
-                raise Exception(error)
+            self.add_error(node, error, running)
             return node
 
         # Creates dependency node subtree

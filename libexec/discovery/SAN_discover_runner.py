@@ -39,6 +39,8 @@ if not target:
     parser.error('Require at least one ip (option -t)')
 if not vendor:
     parser.error('Require SAN vendor name. [ibm_ds|...]')
+if vendor not in cmd:
+    parser.error('Unknown vendor, choose one of: %s' % ', '.join(sorted(cmd)))
 
 
 def _decode(value):
@@ -94,24 +96,31 @@ def address_in_network(ip, net):
     return ipaddr & netmask == netmask
 
 
-def set_ip():
-    adding = subprocess.Popen(' '.join(v['add_cmd']), stdout=subprocess.PIPE, shell=True)
-    stdoutdata, _ = adding.communicate()
+def run(command):
+    # Without a shell: the target maybe comes from the network
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    except OSError as exp:
+        print('Error in launching command:', command, exp)
+        raise SystemExit(2)
+    stdoutdata, _ = process.communicate()
     debugging(stdoutdata)
+    return stdoutdata
+
+
+def set_ip():
+    run(v['add_cmd'])
 
 
 def get_san_profile():
-    get_managed_dev = subprocess.Popen(v['getprofile_cmd'], stdout=subprocess.PIPE, text=True)
-    stdoutdata, _ = get_managed_dev.communicate()
-    debugging(stdoutdata)
-    return stdoutdata
+    return run(v['getprofile_cmd'])
 
 
 def get_name(san_profile):
     match = v['sanname_regex'].search(san_profile)
     if match is None:
         print('Can not retrieve San name')
-        return None
+        raise SystemExit(2)
     return match.group('sanname')
 
 

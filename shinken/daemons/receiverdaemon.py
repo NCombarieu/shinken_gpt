@@ -26,20 +26,22 @@
 import os
 import time
 import traceback
-import sys
 import base64
 import zlib
 import pickle
+import uuid
 
 from multiprocessing import active_children
 
 
-from shinken.satellite import Satellite
+from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
-from shinken.external_command import ExternalCommand, ExternalCommandManager
-from shinken.http_client import HTTPExceptions
+from shinken.external_command import ExternalCommandManager
+from shinken.http_client import (HTTPExceptions, HTTPNobodyThere, HTTPNotReady,
+                                 HTTPSecretRefused, abandon_requests_if)
 from shinken.daemon import Interface
+from shinken.misc.common import limit_queue
 from shinken.stats import statsmgr
 from shinken.util import parse_memory_expr, free_memory
 
@@ -72,6 +74,12 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
 class Receiver(Satellite):
     my_type = 'receiver'
 
+    # Seconds before we ask again a scheduler that does not take the commands
+    RETRY_DELAY = 5
+
+    # External commands that wait for a scheduler that does not answer, like in the arbiter
+    MAX_WAITING_COMMANDS = 10000
+
     properties = Satellite.properties.copy()
     properties.update({
         'pidfile':   PathProp(default='receiverd.pid'),
@@ -79,17 +87,10 @@ class Receiver(Satellite):
         'local_log': PathProp(default='receiverd.log'),
     })
 
-    def __init__(self, config_file, is_daemon, do_replace, debug, debug_file):
+    def __init__(self, config_file, is_daemon, do_replace, debug, debug_file, profile=''):
 
         super(Receiver, self).__init__(
             'receiver', config_file, is_daemon, do_replace, debug, debug_file)
-
-        # Our arbiters
-        self.arbiters = {}
-
-        # Our pollers and reactionners
-        self.pollers = {}
-        self.reactionners = {}
 
         # Modules are load one time
         self.have_modules = False
@@ -99,8 +100,16 @@ class Receiver(Satellite):
         self.external_commands = []
         # and the unprocessed one, a buffer
         self.unprocessed_external_commands = []
+        # With direct_routing, by scheduler id and flavor: the ones that we did not send yet, and
+        # the batch (its name, its commands) whose answer did not come. Not in self.schedulers,
+        # which forgets everything when another scheduler takes a configuration
+        self.waiting_commands = {}
+        self.commands_batches = {}
 
+        # Host name -> id of its scheduler, and for each id the flavor of the configuration that
+        # these names describe. After a reload, the same id can hold other hosts
         self.host_assoc = {}
+        self.known_flavors = {}
         self.direct_routing = False
         self.accept_passive_unknown_check_results = False
 
@@ -126,41 +135,45 @@ class Receiver(Satellite):
             self.broks.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command: %s", str(ExternalCommand.__dict__))
+            logger.debug("Enqueuing an external command: %s", getattr(elt, 'cmd_line', elt))
             self.unprocessed_external_commands.append(elt)
 
 
     def push_host_names(self, sched_id, hnames):
-        for h in hnames:
-            self.host_assoc[h] = sched_id
+        # Without its hosts of the previous configuration
+        host_assoc = {h: i for h, i in self.host_assoc.items() if i != sched_id}
+        host_assoc.update((h, sched_id) for h in hnames)
+        self.host_assoc = host_assoc
+        # Maybe the main loop did not load their configuration yet
+        self.known_flavors[sched_id] = self.what_i_managed().get(sched_id)
 
 
+    # The arbiter gives the names just after the configuration, but the modules do not wait for
+    # them. Until then, the ones that we have are of the previous configuration, or missing
+    def knows_hosts_of(self, sched_id):
+        return self.known_flavors.get(sched_id) == self.schedulers[sched_id]['push_flavor']
+
+
+    # The arbiter took away the schedulers that are dead, but not their hosts
+    def is_unknown_host(self, hname):
+        return hname not in self.host_assoc and all(map(self.knows_hosts_of, self.schedulers))
+
+
+    # None if we do not know: the arbiter does
     def get_sched_from_hname(self, hname):
         i = self.host_assoc.get(hname, None)
-        e = self.schedulers.get(i, None)
-        return e
+        if i not in self.schedulers or not self.knows_hosts_of(i):
+            return None
+        return self.schedulers[i]
 
 
-    # Get a brok. Our role is to put it in the modules
-    # THEY MUST DO NOT CHANGE data of b!!!
-    # REF: doc/receiver-modules.png (4-5)
-    def manage_brok(self, b):
-        to_del = []
-        # Call all modules if they catch the call
-        for mod in self.modules_manager.get_internal_instances():
-            try:
-                mod.manage_brok(b)
-            except Exception as exp:
-                logger.warning("The mod %s raise an exception: %s, I kill it",
-                               mod.get_name(), str(exp))
-                logger.warning("Exception type: %s", type(exp))
-                logger.warning("Back trace of this kill: %s", traceback.format_exc())
-                to_del.append(mod)
-        # Now remove mod that raise an exception
-        self.modules_manager.clear_instances(to_del)
+    # We have no worker, so no result
+    def give_last_results(self):
+        pass
 
 
     def do_stop(self):
+        self.give_last_commands()
         act = active_children()
         for a in act:
             a.terminate()
@@ -177,9 +190,6 @@ class Receiver(Satellite):
         else:
             name = 'Unnamed receiver'
         self.name = name
-        self.api_key = conf['global']['api_key']
-        self.secret = conf['global']['secret']
-        self.http_proxy = conf['global']['http_proxy']
         self.statsd_host = conf['global']['statsd_host']
         self.statsd_port = conf['global']['statsd_port']
         self.statsd_prefix = conf['global']['statsd_prefix']
@@ -199,9 +209,6 @@ class Receiver(Satellite):
             free_memory()
 
         statsmgr.register(self, self.name, 'receiver',
-                          api_key=self.api_key,
-                          secret=self.secret,
-                          http_proxy=self.http_proxy,
                           statsd_host=self.statsd_host,
                           statsd_port=self.statsd_port,
                           statsd_prefix=self.statsd_prefix,
@@ -257,7 +264,7 @@ class Receiver(Satellite):
                 self.schedulers[sched_id]['external_commands'] = external_commands
                 self.schedulers[sched_id]['con'] = con
             else:
-                self.schedulers[sched_id]['wait_homerun'] = {}
+                self.schedulers[sched_id]['wait_homerun'] = []
                 self.schedulers[sched_id]['actions'] = {}
                 self.schedulers[sched_id]['external_commands'] = []
                 self.schedulers[sched_id]['con'] = None
@@ -273,7 +280,7 @@ class Receiver(Satellite):
 
 
 
-        logger.debug("[%s] Sending us configuration %s", self.name, conf)
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
 
         if not self.have_modules:
             self.modules = mods = conf['global']['modules']
@@ -291,68 +298,109 @@ class Receiver(Satellite):
     # Take all external commands, make packs and send them to
     # the schedulers
     def push_external_commands_to_schedulers(self):
-        # If we are not in a direct routing mode, just bailout after
-        # faking resolving the commands
-        if not self.direct_routing:
-            self.external_commands.extend(self.unprocessed_external_commands)
-            self.unprocessed_external_commands = []
-            return
-
         commands_to_process = self.unprocessed_external_commands
         self.unprocessed_external_commands = []
 
-        # Now get all external commands and put them into the
-        # good schedulers
-        for ext_cmd in commands_to_process:
-            self.external_command.resolve_command(ext_cmd)
+        # The arbiter takes self.external_commands without the global lock
+        with self.external_commands_lock:
+            # If we are not in a direct routing mode, just bailout after
+            # faking resolving the commands
+            if not self.direct_routing:
+                self.external_commands.extend(commands_to_process)
+                return
 
-        # Now for all alive schedulers, send the commands
-        for sched_id in self.schedulers:
-            sched = self.schedulers[sched_id]
-            extcmds = sched['external_commands']
-            cmds = [extcmd.cmd_line for extcmd in extcmds]
-            con = sched.get('con', None)
-            sent = False
-            if not con:
-                logger.warning("The scheduler is not connected %s", sched)
-                self.pynag_con_init(sched_id)
-                con = sched.get('con', None)
+            # Now get all external commands and put them into the
+            # good schedulers
+            for ext_cmd in commands_to_process:
+                self.external_command.resolve_command(ext_cmd)
 
-            # If there are commands and the scheduler is alive
-            if len(cmds) > 0 and con:
-                logger.debug("Sending %d commands to scheduler %s", len(cmds), sched)
-                try:
-                    # con.run_external_commands(cmds)
-                    con.post('run_external_commands', {'cmds': cmds})
-                    sent = True
-                # Not connected or sched is gone
-                except (HTTPExceptions, KeyError) as exp:
-                    logger.debug('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                    self.pynag_con_init(sched_id)
-                    return
-                except AttributeError as exp:  # the scheduler must  not be initialized
-                    logger.debug('manage_returns exception:: %s,%s ', type(exp), str(exp))
-                except Exception as exp:
-                    logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
-                    raise
+        for sched_id, sched in list(self.schedulers.items()):
+            target = (sched_id, sched['push_flavor'])
+            self.waiting_commands.setdefault(target, []).extend(sched['external_commands'])
+            sched['external_commands'] = []
+        for target in list(self.waiting_commands):
+            if self.send_waiting_commands(target):
+                # At the stop, the arbiter takes them
+                if not self.interrupted:
+                    limit_queue(self.waiting_commands[target], self.MAX_WAITING_COMMANDS,
+                                'external commands for the schedulers')
+            else:
+                _, commands = self.commands_batches.pop(target, (None, []))
+                commands = commands + self.waiting_commands.pop(target)
+                with self.external_commands_lock:
+                    self.external_commands.extend(commands)
 
-            # Wether we sent the commands or not, clean the scheduler list
-            self.schedulers[sched_id]['external_commands'] = []
 
-            # If we didn't send them, add the commands to the arbiter list
-            if not sent:
-                for extcmd in extcmds:
-                    self.external_commands.append(extcmd)
+    # We stop: one more try for each scheduler, even if it did not answer some seconds ago
+    def route_last_commands(self):
+        for sched in self.schedulers.values():
+            sched['commands_retry_at'] = 0
+        self.push_external_commands_to_schedulers()
+        # The arbiter does the rest. If a scheduler only did not answer in time, it runs them
+        # twice: a passive result must not be lost
+        with self.external_commands_lock:
+            for target in list(self.waiting_commands):
+                _, commands = self.commands_batches.pop(target, (None, []))
+                self.external_commands.extend(commands + self.waiting_commands.pop(target))
+
+
+    # Return False if the arbiter must send the commands of this scheduler: it did not get them,
+    # or the hosts are given in another way since then. If we only miss its answer, it may
+    # have run them: we send the same batch again, that it runs only once
+    def send_waiting_commands(self, target):
+        sched_id, push_flavor = target
+        sched = self.schedulers.get(sched_id)
+        if sched is None or sched['push_flavor'] != push_flavor:
+            return False
+        waiting = self.waiting_commands[target]
+        batch = self.commands_batches.get(target)
+        if batch is None and not waiting:
+            return True
+        if time.monotonic() < sched.get('commands_retry_at', 0):
+            return batch is not None
+        if not sched['con']:
+            self.pynag_con_init(sched_id)
+        if not sched['con']:
+            sched['commands_retry_at'] = time.monotonic() + self.RETRY_DELAY
+            return batch is not None
+
+        if batch is None:
+            batch = self.commands_batches[target] = (uuid.uuid4().hex, waiting)
+            self.waiting_commands[target] = []
+        batch_id, commands = batch
+        name = sched.get('name', sched_id)
+        logger.debug("Sending %d commands to scheduler %s", len(commands), name)
+        try:
+            # The arbiter gives the new configurations to the schedulers first: the flavor tells
+            # for which one we chose this scheduler
+            sched['con'].post('run_external_commands', {
+                'cmds': [extcmd.cmd_line for extcmd in commands], 'batch_id': batch_id,
+                'push_flavor': push_flavor})
+        except (HTTPNobodyThere, HTTPNotReady, HTTPSecretRefused) as exp:
+            logger.warning("Cannot send %d external commands to the scheduler %s, "
+                           "the arbiter will do it: %s", len(commands), name, exp)
+            sched['con'] = None
+            return False
+        except HTTPExceptions as exp:
+            logger.warning("The scheduler %s did not answer when it got %d external commands, "
+                           "I will ask it again: %s", name, len(commands), exp)
+            sched['commands_retry_at'] = time.monotonic() + self.RETRY_DELAY
+            return True
+        except Exception as exp:
+            logger.error("A satellite raised an unknown exception: %s (%s)", exp, type(exp))
+            return False
+        del self.commands_batches[target]
+        # The commands that waited behind this batch
+        return self.send_waiting_commands(target)
 
 
     def do_loop_turn(self):
-        sys.stdout.write(".")
-        sys.stdout.flush()
+        self.show_waiting()
 
         # Begin to clean modules
         self.check_and_del_zombie_modules()
 
-        # Now we check if arbiter speak to us in the pyro_daemon.
+        # Now we check if arbiter speak to us in the HTTP server.
         # If so, we listen for it
         # When it push us conf, we reinit connections
         self.watch_for_new_conf(0.0)
@@ -368,9 +416,7 @@ class Receiver(Satellite):
 
         self.push_external_commands_to_schedulers()
 
-        # print "watch new conf 1: begin", len(self.broks)
         self.watch_for_new_conf(1.0)
-        # print "get enw broks watch new conf 1: end", len(self.broks)
 
         # Checks if memory consumption did not exceed allowed thresold
         self.check_memory_usage()
@@ -381,11 +427,7 @@ class Receiver(Satellite):
         try:
             self.load_config_file()
 
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             # Look if we are enabled or not. If ok, start the daemon mode
             self.look_for_early_exit()
@@ -397,34 +439,24 @@ class Receiver(Satellite):
             logger.info("[Receiver] Using working directory: %s", os.path.abspath(self.workdir))
 
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
 
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
-
-            # Register ibroks
-            if self.ibroks is not None:
-                logger.debug("Deconnecting previous Broks Interface")
-                self.http_daemon.unregister(self.ibroks)
-            # Create and connect it
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
             self.http_daemon.register(self.ibroks)
 
             #  We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:
-                return
+                self.request_stop()
 
             self.setup_new_conf()
             self.modules_manager.set_modules(self.modules)
             self.do_load_modules()
             # and start external modules too
             self.modules_manager.start_external_instances()
-
-            # Do the modules part, we have our modules in self.modules
-            # REF: doc/receiver-modules.png (1)
 
             # Now the main loop
             self.do_mainloop()
@@ -434,7 +466,7 @@ class Receiver(Satellite):
             raise
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         # call the daemon one
         res = super(Receiver, self).get_stats_struct()

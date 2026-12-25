@@ -1,0 +1,10 @@
+# Moyenne du temps de réponse des frontaux, pour « Temps de réponse moyen » de srv-erp-01.
+# Le nom du fichier est celui de trigger_name. Une erreur ici donne UNKNOWN, avec le message
+# de Python.
+# Guide : doc/admin/21-business-rules.md (triggers). Les fonctions perf(), perfs(), critical(),
+# set_value()... sont dans shinken/trigger_functions.py.
+temps = [t for t in perfs("srv-web-*/HTTPS", "time") if t is not None]
+if temps:
+    moyenne = sum(temps) / len(temps)
+    set_value(self, output="%.2f s en moyenne" % moyenne, perfdata="moyenne=%.2fs;;3" % moyenne,
+              return_code=2 if moyenne > 3 else 0)

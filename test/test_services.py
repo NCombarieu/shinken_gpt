@@ -58,8 +58,6 @@ class TestService(ShinkenTest):
         svc.__setstate__(state)
         # And it should be the same:then before :)
         for p in cls.properties:
-            ## print getattr(svc_copy, p)
-            ## print getattr(svc, p)
             self.assertEqual(getattr(svc, p), getattr(svc_copy, p))
     
     

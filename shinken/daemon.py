@@ -23,13 +23,15 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
-import errno
+import gc
+import glob
 import stat
 import sys
 import time
 import signal
 import select
 import random
+import secrets
 import threading
 import traceback
 import logging
@@ -37,62 +39,56 @@ import inspect
 import subprocess
 import socket
 
-# Try to see if we are in an android device or not
-try:
-    import android
-    is_android = True
-except ImportError:
-    is_android = False
-    from multiprocessing.managers import SyncManager
-
+from multiprocessing import active_children
+from multiprocessing.managers import SyncManager
 
 import shinken.http_daemon
-from shinken.http_daemon import HTTPDaemon, InvalidWorkDir
-from shinken.log import logger
+from shinken.http_client import set_client_defaults
+from shinken.http_daemon import HTTPDaemon, InvalidWorkDir, UnusableCertificate
+from shinken.log import LogFileHandler, logger
 from shinken.stats import statsmgr
 from shinken.modulesctx import modulesctx
 from shinken.modulesmanager import ModulesManager
 from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, IntegerProp,\
-    LogLevelProp
+    LogLevelProp, PythonizeError
 from shinken.misc.common import setproctitle
-from shinken.profilermgr import profiler
+from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
 import pickle
-from shinken.imports import ConfigParser, StringIO as cStringIO
+from shinken.imports import ConfigParser
 from shinken.imports import Empty
 
-try:
-    import pwd
-    import grp
-    from pwd import getpwnam
-    from grp import getgrnam, getgrall
+import pwd
+import grp
+from pwd import getpwnam
+from grp import getgrnam
 
-    def get_cur_user():
-        return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_cur_group():
-        return grp.getgrgid(os.getgid()).gr_name
+def get_cur_user():
+    return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_all_groups():
-        return getgrall()
-except ImportError as exp:  # Like in nt system or Android
-    # temporary workaround:
-    def get_cur_user():
-        return "shinken"
 
-    def get_cur_group():
-        return "shinken"
-
-    def get_all_groups():
-        return []
+def get_cur_group():
+    return grp.getgrgid(os.getgid()).gr_name
 
 
 # #########################   DAEMON PART    ###############################
 # The standard I/O file descriptors are redirected to /dev/null by default.
 REDIRECT_TO = getattr(os, "devnull", "/dev/null")
 
-UMASK = 27
+# Octal: the files of a daemon are 0640 and its directories 0750
+UMASK = 0o27
+
+# Time allowed to load a configuration, on top of what the health checks accept for an
+# ordinary turn of the main loop
+LOADING_TIME = 900
+
+# Seconds left to the daemon that --replace stops, as many as with systemd
+REPLACE_TIME = 60
+
+# Seconds left to the request in progress when the daemon has to stop
+REQUEST_GRACE = 5
 from shinken.bin import VERSION
 
 """ TODO: Add some comment about this class for the doc"""
@@ -119,12 +115,23 @@ class Interface(object):
     ping.need_lock = False
     ping.doc = doc
 
-    doc = 'Profiling data'
-    def profiling_data(self):
-        return profiler.output_stats()
-    profiling_data.need_lock = False
-    profiling_data.doc = doc
+    doc = 'Seconds since the last turn of the main loop, for the health checks. No secret needed'
+    def main_loop_age(self):
+        return self.app.main_loop_age()
+    # The main loop may never give the lock back: this is the point
+    main_loop_age.need_lock = False
+    main_loop_age.doc = doc
 
+    doc = 'Problem of its shared secret, or nothing, for the health checks. No secret needed'
+    def secret_problem(self):
+        return self.app.secret_problem()
+    secret_problem.need_lock = False
+    secret_problem.doc = doc
+
+    doc = 'Get the state of the daemon: modules, queues, number of objects'
+    def get_stats_struct(self):
+        return self.app.get_stats_struct()
+    get_stats_struct.doc = doc
 
 
     doc = 'Get the start time of the daemon'
@@ -159,20 +166,15 @@ class Interface(object):
     have_conf.doc = doc
 
 
-    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Set the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def set_log_level(self, loglevel):
         return logger.setLevel(loglevel)
     set_log_level.doc = doc
 
 
-    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, UNKNOWN]'
+    doc = 'Get the current log level in [NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL]'
     def get_log_level(self):
-        return {logging.NOTSET: 'NOTSET',
-                logging.DEBUG: 'DEBUG',
-                logging.INFO: 'INFO',
-                logging.WARNING: 'WARNING',
-                logging.ERROR: 'ERROR',
-                logging.CRITICAL: 'CRITICAL'}.get(logger._level, 'UNKNOWN')
+        return logging.getLevelName(logger.requested_level)
     get_log_level.doc = doc
 
     doc = 'List the methods available on the daemon'
@@ -207,16 +209,11 @@ class Interface(object):
                 e['doc'] = doc
             res[fclean] = e
         return res
-    api.doc = doc
+    api_full.doc = doc
 
 
-# If we are under android, we can't give parameters
-if is_android:
-    DEFAULT_WORK_DIR = '/sdcard/sl4a/scripts/'
-    DEFAULT_LIB_DIR = DEFAULT_WORK_DIR
-else:
-    DEFAULT_WORK_DIR = '/var/run/shinken/'
-    DEFAULT_LIB_DIR = '/var/lib/shinken/'
+DEFAULT_WORK_DIR = '/var/run/shinken/'
+DEFAULT_LIB_DIR = '/var/lib/shinken/'
 
 
 class Daemon(object):
@@ -235,20 +232,27 @@ class Daemon(object):
         'user':          StringProp(default=get_cur_user()),
         'group':         StringProp(default=get_cur_group()),
         'use_ssl':       BoolProp(default=False),
-        'server_key':     StringProp(default='etc/certs/server.key'),
-        'ca_cert':       StringProp(default='etc/certs/ca.pem'),
-        'server_cert':   StringProp(default='etc/certs/server.cert'),
+        'server_key':     StringProp(default='/etc/shinken/certs/server.key'),
+        'ca_cert':       StringProp(default='/etc/shinken/certs/ca.pem'),
+        'server_cert':   StringProp(default='/etc/shinken/certs/server.cert'),
         'use_local_log': BoolProp(default=True),
         'log_level':     LogLevelProp(default='WARNING'),
-        'hard_ssl_name_check':    BoolProp(default=False),
+        # Number of old files kept for local_log and --logfile, 0 for all
+        'log_backup_count': IntegerProp(default=5),
+        'hard_ssl_name_check':    BoolProp(
+            default=False, managed=False, help='it is set in the declaration of the daemon'),
+        'shared_secret_file': StringProp(default=''),
+        'http_allow_unauthenticated': BoolProp(default=False),
         'idontcareaboutsecurity': BoolProp(default=False),
         'daemon_enabled': BoolProp(default=True),
         'graceful_enabled': BoolProp(default=False),
         'aggressive_memory_management': BoolProp(default=False),
-        'spare':         BoolProp(default=False),
+        'spare':         BoolProp(
+            default=False, managed=False, help='it is set in the declaration of the daemon'),
         'max_queue_size': IntegerProp(default=0),
         'daemon_thread_pool_size': IntegerProp(default=16),
-        'http_backend':  StringProp(default='auto'),
+        'http_backend':  StringProp(
+            default='auto', managed=False, help='the HTTP server is always Cheroot'),
         'graceful_timeout': IntegerProp(default=60),
     }
 
@@ -263,18 +267,21 @@ class Daemon(object):
         self.debug = debug
         self.debug_file = debug_file
         self.interrupted = False
+        # When we stop, date (of the monotonic clock) after which no request is waited for
+        self.end_of_requests = 0
 
         # Track time
         now = time.time()
         self.program_start = now
-        self.t_each_loop = now  # used to track system time change
+        # Used to track system time change
+        self.clock_offset = now - time.monotonic()
         self.sleep_time = 0.0  # used to track the time we wait
 
         self.http_daemon = None
+        # Value of shared_secret_file at the start
+        self.secret_file = ''
 
         # Log init
-        # self.log = logger
-        # self.log.load_obj(self)
         logger.load_obj(self)
 
         self.new_conf = None  # used by controller to push conf
@@ -284,11 +291,9 @@ class Daemon(object):
         # Flag to know if we need to dump memory or not
         self.need_dump_memory = False
 
-        # Flag to dump objects or not
-        self.need_objects_dump = False
-
-        # Keep a trace of the local_log file desc if needed
-        self.local_log_fd = None
+        # Last turn of the main loop. The start counts as the loading of a configuration
+        self.last_turn = time.monotonic()
+        self.loading = True
 
         # Put in queue some debug output we will raise
         # when we will be in daemon
@@ -312,9 +317,9 @@ class Daemon(object):
             if not hasattr(self, 'sched'):
                 self.hook_point('save_retention')
             # And we quit
-            print('Stopping all modules')
+            logger.info('Stopping all modules')
             self.modules_manager.stop_all()
-            print('Stopping inter-process message')
+            logger.info('Stopping inter-process message')
         if self.manager:
             try:
                 self.manager.shutdown()
@@ -330,12 +335,11 @@ class Daemon(object):
 
 
     def request_stop(self):
+        # After a graceful reload too: no request must last longer than what do_stop() gives it
+        self.interrupted = True
         self.unlink()
         self.do_stop()
-        # Brok facilities are no longer available simply print the message to STDOUT
-        msg = "Stopping daemon. Exiting"
-        logger.info(msg)
-        print(msg)
+        logger.info("Stopping daemon. Exiting")
         sys.exit(0)
 
 
@@ -394,7 +398,7 @@ class Daemon(object):
 
     def wait_parent_exit(self):
         logger.info("Waiting for parent to stop")
-        now = time.time()
+        start = time.monotonic()
         if self.host == "0.0.0.0":
             host = "127.0.0.1"
         else:
@@ -411,7 +415,7 @@ class Daemon(object):
                 time.sleep(0.5)
             else:
                 break
-            if timeout and time.time() - now > timeout:
+            if timeout and time.monotonic() - start > timeout:
                 break
 
 
@@ -443,9 +447,6 @@ class Daemon(object):
             if self.need_dump_memory:
                 self.dump_memory()
                 self.need_dump_memory = False
-            if self.need_objects_dump:
-                logger.debug('Dumping objects')
-                self.need_objects_dump = False
             # Maybe we ask us to die, if so, do it :)
             if self.interrupted:
                 break
@@ -498,10 +499,9 @@ class Daemon(object):
             os.mkdir(d)
             # And set the user as shinken so the sub-fork can
             # reopen the pid when no more root
-            if os.name != 'nt':
-                uid = self.find_uid_from_name()
-                gid = self.find_gid_from_name()
-                os.chown(d, uid, gid)
+            uid = self.find_uid_from_name()
+            gid = self.find_gid_from_name()
+            os.chown(d, uid, gid)
 
 
     def change_to_workdir(self):
@@ -524,23 +524,46 @@ class Daemon(object):
             logger.error("Got an error unlinking our pidfile: %s", e)
 
 
+    # The command line wins over the log_level of the configuration
+    def init_log_level(self, level):
+        if self.debug:
+            level = 'DEBUG'
+        elif logger.forced_level is not None:
+            level = logger.forced_level
+        logger.setLevel(level)
+
+
+    # When we go in the background, daemonize() redirects our outputs to this file
+    def register_debug_file(self):
+        if self.debug_file and not self.is_daemon:
+            try:
+                logger.register_debug_file(self.debug_file)
+            except OSError as exp:
+                logger.error("Opening the debug file '%s' failed with '%s'", self.debug_file, exp)
+                sys.exit(2)
+
+
     # Look if we need a local log or not
     def register_local_log(self):
         # The arbiter doesn't have such attribute
         if hasattr(self, 'use_local_log') and self.use_local_log:
             try:
-                # self.local_log_fd = self.log.register_local_log(self.local_log)
-                self.local_log_fd = logger.register_local_log(self.local_log)
+                logger.register_local_log(self.local_log)
             except IOError as exp:
                 logger.error("Opening the log file '%s' failed with '%s'", self.local_log, exp)
                 sys.exit(2)
             logger.info("Using the local log file '%s'", self.local_log)
+        else:
+            logger.flush_pre_log_buffer()
+        for handler in logger.handlers + logging.getLogger().handlers:
+            if isinstance(handler, LogFileHandler):
+                handler.backupCount = self.log_backup_count
 
 
     # Only on linux: Check for /dev/shm write access
     def check_shm(self):
         shm_path = '/dev/shm'
-        if os.name == 'posix' and os.path.exists(shm_path):
+        if os.path.exists(shm_path):
             # We get the access rights, and we check them
             mode = stat.S_IMODE(os.lstat(shm_path)[stat.ST_MODE])
             if not mode & stat.S_IWUSR or not mode & stat.S_IRUSR:
@@ -560,8 +583,7 @@ class Daemon(object):
             if not os.path.exists(p_dir):
                 self.__create_directory(p_dir)
             self.debug_output.append("Opening pid file: %s" % p)
-            # Windows do not manage the rw+ mode,
-            # so we must open in read mode first, then reopen it write mode...
+            # We read it first, then open it again in write mode, which empties it
             if not write and os.path.exists(p):
                 self.fpid = open(p, 'r+')
             else:  # If it doesn't exist too, we create it as void
@@ -574,12 +596,6 @@ class Daemon(object):
     # do_replace: kill it.
     # Keep in self.fpid the File object to the pidfile. Will be used by writepid.
     def check_parallel_run(self):
-        # TODO: other daemon run on nt
-        if os.name == 'nt':
-            logger.warning("The parallel daemon check is not available on nt")
-            self.__open_pidfile(write=True)
-            return
-
         # First open the pid file in open mode
         self.__open_pidfile()
 
@@ -592,19 +608,16 @@ class Daemon(object):
             return
 
         try:
-            pid = int(self.fpid.readline().strip(' \r\n'))
-        except Exception as err:
-            logger.info("Stale pidfile exists at %s (%s). Reusing it.",
-                        err, self.pidfile)
-            return
-
-        try:
-            os.kill(pid, 0)
-        except Exception as err:  # consider any exception as a stale pidfile.
-            # this includes :
-            #  * PermissionError when a process with same pid exists but is executed by another user
-            #  * ProcessLookupError: [Errno 3] No such process
-            logger.info("Stale pidfile exists (%s), Reusing it.", err)
+            content = self.fpid.readline().strip()
+            if not content:
+                # We have just created it
+                return
+            pid = int(content)
+            self.check_pid_of_previous_run(pid)
+        except (ValueError, OverflowError, OSError) as err:
+            # Among others: it is not a number, there is no such process, or it is
+            # the one of another user
+            logger.info("Stale pidfile exists at %s (%s). Reusing it.", self.pidfile, err)
             return
 
         if not self.do_replace:
@@ -612,19 +625,88 @@ class Daemon(object):
                              "to replace. Exiting." % pid)
 
         self.debug_output.append("Replacing previous instance %d" % pid)
-        try:
-            pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGQUIT)
-        except os.error as err:
-            if err.errno != errno.ESRCH:
-                raise
-
         self.fpid.close()
-        # TODO: give some time to wait that previous instance finishes?
-        time.sleep(1)
+        self.stop_previous_run(pid)
         # we must also reopen the pid file in write mode
         # because the previous instance should have deleted it!!
         self.__open_pidfile(write=True)
+
+
+    def stop_previous_run(self, pid):
+        """Stop the daemon that we replace: it saves its retention and gives its last results.
+
+        It stops its children itself. The others of its process group can be other daemons,
+        started by the same script. If it is frozen, its children are killed too: the ones of an
+        older version do not die with it, and keep its port.
+
+        :param int pid: see check_pid_of_previous_run()
+        :raise OSError: if we have no right to do it
+        """
+        # SIGQUIT is ignored by a daemon that a script started with &
+        for sig, delay in ((signal.SIGTERM, REPLACE_TIME), (signal.SIGKILL, 5)):
+            children = self.get_children(pid) if sig == signal.SIGKILL else []
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                return
+            for child in children:
+                try:
+                    os.kill(child, sig)
+                except OSError:
+                    # Already dead, with it for example, or the command of another user
+                    pass
+            end = time.monotonic() + delay
+            while time.monotonic() < end:
+                try:
+                    self.check_pid_of_previous_run(pid)
+                except (ValueError, OSError):
+                    # The port is free a little later, when its last children are dead too
+                    time.sleep(1)
+                    return
+                time.sleep(0.1)
+            logger.warning("The previous instance %d still runs after %d seconds and %s",
+                           pid, delay, sig.name)
+
+
+    def get_children(self, pid):
+        """Return the pids of the processes started by this one, none if there is no /proc."""
+        children = []
+        for path in glob.glob('/proc/%d/task/*/children' % pid):
+            try:
+                with open(path) as fd:
+                    children.extend(int(child) for child in fd.read().split())
+            except OSError:
+                # This thread is over
+                pass
+        return children
+
+
+    def check_pid_of_previous_run(self, pid):
+        """Check that a pid read in our pidfile is the one of a daemon like us.
+
+        A daemon that was killed leaves its pidfile, and its pid is given again
+        later. In a container it can even be ours at each start.
+
+        :raise ValueError: if it is not
+        :raise OSError: if there is no such process, or if we cannot signal it
+        """
+        if pid <= 0:
+            raise ValueError('%d is not a pid' % pid)
+        if pid in (os.getpid(), os.getppid()):
+            raise ValueError('%d is now our pid, or the one of our parent' % pid)
+        os.kill(pid, 0)
+        try:
+            with open('/proc/%d/cmdline' % pid, 'rb') as fd:
+                args = os.fsdecode(fd.read()).split('\0')
+        except OSError:
+            # No /proc on this system: believe the pidfile
+            return
+        # Either the title of the process, the script, or python and the script
+        if not os.path.basename(args[0]).startswith('python'):
+            args = args[:1]
+        name = 'shinken-%s' % self.name
+        if not any(os.path.basename(arg) in (name, name + '.py') for arg in args):
+            raise ValueError('%d is now the pid of another program' % pid)
 
 
     def write_pid(self, pid=None):
@@ -642,13 +724,17 @@ class Daemon(object):
     def close_fds(self, skip_close_fds):
         # First we manage the file descriptor, because debug file can be
         # relative to pwd
-        import resource
-        maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
-        if (maxfd == resource.RLIM_INFINITY):
-            maxfd = 1024
+        try:
+            # Not all the possible ones: the limit can be one billion in a container
+            fds = [int(fd) for fd in os.listdir('/proc/self/fd')]
+        except OSError:
+            import resource
+            maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+            if (maxfd == resource.RLIM_INFINITY):
+                maxfd = 1024
+            fds = range(0, maxfd)
 
-        # Iterate through and close all file descriptors.
-        for fd in range(0, maxfd):
+        for fd in fds:
             if fd in skip_close_fds:
                 continue
             try:
@@ -672,6 +758,9 @@ class Daemon(object):
         # We close all fd but what we need:
         self.close_fds(skip_close_fds + (self.fpid.fileno(), fdtemp))
 
+        # Standard input (0), the first free number: else the next socket that we open
+        # takes it, and our children read from it
+        os.open(REDIRECT_TO, os.O_RDONLY)
         os.dup2(fdtemp, 1)  # standard output (1)
         os.dup2(fdtemp, 2)  # standard error (2)
 
@@ -712,6 +801,8 @@ class Daemon(object):
             self.write_pid(pid)
             os._exit(0)
 
+        # We go on alone, so the garbage left before the forks is for us: see http_client
+        gc.unfreeze()
         self.fpid.close()
         del self.fpid
         self.pid = os.getpid()
@@ -724,47 +815,38 @@ class Daemon(object):
         self.set_proctitle()
 
 
-    if is_android:
-        def _create_manager(self):
-            pass
-    else:
-        # The Manager is a sub-process, so we must be sure it won't have
-        # a socket of your http server alive
-        def _create_manager(self):
-            manager = SyncManager(('127.0.0.1', 0))
-            parent_pid = os.getpid()
+    # The Manager is a sub-process, so we must be sure it won't have
+    # a socket of your http server alive
+    def _create_manager(self):
+        # On Linux a socket without a port nor a file. With an automatic port, the manager and
+        # each connection to it could have the one of Livestatus as long as the daemon runs
+        address = '\0shinken-' + secrets.token_hex(16) if sys.platform == 'linux' \
+            else ('127.0.0.1', 0)
+        manager = SyncManager(address)
+        parent_pid = os.getpid()
 
-            def close_http_daemon(daemon):
-                # Runs in the manager process: die with the daemon and do
-                # not keep its listening port bound
-                die_with_parent(parent_pid)
-                try:
-                    daemon.close_listening_sockets()
-                except Exception:
-                    pass
-                try:
-                    # Be sure to release the lock so there won't be lock in shutdown phase
-                    daemon.lock.release()
-                except Exception as exp:
-                    pass
-                daemon.shutdown()
-            # Some multiprocessing lib got problems with start() that cannot take args
-            # so we must look at it before
-            startargs = inspect.getfullargspec(manager.start)
-            # startargs[0] will be ['self'] if old multiprocessing lib
-            # and ['self', 'initializer', 'initargs'] in newer ones
-            # note: windows do not like pickle http_daemon...
-            if os.name != 'nt' and len(startargs[0]) > 1:
-                manager.start(close_http_daemon, initargs=(self.http_daemon,))
-            else:
-                manager.start()
-            return manager
+        def close_http_daemon(daemon):
+            # Runs in the manager process: die with the daemon and do
+            # not keep its listening port bound
+            die_with_parent(parent_pid)
+            try:
+                daemon.close_listening_sockets()
+            except Exception:
+                pass
+            try:
+                # Be sure to release the lock so there won't be lock in shutdown phase
+                daemon.lock.release()
+            except Exception:
+                pass
+            daemon.shutdown()
+        manager.start(close_http_daemon, initargs=(self.http_daemon,))
+        return manager
 
 
     # Main "go daemon" mode. Will launch the double fork(), close old file descriptor
     # and such things to have a true DAEMON :D
-    # use_pyro= open the TCP port for communication
-    # fake= use for test to do not launch runonly feature, like the stats reaper thread
+    # use_pyro= open the TCP port for communication (HTTP: the name is older)
+    # fake= use for test to do not launch runonly feature, like the stats thread
     def do_daemon_init_and_start(self, use_pyro=True, fake=False):
         self.change_to_workdir()
         self.change_to_user_group()
@@ -772,22 +854,18 @@ class Daemon(object):
         if use_pyro:
             self.setup_pyro_daemon()
 
-        # Setting log level
-        logger.setLevel(self.log_level)
-        # Force the debug level if the daemon is said to start with such level
-        if self.debug:
-            logger.setLevel('DEBUG')
+        self.init_log_level(self.log_level)
 
+        self.register_debug_file()
         # Then start to log all in the local file if asked so
         self.register_local_log()
         if self.is_daemon:
-            socket_fds = [sock.fileno() for sock in self.http_daemon.get_sockets()]
-            # Do not close the local_log file too if it's open
-            if self.local_log_fd:
-                socket_fds.append(self.local_log_fd)
-
-            socket_fds = tuple(socket_fds)
-            self.daemonize(skip_close_fds=socket_fds)
+            # The log files, the one of --logfile included. The number of a closed one is
+            # given to the next socket, and the rotation at midnight closes this number
+            kept_fds = [handler.stream.fileno()
+                        for handler in logger.handlers + logging.getLogger().handlers
+                        if isinstance(handler, logging.FileHandler)]
+            self.daemonize(skip_close_fds=tuple(kept_fds))
         else:
             self.write_pid()
 
@@ -798,7 +876,6 @@ class Daemon(object):
         # We can start our stats thread but after the double fork() call and if we are not in
         # a test launch (time.time() is hooked and will do BIG problems there)
         if not fake:
-            statsmgr.launch_reaper_thread()
             statsmgr.launch_harvester_thread()
 
         # Now start the http_daemon thread
@@ -811,10 +888,8 @@ class Daemon(object):
             self.http_thread.daemon = True
             self.http_thread.start()
 
-        # profiler.start()
 
-
-    # TODO: we do not use pyro anymore, change the function name....
+    # Open the port of the HTTP server. The name is from the time of Pyro, that is gone
     def setup_pyro_daemon(self):
         if hasattr(self, 'use_ssl'):  # "common" daemon
             ssl_conf = self
@@ -822,33 +897,56 @@ class Daemon(object):
             ssl_conf = self.conf     # arbiter daemon..
 
         use_ssl = ssl_conf.use_ssl
-        ca_cert = ssl_cert = ssl_key = ''
+        ssl_cert = ssl_key = ''
+        ca_cert = os.path.abspath(ssl_conf.ca_cert) if ssl_conf.ca_cert else ''
         http_backend = self.http_backend
 
         # The SSL part
         if use_ssl:
             ssl_cert = os.path.abspath(str(ssl_conf.server_cert))
             if not os.path.exists(ssl_cert):
-                logger.error('Error : the SSL certificate %s is missing (server_cert).'
+                logger.error('Error : the SSL certificate %s is missing (server_cert). '
                              'Please fix it in your configuration', ssl_cert)
                 sys.exit(2)
-            ca_cert = os.path.abspath(str(ssl_conf.ca_cert))
+            if ca_cert and not os.path.exists(ca_cert):
+                logger.error('Error : the certificate %s of the SSL authority is missing '
+                             '(ca_cert). Please fix it in your configuration', ca_cert)
+                sys.exit(2)
             logger.info("Using ssl ca cert file: %s", ca_cert)
             ssl_key = os.path.abspath(str(ssl_conf.server_key))
             if not os.path.exists(ssl_key):
-                logger.error('Error : the SSL key %s is missing (server_key).'
+                logger.error('Error : the SSL key %s is missing (server_key). '
                              'Please fix it in your configuration', ssl_key)
                 sys.exit(2)
             logger.info("Using ssl server cert/key files: %s/%s", ssl_cert, ssl_key)
 
-            if ssl_conf.hard_ssl_name_check:
-                logger.info("Enabling hard SSL server name verification")
+        self.secret_file = ssl_conf.shared_secret_file
+        try:
+            shared_secret = load_secret(self.secret_file)
+        except SharedSecretError as exp:
+            logger.error('Error : %s. Please fix it, or shared_secret_file in your '
+                         'configuration', exp)
+            sys.exit(2)
+        if ssl_conf.http_allow_unauthenticated:
+            logger.warning('http_allow_unauthenticated is set: whoever reaches the port %s '
+                           'controls this daemon. Remove it once every machine has the shared '
+                           'secret', self.port)
+        elif not shared_secret:
+            logger.critical('%s', NO_SECRET)
+        # Even without SSL here, the other daemons can use it
+        set_client_defaults(shared_secret=shared_secret,
+                            ca_cert=ca_cert if os.path.exists(ca_cert) else '')
 
         # Let's create the HTTPDaemon, it will be exec after
-        self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
-                                      use_ssl, ca_cert, ssl_key,
-                                      ssl_cert, ssl_conf.hard_ssl_name_check,
-                                      self.daemon_thread_pool_size)
+        try:
+            self.http_daemon = HTTPDaemon(self.host, self.port, http_backend,
+                                          use_ssl, ca_cert, ssl_key,
+                                          ssl_cert, ssl_conf.hard_ssl_name_check,
+                                          self.daemon_thread_pool_size,
+                                          shared_secret, ssl_conf.http_allow_unauthenticated)
+        except UnusableCertificate as exp:
+            logger.error('Error : %s. Please fix it in your configuration', exp)
+            sys.exit(2)
         # TODO: fix this "hack" :
         shinken.http_daemon.daemon_inst = self.http_daemon
 
@@ -859,13 +957,7 @@ class Daemon(object):
         if socks == []:
             time.sleep(timeout)
             return []
-        try:
-            ins, _, _ = select.select(socks, [], [], timeout)
-        except select.error as e:
-            errnum, _ = e
-            if errnum == errno.EINTR:
-                return []
-            raise
+        ins, _, _ = select.select(socks, [], [], timeout)
         return ins
 
     # Find the absolute path of the shinken module directory and returns it.
@@ -881,25 +973,52 @@ class Daemon(object):
                 modulesctx.set_modulesdir(modules_dir)
             self.modules_dir = modules_dir
         logger.info("Modules directory: %s", modules_dir)
-        if not os.path.exists(modules_dir):
-            raise RuntimeError("The modules directory '%s' is missing! Bailing out."
-                               "Please fix your configuration" % (modules_dir,))
+        if not os.path.isdir(modules_dir):
+            logger.error("The modules directory '%s' (modules_dir) does not exist, or is not a "
+                         "directory. Please fix your configuration", modules_dir)
+            sys.exit(2)
         return modules_dir
 
 
     # modules can have process, and they can die
     def check_and_del_zombie_modules(self):
+        # We stop. A service manager sends the signal to all our processes: they do not
+        # need to be restarted
+        if self.interrupted:
+            return
+        # The kernel can kill it when the memory is short. Our queues were in it: without it no
+        # module can be started again. A new start of the daemon repairs all. Not the arbiter: it
+        # loads its modules before it has a manager, their queues are elsewhere
+        manager = self.modules_manager.manager
+        if manager is not None and not manager._process.is_alive():
+            raise RuntimeError("The process that holds the queues of the modules was killed")
         # Active children make a join with every one, useful :)
         self.modules_manager.check_alive_instances()
         # and try to restart previous dead :)
         self.modules_manager.try_to_restart_deads()
 
 
+    # We stop: ask the external modules to end, and let them give the last objects that they
+    # received. Their queues stay. They have some more time to stop well: see do_stop()
+    def terminate_modules(self):
+        processes = [inst.process for inst in self.modules_manager.instances
+                     if inst.is_external and inst.process]
+        for process in processes:
+            process.terminate()
+        # A module that waits for something looks at our signal once per second
+        end = time.monotonic() + 2
+        while any(process.is_alive() for process in processes) and time.monotonic() < end:
+            # Without a manager (the arbiter), a process cannot end while its queue is full
+            self.get_objects_from_from_queues()
+            for process in processes:
+                process.join(0.01)
+
+
     # Just give the uid of a user by looking at it's name
     def find_uid_from_name(self):
         try:
             return getpwnam(self.user)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The user %s is unknown", self.user)
             return None
 
@@ -907,7 +1026,7 @@ class Daemon(object):
     def find_gid_from_name(self):
         try:
             return getgrnam(self.group)[2]
-        except KeyError as exp:
+        except KeyError:
             logger.error("The group %s is unknown", self.group)
             return None
 
@@ -915,16 +1034,7 @@ class Daemon(object):
     # if he wants root run (it can override). If change failed we sys.exit(2)
     def change_to_user_group(self, insane=None):
         if insane is None:
-            insane = not self.idontcareaboutsecurity
-
-        if is_android:
-            logger.warning("You can't change user on this system")
-            return
-
-        # TODO: change user on nt
-        if os.name == 'nt':
-            logger.warning("You can't change user on this system")
-            return
+            insane = self.idontcareaboutsecurity
 
         if (self.user == 'root' or self.group == 'root') and not insane:
             logger.error("You want the application run under the root account?")
@@ -945,23 +1055,13 @@ class Daemon(object):
             logger.error("uid or gid is none. Exiting")
             sys.exit(2)
 
-        # Maybe the os module got the initgroups function. If so, try to call it.
         # Do this when we are still root
-        if hasattr(os, 'initgroups'):
-            logger.info('Trying to initialize additional groups for the daemon')
-            try:
-                os.initgroups(self.user, gid)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with initgroups (%s)', e.strerror)
-        elif hasattr(os, 'setgroups'):
-            groups = [gid] + \
-                     [group.gr_gid for group in get_all_groups() if self.user in group.gr_mem]
-            try:
-                os.setgroups(groups)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with setgroups (%s)', e.strerror)
+        logger.info('Trying to initialize additional groups for the daemon')
+        try:
+            os.initgroups(self.user, gid)
+        except OSError as e:
+            logger.warning('Cannot call the additional groups setting '
+                           'with initgroups (%s)', e.strerror)
         try:
             # First group, then user :)
             os.setregid(gid, gid)
@@ -978,21 +1078,27 @@ class Daemon(object):
     def parse_config_file(self):
         properties = self.__class__.properties
         if self.config_file is not None:
-            config = ConfigParser.ConfigParser()
-            config.read(self.config_file)
-            if config._sections == {}:
-                logger.error("Bad or missing config file: %s ", self.config_file)
-                sys.exit(2)
+            # Like in the 2.4: a comment can follow a value, the last value of a key wins
+            config = ConfigParser.ConfigParser(strict=False, inline_comment_prefixes=(';',))
             try:
+                config.read(self.config_file)
+                if config._sections == {}:
+                    logger.error("Bad or missing config file: %s ", self.config_file)
+                    sys.exit(2)
                 for (key, value) in config.items('daemon'):
                     if key in properties:
-                        value = properties[key].pythonize(value)
+                        try:
+                            value = properties[key].pythonize(value)
+                        except (PythonizeError, ValueError) as exp:
+                            logger.error("Invalid value '%s' for the parameter %s in %s: %s",
+                                         value, key, self.config_file, exp)
+                            sys.exit(2)
+                        if not properties[key].managed and value != properties[key].default:
+                            logger.warning("The parameter %s of %s has no effect: %s",
+                                           key, self.config_file, properties[key].help)
                     setattr(self, key, value)
-            except ConfigParser.InterpolationMissingOptionError as e:
-                e = str(e)
-                wrong_variable = e.split('\n')[3].split(':')[1].strip()
-                logger.error("Incorrect or missing variable '%s' in config file : %s",
-                             wrong_variable, self.config_file)
+            except (ConfigParser.Error, UnicodeDecodeError) as exp:
+                logger.error("Cannot read the config file %s: %s", self.config_file, exp)
                 sys.exit(2)
         else:
             logger.warning("No config file specified, use defaults parameters")
@@ -1006,41 +1112,38 @@ class Daemon(object):
     # Some paths can be relatives. We must have a full path by taking
     # the config file by reference
     def relative_paths_to_full(self, reference_path):
-        # print "Create relative paths with", reference_path
         properties = self.__class__.properties
         for prop, entry in properties.items():
             if isinstance(entry, ConfigPathProp):
                 path = getattr(self, prop)
                 if not os.path.isabs(path):
                     new_path = os.path.join(reference_path, path)
-                    # print "DBG: changing", entry, "from", path, "to", new_path
                     path = new_path
                 setattr(self, prop, path)
-                # print "Setting %s for %s" % (path, prop)
 
 
     def manage_signal(self, sig, frame):
         logger.debug("I'm process %d and I received signal %s", os.getpid(), str(sig))
         if sig == signal.SIGUSR1:  # if USR1, ask a memory dump
             self.need_dump_memory = True
-        elif sig == signal.SIGUSR2:  # if USR2, ask objects dump
-            self.need_objects_dump = True
+        elif sig == signal.SIGUSR2:  # only the scheduler dumps its objects
+            logger.info("Received SIGUSR2: this daemon has nothing to dump")
         else:  # Ok, really ask us to die :)
+            if not self.interrupted:
+                self.end_of_requests = time.monotonic() + REQUEST_GRACE
             self.interrupted = True
+
+
+    # For abandon_requests_if(). The daemon that we ask can be frozen: systemd would kill us
+    # before the end of data_timeout. But an exchange that goes well can still end
+    def must_abandon_requests(self):
+        return self.interrupted and time.monotonic() > self.end_of_requests
 
 
     def set_exit_handler(self):
         func = self.manage_signal
-        if os.name == "nt":
-            try:
-                import win32api
-                win32api.SetConsoleCtrlHandler(func, True)
-            except ImportError:
-                version = ".".join(map(str, sys.version_info[:2]))
-                raise Exception("pywin32 not installed for Python " + version)
-        else:
-            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
-                signal.signal(sig, func)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, func)
 
     def set_proctitle(self):
         setproctitle("shinken-%s" % self.name)
@@ -1072,12 +1175,15 @@ class Daemon(object):
         except Exception as exp:
             logger.error('The HTTP daemon failed with the error %s, exiting', str(exp))
             logger.error("Back trace of this error: %s", traceback.format_exc())
-            self.do_stop()
-            # Hard mode exit from a thread
-            os._exit(2)
+            try:
+                self.do_stop()
+            finally:
+                # Hard mode exit from a thread, even if the stop fails: a reactionner cannot wait
+                # for its last mails from here, the main thread holds the lock
+                os._exit(2)
 
 
-    # Wait up to timeout to handle the pyro daemon requests.
+    # Let the HTTP server handle its requests, up to timeout.
     # If suppl_socks is given it also looks for activity on that list of fd.
     # Returns a 3-tuple:
     # If timeout: first arg is 0, second is [], third is possible system time change value
@@ -1088,7 +1194,7 @@ class Daemon(object):
     def handleRequests(self, timeout, suppl_socks=None):
         if suppl_socks is None:
             suppl_socks = []
-        before = time.time()
+        before = time.monotonic()
         socks = []
         if suppl_socks:
             socks.extend(suppl_socks)
@@ -1100,21 +1206,41 @@ class Daemon(object):
         # Ok now get back the global lock!
         if self.http_daemon:
             self.http_daemon.lock.acquire()
-        tcdiff = self.check_for_system_time_change()
-        before += tcdiff
+        self.last_turn = time.monotonic()
+        # The caller loads the configuration received while we were waiting, then the modules
+        # and the retention: it will be back in some minutes if there are many hosts
+        self.loading = bool(self.new_conf)
         # Increase our sleep time for the time go in select
-        self.sleep_time += time.time() - before
+        self.sleep_time += self.last_turn - before
+        tcdiff = self.check_for_system_time_change()
         if len(ins) == 0:  # trivial case: no fd activity:
             return 0, [], tcdiff
-        # HERE WAS THE HTTP, but now it's managed in an other thread
-        # for sock in socks:
-        #    if sock in ins and sock not in suppl_socks:
-        #        ins.remove(sock)
         # Track in elapsed the WHOLE time, even with handling requests
-        elapsed = time.time() - before
+        elapsed = time.monotonic() - before
         if elapsed == 0:  # we have done a few instructions in 0 second exactly!? quantum computer?
             elapsed = 0.01  # but we absolutely need to return!= 0 to indicate that we got activity
         return elapsed, ins, tcdiff
+
+
+    # Seconds since the last turn of the main loop, with some indulgence for the loadings.
+    # The HTTP server is another thread: it answers to /ping even if the main loop is stuck
+    def main_loop_age(self):
+        age = time.monotonic() - self.last_turn
+        if self.loading:
+            age -= LOADING_TIME
+        return max(0, int(age))
+
+
+    # What is wrong with our shared secret, '' if nothing is
+    def secret_problem(self):
+        if self.http_daemon is None:
+            return ''
+        try:
+            secret_of_file = load_secret(self.secret_file)
+        except SharedSecretError:
+            # Seen at the next start: until then, this daemon works
+            secret_of_file = ''
+        return self.http_daemon.secret_problem(secret_of_file)
 
 
     # Check for a possible system time change and act correspondingly.
@@ -1122,9 +1248,10 @@ class Daemon(object):
     # 0 if no time change was detected.
     # Time change can be positive or negative:
     # positive when we have been sent in the future and negative if we have been sent in the past.
+    # The time that really went by is not a change, even if a loading took half an hour.
     def check_for_system_time_change(self):
-        now = time.time()
-        difference = now - self.t_each_loop
+        clock_offset = time.time() - time.monotonic()
+        difference = clock_offset - self.clock_offset
 
         # If we have more than 15 min time change, we need to compensate it
         if abs(difference) > 900:
@@ -1132,14 +1259,14 @@ class Daemon(object):
         else:
             difference = 0
 
-        self.t_each_loop = now
+        self.clock_offset = clock_offset
 
         return difference
 
 
     # Default action for system time change. Actually a log is done
     def compensate_system_time_change(self, difference):
-        logger.warning('A system time change of %s has been detected.  Compensating...', difference)
+        logger.warning('A system time change of %d has been detected. Compensating...', difference)
 
 
     # Use to wait conf from arbiter.
@@ -1157,6 +1284,14 @@ class Daemon(object):
                 if cur_timeout > 0:
                     continue
                 cur_timeout = timeout
+            self.show_waiting()
+
+
+    # A dot per turn, only for somebody who looks at the terminal. Elsewhere (container, systemd,
+    # file) it would be at the start of the next line of the log
+    @staticmethod
+    def show_waiting():
+        if sys.stdout.isatty():
             sys.stdout.write(".")
             sys.stdout.flush()
 
@@ -1190,7 +1325,7 @@ class Daemon(object):
         pass
 
 
-    # Dummy function for having the stats main structure before sending somewhere
+    # Main structure for stats, given over HTTP. Common part of all the daemons
     def get_stats_struct(self):
         r = {'metrics': [], 'version': VERSION, 'name': '', 'type': '', 'modules':
              {'internal': {}, 'external': {}}}
@@ -1211,21 +1346,39 @@ class Daemon(object):
 
         return r
 
-    @staticmethod
-    def print_unrecoverable(trace):
+    def print_unrecoverable(self, trace):
+        """Log why the main loop stops, and make sure that the daemon can exit.
+
+        At its exit the interpreter waits for the processes of the external
+        modules and of the workers, that do not know they have to stop. During
+        this time the http thread answers the ping as if the daemon was working.
+        """
         logger.critical("I got an unrecoverable error. I have to exit.")
         logger.critical("You can get help at https://github.com/naparuba/shinken")
         logger.critical("If you think this is a bug, create a new ticket including"
                         "details mentioned in the README")
         logger.critical("Back trace of the error: %s", trace)
 
+        children = active_children()
+        for process in children:
+            process.terminate()
+        for process in children:
+            process.join(timeout=1)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=1)
+
+
     def get_objects_from_from_queues(self):
         ''' Get objects from "from" queues and add them.
         :return: True if we got some objects, False otherwise.
         '''
         had_some_objects = False
+        # If the signal comes while a module gives them faster than we read, stop this module
+        # first: the last commands are read after it
+        stopping = self.interrupted
         for queue in self.modules_manager.get_external_from_queues():
-            while True:
+            while self.interrupted == stopping:
                 try:
                     o = queue.get(block=False)
                 except (Empty, IOError, EOFError) as err:

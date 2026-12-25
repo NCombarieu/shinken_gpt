@@ -1,0 +1,51 @@
+#!/usr/bin/make -f
+# The files come from packaging/stage.sh, as in the rpm. debian/*.install say in
+# which package each one goes: a file forgotten there stops the build.
+
+include /usr/share/dpkg/pkg-info.mk
+export SOURCE_DATE_EPOCH
+
+STAGE := $(CURDIR)/debian/tmp
+VENV := $(STAGE)/usr/lib/shinken/venv
+# python3.13: the libraries are installed for this version only
+PYTHON := $(shell python3 -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
+
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_build override_dh_auto_test override_dh_auto_clean:
+
+override_dh_auto_install:
+	packaging/stage.sh --root $(STAGE) --python /usr/bin/$(PYTHON) \
+		--version $(DEB_VERSION_UPSTREAM)
+
+# The documentation is read with "less", not with "zless"
+override_dh_compress:
+	dh_compress -X.md
+
+override_dh_missing:
+	dh_missing --fail-missing
+
+# At an upgrade, the daemons are stopped before their code is replaced (they load
+# some parts of it late) and started again once all is there. shinken.target, in
+# the common package, has its own maintainer scripts.
+override_dh_installsystemd:
+	# The debhelper of Debian 12 looks for the units in /lib only: they would be
+	# neither enabled nor started
+	grep -q usr/lib/systemd/system /usr/bin/dh_installsystemd || \
+	for package in $$(dh_listpackages); do \
+		mkdir -p debian/$$package/lib && \
+		mv debian/$$package/usr/lib/systemd debian/$$package/lib/ || exit 1; \
+	done
+	dh_installsystemd -pshinken --no-start
+	dh_installsystemd -Nshinken --no-restart-after-upgrade
+
+# The binary libraries of the Python packages are already stripped, and bring
+# the libraries that they need: only the ones of the system are dependencies.
+override_dh_strip override_dh_dwz override_dh_makeshlibs:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(wildcard $(VENV)/lib/python*/site-packages/pycurl.libs)
+
+override_dh_gencontrol:
+	dh_gencontrol -- -Vshinken:Python=$(PYTHON)

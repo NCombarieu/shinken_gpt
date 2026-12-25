@@ -25,6 +25,7 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
+from conf_from_text import ConfFromText
 
 
 class TestConfig(ShinkenTest):
@@ -38,7 +39,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -52,6 +52,21 @@ class TestConfig(ShinkenTest):
         self.assertEqual('UP', host.state)
         self.assertEqual('HARD', host.state_type)
         self.assertEqual('icon.png', host.icon_image)
+
+
+class TestSeveralHosts(ConfFromText):
+
+    def test_list_of_hosts(self):
+        self.load(''.join("define host{\n use gen-host\n host_name %s\n}\n" % name
+                          for name in ('h1', 'h2', 'h3')) + """
+define hostextinfo{
+    host_name           h1, h2,unknown
+    notes               rack B2
+}
+""")
+        self.assert_correct()
+        self.assertEqual(['rack B2', 'rack B2', ''],
+                         [self.conf.hosts.find_by_name(name).notes for name in ('h1', 'h2', 'h3')])
 
 
 if __name__ == '__main__':

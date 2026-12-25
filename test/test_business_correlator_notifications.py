@@ -24,7 +24,7 @@
 
 from __future__ import absolute_import
 import time
-from shinken_test import unittest, ShinkenTest, time_hacker
+from shinken_test import unittest, ShinkenTest
 
 
 class TestBusinesscorrelNotifications(ShinkenTest):

@@ -38,7 +38,6 @@ class TestModuleOnModule(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         mod1 = self.sched.conf.modules.find_by_name("Simple-log")
         self.assertIsNot(mod1, None)
         print("Got module", mod1.get_name())
