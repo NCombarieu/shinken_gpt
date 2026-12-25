@@ -32,9 +32,10 @@ define host {
 lui-même de `generic-host`. Une directive écrite dans l'objet l'emporte
 toujours sur celle du modèle.
 
-> **Note** — `name` (nom du modèle) et `host_name` (nom de l'hôte) sont deux
-> choses distinctes. Un objet peut avoir les deux : il est alors à la fois un
-> hôte réel et un modèle.
+> **Attention** — Seul un objet avec `register 0` est un modèle. Un hôte réel ne peut
+> pas en servir, même s'il a aussi un `name`. L'hôte qui l'utilise est chargé sans ses
+> directives, avec un simple avertissement (`use/inherit from an unknown template`) : sans
+> autre modèle, il n'a plus de `check_command` et reste toujours UP.
 
 ## Héritage multiple
 
@@ -71,6 +72,11 @@ Par défaut, une directive de type liste écrite dans l'objet **remplace**
 celle du modèle. Préfixée par `+`, elle **s'ajoute** à la valeur héritée :
 
 ```
+define contactgroup {
+    contactgroup_name       dba
+    alias                   Équipe bases de données
+}
+
 define host {
     name                    serveur-critique
     contact_groups          admins
@@ -78,7 +84,7 @@ define host {
 }
 
 define host {
-    use                     serveur-critique
+    use                     serveur-critique,generic-host
     host_name               srv-bdd-01
     address                 192.0.2.30
     contact_groups          +dba

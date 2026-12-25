@@ -103,10 +103,31 @@ de Pâques, Ascension et lundi de Pentecôte sous forme de dates précises.
 ## Héritage
 
 Une période peut hériter d'une autre avec `use`, comme un hôte (voir
-[modèles et héritage](10-templates-heritage.md)). Les jours absents viennent
+[modèles et héritage](10-templates-heritage.md)). La période héritée doit être un
+modèle : `name` et `register 0`. Les jours absents viennent
 du modèle ; un jour écrit dans la période remplace celui du modèle.
 `exclude` est hérité : `exclude +autre` ajoute une période à celles du modèle,
 `exclude null` les annule.
+
+```
+define timeperiod {
+    name                semaine-usine
+    monday              05:00-21:00
+    tuesday             05:00-21:00
+    wednesday           05:00-21:00
+    thursday            05:00-21:00
+    friday              05:00-21:00
+    exclude             jours-feries-fr
+    register            0
+}
+
+define timeperiod {
+    timeperiod_name     production
+    alias               Usine, samedi matin compris
+    use                 semaine-usine
+    saturday            05:00-12:00
+}
+```
 
 ## Périodes fournies
 
