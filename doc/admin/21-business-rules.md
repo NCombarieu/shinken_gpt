@@ -113,7 +113,8 @@ Exemple : « au moins 2 frontaux sur l'ensemble du groupe `web` » :
 
 ### Un hôte calculé, une règle par hôte
 
-Un **hôte** peut aussi avoir une règle : même syntaxe, UP si la règle est OK, DOWN sinon.
+Un **hôte** peut aussi avoir une règle : même syntaxe, UP si la règle est OK ou WARNING,
+DOWN sinon. Avec `use_aggressive_host_checking=1`, WARNING donne aussi DOWN.
 Et `$HOSTNAME$` dans une règle est le nom de l'hôte qui la porte : une seule définition
 donne un résumé à chaque hôte d'un groupe.
 

@@ -181,10 +181,12 @@ modèle :
 | Directive de l'hôte | Effet |
 |---|---|
 | `service_excludes  Disque racine,Swap` | l'hôte ne reçoit pas ces services |
-| `service_includes  Disque racine` | l'hôte ne reçoit **que** ces services. Passe avant `service_excludes` |
+| `service_includes  Disque racine` | l'hôte ne reçoit **que** ces services |
 | `service_overrides  Disque racine,max_check_attempts 7` | change une directive d'un service pour cet hôte : `<service>,<directive> <valeur>`. À répéter, une ligne par changement |
 
-Les deux premières valent aussi pour les services écrits directement pour cet hôte.
+N'écrivez pas les deux premières dans le même hôte : `service_excludes` l'emporte sur un
+service qui vient d'un modèle, et `service_includes` sur les autres.
+Elles valent aussi pour les services écrits directement pour cet hôte.
 Elles prennent une liste séparée par des virgules, et trois formes de nom :
 
 | Forme | Services visés |

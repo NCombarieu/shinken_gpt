@@ -125,6 +125,7 @@ Shinken ChangeLog
              plus dans le dossier des scripts. Copiez-y votre fichier avant la mise à jour.
         - La commande check_snmp_time n'est plus fournie : son script ne l'était pas. Si un
              de vos services l'utilise, écrivez sa définition, sinon l'arbiter ne démarre pas.
+             La macro $LDAPBASE$ n'est plus fournie : absente, elle vaut un texte vide.
         - InfluxDB et Grafana (profil experimental-metrics) sont retirés de compose.yaml. Rien
              ne les remplissait. Les volumes qui existent ne sont pas supprimés.
         - Avec stalking_options, un hôte écrit maintenant les textes qui changent. Il
@@ -391,7 +392,8 @@ Shinken ChangeLog
              de macros ; « O,W,C of: » est UNKNOWN quand des éléments UNKNOWN l'empêchent
              d'être OK.
         Fix: $STATUS$ et $SHORTSTATUS$ d'un hôte qui porte une règle métier donnent l'état
-             qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE.
+             qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE. Pour un hôte comme
+             pour un service, une resultmodulation est prise en compte.
         Fix: triggers, resultmodulation sans période, macros à la demande, macros des
              groupes, compteurs et dates du programme, enable_environment_macros 0.
         Fix: detailled-host-by-email et detailled-service-by-email acceptent
@@ -464,7 +466,8 @@ Shinken ChangeLog
              /secret_problem). L'arbiter signale ceux qui refusent le sien depuis 5 minutes.
         Add: shinken-healthcheck --auth-user CONTACT : l'état des hôtes vu par un contact.
         Fix: stalking_options sur un hôte écrivait les textes qui ne changeaient pas. La ligne
-             nomme maintenant l'hôte et le service.
+             nomme maintenant l'hôte et le service. « d » vaut pour tout check qui met l'hôte
+             DOWN.
         Fix: SIGUSR2 : les daemons autres que le scheduler n'annoncent plus un fichier qu'ils
              n'écrivent pas. Des lignes DEBUG fausses du broker et du receiver sont corrigées.
         Fix: les messages des commandes gardent leurs accents dans un terminal en UTF-8.
@@ -558,8 +561,9 @@ Shinken ChangeLog
              écrit les parents trouvés par un scan nmap avec --traceroute, et trouve les
              modules de etc/modules avec --db et --backend.
         Enh: shinken install --local et update --local : dossier ou archive tar ou zip.
-        Add: --password-file et SHINKEN_SMB_PASSWORD (découverte des partages Windows) : le
-             mot de passe n'apparaît plus dans la liste des processus.
+        Add: --authfile (découverte VMware), --password-file et SHINKEN_SMB_PASSWORD
+             (découverte des partages Windows) : le mot de passe n'apparaît plus dans la
+             liste des processus.
         Del: commandes shinken publish, search, doc-serve et doc-compile ; modules
              shinken.db*, pyro_wrapper, memoized, easter, webui et timeseries_adapter ;
              dépendance Pyro5 ; extras sqlite, mysql et oracle ; paramètre debug_queries de

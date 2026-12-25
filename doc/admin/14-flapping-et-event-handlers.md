@@ -210,7 +210,7 @@ L'historique contient chaque lancement
 
 Un check peut rester OK et changer de texte : « RAID OK » devient « RAID OK, disque 3
 lent ». `stalking_options` écrit chaque nouveau texte dans `schedulerd.log`, pour les états
-donnés (`o`, `w`, `c`, `u` ; pour un hôte, `o`, `d`, `u`) :
+donnés (`o`, `w`, `c`, `u` ; pour un hôte, `o` et `d`) :
 
 ```
 define service {

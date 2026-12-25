@@ -313,7 +313,8 @@ DESCRIPTIONS = {
                             "`w`, `u`, `c`, `r`, `f`, `s`, `n`.",
     'notifications_enabled': "1 = envoyer les notifications.",
     'stalking_options': "États pour lesquels tout changement de la sortie du check est écrit "
-                        "dans `schedulerd.log`. Hôte : `o`, `d`, `u`. Service : `o`, `w`, `c`, "
+                        "dans `schedulerd.log`. Hôte : `o` pour UP, `d` pour DOWN, `u` pour les "
+                        "seuls checks qui finissent par le code 3. Service : `o`, `w`, `c`, "
                         "`u`. Voir [changements de texte](../14-flapping-et-event-handlers.md"
                         "#changements-de-texte-stalking_options).",
     'is_volatile': "1 = chaque résultat en échec confirmé déclenche une notification et un "
@@ -381,8 +382,8 @@ DESCRIPTIONS = {
                          "`service,directive valeur`.",
     'service_excludes': "Services à ne pas créer sur cet hôte : noms, `r:expression régulière`, "
                         "ou `*` pour tous.",
-    'service_includes': "Seuls ces services sont créés sur l'hôte. Passe avant "
-                        "`service_excludes`.",
+    'service_includes': "Seuls ces services sont créés sur l'hôte. À ne pas écrire avec "
+                        "`service_excludes`, qui l'emporte sur les services d'un modèle.",
     'business_rule_output_template': "Modèle de la sortie d'une règle métier. Voir "
                                      "[règles métier](../21-business-rules.md).",
     'business_rule_smart_notifications': "1 = pas de notification de la règle métier quand tous "
