@@ -71,4 +71,3 @@ modules, bascule, retour arrière.
 - [Comparaison avec le fork `Guillaume001/shinken`](revue/07-comparaison-fork-python3.md)
 - [Bilan des deux projets](revue/08-bilan-des-deux-projets.md) : avantages et
   inconvénients au départ, travail de réunion, où on en est
-- [Revue de migration du 31/10/2026](revue/SYNTHESE.md) (historique, dépassée)

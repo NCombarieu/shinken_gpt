@@ -137,8 +137,8 @@ une configuration de cette taille.
    seule était de trop, après un rechargement. Autour d'un arrêt brutal, une notification
    peut manquer ou partir deux fois.
 
-Les rapports 01 à 05 et la [synthèse du 31/10/2026](SYNTHESE.md) décrivent un état
-plus ancien. Ils ne sont plus à jour.
+Une première revue, du 31/10/2026 (rapports 01 à 05), décrivait un état plus ancien.
+Elle reste dans l'historique git : `git show 66101cc01:doc/revue/SYNTHESE.md`.
 
 Dans la suite, « Preuve » cite les fichiers de `test/`. Pour en lancer un :
 
