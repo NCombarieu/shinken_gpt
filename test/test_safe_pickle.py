@@ -59,7 +59,6 @@ class TestSafePickle(ShinkenTest):
         buf = pickle.dumps(SadPanda(), 0)
         should_not_change = False
         print("Payload", buf)
-        #self.assertEqual('HARD', host.state_type)
         print("Now loading payload")
         pickle.loads(buf)
         print(should_not_change)
@@ -67,7 +66,6 @@ class TestSafePickle(ShinkenTest):
         
         # reset and try our fix
         should_not_change = False
-        #SafeUnpickler.loads(buf)
         def launch_safe_pickle():
             SafeUnpickler.loads(buf)
         self.assertRaises(ValueError, launch_safe_pickle)

@@ -53,10 +53,6 @@ class TestComplexHostgroups(ShinkenTest):
     def find_hostgroup(self, name):
         return self.sched.hostgroups.find_by_name(name)
 
-    def dump_hosts(self, svc):
-        for h in svc.host_name:
-            print(h)
-
     # check if service exist in hst, but NOT in others
     def srv_define_only_on(self, desc, hsts):
         r = True
@@ -79,7 +75,6 @@ class TestComplexHostgroups(ShinkenTest):
         print(self.sched.services.items)
         svc = self.get_svc()
         print("Service", svc)
-        #print self.conf.hostgroups
 
         # All our hosts
         test_linux_web_prod_0 = self.find_host('test_linux_web_prod_0')
@@ -98,6 +93,9 @@ class TestComplexHostgroups(ShinkenTest):
 
         self.assertIn(test_linux_web_prod_0, hg_linux.members)
         self.assertNotIn(test_linux_web_prod_0, hg_file.members)
+        self.assertIn(test_linux_web_prod_0, hg_web.members)
+        self.assertIn(test_win_web_prod_0, hg_web.members)
+        self.assertIn(test_win_web_prod_0, hg_win.members)
 
         # First the service define for linux only
         svc = self.find_service('test_linux_web_prod_0', 'linux_0')

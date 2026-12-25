@@ -27,11 +27,6 @@ from shinken_test import *
 
 
 class TestCreateLinkFromExtCmd(ShinkenTest):
-    # Uncomment this is you want to use a specific configuration
-    # for your test
-    #def setUp(self):
-    #    self.setup_with_file('etc/shinken_1r_1h_1s.cfg')
-
     def test_simple_host_link(self):
         now = int(time.time())
         h = self.sched.hosts.find_by_name('test_host_0')
@@ -40,7 +35,6 @@ class TestCreateLinkFromExtCmd(ShinkenTest):
         r = self.sched.hosts.find_by_name('test_router_0')
         self.assertIsNot(r, None)
         r.act_depend_of = []
-        e = ExternalCommandManager(self.conf, 'dispatcher')
         cmd = "[%lu] ADD_SIMPLE_HOST_DEPENDENCY;test_host_0;test_router_0" % now
         self.sched.run_external_command(cmd)
         self.assertTrue(h.is_linked_with_host(r))

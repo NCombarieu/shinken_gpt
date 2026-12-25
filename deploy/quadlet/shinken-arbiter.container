@@ -3,7 +3,8 @@
 Description=Shinken arbiter (lecture et distribution de la configuration)
 Wants=network-online.target
 After=network-online.target
-# L'arbiter démarre une fois les satellites sains (Notify=healthy)
+# L'arbiter démarre une fois les satellites sains (Notify=healthy), sauf le broker : une
+# panne de Livestatus ne doit pas l'en empêcher
 Wants=shinken-scheduler.service shinken-poller.service shinken-reactionner.service shinken-broker.service shinken-receiver.service
 After=shinken-scheduler.service shinken-poller.service shinken-reactionner.service shinken-broker.service shinken-receiver.service
 

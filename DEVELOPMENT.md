@@ -40,6 +40,7 @@ sous `root`.
 | `integration/` | essais avec de vrais daemons, conteneurs et paquets |
 | `containers/`, `deploy/` | point d'entrée de l'image, quadlets Podman |
 | `packaging/`, `debian/` | paquets deb et rpm |
+| `manpages/` | pages de manuel : `sources/*.rst`, et les pages écrites par `generate_manpages.py` |
 | `doc/` | documentation ; `doc/tools/` : ses outils |
 
 ## Lancer les tests
@@ -279,6 +280,8 @@ python doc/tools/gen_reference.py --check   # échoue si une page n'est plus à 
   dans `MODULES` et `ENVIRONMENT`. `test/test_docs.py` compare leurs noms au code.
 - Les exemples en Python de cette page et de
   [écrire un module](doc/dev/ecrire-un-module.md) sont exécutés par `test/test_docs.py`.
+- `doc/tools/export_portail.py <dossier>` copie `doc/` au format d'un portail documentaire
+  externe. Il efface d'abord la copie précédente.
 
 Toute évolution visible d'un administrateur va aussi dans le `Changelog`.
 

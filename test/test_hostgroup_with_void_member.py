@@ -32,7 +32,7 @@ class TestHostgroupAndContactGroupWithVoidMember(ShinkenTest):
         self.setup_with_file('etc/shinken_hostgroup_with_void_member.cfg')
 
     def test_me(self):
-        self.assertTrue(self.sched.conf.is_correct)
+        self.assertTrue(self.conf.conf_is_correct)
 
 
 if __name__ == '__main__':

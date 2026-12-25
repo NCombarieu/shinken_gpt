@@ -66,7 +66,7 @@ jobs:
       - name: Check distribution content
         run: |
           python - <<'PY'
-          import glob, tarfile, zipfile
+          import glob, subprocess, tarfile, zipfile
           wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           tops = {name.split("/")[0] for name in wheel}
           assert "modules" not in tops, tops
@@ -74,6 +74,11 @@ jobs:
           for needed in ("libexec/notify_by_email.py", "Containerfile", "deploy/quadlet",
                          "integration/e2e_smoke.py"):
               assert any(needed in name for name in sdist), needed
+          # MANIFEST.in: the tests run from the sdist
+          files = {name.partition("/")[2] for name in sdist}
+          tracked = subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0")
+          missing = [name for name in tracked if name and name not in files]
+          assert not missing, missing
           assert not any(name.endswith((".key", ".pem")) for name in sdist)
           print("distribution content OK")
           PY
@@ -165,7 +170,7 @@ jobs:
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest requests
+          python -m pip install -e . pytest
       - name: Run migrated compatibility tests
         run: pytest -ra test/test_macroresolver.py test/test_complex_hostgroups.py
 
@@ -187,7 +192,7 @@ jobs:
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[test]' pytest-cov requests
+          python -m pip install -e '.[test]' pytest-cov
       - name: Run complete legacy suite
         working-directory: test
         # One version measures the part of shinken/ that the tests run (82 % in December
@@ -229,7 +234,7 @@ jobs:
             su tester -c "
               python3 -m venv venv
               . venv/bin/activate
-              pip install -q -e \"./src[test]\" requests
+              pip install -q -e \"./src[test]\"
               cd src/test
               pytest -ra --timeout=60 --timeout-method=signal"'
 

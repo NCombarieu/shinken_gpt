@@ -42,7 +42,7 @@ from tempfile import NamedTemporaryFile
 import __import_shinken
 import logging
 from logging import NOTSET, DEBUG, INFO, WARNING, ERROR, CRITICAL, StreamHandler
-from shinken.log import logger as shinken_logger, naglog_result, Log, human_timestamp_log
+from shinken.log import logger as shinken_logger, naglog_result, Log
 from shinken.log import defaultFormatter, BrokHandler, ColorStreamHandler
 
 shinken_logger.set_log = True
@@ -69,11 +69,6 @@ class Collector:
 class NoSetup:
     def setUp(self):
         self.addCleanup(setattr, sys, 'stdout', sys.stdout)
-
-
-
-#logger.load_obj(Dummy())
-
 
 
 class TestLevels(NoSetup, ShinkenTest):
@@ -188,7 +183,6 @@ class LogCollectMixin:
 
 
     def _put_log(self, log_method, *messages):
-        #self._prepare_logging()
         try:
             for msg in messages:
                 log_method(msg)
@@ -198,7 +192,6 @@ class LogCollectMixin:
 
 
     def generic_tst(self, fun, msg, lenlist, patterns):
-        #sys.stdout = StringIO()
         loglist = self._put_log(fun, msg)
         for i, length in enumerate(lenlist):
             self.assertEqual(len(loglist[i]), length)

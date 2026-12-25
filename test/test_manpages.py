@@ -46,6 +46,13 @@ def get_options(text):
     return options
 
 
+def test_each_command_has_its_page():
+    commands = sorted(path.name for path in (ROOT / "bin").glob("shinken*"))
+    assert commands == PAGES
+    # The generated pages, which are the ones that the packages install
+    assert commands == sorted(path.stem for path in (ROOT / "manpages" / "manpages").glob("*.8"))
+
+
 @pytest.mark.parametrize("name", PAGES)
 def test_options(name):
     source = get_source(name)
@@ -74,6 +81,16 @@ def test_shinken_commands():
                      if re.match(re.escape(command) + r"( |$)", line)]
             options = set(OPTION.findall(get_help("shinken", "-h", command)))
             assert set(OPTION.findall(line)) == options - {"--cls"}
+
+
+@pytest.mark.parametrize("command", ["create", "check"])
+def test_commands_of_the_secret(command):
+    options = get_options(get_help("shinken-secret", command, "--help")) - {"-h", "--help"}
+    for text in (get_source("shinken-secret"), get_page("shinken-secret")):
+        # The short names are in the first line of its paragraph, the long ones below
+        line, = re.findall(r"(?m)^%s .*$" % command, text)
+        assert set(OPTION.findall(line)) == {option for option in options if option[1] != "-"}
+        assert [option for option in options if option not in text] == []
 
 
 def test_broker_modules():

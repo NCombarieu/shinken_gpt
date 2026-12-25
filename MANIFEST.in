@@ -1,7 +1,10 @@
 # Source distribution content. The wheel only contains the "shinken" package
 # (see pyproject.toml); everything below is needed to build the container
-# image or to deploy from the sdist.
+# image, to deploy or to run the tests from the sdist. It has all the files of
+# the repository: the CI compares them.
 include MANIFEST.in Changelog COPYING THANKS README README.rst
+include CONTRIBUTING.rst DEVELOPMENT.md FOR_PACKAGERS Governance.md .gitignore shinken/.gitignore
+recursive-include .github *
 include requirements.txt requirements.lock requirements-build.in requirements-build.lock Containerfile compose.yaml .containerignore .env.example
 recursive-include bin *
 recursive-include libexec *
@@ -16,8 +19,9 @@ recursive-include plugins-local *
 recursive-include integration *
 recursive-include doc *
 recursive-include manpages *
-recursive-include test *.py *.cfg *.txt *.json *.ini *.sh
+recursive-include test *
 prune etc/certs
 prune etc/ssh_keys
 include etc/certs/README.md etc/ssh_keys/README.md
-global-exclude *.py[cod] __pycache__ *~ *.pid *.key *.pem shared_secret
+prune test/.pytest_cache
+global-exclude *.py[cod] __pycache__ *~ *.pid *.log *.key *.pem shared_secret

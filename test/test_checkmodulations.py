@@ -40,7 +40,6 @@ class TestCheckModulations(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("host_modulated")
         self.assertIsNot(host, None)
         print(host.checkmodulations)

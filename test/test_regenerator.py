@@ -105,8 +105,6 @@ class TestRegenerator(ShinkenTest):
         # Config is not correct because of a wrong relative path
         # in the main config file
         #
-        # for h in self.sched.hosts:
-        #    h.realm = h.realm.get_name()
         self.sched.conf.skip_initial_broks = False
         self.sched.brokers['Default-Broker'] = {'broks' : [], 'has_full_broks' : False}
         self.sched.fill_initial_broks('Default-Broker')
@@ -198,8 +196,6 @@ class TestRegenerator(ShinkenTest):
         # Config is not correct because of a wrong relative path
         # in the main config file
         #
-        # for h in self.sched.hosts:
-        #    h.realm = h.realm.get_name()
 
         self.rg = Regenerator()
         self.rg.load_from_scheduler(self.sched)

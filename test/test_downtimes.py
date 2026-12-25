@@ -26,9 +26,6 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 
-#time.time = original_time_time
-#time.sleep = original_time_sleep
-
 class TestDowntime(ShinkenTest):
 
     def test_schedule_fixed_svc_downtime(self):
@@ -248,7 +245,6 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
         self.show_actions()
         print("Launch worker loop")
-        #self.worker_loop()
         self.show_actions()
         print("After both launchs")
         time.sleep(20)
@@ -352,7 +348,6 @@ class TestDowntime(ShinkenTest):
         self.sched.run_external_command(cmd)
         self.sched.update_downtimes_and_comments()
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
-        #self.worker_loop() # push the downtime notification
         time.sleep(10)
         #----------------------------------------------------------------
         # check if a downtime object exists (scheduler and host)

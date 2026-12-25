@@ -1,75 +1,50 @@
 #!/usr/bin/env python
 
 #
-# This file is used to test host- and service-downtimes.
+# What the tests share: ShinkenTest, that has a scheduler, and the clock that they move.
 #
 
 from __future__ import print_function
 from __future__ import absolute_import
-import sys
-from sys import __stdout__
-from functools import partial
-
-import time
-import datetime
 import os
-import string
 import re
-import random
-import copy
-import locale
-
-import collections
-if not hasattr(collections, 'MutableMapping'):
-    from collections.abc import MutableMapping
-    collections.MutableMapping = MutableMapping
+import time
 
 import unittest2 as unittest
 
 # import the shinken library from the parent directory
-import __import_shinken;
+import __import_shinken
 
 del __import_shinken
 
-import shinken
-from shinken.objects.config import Config
-from shinken.objects.command import Command
-from shinken.objects.module import Module
-from shinken.objects.schedulingitem import SchedulingItem
-
-from shinken.dispatcher import Dispatcher
-from shinken.log import logger, cprint
-from shinken.util import safe_print
-from shinken.modulesctx import modulesctx
-from shinken.safepickle import SafeUnpickler
-from shinken.scheduler import Scheduler
-from shinken.macroresolver import MacroResolver
-from shinken.external_command import ExternalCommandManager, ExternalCommand
-from shinken.check import Check
-from shinken.message import Message
-from shinken.objects.arbiterlink import ArbiterLink
-from shinken.objects.schedulerlink import SchedulerLink
-from shinken.objects.pollerlink import PollerLink
-from shinken.objects.reactionnerlink import ReactionnerLink
-from shinken.objects.brokerlink import BrokerLink
-from shinken.objects.satellitelink import SatelliteLink
-from shinken.notification import Notification
-from shinken.modulesmanager import ModulesManager
-from shinken.basemodule import BaseModule
-
 from shinken.brok import Brok
-from shinken.misc.common import DICT_MODATTR
-
-from shinken.daemons.schedulerdaemon import Shinken
-from shinken.daemons.brokerdaemon import Broker
 from shinken.daemons.arbiterdaemon import Arbiter
-from shinken.daemons.receiverdaemon import Receiver
-from logging import ERROR, DEBUG
+from shinken.daemons.schedulerdaemon import Shinken
+from shinken.dispatcher import Dispatcher
+from shinken.external_command import ExternalCommandManager, ExternalCommand
+from shinken.log import logger, cprint
+from shinken.macroresolver import MacroResolver
+from shinken.objects.config import Config
+from shinken.objects.schedulingitem import SchedulingItem
+from shinken.safepickle import SafeUnpickler
+from logging import ERROR
 
-# Modules are by default on the ../modules
-myself = os.path.abspath(__file__)
+# Not used in this file: the tests receive them by "from shinken_test import *"
+import datetime  # noqa: F401
+import shinken  # noqa: F401
+from shinken.check import Check  # noqa: F401
+from shinken.daemons.receiverdaemon import Receiver  # noqa: F401
+from shinken.message import Message  # noqa: F401
+from shinken.misc.common import DICT_MODATTR  # noqa: F401
+from shinken.notification import Notification  # noqa: F401
+from shinken.objects.arbiterlink import ArbiterLink  # noqa: F401
+from shinken.objects.brokerlink import BrokerLink  # noqa: F401
+from shinken.objects.module import Module  # noqa: F401
+from shinken.objects.pollerlink import PollerLink  # noqa: F401
+from shinken.objects.reactionnerlink import ReactionnerLink  # noqa: F401
+from shinken.objects.schedulerlink import SchedulerLink  # noqa: F401
 
-global modules_dir
+# An empty folder of test/ by default
 modules_dir = os.environ.get('SHINKEN_MODULES_DIR', "modules")
 
 
@@ -84,19 +59,6 @@ logger.setLevel(ERROR)
 
 #############################################################################
 
-def guess_sys_stdout_encoding():
-    ''' Return the best guessed encoding to be used for printing on sys.stdout. '''
-    return (
-            getattr(sys.stdout, 'encoding', None)
-            or getattr(__stdout__, 'encoding', None)
-            or locale.getpreferredencoding()
-            or sys.getdefaultencoding()
-            or 'ascii'
-    )
-
-
-#############################################################################
-
 # We overwrite the functions time() and sleep()
 # This way we can modify sleep() so that it immediately returns although
 # for a following time() it looks like thee was actually a delay.
@@ -105,7 +67,6 @@ class TimeHacker(object):
     
     def __init__(self):
         self.my_offset = 0
-        self.my_starttime = time.time()
         self.my_oldtime = time.time
         self.original_time_time = time.time
         self.original_time_time_ns = time.time_ns
@@ -152,10 +113,6 @@ class TimeHacker(object):
 # Time hacking for every test!
 time_hacker = TimeHacker()
 time_hacker.set_my_time()
-
-
-class Pluginconf(object):
-    pass
 
 
 class ShinkenTest(unittest.TestCase):
@@ -205,9 +162,7 @@ class ShinkenTest(unittest.TestCase):
                 # we request the instances without them being *started*
                 # (for those that are concerned ("external" modules):
                 # we will *start* these instances after we have been daemonized (if requested)
-                me = None
                 for arb in self.conf.arbiters:
-                    me = arb
                     arbdaemon.modules_manager.set_modules(arb.modules)
                     arbdaemon.do_load_modules()
                     arbdaemon.load_modules_configuration_objects(raw_objects)
@@ -218,11 +173,8 @@ class ShinkenTest(unittest.TestCase):
         # Hack push_flavor, that is set by the dispatcher
         self.conf.push_flavor = 0
         self.conf.load_triggers()
-        # import pdb;pdb.set_trace()
         self.conf.linkify_templates()
-        # import pdb;pdb.set_trace()
         self.conf.apply_inheritance()
-        # import pdb;pdb.set_trace()
         self.conf.explode()
         self.conf.apply_implicit_inheritance()
         self.conf.fill_default()
@@ -292,12 +244,10 @@ class ShinkenTest(unittest.TestCase):
     def fake_check(self, ref, exit_status, output="OK",
                    check_variant=SchedulingItem.default_check_variant,
                    fake_timeout=False):
-        #print("fake", ref)
         now = time.time()
         ref.schedule(force=True)
         # now checks are schedule and we get them in
         # the action queue
-        #check = ref.actions.pop()
         check = ref.get_checks_in_progress(check_variant)[0]
         self.sched.add(check)  # check is now in sched.checks[]
 
@@ -363,7 +313,6 @@ class ShinkenTest(unittest.TestCase):
                     obj = ref[0]
                 obj.checks_in_progress = []
             self.sched.update_downtimes_and_comments()
-            #time.sleep(ref.retry_interval * 60 + 1)
             if do_sleep:
                 time.sleep(sleep_time)
 
@@ -371,7 +320,7 @@ class ShinkenTest(unittest.TestCase):
     def worker_loop(self, verbose=True):
         self.sched.delete_zombie_checks()
         self.sched.delete_zombie_actions()
-        checks = self.sched.get_to_run_checks(True, False, worker_name='tester')
+        self.sched.get_to_run_checks(True, False, worker_name='tester')
         actions = self.sched.get_to_run_checks(False, True, worker_name='tester')
         if verbose is True:
             self.show_actions()
@@ -535,11 +484,6 @@ class ShinkenTest(unittest.TestCase):
         print(("\n" + "#" * 80 + "\n" + "#" + " " * 78 + "#"))
         print(("#" + ('%s' % self.id()).center(78) + "#"))
         print(("#" + " " * 78 + "#\n" + "#" * 80 + "\n"))
-    
-    
-    def xtest_conf_is_correct(self):
-        self.print_header()
-        self.assertTrue(self.conf.conf_is_correct)
 
 
 if __name__ == '__main__':

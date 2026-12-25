@@ -149,7 +149,7 @@ class Judge:
 
         :param list messages: the (contact, message) of this step
         """
-        test, item, now = self.test, self.item, self.test.minute
+        item, now = self.item, self.test.minute
         if item.last_chk != self.last_chk:
             self.last_chk, self.result_at = item.last_chk, now
         problem = item.state not in ('OK', 'UP', 'PENDING') and item.state_type == 'HARD'

@@ -43,7 +43,7 @@ shinken-poller.service` pour voir le résultat) : il n'y a pas de
 | Logs | `journalctl --user -u shinken-scheduler -f` |
 | Valider la configuration | `podman run --rm -v ~/shinken/etc:/etc/shinken:ro,z -e SHINKEN_CONTAINER_DNS=1 localhost/shinken:2.4.3 check` |
 | Recharger la configuration | `podman exec shinken-arbiter shinken-reload` (la vérifie d'abord ; en cas d'erreur, rien n'est arrêté) |
-| Modules du broker modifiés | `systemctl --user restart shinken-broker shinken-arbiter` |
+| Modules du broker modifiés | `podman exec shinken-arbiter shinken-reload`, **puis** `systemctl --user restart shinken-broker` |
 | Arrêt complet | `systemctl --user stop 'shinken-*'` |
 
 ## Adapter
@@ -85,8 +85,9 @@ avec les lignes `Secret=` à ajouter aux quadlets.
 
 Le test de l'image (`shinken-healthcheck --daemon auto`) vérifie que chaque
 daemon répond, que sa boucle principale tourne et qu'il a un secret partagé. Celui du
-broker exige aussi une réponse de Livestatus. Avec `Notify=healthy`, l'arbiter ne démarre qu'une fois
-les satellites sains.
+broker exige aussi une réponse de Livestatus. Avec `Notify=healthy`, l'arbiter ne démarre
+qu'une fois les satellites sains, sauf le broker, qui n'a pas ce réglage : une panne de
+Livestatus ne doit pas arrêter la supervision.
 
 Un daemon dont la boucle n'a pas tourné depuis 180 secondes devient *unhealthy*.
 Pour changer ce délai (0 = pas de contrôle), dans la section `[Container]` :

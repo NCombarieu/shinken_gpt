@@ -36,7 +36,7 @@ import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 URL = "https://localhost:18443/demo/thruk/"
 LIVESTATUS = ("127.0.0.1", 15001)

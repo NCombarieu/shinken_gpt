@@ -196,8 +196,6 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
         self.assertEqual(p.pythonize("WARN"), 30)
         self.assertEqual(p.pythonize("WARNING"), 30)
         self.assertEqual(p.pythonize("ERROR"), 40)
-        ## 'FATAL' is not defined in std-module `logging._levelNames`
-        #self.assertEqual(p.pythonize("FATAL"), 50)
         self.assertEqual(p.pythonize("CRITICAL"), 50)
         self.assertEqual(p.pythonize(["NOTSET", "CRITICAL"]), 50)
         self.assertEqual(p.pythonize(" info "), 20)
@@ -205,17 +203,6 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
         self.assertEqual(p.pythonize(20), 20)
         for bad in ("FOO", "", "-1"):
             self.assertRaises(shinken.property.PythonizeError, p.pythonize, bad)
-
-
-## :todo: fix DictProp error if no `elts_prop` are passed
-## class TestDictProp(PropertyTests, ShinkenTest):
-##     """Test the DictProp class"""
-##
-##     prop_class = shinken.property.DictProp
-##
-##     def test_pythonize(self):
-##         p = self.prop_class()
-##         self.assertEqual(p.pythonize(""), "")
 
 
 class TestAddrProp(PropertyTests, ShinkenTest):

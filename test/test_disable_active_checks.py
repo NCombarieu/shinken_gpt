@@ -29,12 +29,6 @@ from shinken_test import *
 
 class TestDisableActiveChecks(ShinkenTest):
 
-    # Uncomment this is you want to use a specific configuration
-    # for your test
-    #def setUp(self):
-    #    self.setup_with_file('etc/shinken_disable_active_checks.cfg')
-
-
     # We try to disable the actie checks and see if it's really done
     # with a dummy check, so we need to get the same state and output
     def test_disable_active_checks(self):
@@ -43,7 +37,6 @@ class TestDisableActiveChecks(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
 
         print("Checks in progress", host.checks_in_progress)

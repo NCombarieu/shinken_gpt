@@ -1,4 +1,4 @@
-"""The lock files of the container image follow pyproject.toml."""
+"""The lock files of the container image, and requirements.txt, follow pyproject.toml."""
 
 import re
 import tomllib
@@ -43,6 +43,14 @@ def test_lock_satisfies_the_requirements(name):
     for package, (version, hashes) in lock.items():
         assert version.startswith("=="), package
         assert hashes, package
+
+
+def test_requirements_txt_asks_for_the_same():
+    # For the administrators who install with "pip install -r requirements.txt"
+    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert sorted(line for line in lines if line and not line.startswith("#")) == sorted(
+        project["dependencies"])
 
 
 def test_build_system_uses_the_locked_tools():

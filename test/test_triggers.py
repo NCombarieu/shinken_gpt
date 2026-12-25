@@ -52,7 +52,6 @@ class TestTriggers(ShinkenTest):
     def test_function_perfs(self):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "AVG-HTTP")
         
-        srvs = []
         for i in range(1, 4):
             s = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "HTTP-" + str(i))
             s.output = 'Http ok'

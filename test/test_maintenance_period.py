@@ -25,8 +25,6 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
-#time.time = original_time_time
-#time.sleep = original_time_sleep
 from shinken.objects.timeperiod import Timeperiod
 
 

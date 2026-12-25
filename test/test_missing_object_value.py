@@ -39,7 +39,6 @@ class TestMissingObjectValue(ShinkenTest):
         #
 
         print("Get the hosts and services")
-        now = time.time()
         host = self.conf.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

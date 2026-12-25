@@ -38,7 +38,6 @@ class TestProblemImpact(ShinkenTest):
         # run loop -> another notification
 
         # First initialize routers 0 and 1
-        now = time.time()
 
         # The problem_impact_state change should be enabled in the configuration
         self.assertEqual(True, self.conf.enable_problem_impacts_states_change)
@@ -196,7 +195,6 @@ class TestProblemImpact(ShinkenTest):
         # run loop -> another notification
 
         # First initialize routers 0 and 1
-        now = time.time()
 
         # The problem_impact_state change should be enabled in the configuration
         self.assertEqual(True, self.conf.enable_problem_impacts_states_change)
