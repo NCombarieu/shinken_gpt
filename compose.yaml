@@ -154,55 +154,6 @@ services:
     <<: *shinken
     command: ["receiver"]
 
-  influxdb:
-    profiles: ["experimental-metrics"]
-    image: docker.io/library/influxdb:2.7-alpine
-    restart: always
-    ports:
-      - "127.0.0.1:8086:8086"
-    environment:
-      TZ: ${TZ:-Europe/Paris}
-      DOCKER_INFLUXDB_INIT_MODE: setup
-      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_ADMIN_USER:-admin}
-      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_ADMIN_PASSWORD:-change-me-please}
-      DOCKER_INFLUXDB_INIT_ORG: shinken
-      DOCKER_INFLUXDB_INIT_BUCKET: shinken
-      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN:-change-me-please}
-    volumes:
-      - influxdb-data:/var/lib/influxdb2:Z
-    healthcheck:
-      test: ["CMD", "influx", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 30s
-
-  grafana:
-    profiles: ["experimental-metrics"]
-    image: docker.io/grafana/grafana:${GRAFANA_VERSION:-11.6.0}
-    restart: always
-    ports:
-      - "127.0.0.1:3000:3000"
-    environment:
-      TZ: ${TZ:-Europe/Paris}
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-please}
-      INFLUXDB_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN:-change-me-please}
-    volumes:
-      - grafana-data:/var/lib/grafana:Z
-      - ./etc/grafana/provisioning:/etc/grafana/provisioning:ro,z
-    depends_on:
-      influxdb:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 30s
-
 volumes:
   shinken-data:
   shinken-logs:
-  influxdb-data:
-  grafana-data:

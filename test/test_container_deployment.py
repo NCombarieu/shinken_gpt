@@ -103,9 +103,7 @@ def test_the_page_of_the_configuration_has_every_variable():
                          (ROOT / ".env.example").read_text(encoding="utf-8")))
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     assert set(re.findall(r"\$\{([A-Z_]+)", compose)) == env
-    # The ones of the experimental services share two rows
-    assert {re.sub(r"^(GRAFANA_|INFLUXDB_).*", r"\1", name) for name in env} == \
-        documented(deployment)
+    assert env == documented(deployment)
 
     entrypoint = (ROOT / "containers" / "entrypoint.sh").read_text(encoding="utf-8")
     read = set(re.findall(r"\$\{(SHINKEN_[A-Z_]+):[-=]", entrypoint))

@@ -18,10 +18,7 @@ Shinken les transmet au broker avec chaque résultat
 - **aucun module n'exporte l'historique des perfdata** vers une base de
   séries temporelles (Graphite, InfluxDB…). Les modules historiques de
   Shinken pour cela (`graphite`, `influxdb`) n'ont pas été portés en
-  Python 3 ;
-- le profil `experimental-metrics` de `compose.yaml` démarre InfluxDB et
-  Grafana mais **rien ne les alimente** : c'est un chantier, pas une
-  fonction disponible. Ses identifiants par défaut sont des exemples.
+  Python 3.
 
 **Solutions possibles aujourd'hui :**
 

@@ -151,11 +151,10 @@ for command in "$SRC"/bin/shinken*; do
 done
 
 # --- Configuration -----------------------------------------------------------
-# Not the provisioning of Grafana, which is for compose.yaml, nor the pages that
-# explain the directories to the users of the containers
+# Not the page that explains the directories to the users of the containers
 copy etc /etc/shinken
 etc=$root/etc/shinken
-rm -r "$etc/grafana" "$etc/README.md"
+rm -r "$etc/README.md"
 rm -rf "$etc/certs" "$etc/ssh_keys"
 mkdir "$etc/certs" "$etc/ssh_keys"
 find "$etc" -type f -exec chmod 644 {} +
