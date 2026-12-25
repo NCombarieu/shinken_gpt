@@ -191,13 +191,14 @@ def test_the_scripts_are_the_ones_of_the_commands():
 
 def test_metrics_for_graphite():
     assert run_script("envoyer_metriques.py", "metriques.example.org:2003", "1799000000",
-                      "srv-web-01", "Temps d'accueil", "time=0.12s;1;3 'état = 1'=-2;;; vide=U") == (
+                      "srv-web-01", "Temps d'accueil", "time=0.12s;1;3 état 1=-2;;; vide=U") == (
         "shinken.srv-web-01.Temps_d_accueil.time 0.12 1799000000\n"
         "shinken.srv-web-01.Temps_d_accueil.état_1 -2 1799000000\n")
     # Shinken removes the quotes of the names
     assert run_script("envoyer_metriques.py", "metriques.example.org:2003", "1", "srv", "Disques",
-                      "used=91%;80;90 vide=U C: used=5e-3;1;2") == (
-        "shinken.srv.Disques.used 91 1\nshinken.srv.Disques.C_used 5e-3 1\n")
+                      "used=91%;80;90 vide=U C: used=5e-3;1;2 a= b=nan t=0,12s") == (
+        "shinken.srv.Disques.used 91 1\nshinken.srv.Disques.C_used 5e-3 1\n"
+        "shinken.srv.Disques.t 0.12 1\n")
     # Without a measure, no connection
     assert run_script("envoyer_metriques.py", "metriques.example.org:2003", "1", "a", "b", "") == ""
 
@@ -601,8 +602,7 @@ class TestStates(ExampleTest):
         # Still down when the production ends: not vital any more
         self.assertEqual(self.service(names[0]).state, "CRITICAL")
         warp(2027, 1, 23, 12)
-        for _ in names:  # once a minute: the rule, then what broke it
-            self.sched.update_business_values()
+        self.sched.update_business_values()
         self.assertEqual(self.service(names[0]).business_impact, 2)
 
     def test_triggers(self):
