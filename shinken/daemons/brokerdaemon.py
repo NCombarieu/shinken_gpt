@@ -38,7 +38,6 @@ from shinken.property import PathProp, IntegerProp
 from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
-from shinken.external_command import ExternalCommand
 from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
 from shinken.daemon import Daemon, Interface
 
@@ -165,7 +164,7 @@ class Broker(BaseSatellite):
             self.broks_internal_raised.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command '%s'", str(ExternalCommand.__dict__))
+            logger.debug("Enqueuing an external command '%s'", getattr(elt, 'cmd_line', elt))
             # The arbiter takes them without the global lock
             with self.external_commands_lock:
                 self.external_commands.append(elt)
@@ -703,13 +702,7 @@ class Broker(BaseSatellite):
         loop_time = time.monotonic()
         with self.broks_lock:
             nb_broks = len(self.broks)
-            nb_external_broks = len(self.external_module_broks)
         logger.debug("[Broks] Begin Loop: managing queue broks [%d]" % nb_broks)
-
-        self.broks_done = 0
-        # FIXME: Does it come from a structure only known from enterprise ?
-        # for mod in self.modules_manager.get_internal_instances():
-        #     self.local_module_stats[mod.get_name()] = 0
 
         # Dump modules Queues size
         external_modules = [
@@ -835,8 +828,6 @@ class Broker(BaseSatellite):
         # Say to modules it's a new tick :)
         self.hook_point('tick')
 
-        logger.debug('[stats] broks done this loop %d/%d' % (self.broks_done, nb_broks))
-
         time.sleep(max(0.01, min(1.0, 1.0 - (time.monotonic() - loop_time))))
         # Checks if memory consumption did not exceed allowed thresold
         self.check_memory_usage()
@@ -861,10 +852,8 @@ class Broker(BaseSatellite):
             abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
 
             #  We wait for initial conf
             self.wait_for_initial_conf()

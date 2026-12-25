@@ -37,7 +37,7 @@ from multiprocessing import active_children
 from shinken.satellite import Satellite, describe_conf
 from shinken.property import PathProp, IntegerProp
 from shinken.log import logger
-from shinken.external_command import ExternalCommand, ExternalCommandManager
+from shinken.external_command import ExternalCommandManager
 from shinken.http_client import (HTTPExceptions, HTTPNobodyThere, HTTPNotReady,
                                  HTTPSecretRefused, abandon_requests_if)
 from shinken.daemon import Interface
@@ -142,7 +142,7 @@ class Receiver(Satellite):
             self.broks.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command: %s", str(ExternalCommand.__dict__))
+            logger.debug("Enqueuing an external command: %s", getattr(elt, 'cmd_line', elt))
             self.unprocessed_external_commands.append(elt)
 
 
@@ -471,16 +471,8 @@ class Receiver(Satellite):
 
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
-
-            # Register ibroks
-            if self.ibroks is not None:
-                logger.debug("Deconnecting previous Broks Interface")
-                self.http_daemon.unregister(self.ibroks)
-            # Create and connect it
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
             self.http_daemon.register(self.ibroks)
 
             #  We wait for initial conf
