@@ -312,8 +312,12 @@ DESCRIPTIONS = {
                             "`w`, `u`, `c`, `r`, `f`, `s`, `n`.",
     'notifications_enabled': "1 = envoyer les notifications.",
     'stalking_options': "États pour lesquels tout changement de la sortie du check est écrit "
-                        "dans le journal : `o`, `d`, `u` pour un hôte ; `o`, `w`, `c`, `u` pour "
-                        "un service.",
+                        "dans `schedulerd.log` : `o`, `w`, `c`, `u`.",
+    'stalking_options:host': "À ne pas utiliser : dans cette version, le journal reçoit les "
+                             "sorties qui n'ont **pas** changé. Sur un service, la directive "
+                             "marche : voir [changements de texte]"
+                             "(../14-flapping-et-event-handlers.md"
+                             "#changements-de-texte-stalking_options).",
     'is_volatile': "1 = chaque résultat en échec confirmé déclenche une notification et un "
                    "event handler.",
     'initial_state': "État supposé avant le premier check : `o`, `d`, `u` pour un hôte ; `o`, "
@@ -395,7 +399,8 @@ DESCRIPTIONS = {
                          "quand même renvoyée après 300 secondes.",
     'snapshot_command': "Commande lancée pendant un problème, pour garder une trace (liste des "
                         "processus, par exemple). Son résultat va aux modules du broker ; aucun "
-                        "module livré ne le garde.",
+                        "module livré ne le garde. Voir [snapshots]"
+                        "(../14-flapping-et-event-handlers.md#snapshots).",
     'snapshot_enabled': "1 = lancer `snapshot_command`.",
     'snapshot_period': "Période pendant laquelle `snapshot_command` peut être lancée.",
     'snapshot_criteria': "États pendant lesquels `snapshot_command` est lancée.",

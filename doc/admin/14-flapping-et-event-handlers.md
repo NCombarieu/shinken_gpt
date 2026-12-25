@@ -125,3 +125,108 @@ Côté serveur supervisé, la clé SSH est restreinte à cette seule action
 (`shinken.cfg`) désignent une commande lancée pour les objets qui n'ont pas
 leur propre event handler, par exemple pour journaliser les pannes dans un
 outil externe. Elle ne concerne que les objets avec `event_handler_enabled 1`.
+
+Dans `shinken.cfg` :
+
+```
+global_service_event_handler=journaliser-panne
+```
+
+Puis la commande, et un service qui l'utilise :
+
+```
+define command {
+    command_name    journaliser-panne
+    command_line    $LOCALPLUGINSDIR$/journaliser_panne.sh "$HOSTNAME$" "$SERVICEDESC$" "$SERVICESTATE$" "$SERVICESTATETYPE$"
+}
+
+define service {
+    use                     generic-service
+    host_name               srv-web-01
+    service_description     Charge
+    check_command           check_nrpe!check_load
+    event_handler_enabled   1
+}
+```
+
+Pour les hôtes, il faut une autre commande : elle n'a que les macros `$HOST…$`.
+
+## Garder une trace d'un problème
+
+### Snapshots
+
+Un *snapshot* est une commande lancée pendant un problème pour en garder une trace : la
+liste des processus d'un serveur dont la mémoire est pleine, par exemple. Elle part au
+résultat d'un check, dès l'état SOFT, même pendant un downtime. Comme un event handler,
+elle est lancée par le reactionner, avec la limite `event_handler_timeout`.
+
+| Directive (hôte ou service) | Rôle | Défaut |
+|---|---|---|
+| `snapshot_enabled` | 1 = lancer la commande | 0 |
+| `snapshot_command` | la commande | rien |
+| `snapshot_criteria` | états concernés | `d,u` (hôte), `w,c,u` (service) |
+| `snapshot_interval` | minutes, au minimum, entre deux lancements | 5 |
+| `snapshot_period` | période où la commande peut partir | toujours |
+
+```
+define command {
+    command_name    photo-processus
+    command_line    $LOCALPLUGINSDIR$/photo_processus.sh "$HOSTNAME$" "$HOSTADDRESS$"
+}
+
+define service {
+    use                     generic-service
+    host_name               srv-web-01
+    service_description     Mémoire
+    check_command           check_nrpe!check_mem
+    snapshot_enabled        1
+    snapshot_command        photo-processus
+    snapshot_criteria       c
+    snapshot_interval       30
+}
+```
+
+> **Attention** — Shinken ne garde pas la sortie de la commande : aucun module livré ne
+> l'enregistre. Le script doit l'écrire lui-même dans un fichier.
+
+```bash
+#!/bin/sh
+# plugins-local/photo_processus.sh <hôte> <adresse>
+dossier=/var/lib/shinken/snapshots
+mkdir -p "$dossier"
+find "$dossier" -name '*.txt' -mtime +30 -delete
+ssh -i /etc/shinken/ssh_keys/id_photo -o BatchMode=yes \
+    -o StrictHostKeyChecking=accept-new supervision@"$2" 'ps aux' \
+    > "$dossier/$1-$(date +%Y%m%d-%H%M%S).txt"
+```
+
+Côté serveur supervisé, limitez cette clé à `ps aux`, comme ci-dessus.
+
+L'historique contient chaque lancement
+(`SERVICE SNAPSHOT: srv-web-01;Mémoire;CRITICAL;SOFT;1;photo-processus`) et
+`schedulerd.log` chaque échec (`Service snapshot of 'srv-web-01/Mémoire' raised an error …`).
+
+### Changements de texte (`stalking_options`)
+
+Un check peut rester OK et changer de texte : « RAID OK » devient « RAID OK, disque 3
+lent ». `stalking_options` écrit chaque nouveau texte dans `schedulerd.log`, pour les états
+donnés (`o`, `w`, `c`, `u`) :
+
+```
+define service {
+    use                     generic-service
+    host_name               srv-bdd-01
+    service_description     Contrôleur RAID
+    check_command           check_nrpe!check_raid
+    stalking_options        o,w,c,u
+}
+```
+
+```
+Stalking Contrôleur RAID: RAID OK, disque 3 lent
+```
+
+- La ligne ne dit pas le nom de l'hôte, et n'est ni dans Thruk ni dans Livestatus.
+- Un texte qui contient une mesure change à chaque check : une ligne chaque fois.
+- Ne l'utilisez pas sur un hôte : dans cette version, Shinken y écrit l'inverse, les textes
+  qui n'ont **pas** changé.
