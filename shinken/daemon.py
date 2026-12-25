@@ -1448,8 +1448,11 @@ class Daemon(object):
         :return: True if we got some objects, False otherwise.
         '''
         had_some_objects = False
+        # If the signal comes while a module gives them faster than we read, stop this module
+        # first: the last commands are read after it
+        stopping = self.interrupted
         for queue in self.modules_manager.get_external_from_queues():
-            while True:
+            while self.interrupted == stopping:
                 try:
                     o = queue.get(block=False)
                 except (Empty, IOError, EOFError) as err:

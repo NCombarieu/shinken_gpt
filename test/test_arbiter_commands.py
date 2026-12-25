@@ -17,6 +17,7 @@
 
 """The external commands reach the scheduler, even if it dies: once, and in order."""
 
+import itertools
 import multiprocessing
 import os
 import shutil
@@ -25,7 +26,7 @@ import tempfile
 import threading
 import time
 import unittest
-from queue import Queue
+from queue import Empty, Queue
 from unittest import mock
 
 import bottle
@@ -235,6 +236,41 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
             self.stop()
         self.assertEqual(lines, self.master.applied)
 
+    def test_second_try_at_a_reload(self):
+        lines = [self.command()]
+        self.master.loses_answers = True
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [],
+                                                 instances=[])
+        self.arbiter.push_external_commands_to_schedulers()
+        self.arbiter.interrupted = True
+        lines += [self.command() for _ in range(20)]
+        with mock.patch.object(Arbiter, 'MAX_WAITING_COMMANDS', 10):
+            self.arbiter.push_external_commands_to_schedulers()
+            self.master.loses_answers = False
+            self.arbiter.push_external_commands_to_schedulers()
+        self.assertEqual(lines, self.master.applied)
+
+    def test_stop_during_an_endless_burst(self):
+        """A script wrote without a pause: we never looked at the signal, and systemd killed us
+        with all the commands"""
+        def commands():
+            for n in itertools.count():
+                if n == 5:
+                    self.arbiter.interrupted = True
+                yield ExternalCommand('[%d] DISABLE_HOST_CHECK;host-2' % n)
+                if n > 100:
+                    raise AssertionError('no end')
+        endless = commands()
+        queue = mock.Mock(get=lambda block: next(endless))
+        self.arbiter.modules_manager = mock.Mock(get_external_from_queues=lambda: [queue])
+        self.arbiter.get_objects_from_from_queues()
+        self.assertEqual(6, len(self.arbiter.external_commands))
+        # The module has stopped: read all the rest
+        queue.get = mock.Mock(side_effect=[ExternalCommand('[7] X'), ExternalCommand('[8] X'),
+                                           Empty()])
+        self.arbiter.get_objects_from_from_queues()
+        self.assertEqual(8, len(self.arbiter.external_commands))
+
     def test_reload_during_a_burst(self):
         """The module cannot end while its queue holds more than the system pipe: it was killed,
         with the rest of the commands"""
@@ -271,7 +307,9 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
                                                  instances=[])
         self.master.error = TIMEOUT
         self.assertLessEqual(self.stop(), 6)
-        self.assert_any_log_match('WARNING.* 1 external commands are lost')
+        # It runs them when it wakes up, if it received them
+        self.assert_any_log_match('WARNING.* 1 external commands are maybe lost')
+        self.assert_no_log_match('are lost')
 
     def test_main_loop_during_a_reload(self):
         """The arbiter goes on working while the command checks the configuration"""
@@ -340,7 +378,8 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.arbiter.push_external_commands_to_schedulers()
         self.clear_logs()
         self.arbiter.forget_waiting_commands()
-        self.assert_any_log_match('WARNING.* 2 external commands are lost')
+        self.assert_any_log_match('WARNING.* 1 external commands are lost')
+        self.assert_any_log_match('WARNING.* 1 external commands are maybe lost')
         self.master.error = self.spare.error = None
         self.tick(20)
         self.assertEqual([], self.master.applied + self.spare.applied)

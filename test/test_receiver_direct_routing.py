@@ -259,6 +259,18 @@ class TestReceiverDirectRouting(ShinkenTest):
         self._push()
         self.assertEqual(lines[:1] + lines[-10:], self.cons[0].sent)
 
+    def test_many_commands_at_the_stop(self):
+        """The arbiter takes the ones that the scheduler does not take"""
+        lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(20)]
+        self.cons[0].error = HTTPException('timeout')
+        self._push(lines[0])
+        for line in lines[1:]:
+            self.receiver.add(ExternalCommand(line))
+        self.receiver.interrupted = True
+        with mock.patch.object(Receiver, 'MAX_WAITING_COMMANDS', 10):
+            self.receiver.route_last_commands()
+        self.assertEqual(lines, self._for_arbiter())
+
     def test_burst_for_a_scheduler_that_answers(self):
         """The limit is only for the commands that a scheduler does not take"""
         lines = ['[%d] DISABLE_HOST_CHECK;host-0' % i for i in range(50)]

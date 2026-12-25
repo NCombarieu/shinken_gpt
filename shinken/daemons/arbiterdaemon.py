@@ -929,6 +929,9 @@ class Arbiter(Daemon):
         # scheduler for now, wait for the next turns
         for sched in self.conf.schedulers:
             sched.push_external_commands()
+        if self.interrupted:
+            # A second try comes at once
+            return
         for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
             limit_queue(holder.external_commands, self.MAX_WAITING_COMMANDS,
                         'external commands for the schedulers')
@@ -950,15 +953,18 @@ class Arbiter(Daemon):
 
     # What we could not send would be run much too late
     def forget_waiting_commands(self):
-        nb_lost = 0
+        nb_lost = nb_unsure = 0
         for holder in list(self.conf.schedulers) + list(self.conf.confs.values()):
             nb_lost += len(holder.external_commands)
             holder.external_commands = []
             if holder.commands_batch is not None:
-                nb_lost += len(holder.commands_batch[1])
+                nb_unsure += len(holder.commands_batch[1])
                 holder.commands_batch = None
         if nb_lost:
             logger.warning('%d external commands are lost: no scheduler took them', nb_lost)
+        if nb_unsure:
+            logger.warning('%d external commands are maybe lost: the scheduler did not answer '
+                           'in time, look at its log before you send them again', nb_unsure)
 
 
     # We will log if there are time period activations
