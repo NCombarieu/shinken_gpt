@@ -48,7 +48,6 @@ class Command(Item, metaclass=AutoSlots):
 
     def __init__(self, params={}):
         setattr(self, 'id', self.__class__.id)
-        # self.id = self.__class__.id
         self.__class__.id += 1
 
         self.init_running_properties()
@@ -108,8 +107,6 @@ class Command(Item, metaclass=AutoSlots):
             if brok_type in entry.fill_brok:
                 if hasattr(self, prop):
                     data[prop] = getattr(self, prop)
-                # elif 'default' in entry[prop]:
-                #    data[prop] = entry.default
 
 
     # Call by pickle to dataify the comment

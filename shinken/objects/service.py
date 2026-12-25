@@ -566,7 +566,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'criticity':    'business_impact',
         'hostgroup':    'hostgroup_name',
         'hostgroups':    'hostgroup_name',
-        # 'criticitymodulations':    'business_impact_modulations',
     }
 
     # Where duplicate_foreach replaces $KEY$ and $VALUE$, with service_dependencies

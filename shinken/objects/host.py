@@ -666,7 +666,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'retry_check_interval': 'retry_interval',
         'criticity': 'business_impact',
         'hostgroup': 'hostgroups',
-        # 'criticitymodulations': 'business_impact_modulations',
     }
 
 #######
@@ -831,7 +830,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def get_groupnames(self):
         groupnames = ''
         for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupnames : %s' % (hg.get_name()))
             if groupnames == '':
                 groupnames = hg.get_name()
             else:
@@ -1521,7 +1519,6 @@ class Hosts(Items):
                 else:
                     err = "the parent '%s' on host '%s' is unknown!" % (parent, h.get_name())
                     self.configuration_warnings.append(err)
-            # print("Me,", h.host_name, "define my parents", new_parents)
             # We find the id, we replace the names
             h.parents = new_parents
 
@@ -1532,8 +1529,6 @@ class Hosts(Items):
         for r in realms:
             if getattr(r, 'default', False):
                 default_realm = r
-        # if default_realm is None:
-        #    print("Error: there is no default realm defined!")
         for h in self:
             if h.realm is not None:
                 p = realms.find_by_name(h.realm.strip())
@@ -1542,8 +1537,6 @@ class Hosts(Items):
                     h.configuration_errors.append(err)
                 h.realm = p
             else:
-                # print("Notice: applying default realm %s to host %s"
-                #       % (default_realm.get_name(), h.get_name()))
                 h.realm = default_realm
                 h.got_default_realm = True
 

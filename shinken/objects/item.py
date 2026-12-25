@@ -53,7 +53,6 @@ class Item(object):
         'use':                      ListProp(default=None, split_on_coma=True),
         'name':                     StringProp(default=''),
         'definition_order':         IntegerProp(default=100),
-        # TODO: find why we can't uncomment this line below.
         'register':                 BoolProp(default=True),
     }
 
@@ -406,7 +405,6 @@ Like temporary attributes such as "imported_from", etc.. """
                         value = self.customs[prop]
                     if self.has_plus(prop):
                         value.insert(0, self.get_plus_and_delete(prop))
-                        # value = self.get_plus_and_delete(prop) + ',' + value
                     self.customs[prop] = value
         for prop in self.customs:
             value = self.customs[prop]
@@ -724,7 +722,6 @@ Like temporary attributes such as "imported_from", etc.. """
     def linkify_with_triggers(self, triggers):
         # Get our trigger string and trigger names in the same list
         self.triggers.extend([self.trigger_name])
-        # print "I am linking my triggers", self.get_full_name(), self.triggers
         new_triggers = []
         for tname in self.triggers:
             if tname == '':
@@ -1493,11 +1490,9 @@ class Items(object):
     # expression. The ones of a template are for us, as nobody looks at it later.
     def evaluate_hostgroup_expression(self, item, expr, hosts, hostgroups,
                                       look_in='hostgroups'):
-        # print "\n"*10, "looking for expression", expr
         # Maybe exp is a list, like numerous hostgroups entries in a service, link them
         if isinstance(expr, list):
             expr = '|'.join(expr)
-        # print "\n"*10, "looking for expression", expr
         if look_in == 'hostgroups':
             f = ComplexExpressionFactory(look_in, hostgroups, hosts)
         else:  # templates

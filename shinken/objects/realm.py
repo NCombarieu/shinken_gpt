@@ -46,10 +46,6 @@ class Realm(Itemgroup):
         'higher_realms': ListProp(default=[], split_on_coma=True),
         'default':       BoolProp(default=False),
         'broker_complete_links':       BoolProp(default=False),
-        # 'alias': {'required':  True, 'fill_brok': ['full_status']},
-        # 'notes': {'required': False, 'default':'', 'fill_brok': ['full_status']},
-        # 'notes_url': {'required': False, 'default':'', 'fill_brok': ['full_status']},
-        # 'action_url': {'required': False, 'default':'', 'fill_brok': ['full_status']},
     })
 
     running_properties = Item.running_properties.copy()
@@ -260,7 +256,6 @@ class Realm(Itemgroup):
             c = r.give_satellite_cfg()
             cfg['reactionners'][r.id] = c
 
-        # print "***** Preparing a satellites conf for a scheduler", cfg
         return cfg
 
 

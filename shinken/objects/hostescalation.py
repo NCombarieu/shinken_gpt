@@ -72,7 +72,3 @@ class Hostescalations(Items):
         # Our own errors, like the ones of the templates, are not looked at later
         escalations.configuration_errors.extend(self.configuration_errors)
         escalations.configuration_warnings.extend(self.configuration_warnings)
-
-        # print "All escalations"
-        # for es in escalations:
-        #    print es
