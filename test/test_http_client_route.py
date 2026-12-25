@@ -1,8 +1,10 @@
 """The client between daemons talks to the daemon, and only to it."""
 
 import http.server
+import socket
 import threading
 
+import pycurl
 import pytest
 
 from shinken.http_client import HTTPClient, HTTPException
@@ -15,6 +17,8 @@ def web_server():
 
     def start(status=200, headers=()):
         class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def answer(self):
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 self.server.requests.append(self.path)
@@ -87,3 +91,15 @@ def test_arguments_of_a_get(web_server):
     client.get("get_checks", {})
     assert daemon.requests == [
         "/get_checks?do_checks=True&poller_tags=%5B%27None%27%2C+%27dmz%27%5D", "/get_checks"]
+
+
+def test_a_listener_can_have_the_port_of_a_connection(web_server):
+    """Linux gave the port 50000 to a connection between two daemons: Livestatus was refused as
+    long as this connection was there, so for days."""
+    client = HTTPClient(uri=web_server().url)
+    assert client.get("ping") == "pong"
+    port = client.get_con.getinfo(pycurl.LOCAL_PORT)
+    with socket.create_server(("127.0.0.1", port)) as listener:
+        with socket.create_connection(listener.getsockname()), listener.accept()[0]:
+            assert client.get("ping") == "pong"
+    assert client.get_con.getinfo(pycurl.LOCAL_PORT) == port

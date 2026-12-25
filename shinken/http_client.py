@@ -26,6 +26,7 @@ import base64
 import errno
 import gc
 import os
+import socket
 from io import BytesIO
 
 import pickle
@@ -127,6 +128,14 @@ class FileReader:
         return self.fp.read(size)
 
 
+def _share_local_port(fd, purpose):
+    """The system can give the port 50000 to one of our connections, that we keep for days: without
+    this option Livestatus, for example, cannot listen on its port any more."""
+    with socket.socket(fileno=os.dup(fd)) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    return pycurl.SOCKOPT_OK
+
+
 class HTTPClient(object):
     def __init__(self, address='', port=0, use_ssl=False, timeout=3,
                  data_timeout=120, uri='', strong_ssl=False, proxy='', shared_secret=None,
@@ -183,6 +192,7 @@ class HTTPClient(object):
         con.setopt(pycurl.FOLLOWLOCATION, 0)
         con.setopt(pycurl.FAILONERROR, True)
         con.setopt(pycurl.CONNECTTIMEOUT, self.timeout)
+        con.setopt(pycurl.SOCKOPTFUNCTION, _share_local_port)
         con.setopt(pycurl.HTTP_VERSION, pycurl.CURL_HTTP_VERSION_1_1)
         con.setopt(pycurl.NOPROGRESS, 0)
         con.setopt(pycurl.XFERINFOFUNCTION, _progress)
