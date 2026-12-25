@@ -678,11 +678,12 @@ configuration complète.
 - Les fichiers de `etc/` ont une seule forme et des commentaires vrais. Aucune valeur par
   défaut n'a changé. Tous leurs exemples se chargent.
 - Un [exemple complet](../exemples/README.md), une entreprise fictive sur deux sites, montre
-  81 cas d'usage et tous les types d'objets. Un tableau dit où chacun est écrit et expliqué.
+  82 cas d'usage et tous les types d'objets. Un tableau dit où chacun est écrit et expliqué.
 - Les défauts trouvés pendant ce nettoyage sont corrigés : `stalking_options` inversé sur les
   hôtes, historique de Livestatus coupé à un « : », `hostextinfo` ignoré avec plusieurs hôtes,
   `$STATUS$` faux pour un hôte qui porte une règle métier, arbiter arrêté par une directive
-  inconnue avec un « + ».
+  inconnue avec un « + », importance d'une panne qui ne redescendait pas à la fin de sa
+  modulation.
 
 **Preuve.** Les réponses de Livestatus (677), des configurations chargées (167) et des objets
 sérialisés (282) ont été comparés avant et après : aucune différence. L'exemple a tourné avec

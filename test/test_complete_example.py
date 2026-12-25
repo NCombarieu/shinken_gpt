@@ -152,8 +152,25 @@ def test_every_use_case_of_the_readme_is_in_its_file():
         assert re.search(r"\]\(\.\./\.\./(admin|exploitation)/", page), case
         files.add(file)
         found += 1
-    assert found >= 81
+    assert found >= 82
     assert files >= {path for path in EXAMPLE.rglob("*") if path.suffix in (".cfg", ".trig")}
+
+
+def test_the_certificate_has_the_address_of_each_daemon():
+    text = (EXAMPLE / "objets/10-realms-daemons.cfg").read_text(encoding="utf-8")
+    addresses = set(re.findall(r"(?m)^    address +(\S+)", text))
+    addresses |= set(re.findall(r"=([\d.]+):\d+", text))
+    command = re.search(r"deploy/gen-certs\.sh((?:[ \n\\]+[\d.]+)+)", README).group(1)
+    assert set(command.replace("\\", " ").split()) == addresses
+
+
+def test_a_copy_in_etc_reads_the_supplied_files():
+    """The sed of README.md"""
+    regex, new = re.search(r"sed -i -E 's#(.*?)#(.*?)#'", README).groups()
+    for name in ("shinken.cfg", "decouverte/discovery.cfg"):
+        text = re.sub(regex, new, (EXAMPLE / name).read_text(encoding="utf-8"))
+        folders = re.findall(r"(?m)^cfg_dir=(.*/etc/.*)$", text)
+        assert folders and all(re.match(r"/etc/shinken/\w", folder) for folder in folders), name
 
 
 def test_each_file_names_its_page_of_the_guide():
@@ -177,6 +194,10 @@ def test_metrics_for_graphite():
                       "srv-web-01", "Temps d'accueil", "time=0.12s;1;3 'état = 1'=-2;;; vide=U") == (
         "shinken.srv-web-01.Temps_d_accueil.time 0.12 1799000000\n"
         "shinken.srv-web-01.Temps_d_accueil.état_1 -2 1799000000\n")
+    # Shinken removes the quotes of the names
+    assert run_script("envoyer_metriques.py", "metriques.example.org:2003", "1", "srv", "Disques",
+                      "used=91%;80;90 vide=U C: used=5e-3;1;2") == (
+        "shinken.srv.Disques.used 91 1\nshinken.srv.Disques.C_used 5e-3 1\n")
     # Without a measure, no connection
     assert run_script("envoyer_metriques.py", "metriques.example.org:2003", "1", "a", "b", "") == ""
 
@@ -435,6 +456,10 @@ class TestStatic(ExampleTest):
         self.assertEqual((base.business_impact, base.customs["_SITE"]), (4, "Lyon"))
         self.assertEqual({contact.contact_name for contact in self.host("srv-recette-01").contacts},
                          {"exploitation"})
+        for service in self.host("srv-recette-01").services:
+            self.assertEqual(({contact.contact_name for contact in service.contacts},
+                              service.notification_period.get_name()),
+                             ({"exploitation"}, "workhours"), service.get_full_name())
         annecy = self.host("srv-annecy-01")
         self.assertEqual(annecy.customs["_SITE"], "Annecy")
         self.assertIn("atelier", {contact.contact_name for contact in annecy.contacts})
@@ -553,6 +578,33 @@ class TestStates(ExampleTest):
             robot.update_business_impact_value()
             self.assertEqual(robot.business_impact, impact)
 
+    def test_no_sms_for_the_robot_when_nobody_works(self):
+        """Nor for the rule that it breaks. During the production, both are vital"""
+        names = ("srv-annecy-01/Automate affinage", "srv-annecy-01/Affinage")
+        failure = (names[0], 2, "refused")
+        self.results(("srv-annecy-01", 0, "up"), ("srv-annecy-01/Température des caves", 0, "ok"))
+        # Before the office, the hour of the SMS. Never back in time
+        for when, impact, sms in (((2027, 1, 16, 12), 2, False), ((2027, 1, 18, 5), 5, True)):
+            warp(*when)
+            self.results(("srv-annecy-01", 0, "up"), (names[0], 0, "ok"))
+            self.compute(names[1])
+            self.lines("")
+            self.results(failure, times=4)
+            self.compute(names[1])
+            self.sched.update_business_values()
+            self.assertEqual([self.service(name).business_impact for name in names],
+                             [impact, impact])
+            self.results(failure)
+            commands = {line.split(";")[4] for line in self.lines("SERVICE NOTIFICATION: astreinte;"
+                                                                  "srv-annecy-01;Automate")}
+            self.assertEqual("notifier-service-sms" in commands, sms, commands)
+        # Still down when the production ends: not vital any more
+        self.assertEqual(self.service(names[0]).state, "CRITICAL")
+        warp(2027, 1, 23, 12)
+        for _ in names:  # once a minute: the rule, then what broke it
+            self.sched.update_business_values()
+        self.assertEqual(self.service(names[0]).business_impact, 2)
+
     def test_triggers(self):
         users = self.service("srv-erp-01/Licences ERP")
         for count, state in ((79, "OK"), (90, "WARNING")):
@@ -633,6 +685,10 @@ class TestStates(ExampleTest):
         commands = [action.command.split("/")[-1] for action in self.sched.actions.values()]
         metrics = [line for line in commands if line.startswith("envoyer_metriques.py")]
         self.assertTrue(metrics[0].endswith('"srv-bdd-01" "MySQL" "temps=2s"'), metrics)
+        self.results(("srv-fichiers-01/Espace racine", 0,
+                      "ok|used=91%;80;90 'C: used'=5;1;2"), sleep=False)
+        self.assertTrue([action.command for action in self.sched.actions.values() if
+                         action.command.endswith('"used=91%;80;90 C: used=5;1;2"')])
         self.assertIn('commande_externe.py --serveur 192.0.2.250:50000 '
                       'PROCESS_SERVICE_CHECK_RESULT "srv-bdd-01" "MySQL" 1 "lentici"', commands)
 

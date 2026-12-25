@@ -1,7 +1,7 @@
 # Exemples de configuration
 
 - [Fromagerie Vauquelin](fromagerie-vauquelin/README.md) : une entreprise fictive avec deux sites et
-  toutes les fonctions de Shinken, une par une. À lire et à copier par morceaux.
+  presque toutes les fonctions de Shinken, une par une. À lire et à copier par morceaux.
 
 À ne pas confondre avec :
 

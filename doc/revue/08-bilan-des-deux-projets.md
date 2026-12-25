@@ -177,7 +177,7 @@ Les autres refus et leurs raisons :
 - **Configuration** : une erreur nomme l'objet, la directive et le fichier.
 - **Installation native** : paquets deb et rpm avec systemd, en plus des conteneurs.
 - **Nettoyage** : le code sans utilisateur est retiré, la documentation et `etc/` sont
-  corrigés, et un [exemple complet](../exemples/README.md) montre 81 cas d'usage.
+  corrigés, et un [exemple complet](../exemples/README.md) montre 82 cas d'usage.
 
 Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md).
 

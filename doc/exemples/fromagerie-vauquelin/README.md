@@ -1,7 +1,7 @@
 # Fromagerie Vauquelin : une configuration complète
 
 **Public :** administrateur de la supervision, tous niveaux. Une entreprise fictive, supervisée
-avec toutes les fonctions de Shinken. On peut la lire de haut en bas, ou y copier un bloc.
+avec presque toutes les fonctions de Shinken. On peut la lire de haut en bas, ou y copier un bloc.
 
 - **Lyon, siège** : la boutique en ligne (trois frontaux, une base), l'ERP, la paie, une recette.
 - **Annecy, usine** : l'atelier et les caves. L'usine doit rester supervisée quand la liaison avec
@@ -34,16 +34,18 @@ echo 'modules_dir=/usr/lib/shinken/modules' > /tmp/paquets.cfg
 shinken-arbiter -v -n arbiter-lyon -c doc/exemples/fromagerie-vauquelin/shinken.cfg -c /tmp/paquets.cfg
 ```
 
-Si `etc/` est ailleurs, changez les huit lignes `cfg_dir=../../../etc/...` de `shinken.cfg`. Pour une
-copie de `shinken.cfg` et de ses dossiers dans `/etc/shinken/vauquelin/` :
+Si `etc/` est ailleurs, changez les lignes `cfg_dir=../../../etc/...` de `shinken.cfg` et de
+`decouverte/discovery.cfg`. Pour une copie de tout l'exemple dans `/etc/shinken/vauquelin/` :
 
 ```bash
-sed -i 's#\.\./\.\./\.\./etc/#/etc/shinken/#' /etc/shinken/vauquelin/shinken.cfg
+cd /etc/shinken/vauquelin
+sed -i -E 's#(\.\./)+etc/#/etc/shinken/#' shinken.cfg decouverte/discovery.cfg
 ```
 
 ## En partir pour une vraie installation
 
-Ne copiez pas tout : l'exemple montre tout ce qui existe, et votre entreprise n'en a pas besoin.
+Ne copiez pas tout : l'exemple montre tous les types d'objets, et votre entreprise n'en a pas
+besoin.
 
 1. Partez de `etc/`, qui marche avec une machine :
    [démarrage rapide](../../admin/01-demarrage-rapide.md). Ajoutez vos hôtes à partir des fichiers
@@ -62,9 +64,17 @@ Ne copiez pas tout : l'exemple montre tout ce qui existe, et votre entreprise n'
 
 5. Copiez les scripts dont vous avez besoin de `scripts/` dans `plugins-local/`
    (`$LOCALPLUGINSDIR$`), sur les machines des pollers et des reactionners.
-6. Avec plusieurs machines, créez les certificats, mettez `use_ssl=1` dans chaque
-   `etc/daemons/*.ini`, puis lancez `shinken-arbiter --try-start -v` : contrairement à `-v` seul,
-   il trouve un certificat absent. Avec une seule machine, mettez `use_ssl=0`.
+6. Avec plusieurs machines, créez les certificats avec **toutes** les adresses écrites dans
+   `address` et dans `satellitemap` :
+
+   ```bash
+   deploy/gen-certs.sh 192.0.2.5 192.0.2.6 192.0.2.7 192.0.2.8 192.0.2.9 192.0.2.10 \
+       198.51.100.5 198.51.100.6 203.0.113.11 203.0.113.131
+   ```
+
+   Mettez ensuite `use_ssl=1` dans chaque `etc/daemons/*.ini`, puis lancez
+   `shinken-arbiter --try-start -v` : contrairement à `-v` seul, il trouve un certificat absent.
+   Avec une seule machine, mettez `use_ssl=0`.
 
 ## Tous les cas d'usage
 
@@ -78,7 +88,7 @@ explique le détail.
 | Refuser une définition en double | `conflict_policy` | [shinken.cfg](shinken.cfg) | [modèles](../../admin/10-templates-heritage.md) |
 | Choisir entre deux définitions du même hôte | `definition_order` | [60](objets/60-hotes-lyon.cfg) | [modèles](../../admin/10-templates-heritage.md) |
 | HTTPS entre les daemons | `use_ssl`, `ca_cert` | [shinken.cfg](shinken.cfg) | [sécurité](../../exploitation/09-securite.md) |
-| Envoyer les métriques à une base de courbes | `service_perfdata_command`, `host_perfdata_command` | [shinken.cfg](shinken.cfg) | [métriques](../../admin/27-metriques.md) |
+| Envoyer les métriques à une base de courbes | `service_perfdata_command`, `host_perfdata_command` | [shinken.cfg](shinken.cfg) | [directives](../../admin/reference/directives-shinken-cfg.md) |
 | Relayer des résultats à une autre supervision | `ocsp_command`, `obsess_over_services` | [shinken.cfg](shinken.cfg) | [directives](../../admin/reference/directives-shinken-cfg.md) |
 | **Plusieurs machines, plusieurs sites** | | | |
 | Deux sites autonomes, un broker qui voit tout | `realm_members`, `manage_sub_realms` | [10](objets/10-realms-daemons.cfg) | [architecture](../../admin/20-architecture-distribuee.md) |
@@ -89,24 +99,25 @@ explique le détail.
 | Poller réservé à une zone | `poller_tags`, `dmz` | [10](objets/10-realms-daemons.cfg) | [architecture](../../admin/20-architecture-distribuee.md) |
 | Poller réservé à une commande, délai propre | `poller_tag`, `timeout` | [40](objets/40-commandes.cfg) | [command](../../admin/reference/objet-command.md) |
 | Reactionner réservé aux SMS | `reactionner_tags`, `sms` | [10](objets/10-realms-daemons.cfg) | [architecture](../../admin/20-architecture-distribuee.md) |
-| Deux brokers actifs, limite de mémoire | `broker_complete_links`, `harakiri_threshold` | [10](objets/10-realms-daemons.cfg) | [haute disponibilité](../../exploitation/15-haute-disponibilite.md) |
-| Receiver qui parle aux schedulers | `direct_routing`, `tube-receiver` | [10](objets/10-realms-daemons.cfg) | [résultats passifs](../../admin/15-checks-passifs-commandes-externes.md) |
+| Deux brokers actifs | `broker_complete_links` | [10](objets/10-realms-daemons.cfg) | [haute disponibilité](../../exploitation/15-haute-disponibilite.md) |
+| Limite de mémoire d'un daemon | `harakiri_threshold` | [10](objets/10-realms-daemons.cfg) | [broker](../../admin/reference/objet-broker.md) |
+| Receiver qui parle aux schedulers | `direct_routing`, `tube-receiver` | [10](objets/10-realms-daemons.cfg) | [receiver](../../admin/reference/objet-receiver.md) |
 | Fichier nagios.cmd des anciens scripts | `named-pipe` | [10](objets/10-realms-daemons.cfg) | [résultats passifs](../../admin/15-checks-passifs-commandes-externes.md) |
-| Second Livestatus en lecture seule | `allow_commands`, `require_authuser`, `read_only` | [15](objets/15-modules.cfg) | [Livestatus](../../admin/26-livestatus.md) |
+| Second Livestatus en lecture seule | `allow_commands`, `require_authuser`, `read_only` | [15](objets/15-modules.cfg) | [modules](../../admin/reference/parametres-modules.md) |
 | **Périodes** | | | |
 | Dates, énième jour du mois, tous les N jours | `sunday 2`, `day -1`, `2027-01-04 / 14` | [20](objets/20-periodes.cfg) | [périodes](../../admin/18-periodes-de-temps.md) |
 | Exclure et hériter | `exclude`, `semaine-usine` | [20](objets/20-periodes.cfg) | [périodes](../../admin/18-periodes-de-temps.md) |
 | **Contacts et notifications** | | | |
 | Deux canaux pour un contact, SMS la nuit | `notificationways`, `min_business_impact` | [30](objets/30-contacts-notifications.cfg) | [notifications](../../admin/17-notifications.md) |
 | Un programme prévenu comme une personne | `ouvrir-ticket`, `_FILE_ATTENTE` | [30](objets/30-contacts-notifications.cfg) | [notifications](../../admin/17-notifications.md) |
-| Compte en consultation, compte administrateur | `can_submit_commands`, `is_admin` | [30](objets/30-contacts-notifications.cfg) | [Livestatus](../../admin/26-livestatus.md) |
+| Compte en consultation, compte administrateur | `can_submit_commands`, `is_admin` | [30](objets/30-contacts-notifications.cfg) | [contact](../../admin/reference/objet-contact.md) |
 | Variables d'environnement pour un seul script | `enable_environment_macros` | [40](objets/40-commandes.cfg) | [command](../../admin/reference/objet-command.md) |
 | **Modèles, macros et groupes** | | | |
 | Plusieurs modèles, ajouter à une liste héritée | `use`, `+production`, `labels` | [50](objets/50-modeles.cfg) | [modèles](../../admin/10-templates-heritage.md) |
 | Services donnés par un modèle d'hôte | `register`, `vauquelin-linux` | [50](objets/50-modeles.cfg) | [modèles](../../admin/10-templates-heritage.md) |
 | Seuils sur l'hôte, lus par un service commun | `_DISK_WARN`, `$_HOSTDISK_WARN$` | [50](objets/50-modeles.cfg) | [macros](../../admin/11-macros.md) |
 | Trois façons de remplir un groupe | `members`, `hostgroup_members`, `servicegroup_members` | [55](objets/55-groupes.cfg) | [groupes](../../admin/12-groupes.md) |
-| Realm donné par un groupe | `realm` | [55](objets/55-groupes.cfg) | [groupes](../../admin/12-groupes.md) |
+| Realm donné par un groupe | `realm` | [55](objets/55-groupes.cfg) | [hostgroup](../../admin/reference/objet-hostgroup.md) |
 | **Hôtes** | | | |
 | Topologie : une panne du réseau, une alerte | `parents` | [60](objets/60-hotes-lyon.cfg) | [dépendances](../../admin/13-dependances-escalades.md) |
 | Notes, liens, icônes, seconde adresse | `notes_url`, `action_url`, `icon_image`, `address1` | [60](objets/60-hotes-lyon.cfg) | [interface web](../../admin/03-interface-web.md) |
@@ -128,7 +139,7 @@ explique le détail.
 | DNS | `check_dns` | [70](objets/70-services.cfg) | [recette DNS](../../admin/recettes/dns.md) |
 | Adresse, état ou macro d'un autre objet | `$HOSTADDRESS:srv-bdd-01$`, `$SERVICESTATEID:srv-bdd-01:MySQL$` | [70](objets/70-services.cfg) | [macros](../../admin/11-macros.md) |
 | Service qui prend tout de son hôte | `Cache Varnish` | [70](objets/70-services.cfg) | [modèles](../../admin/10-templates-heritage.md) |
-| Service servi avant les autres | `priority`, `time_to_orphanage` | [70](objets/70-services.cfg) | [exécution des checks](../../admin/05-execution-des-checks.md) |
+| Service servi avant les autres | `priority`, `time_to_orphanage` | [70](objets/70-services.cfg) | [service](../../admin/reference/objet-service.md) |
 | Notes et icône d'un service, à l'ancienne | `define serviceextinfo` | [70](objets/70-services.cfg) | [serviceextinfo](../../admin/reference/objet-serviceextinfo.md) |
 | Un service par disque, avec ses seuils | `duplicate_foreach`, `_DISQUES`, `$VALUE2$` | [75](objets/75-services-generes.cfg) | [services générés](../../admin/22-duplicate-foreach.md) |
 | Un service par port, dépendance port par port | `_PORTS`, `default_value`, `service_dependencies` | [75](objets/75-services-generes.cfg) | [services générés](../../admin/22-duplicate-foreach.md) |
@@ -138,7 +149,7 @@ explique le détail.
 | Une alerte pour chaque événement | `is_volatile` | [78](objets/78-passifs-et-reactions.cfg) | [flapping](../../admin/14-flapping-et-event-handlers.md) |
 | Garder chaque changement du texte | `stalking_options` | [78](objets/78-passifs-et-reactions.cfg) | [flapping](../../admin/14-flapping-et-event-handlers.md) |
 | Service instable, seuils de flapping | `low_flap_threshold`, `flap_detection_options` | [78](objets/78-passifs-et-reactions.cfg) | [flapping](../../admin/14-flapping-et-event-handlers.md) |
-| Réparer seul, prévenir plus tard | `event_handler`, `first_notification_delay` | [78](objets/78-passifs-et-reactions.cfg) | [event handlers](../../admin/14-flapping-et-event-handlers.md) |
+| Réparer seul, prévenir plus tard | `event_handler`, `first_notification_delay` | [78](objets/78-passifs-et-reactions.cfg) | [event handlers](../../admin/14-flapping-et-event-handlers.md), [service](../../admin/reference/objet-service.md) |
 | Une réaction commune | `global_service_event_handler` | [shinken.cfg](shinken.cfg) | [event handlers](../../admin/14-flapping-et-event-handlers.md) |
 | Une photo au moment de la panne | `snapshot_enabled`, `snapshot_command` | [78](objets/78-passifs-et-reactions.cfg) | [snapshots](../../admin/14-flapping-et-event-handlers.md) |
 | Trigger : quelques lignes de Python | `trigger` | [78](objets/78-passifs-et-reactions.cfg) | [triggers](../../admin/21-business-rules.md) |
@@ -177,7 +188,7 @@ Cinq petits programmes, à copier dans `plugins-local/` et à adapter :
 | `relancer_apache.sh` | relance Apache au deuxième échec | une clé SSH limitée à cette action |
 | `ouvrir_ticket.py` | envoie l'alerte en JSON à une API | l'URL et le jeton de votre outil ; les noms des champs sont à adapter |
 | `envoyer_metriques.py` | envoie les mesures à Graphite | un port 2003 ouvert au reactionner |
-| `commande_externe.py` | envoie une commande externe à un Livestatus | `allow_commands 1`, et une adresse admise |
+| `commande_externe.py` | envoie une commande externe à un Livestatus | `allow_commands 1` ; le lancer sur la machine du broker, ou ouvrir `host` et `allowed_hosts` de son module |
 
 Deux commandes d'opérateur, depuis la machine du broker :
 
@@ -204,3 +215,9 @@ commande_externe.py ACKNOWLEDGE_SVC_PROBLEM_EXPIRE srv-erp-01 Mémoire 2 1 1 @+1
 - Les notifications par XMPP : `etc/commands/notify-*-by-xmpp.cfg`.
 - L'envoi des métriques internes à StatsD : [métriques](../../admin/27-metriques.md).
 - L'interface web : [Thruk](../../admin/03-interface-web.md).
+- Des directives rares, expliquées dans la [référence](../../admin/reference/README.md) :
+  `ochp_command` (relayer les hôtes), `shared_secret_file`, `hard_ssl_name_check`, `use_timezone`,
+  `business_rule_service_notification_options`, `contactgroup_members`,
+  `accept_passive_unknown_check_results`.
+- Les directives de Nagios que cette version accepte sans les utiliser : la même référence les
+  donne à part.

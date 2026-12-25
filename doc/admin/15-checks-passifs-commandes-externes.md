@@ -244,8 +244,10 @@ service inconnu. Aucun module fourni n'utilise ces messages.
 
 ## Le receiver
 
-Le daemon **receiver** est prévu pour recevoir des données de l'extérieur
-via ses modules (NSCA, API web). Aucun module de réception n'est livré dans
-cette version : utilisez Livestatus ou `nagios.cmd` comme décrit ci-dessus.
+Le daemon **receiver** reçoit des données de l'extérieur via ses modules. Cette
+version fournit `named_pipe` : le tube est alors sur la machine du receiver, et
+`direct_routing 1` donne les résultats directement aux schedulers, sans passer par
+l'arbiter ([exemple](../exemples/fromagerie-vauquelin/objets/10-realms-daemons.cfg)).
+NSCA et l'API web ne sont pas fournis : utilisez Livestatus ou `nagios.cmd`.
 Voir le [guide de migration](../migration-depuis-shinken-master.md) si votre
 installation actuelle utilise NSCA ou `ws-arbiter`.

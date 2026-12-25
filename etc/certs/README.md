@@ -44,8 +44,8 @@ sudo install -m 640 -g shinken server.key /etc/shinken/certs/ && rm server.key
 
 Le certificat porte toujours les noms `arbiter`, `scheduler`, `poller`,
 `reactionner`, `broker`, `receiver`, `localhost` et l'adresse `127.0.0.1`.
-Ajoutez tous les autres noms et adresses écrits dans `address` (`pollers/`,
-`schedulers/`, etc.).
+Ajoutez tous les autres noms et adresses écrits dans `address` et dans
+`satellitemap` (`pollers/`, `schedulers/`, etc.).
 
 Le script ne remplace aucun fichier. Pour ajouter un nom ou renouveler le
 certificat, supprimez `server.cert` et `server.key`, remettez `ca.key`, puis

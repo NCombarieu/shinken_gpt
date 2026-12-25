@@ -17,8 +17,11 @@ def nom(texte):
     return re.sub(r"[^\w-]+", "_", texte).strip("_") or "_"
 
 
+# « C: used=5B;1;2 vide=U » : Shinken retire les apostrophes, donc un nom peut contenir des
+# espaces. U veut dire « pas de valeur ».
+mesures = re.findall(r"(\S.*?)=(-?[\d.]+(?:[eE][-+]?\d+)?|U)\S*", perfdata)
 lignes = [f"shinken.{nom(hote)}.{nom(service)}.{nom(cle)} {valeur} {date}\n"
-          for cle, valeur in re.findall(r"('[^']+'|[^\s=']+)=(-?[\d.]+)", perfdata)]
+          for cle, valeur in mesures if valeur != "U"]
 if lignes:
     adresse, port = serveur.rsplit(":", 1)
     with socket.create_connection((adresse, int(port)), timeout=4) as connexion:
