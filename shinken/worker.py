@@ -103,9 +103,6 @@ class Worker(object):
         if hasattr(self._c, 'close'):
             self._c.close()
             self._c.join_thread()
-        if hasattr(self.s, 'close'):
-            self.s.close()
-            self.s.join_thread()
 
     def join(self, timeout=None):
         self._process.join(timeout)

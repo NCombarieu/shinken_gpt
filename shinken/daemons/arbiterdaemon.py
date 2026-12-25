@@ -30,7 +30,6 @@ import time
 import socket
 import stat
 import traceback
-import pickle
 from shinken.safepickle import SafeUnpickler
 import json
 
@@ -238,8 +237,6 @@ class Arbiter(Daemon):
         self.is_master = False
         self.me = None
 
-        self.nb_broks_send = 0
-
         # Now tab for external_commands
         self.external_commands = []
         # Maybe a script always sends the same ones to the two arbiters
@@ -369,11 +366,6 @@ class Arbiter(Daemon):
             for s in tab:
                 b = s.get_initial_status_brok()
                 self.add(b)
-
-
-    def get_daemon_links(self, daemon_type):
-        # the attribute name to get these differs for schedulers and arbiters
-        return daemon_type + 's'
 
 
     def load_config_file(self):
@@ -745,7 +737,7 @@ class Arbiter(Daemon):
             self.look_for_early_exit()
             self.do_daemon_init_and_start()
 
-            self.uri_arb = self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.interface)
 
             # What we send can be sent again by the next arbiter
             abandon_requests_if(self.must_abandon_requests)
@@ -759,10 +751,6 @@ class Arbiter(Daemon):
 
             # And go for the main loop
             self.do_mainloop()
-        except SystemExit as exp:
-            # With a 2.4 interpreter the sys.exit() in load_config_file
-            # ends up here and must be handled.
-            sys.exit(exp.code)
         except Exception:
             self.print_unrecoverable(traceback.format_exc())
             raise
@@ -1052,12 +1040,6 @@ class Arbiter(Daemon):
             # we must give him our broks
             self.push_broks_to_broker()
             self.get_external_commands_from_satellites()
-            # self.get_external_commands_from_receivers()
-            # send_conf_to_schedulers()
-
-            if self.nb_broks_send != 0:
-                logger.debug("Nb Broks send: %d", self.nb_broks_send)
-            self.nb_broks_send = 0
 
             # This request would be abandoned at once: send_last_commands() would wait for its
             # answer, and may have no time left for the commands that it still has to read

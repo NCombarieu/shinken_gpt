@@ -379,10 +379,6 @@ class Satellite(BaseSatellite):
         self.scheduler_interface = ISchedulers(self)
 
         # Just for having these attributes defined here. explicit > implicit ;)
-        self.uri2 = None
-        self.uri3 = None
-        self.s = None
-
         self.returns_queue = None
         self.q_by_mod = {}
 
@@ -1266,10 +1262,10 @@ class Satellite(BaseSatellite):
     # schedulers or brokers.
     def do_post_daemon_init(self):
         # And we register them
-        self.uri2 = self.http_daemon.register(self.interface)
-        self.uri3 = self.http_daemon.register(self.brok_interface)
-        self.uri4 = self.http_daemon.register(self.scheduler_interface)
-        self.uri5 = self.http_daemon.register(self.istats)
+        self.http_daemon.register(self.interface)
+        self.http_daemon.register(self.brok_interface)
+        self.http_daemon.register(self.scheduler_interface)
+        self.http_daemon.register(self.istats)
 
         # self.s = Queue() # Global Master -> Slave
         # We can open the Queue for fork AFTER

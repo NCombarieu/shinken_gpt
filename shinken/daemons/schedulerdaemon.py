@@ -132,27 +132,22 @@ They connect here and get all broks (data for brokers). Data must be ORDERED!
         res = self.app.get_broks(bname, broks_batch)
         # got only one global counter for broks
         self.app.nb_broks_send += len(res)
-        # we do not more have a full broks in queue
-        self.app.brokers[bname]['has_full_broks'] = False
         return base64.b64encode(zlib.compress(pickle.dumps(res), 2))
         # return zlib.compress(pickle.dumps(res), 2)
     get_broks.encode = 'raw'
 
 
-    # A broker is a new one, if we do not have
-    # a full broks, we clean our broks, and
+    # A broker is a new one, we clean our broks, and
     # fill it with all new values. But it did not have the lines of log
     # that wait here: it was stopped, or its module was
     def fill_initial_broks(self, bname):
         if bname not in self.app.brokers:
             logger.info("A new broker just connected : %s", bname)
-            self.app.brokers[bname] = {'broks': self.app.waiting_logs.pop(bname, []),
-                                       'has_full_broks': False}
+            self.app.brokers[bname] = {'broks': self.app.waiting_logs.pop(bname, [])}
         e = self.app.brokers[bname]
-        if not e['has_full_broks']:
-            e['broks'][:] = only_logs(e['broks'])
-            self.app.limit_broks(e['broks'])
-            self.app.fill_initial_broks(bname, with_logs=True)
+        e['broks'][:] = only_logs(e['broks'])
+        self.app.limit_broks(e['broks'])
+        self.app.fill_initial_broks(bname, with_logs=True)
 
 
 class IStats(Interface):
@@ -276,19 +271,16 @@ class Shinken(BaseSatellite):
 
         self.ichecks = None
         self.ibroks = None
-        self.must_run = True
         # The configuration that the main loop of the scheduler uses
         self.running_conf = None
 
         # Now the interface
         self.uri = None
-        self.uri2 = None
 
         # And possible links for satellites
         # from now only pollers
         self.pollers = {}
         self.reactionners = {}
-        self.brokers = {}
 
 
     def compensate_system_time_change(self, difference):
@@ -355,7 +347,6 @@ class Shinken(BaseSatellite):
             self.sched.need_objects_dump = True
         else:  # if not, die :)
             self.sched.die()
-            self.must_run = False
             Daemon.manage_signal(self, sig, frame)
 
 
@@ -431,7 +422,6 @@ class Shinken(BaseSatellite):
         self.new_conf = None
         self.override_conf = override_conf
         self.modules = modules
-        self.satellites = satellites
         self.harakiri_threshold = harakiri_threshold
         # self.pollers = self.app.pollers
 

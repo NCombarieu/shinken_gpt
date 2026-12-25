@@ -92,13 +92,6 @@ class Receiver(Satellite):
         super(Receiver, self).__init__(
             'receiver', config_file, is_daemon, do_replace, debug, debug_file)
 
-        # Our arbiters
-        self.arbiters = {}
-
-        # Our pollers and reactionners
-        self.pollers = {}
-        self.reactionners = {}
-
         # Modules are load one time
         self.have_modules = False
 
@@ -172,25 +165,6 @@ class Receiver(Satellite):
         if i not in self.schedulers or not self.knows_hosts_of(i):
             return None
         return self.schedulers[i]
-
-
-    # Get a brok. Our role is to put it in the modules
-    # THEY MUST DO NOT CHANGE data of b!!!
-    # REF: doc/receiver-modules.png (4-5)
-    def manage_brok(self, b):
-        to_del = []
-        # Call all modules if they catch the call
-        for mod in self.modules_manager.get_internal_instances():
-            try:
-                mod.manage_brok(b)
-            except Exception as exp:
-                logger.warning("The mod %s raise an exception: %s, I kill it",
-                               mod.get_name(), str(exp))
-                logger.warning("Exception type: %s", type(exp))
-                logger.warning("Back trace of this kill: %s", traceback.format_exc())
-                to_del.append(mod)
-        # Now remove mod that raise an exception
-        self.modules_manager.clear_instances(to_del)
 
 
     # We have no worker, so no result

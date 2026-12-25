@@ -139,7 +139,6 @@ class Scheduler(object):
 
         # stats part
         self.nb_checks_send = 0
-        self.nb_actions_send = 0
         self.nb_broks_send = 0
         self.nb_check_received = 0
 
@@ -160,7 +159,6 @@ class Scheduler(object):
         self.broks = []
 
         # Some flags
-        self.has_full_broks = False  # have a initial_broks in broks queue?
         self.need_dump_memory = False  # set by signal 1
         self.need_objects_dump = False  # set by signal 2
 
@@ -1512,9 +1510,6 @@ class Scheduler(object):
         # Add a brok to say that we finished all initial_pass
         b = Brok('initial_broks_done', {'instance_id': self.instance_id})
         self.add_Brok(b, bname)
-
-        # We now have all full broks
-        self.has_full_broks = True
 
         logger.info("[%s] Created %d initial Broks for broker %s",
                     self.instance_name, len(self.brokers[bname]['broks']), bname)
