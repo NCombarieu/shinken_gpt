@@ -204,7 +204,7 @@ class BaseModule(object):
 
         self.process.terminate()
         self.process.join(timeout=1)
-        if self.process.is_alive() and os.name != 'nt':
+        if self.process.is_alive():
             os.kill(self.process.pid, signal.SIGKILL)
             self.process.join(timeout=1)
 

@@ -668,7 +668,7 @@ class Satellite(BaseSatellite):
         # Must raise with a good message
         except OSError as exp:
             # We look for the "Function not implemented" under Linux
-            if exp.errno == 38 and os.name == 'posix':
+            if exp.errno == 38:
                 logger.critical("Got an exception (%s). If you are under Linux, "
                                 "please check that your /dev/shm directory exists and"
                                 " is read-write.", str(exp))

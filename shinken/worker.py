@@ -77,10 +77,7 @@ class Worker(object):
         self._parent_pid = os.getpid()
         # Keep a trace where the worker is launch from (poller or reactionner?)
         self.loaded_into = loaded_into
-        if os.name != 'nt':
-            self.http_daemon = http_daemon
-        else:  # windows forker do not like pickle http/lock
-            self.http_daemon = None
+        self.http_daemon = http_daemon
 
     def _prework(self, real_work, *args):
         """Prepare the forked worker process, then run ``real_work``.

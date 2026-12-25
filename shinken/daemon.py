@@ -59,30 +59,18 @@ import pickle
 from shinken.imports import ConfigParser
 from shinken.imports import Empty
 
-try:
-    import pwd
-    import grp
-    from pwd import getpwnam
-    from grp import getgrnam, getgrall
+import pwd
+import grp
+from pwd import getpwnam
+from grp import getgrnam
 
-    def get_cur_user():
-        return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_cur_group():
-        return grp.getgrgid(os.getgid()).gr_name
+def get_cur_user():
+    return pwd.getpwuid(os.getuid()).pw_name
 
-    def get_all_groups():
-        return getgrall()
-except ImportError as exp:  # Like in nt system or Android
-    # temporary workaround:
-    def get_cur_user():
-        return "shinken"
 
-    def get_cur_group():
-        return "shinken"
-
-    def get_all_groups():
-        return []
+def get_cur_group():
+    return grp.getgrgid(os.getgid()).gr_name
 
 
 # #########################   DAEMON PART    ###############################
@@ -513,10 +501,9 @@ class Daemon(object):
             os.mkdir(d)
             # And set the user as shinken so the sub-fork can
             # reopen the pid when no more root
-            if os.name != 'nt':
-                uid = self.find_uid_from_name()
-                gid = self.find_gid_from_name()
-                os.chown(d, uid, gid)
+            uid = self.find_uid_from_name()
+            gid = self.find_gid_from_name()
+            os.chown(d, uid, gid)
 
 
     def change_to_workdir(self):
@@ -578,7 +565,7 @@ class Daemon(object):
     # Only on linux: Check for /dev/shm write access
     def check_shm(self):
         shm_path = '/dev/shm'
-        if os.name == 'posix' and os.path.exists(shm_path):
+        if os.path.exists(shm_path):
             # We get the access rights, and we check them
             mode = stat.S_IMODE(os.lstat(shm_path)[stat.ST_MODE])
             if not mode & stat.S_IWUSR or not mode & stat.S_IRUSR:
@@ -598,8 +585,7 @@ class Daemon(object):
             if not os.path.exists(p_dir):
                 self.__create_directory(p_dir)
             self.debug_output.append("Opening pid file: %s" % p)
-            # Windows do not manage the rw+ mode,
-            # so we must open in read mode first, then reopen it write mode...
+            # We read it first, then open it again in write mode, which empties it
             if not write and os.path.exists(p):
                 self.fpid = open(p, 'r+')
             else:  # If it doesn't exist too, we create it as void
@@ -612,12 +598,6 @@ class Daemon(object):
     # do_replace: kill it.
     # Keep in self.fpid the File object to the pidfile. Will be used by writepid.
     def check_parallel_run(self):
-        # TODO: other daemon run on nt
-        if os.name == 'nt':
-            logger.warning("The parallel daemon check is not available on nt")
-            self.__open_pidfile(write=True)
-            return
-
         # First open the pid file in open mode
         self.__open_pidfile()
 
@@ -861,16 +841,7 @@ class Daemon(object):
             except Exception as exp:
                 pass
             daemon.shutdown()
-        # Some multiprocessing lib got problems with start() that cannot take args
-        # so we must look at it before
-        startargs = inspect.getfullargspec(manager.start)
-        # startargs[0] will be ['self'] if old multiprocessing lib
-        # and ['self', 'initializer', 'initargs'] in newer ones
-        # note: windows do not like pickle http_daemon...
-        if os.name != 'nt' and len(startargs[0]) > 1:
-            manager.start(close_http_daemon, initargs=(self.http_daemon,))
-        else:
-            manager.start()
+        manager.start(close_http_daemon, initargs=(self.http_daemon,))
         return manager
 
 
@@ -1067,11 +1038,6 @@ class Daemon(object):
         if insane is None:
             insane = self.idontcareaboutsecurity
 
-        # TODO: change user on nt
-        if os.name == 'nt':
-            logger.warning("You can't change user on this system")
-            return
-
         if (self.user == 'root' or self.group == 'root') and not insane:
             logger.error("You want the application run under the root account?")
             logger.error("I do not agree with it. If you really want it, put:")
@@ -1091,23 +1057,13 @@ class Daemon(object):
             logger.error("uid or gid is none. Exiting")
             sys.exit(2)
 
-        # Maybe the os module got the initgroups function. If so, try to call it.
         # Do this when we are still root
-        if hasattr(os, 'initgroups'):
-            logger.info('Trying to initialize additional groups for the daemon')
-            try:
-                os.initgroups(self.user, gid)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with initgroups (%s)', e.strerror)
-        elif hasattr(os, 'setgroups'):
-            groups = [gid] + \
-                     [group.gr_gid for group in get_all_groups() if self.user in group.gr_mem]
-            try:
-                os.setgroups(groups)
-            except OSError as e:
-                logger.warning('Cannot call the additional groups setting '
-                               'with setgroups (%s)', e.strerror)
+        logger.info('Trying to initialize additional groups for the daemon')
+        try:
+            os.initgroups(self.user, gid)
+        except OSError as e:
+            logger.warning('Cannot call the additional groups setting '
+                           'with initgroups (%s)', e.strerror)
         try:
             # First group, then user :)
             os.setregid(gid, gid)
@@ -1191,16 +1147,8 @@ class Daemon(object):
 
     def set_exit_handler(self):
         func = self.manage_signal
-        if os.name == "nt":
-            try:
-                import win32api
-                win32api.SetConsoleCtrlHandler(func, True)
-            except ImportError:
-                version = ".".join(map(str, sys.version_info[:2]))
-                raise Exception("pywin32 not installed for Python " + version)
-        else:
-            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
-                signal.signal(sig, func)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, func)
 
     def set_proctitle(self):
         setproctitle("shinken-%s" % self.name)
