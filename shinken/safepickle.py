@@ -88,7 +88,7 @@ PICKLE_SAFE = {
     'shinken.objects.businessimpactmodulation': frozenset(['Businessimpactmodulation',
                                                            'Businessimpactmodulations']),
     'shinken.objects.checkmodulation': frozenset(['CheckModulation', 'CheckModulations']),
-    'shinken.objects.command': frozenset(['DummyCommand', 'Command', 'Commands']),
+    'shinken.objects.command': frozenset(['Command', 'Commands']),
     'shinken.objects.config': frozenset(['Config']),
     'shinken.objects.contact': frozenset(['Contact', 'Contacts']),
     'shinken.objects.contactgroup': frozenset(['Contactgroup', 'Contactgroups']),

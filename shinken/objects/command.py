@@ -28,12 +28,6 @@ from shinken.property import StringProp, IntegerProp, BoolProp, PythonizeError
 from shinken.autoslots import AutoSlots
 
 
-# Ok, slots are fun: you cannot set the __autoslots__
-# on the same class you use, fun isn't it? So we define*
-# a dummy useless class to get such :)
-class DummyCommand(object):
-    pass
-
 # AutoSlots create the __slots__ with properties and
 # running_properties names
 class Command(Item, metaclass=AutoSlots):
