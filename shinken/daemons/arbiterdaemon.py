@@ -1093,6 +1093,11 @@ class Arbiter(Daemon):
                 logger.debug("Nb Broks send: %d", self.nb_broks_send)
             self.nb_broks_send = 0
 
+            # This request would be abandoned at once: send_last_commands() would wait for its
+            # answer, and may have no time left for the commands that it still has to read
+            if self.interrupted:
+                break
+
             _t = time.time()
             self.push_external_commands_to_schedulers()
             statsmgr.timing('core.arbiter.push-external-commands', time.time() - _t,

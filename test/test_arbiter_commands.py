@@ -293,6 +293,33 @@ class TestCommandsOfTheArbiter(FakeSatellitesTest):
         self.arbiter.get_objects_from_from_queues()
         self.assertEqual(5000, len(self.arbiter.external_commands))
 
+    def test_one_request_for_a_burst_that_the_stop_cuts(self):
+        """The first one was abandoned at once. A busy scheduler answered it too late for the
+        second one, that was lost"""
+        lines = ['[%d] DISABLE_HOST_CHECK;host-2' % n for n in range(9)]
+
+        def commands():
+            for (n, line) in enumerate(lines):
+                self.arbiter.interrupted = n >= 4
+                yield ExternalCommand(line)
+            while True:
+                yield None
+        burst = commands()
+
+        def get(block):
+            command = next(burst)
+            if command is None:
+                raise Empty()
+            return command
+        self.arbiter.me = self.link('arbiter-master')
+        self.arbiter.arb_name = 'arbiter-master'
+        self.arbiter.modules_manager = mock.Mock(
+            get_external_from_queues=lambda: [mock.Mock(get=get)], instances=[])
+        with mock.patch.object(self.arbiter, 'handleRequests', lambda *args: (0, [], 0)):
+            self.arbiter.run()
+        self.assertEqual(lines, self.master.applied)
+        self.assertEqual(1, self.master.count('run_external_commands'))
+
     def test_modules_of_a_spare_that_gives_the_lead(self):
         """It goes on, and so do they"""
         module = mock.Mock(is_external=True)
