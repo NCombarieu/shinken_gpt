@@ -134,7 +134,9 @@ reçoit pas d'erreur. Le journal contient une seule fois :
 The external commands are refused: check_external_commands is 0 in the configuration.
 ```
 
-Pour ne bloquer que Livestatus, mettez `allow_commands 0` dans son module.
+Pour ne bloquer que Livestatus, mettez `allow_commands 0` dans son module, lancez
+`shinken-reload`, **puis** redémarrez le broker. Il ne lit ses modules qu'à son démarrage :
+avant ce redémarrage, les commandes passent encore.
 
 ### Sécurité
 
