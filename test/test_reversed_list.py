@@ -40,7 +40,7 @@ class TestReversedList(ShinkenTest):
                       u'servicegroup_02', u'servicegroup_03', u'warning', u'critical',
                       u'servicegroup_04', u'servicegroup_05', u'pending', u'mynewgroup']:
             sg = self.sched.servicegroups.find_by_name(sname)
-            assert(sname is not None)
+            assert(sg is not None), sname
 
 
 

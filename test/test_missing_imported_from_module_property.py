@@ -23,14 +23,8 @@
 #
 
 from __future__ import absolute_import
-import os
 
-from shinken_test import (
-    ShinkenTest, unittest
-)
-
-
-modules_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'module_missing_imported_from_module_property')
+from shinken_test import ShinkenTest, unittest
 
 
 class TestMissingimportedFrom(ShinkenTest):
@@ -42,8 +36,9 @@ class TestMissingimportedFrom(ShinkenTest):
     # setting imported_from. One host got a warning, and this can crash without the imported_from setting
     # in the arbiterdaemon part.
     def test_missing_imported_from(self):
-        self.assertTrue(self.sched.conf.is_correct)
-    
+        self.assertTrue(self.conf.conf_is_correct)
+        # Given by the module
+        self.assertIsNotNone(self.sched.hosts.find_by_name('dummyhost1'))
 
 
 if __name__ == '__main__':
