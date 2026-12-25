@@ -103,7 +103,8 @@ de Pâques, Ascension et lundi de Pentecôte sous forme de dates précises.
 ## Héritage
 
 Une période peut hériter d'une autre avec `use`, comme un hôte (voir
-[modèles et héritage](10-templates-heritage.md)). Les jours absents viennent
+[modèles et héritage](10-templates-heritage.md)). L'autre période doit être un modèle,
+avec `name` et `register 0`. Les jours absents viennent
 du modèle ; un jour écrit dans la période remplace celui du modèle.
 `exclude` est hérité : `exclude +autre` ajoute une période à celles du modèle,
 `exclude null` les annule.
