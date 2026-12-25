@@ -81,6 +81,7 @@ Les quatre points qui surprennent le plus :
 | `simple-log` | non | journaux des daemons et historique Livestatus (`logstore-sqlite`) |
 | `ws-arbiter`, `nsca` (receiver) | non | commandes externes par Livestatus ou `nagios.cmd` |
 | `booster-nrpe` | non | `check_nrpe` classique |
+| `hot-dependencies` | non | directive `parents` des hôtes. Les scripts qui écrivaient son fichier (`external_mapping.py`, `link_*_host_vm.py`, `dump_vmware_hosts.py`) sont retirés |
 | autres modules tiers | non | à porter en Python 3 (voir [écrire un module](dev/ecrire-un-module.md)) |
 
 Un module référencé mais absent ne bloque pas le démarrage : il produit

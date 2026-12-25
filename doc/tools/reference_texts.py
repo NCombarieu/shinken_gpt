@@ -1036,8 +1036,6 @@ ENVIRONMENT = [
      "scheduler grossit à chaque rechargement."),
     ('SHINKEN_SMB_PASSWORD', '`libexec/discovery/windows_shares_discovery_runner.py`', '',
      "Mot de passe Windows, pour ne pas l'écrire dans la ligne de commande."),
-    ('SHINKEN_XEN_PASSWORD', '`libexec/link_xen_host_vm.py`', '',
-     "Mot de passe Xen, pour ne pas l'écrire dans la ligne de commande."),
 ]
 
 # ----------------------------------------------------------------- external commands

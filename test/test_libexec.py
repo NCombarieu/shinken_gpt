@@ -8,7 +8,7 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-"""The scripts of libexec: help, optional modules, passwords and mapping files."""
+"""The scripts of libexec: help, optional modules and passwords."""
 
 import json
 import os
@@ -35,26 +35,13 @@ else:
     print("CRITICAL - There are no VMs.")
 """
 
-XENAPI = """
-import os
-class Failure(Exception):
-    pass
-class Session:
-    def __init__(self, url):
-        self.xenapi = self
-    def login_with_password(self, user, password):
-        with open(os.environ["RECORD"], "w") as handle:
-            handle.write("%s %s" % (user, password))
-        raise Failure("stop")
-"""
-
 
 @pytest.fixture
 def run(tmp_path):
     """Run a script, without the optional modules that this machine maybe has."""
     modules = tmp_path / "modules"
     modules.mkdir()
-    for name in ("libvirt", "XenAPI", "netsnmp", "xmpp"):
+    for name in ("netsnmp", "xmpp"):
         (modules / (name + ".py")).write_text("raise ImportError('not installed')\n")
 
     def _run(script, *args, code=0, **env):
@@ -74,8 +61,6 @@ def test_help(run, script):
 
 
 @pytest.mark.parametrize("script, args, module", [
-    ("link_libvirt_host_vm.py", ["-u", "qemu:///system"], "libvirt"),
-    ("link_xen_host_vm.py", ["-u", "root", "-p", "x", "-x", "192.0.2.1"], "XenAPI"),
     ("discovery/cluster_discovery_runner.py", ["-H", "srv", "-O", "linux"], "netsnmp"),
     ("discovery/fs_discovery_runner.py", ["-H", "srv", "-O", "linux", "-m", "tags"], "netsnmp"),
 ])
@@ -159,16 +144,12 @@ def test_password_of_the_windows_shares(run, tmp_path):
 # ----------------------------------------------------------------------
 # Passwords
 # ----------------------------------------------------------------------
-@pytest.mark.parametrize("script, args", [
-    ("dump_vmware_hosts.py", ["--vm", "-o", "out"]),
-    ("link_vmware_host_vm.py", ["-o", "out"]),
-    ("discovery/vmware_discovery_runner.py", []),
-])
-def test_vmware_password(run, tmp_path, script, args):
+def test_vmware_password(run, tmp_path):
+    script = "discovery/vmware_discovery_runner.py"
     check = tmp_path / "check_esx3.pl"
     check.write_text(RECORDER % sys.executable)
     check.chmod(0o755)
-    args = args + ["-x", check, "-V", "vcenter.example.com", "-r", "lower|nofqdn"]
+    args = ["-x", check, "-V", "vcenter.example.com", "-r", "lower|nofqdn"]
     commands = tmp_path / "commands"
 
     output = run(script, *args, "-f", "/etc/vmware.auth")
@@ -177,13 +158,7 @@ def test_vmware_password(run, tmp_path, script, args):
     for command in launched:
         assert command[command.index("-f") + 1] == "/etc/vmware.auth"
         assert "-p" not in command and "-u" not in command
-    if "runner" in script:
-        assert "vm1::esxhost=esx1" in output
-    elif "link" in script:
-        assert json.loads((tmp_path / "out").read_text()) == [
-            [["host", "esx1"], ["host", "vm1"]], [["host", "esx1"], ["host", "vm2"]]]
-    else:
-        assert (tmp_path / "out").read_text() == "vm1\nvm2\n"
+    assert "vm1::esxhost=esx1" in output
 
     # As before. The output of a runner goes in the log of the discovery
     commands.unlink()
@@ -193,49 +168,3 @@ def test_vmware_password(run, tmp_path, script, args):
         command = json.loads(line)
         assert command[command.index("-u"):][:4] == ["-u", "admin", "-p", "s3cr3t"]
     assert "missing -p" in run(script, *args, "-u", "admin", code=2)
-
-
-def test_xen_password(run, tmp_path):
-    (tmp_path / "modules" / "XenAPI.py").write_text(XENAPI)
-    (tmp_path / "password").write_text("from file\n")
-    record = tmp_path / "record"
-    args = ["link_xen_host_vm.py", "-u", "root", "-x", "192.0.2.1", "-o", tmp_path / "out"]
-    for options, env, expected in (
-            (["--password-file", tmp_path / "password"], {}, "root from file"),
-            ([], {"SHINKEN_XEN_PASSWORD": "from env"}, "root from env"),
-            (["-p", "from option"], {"SHINKEN_XEN_PASSWORD": "from env"}, "root from option")):
-        run(*args, *options, RECORD=str(record), **env)
-        assert record.read_text() == expected
-    assert "missing --password-file" in run(*args, code=2)
-    assert "Error reading the password file" in run(*args, "--password-file", "absent", code=1)
-
-
-# ----------------------------------------------------------------------
-# external_mapping.py
-# ----------------------------------------------------------------------
-def test_external_mapping(run, tmp_path):
-    source, output = tmp_path / "flat", tmp_path / "out.json"
-    source.write_text("# comment\n\nhost1:vm1\n   \n  # another\n host1 : vm é \n\n",
-                      encoding="utf-8")
-    run("external_mapping.py", "-i", source, "-o", output)
-    expected = [[["host", "host1"], ["host", "vm1"]], [["host", "host1"], ["host", "vm é"]]]
-    assert json.loads(output.read_text()) == expected
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["flat", "modules", "out.json"]
-
-    assert "Nothing to do" in run("external_mapping.py", "-i", source, "-o", output)
-
-    # An error does not touch the last good file
-    for line in ("host1", "host1:", ":vm1", ":"):
-        source.write_text("host1:vm1\n\n%s\n" % line)
-        os.utime(output, (1, 1))
-        assert "line 3: expected parent:child" in run(
-            "external_mapping.py", "-i", source, "-o", output, code=2)
-        assert json.loads(output.read_text()) == expected
-
-    source.write_text("a:b\n")
-    os.utime(output, (1, 1))
-    run("external_mapping.py", "-i", source, "-o", output, "-t", "service")
-    assert json.loads(output.read_text()) == [[["service", "a"], ["service", "b"]]]
-    source.unlink()
-    assert "Error: " in run("external_mapping.py", "-i", source, "-o", output, code=2)
-    assert "must be host or service" in run("external_mapping.py", "-t", "x", code=2)
