@@ -262,6 +262,50 @@ Un hôte se vérifie comme un service (sa `check_command`, souvent
   l'hôte pour savoir si c'est le service ou la machine entière qui est en
   panne.
 
+### Un hôte jamais vérifié
+
+| Réglage de l'hôte | Ce qui se passe |
+|---|---|
+| `check_command _internal_host_up` | rien n'est lancé, l'hôte est toujours UP. Pour une machine qui ne répond ni au ping ni sur un port, et pour un hôte qui ne sert qu'à regrouper des services |
+| `active_checks_enabled 0` | l'hôte reste PENDING jusqu'à un [résultat passif](15-checks-passifs-commandes-externes.md) |
+
+Dans les deux cas, Shinken ne voit pas la panne de la machine : chacun de ses services
+donne sa propre alerte.
+
+```
+define host {
+    use             generic-host
+    host_name       onduleur-salle-b
+    alias           Onduleur, lu par un autre serveur
+    check_command   _internal_host_up
+}
+```
+
+### L'état affiché avant le premier résultat
+
+Un objet jamais vérifié est PENDING, et compte comme UP ou OK. `initial_state` donne un
+autre état (`o`, `d`, `u` pour un hôte ; `o`, `w`, `c`, `u` pour un service) et
+`initial_output` le texte qui l'accompagne. C'est utile pour un résultat qui n'arrive
+qu'une fois par jour :
+
+```
+define service {
+    use                     generic-service
+    host_name               srv-bdd-01
+    service_description     Sauvegarde de nuit
+    check_command           check_dummy!3!Aucune sauvegarde reçue
+    active_checks_enabled   0
+    check_freshness         1
+    freshness_threshold     93600
+    initial_state           u
+    initial_output          En attente de la première sauvegarde
+}
+```
+
+Cet état ne donne pas de notification, et les interfaces peuvent encore écrire
+« Pending ». Un premier résultat en échec est alors confirmé (HARD) tout de suite, sans
+attendre `max_check_attempts`.
+
 ## Où regarder quand un check ne se comporte pas comme prévu
 
 | Question | Où regarder |
