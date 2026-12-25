@@ -1228,17 +1228,12 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # and if c.status is in self.stalking_options
     def manage_stalking(self, c):
         need_stalk = False
-        if c.status == 'waitconsume':
-            if c.exit_status == 0 and 'o' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 1 and 'd' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 2 and 'd' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 3 and 'u' in self.stalking_options:
-                need_stalk = True
-            if c.output == self.output:
-                need_stalk = False
+        if c.status == 'waitconsume' and c.output != self.output:
+            if self.is_down_for_exit_status(c.exit_status):
+                need_stalk = ('d' in self.stalking_options or
+                              c.exit_status == 3 and 'u' in self.stalking_options)
+            else:
+                need_stalk = 'o' in self.stalking_options
         if need_stalk:
             logger.info("Stalking %s: %s", self.get_full_name(), c.output)
 
@@ -1442,22 +1437,22 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             2: "N",
         }
         if self.got_business_rule:
-            return "D" if self.is_business_rule_down() else "U"
+            return "D" if self.is_down_for_exit_status(self.get_business_rule_status()) else "U"
         else:
             return mapping.get(self.state_id, "n/a")
 
     def get_status(self):
         if self.got_business_rule:
-            return "DOWN" if self.is_business_rule_down() else "UP"
+            down = self.is_down_for_exit_status(self.get_business_rule_status())
+            return "DOWN" if down else "UP"
         else:
             return self.state
 
-    def is_business_rule_down(self):
-        """Read the state of our rule like the result of a check: see consume_result."""
-        state = self.business_rule.get_state()
-        if state == 1:
+    def is_down_for_exit_status(self, status):
+        """Whether a check that ends with this code puts us DOWN: see consume_result."""
+        if status == 1:
             return bool(self.__class__.use_aggressive_host_checking)
-        return state != 0
+        return status != 0
 
     def get_downtime(self):
         return str(self.scheduled_downtime_depth)

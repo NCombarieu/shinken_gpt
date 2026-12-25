@@ -1355,7 +1355,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             3: "U",
         }
         if self.got_business_rule:
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return mapping.get(self.get_business_rule_status(), "n/a")
         else:
             return mapping.get(self.state_id, "n/a")
 
@@ -1368,7 +1368,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                 2: "CRITICAL",
                 3: "UNKNOWN",
             }
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return mapping.get(self.get_business_rule_status(), "n/a")
         else:
             return self.state
 

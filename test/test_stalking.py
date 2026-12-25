@@ -52,6 +52,18 @@ class TestStalking(ConfFromText):
                 self.assertEqual([[], [], [name + ': lost']],
                                  self.stalked(item, (0, 'fine'), (0, 'slow'), (2, 'lost')))
 
+    def test_the_states_of_a_host(self):
+        """The codes 2 and 3 of a plugin put a host DOWN, and 1 with the aggressive checks only"""
+        results = (0, 'a'), (1, 'b'), (2, 'c'), (3, 'd')
+        for options, aggressive, expected in (('o', 0, 'ab'), ('d', 0, 'cd'), ('u', 0, 'd'),
+                                              ('o', 1, 'a'), ('d', 1, 'bcd'), ('o,d', 0, 'abcd')):
+            with self.subTest(options=options, aggressive=aggressive):
+                self.load(OBJECTS % (options, 'n'), 'use_aggressive_host_checking=%d\n' % aggressive)
+                host = self.sched.hosts.find_by_name('h1')
+                lines = self.stalked(host, *results)
+                self.assertEqual([['h1: ' + text] if text in expected else []
+                                  for _, text in results], lines)
+
 
 if __name__ == '__main__':
     unittest.main()

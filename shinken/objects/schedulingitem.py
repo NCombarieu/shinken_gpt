@@ -1099,6 +1099,13 @@ class SchedulingItem(Item):
                 self.was_in_hard_unknown_reach_phase = False
 
 
+    def modulate_exit_status(self, exit_status):
+        """Apply our resultmodulations to the exit code of a check."""
+        for rm in self.resultmodulations:
+            if rm is not None:
+                exit_status = rm.module_return(exit_status)
+        return exit_status
+
     # consume a check return and send action in return
     # main function of reaction of checks like raise notifications
     def consume_result(self, c):
@@ -1152,9 +1159,7 @@ class SchedulingItem(Item):
             self.perf_data = c.perf_data
 
         # Before setting state, modulate them
-        for rm in self.resultmodulations:
-            if rm is not None:
-                c.exit_status = rm.module_return(c.exit_status)
+        c.exit_status = self.modulate_exit_status(c.exit_status)
 
         # By design modulation: if we got a host, we should look at the
         # use_aggressive_host_checking flag we should module 1 (warning return):
@@ -2172,6 +2177,10 @@ class SchedulingItem(Item):
                 node = fact.eval_cor_pattern(rule, hosts, services, running)
                 self.processed_business_rule = rule
                 self.business_rule = node
+
+    def get_business_rule_status(self):
+        """The exit code that our business rule gives to a check, once modulated."""
+        return self.modulate_exit_status(self.business_rule.get_state())
 
     def get_business_rule_output(self):
         """
