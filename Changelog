@@ -199,7 +199,7 @@ Shinken ChangeLog
              ensuite tué avec ses processus.
         Fix: un daemon dont le processus des files d'attente des modules est tué (manque de
              mémoire) s'arrête avec une erreur claire, pour être relancé. Avant, Livestatus ne
-             revenait jamais.
+             revenait jamais. L'arbiter et le scheduler, qui n'en ont pas besoin, continuent.
         Enh: le conteneur et l'unité systemd du scheduler ont MALLOC_ARENA_MAX=2 : sa mémoire
              ne grossit plus à chaque rechargement (290 Mo au lieu de 1 Go après
              32 rechargements, avec 1 000 hôtes et 4 500 services). Si vous le lancez
@@ -284,8 +284,11 @@ Shinken ChangeLog
         Fix: un résultat passif n'est plus remplacé par celui du poller arrivé au même moment ;
              un check forcé juste après un résultat passif est lancé ; PROCESS_SERVICE_OUTPUT et
              PROCESS_HOST_OUTPUT gardent l'état du résultat qui précède.
-        Fix: les commandes écrites dans nagios.cmd pendant l'arrêt ou le rechargement de
-             l'arbiter ne sont plus perdues, même une rafale de plusieurs milliers.
+        Fix: les commandes écrites dans nagios.cmd juste avant l'arrêt ou le rechargement de
+             l'arbiter ne sont plus perdues, même une rafale de 20 000. Un script qui écrit
+             encore pendant l'arrêt reçoit une erreur.
+        Fix: l'arbiter, et un receiver avec direct_routing, ne jettent plus de commandes au-delà
+             de 10 000 quand le scheduler répond.
         Fix: un check prévu trop loin par une machine dont l'horloge était fausse est planifié
              de nouveau au chargement de la rétention. Avant, plus aucun check ne partait jusqu'à
              cette date. Un check planifié à la main au-delà d'un intervalle est donc lancé plus

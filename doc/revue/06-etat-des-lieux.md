@@ -101,6 +101,7 @@ une configuration de cette taille.
    | 3, avec de vrais daemons | 10 | 2 graves | 0 |
    | 4, avec de vrais daemons | 5 | 2 graves | 3 : 1 grave, 2 moyennes |
    | Contrôles des corrections suivantes | 32 | 2 graves | 13 : les 2 graves, 11 moyennes ou mineures |
+   | Contrôles des rafales de résultats et de commandes | 17 | 3 graves | 9 : les 3 graves, 6 moyennes ou mineures |
 
    **Plusieurs tours ont trouvé des défauts que les corrections avaient ajoutés.** La
    régression critique : quand une machine sur deux tombait, l'autre n'exécutait plus
@@ -113,6 +114,11 @@ une configuration de cette taille.
    de l'un puis de l'autre. Elle est corrigée, avec un test et un essai avec de vrais
    daemons. Une simulation, 150 suites d'événements au hasard par disposition, n'a montré
    que les limites écrites plus bas.
+
+   La lecture des rafales a été réécrite après un de ces contrôles, puis comparée à
+   l'ancienne : 1 250 suites d'événements au hasard, avec un reactionner qui s'absente. Aucun
+   retour à la normale n'est parti seul. Le seul défaut trouvé est corrigé : un contact
+   prévenu par deux reactionners pouvait rester sur « CRITICAL » d'un côté.
 5. **Essais sur du vrai**, chacun contrôlé par un autre relecteur que son auteur : un vrai
    Thruk et un vrai NagVis, le Python de Debian 12, une machine AlmaLinux 10 avec SELinux
    actif, les quadlets sous un vrai systemd, deux machines avec TLS et NFS, et la charge.
@@ -196,7 +202,8 @@ actions étaient perdues. Un poller marqué `dmz2` recevait les checks de `dmz`.
 - Les tags de poller et de reactionner sont comparés exactement.
 - Une sortie qui n'est pas en UTF-8 est lue en Windows-1252 : les accents restent.
 - Si le noyau tue le processus des files d'attente d'un daemon, ce daemon s'arrête pour
-  être relancé. Tout revient en 25 à 33 s.
+  être relancé. Tout revient en 25 à 33 s. L'arbiter et le scheduler, qui n'en ont pas
+  besoin, continuent.
 - La mémoire du scheduler est stable après une quinzaine de rechargements
   (`MALLOC_ARENA_MAX=2`, en conteneur et avec les paquets).
 
@@ -263,7 +270,9 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 - `check_external_commands=0` refuse vraiment les commandes.
 - `RELOAD_CONFIG` et `RESTART_PROGRAM` ne bloquent plus l'arbiter.
 - Un résultat passif reçu juste avant un rechargement ou un arrêt n'est plus perdu.
-  Une commande écrite dans `nagios.cmd` pendant l'arrêt de l'arbiter non plus.
+  Une commande écrite dans `nagios.cmd` juste avant l'arrêt de l'arbiter non plus, même
+  dans une rafale de 20 000. Un script qui écrit encore pendant l'arrêt reçoit une erreur, et
+  sa ligne coupée n'est pas exécutée.
 - Plusieurs résultats passifs du même objet dans la même seconde sont tous lus, ceux des
   hôtes d'abord, avant l'envoi des messages. Une rafale ne vérifie l'hôte qu'une fois.
 - `ADD_SIMPLE_POLLER`, qui permettait d'ajouter un poller à distance, est refusée
