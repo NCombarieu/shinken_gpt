@@ -1225,13 +1225,15 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
     # Is stalking?
     # Launch if check is waitconsume==first time
-    # and if c.status is in self.stalking_options
+    # and if the state that it gives is in self.stalking_options
     def manage_stalking(self, c):
         need_stalk = False
         if c.status == 'waitconsume' and c.output != self.output:
-            if self.is_down_for_exit_status(c.exit_status):
+            # consume_result will do the same after us
+            status = self.modulate_exit_status(c.exit_status)
+            if self.is_down_for_exit_status(status):
                 need_stalk = ('d' in self.stalking_options or
-                              c.exit_status == 3 and 'u' in self.stalking_options)
+                              status == 3 and 'u' in self.stalking_options)
             else:
                 need_stalk = 'o' in self.stalking_options
         if need_stalk:

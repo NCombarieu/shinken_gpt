@@ -64,6 +64,27 @@ class TestStalking(ConfFromText):
                 self.assertEqual([['h1: ' + text] if text in expected else []
                                   for _, text in results], lines)
 
+    def test_the_state_is_the_one_after_the_modulations(self):
+        for before, after, options, expected in (
+                (2, 0, 'o', True), (2, 0, 'd', False), (0, 2, 'd', True), (0, 2, 'o', False),
+                (1, 2, 'd', True), (3, 0, 'o', True), (3, 0, 'd,u', False)):
+            with self.subTest(before=before, after=after, options=options):
+                modulation = (OBJECTS % (options, options.replace('d', 'c'))).replace(
+                    '    stalking', '    resultmodulations       rm\n    stalking')
+                self.load(modulation + '''
+define resultmodulation{
+    resultmodulation_name   rm
+    exit_codes_match        %d
+    exit_code_modulation    %d
+}
+''' % (before, after))
+                self.assert_correct()
+                host = self.sched.hosts.find_by_name('h1')
+                service = self.sched.services.find_srv_by_name_and_hostname('h1', 'raid')
+                for item, name in ((host, 'h1'), (service, 'h1/raid')):
+                    self.assertEqual([[name + ': text']] if expected else [[]],
+                                     self.stalked(item, (before, 'text')))
+
 
 if __name__ == '__main__':
     unittest.main()
