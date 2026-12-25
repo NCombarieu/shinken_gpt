@@ -1,5 +1,8 @@
 # Revue 02 : compatibilité de `modernize/podman-python3` avec Shinken master (upstream)
 
+> **Rapport du 31/10/2026, dépassé.** Les défauts décrits ici ont été traités depuis. État
+> actuel : [06, état des lieux](06-etat-des-lieux.md).
+
 - **Branche relue** : dépôt local, branche `modernize/podman-python3`, HEAD `6c25f5a` (« refactor: modernize to Python 3, enable SQLite logging »).
 - **Référence upstream** : https://github.com/naparuba/shinken, branche `master`, commit **`62039bef9bc44fbe1805d66b6d2a9ea8aa9b38b7`** (26/04/2024, Python 2, version 2.4.4). Clone `--depth 1` dans `scratchpad/review/upstream`. Ce n'est **pas** la branche master du fork.
 - **Périmètre** : uniquement la compatibilité avec une infra Shinken master existante. Le code Py3 interne, le bout-en-bout, le déploiement et la doc sont couverts par les autres relecteurs.

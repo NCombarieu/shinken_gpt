@@ -1,5 +1,8 @@
 # Revue 05 : audit de la documentation
 
+> **Rapport du 31/10/2026, dépassé.** Les défauts décrits ici ont été traités depuis. État
+> actuel : [06, état des lieux](06-etat-des-lieux.md).
+
 Dépôt : dépôt local, branche `modernize/podman-python3`. Audit en lecture seule, daté du 2026-10-31.
 Périmètre lu : `README`, `README.rst`, les 12 fichiers de `doc/*.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md`, `CONTRIBUTING.rst`, `Changelog`, `manpages/`, les commentaires de `etc/`, `libexec/`, et un échantillon de docstrings dans `shinken/` et `modules/`.
 

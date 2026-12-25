@@ -1,5 +1,8 @@
 # Revue 01 — Qualité du code et du portage Python 3
 
+> **Rapport du 31/10/2026, dépassé.** Les défauts décrits ici ont été traités depuis. État
+> actuel : [06, état des lieux](06-etat-des-lieux.md).
+
 Branche `modernize/podman-python3` @ `6c25f5a` — périmètre : code Python (shinken/, bin/, modules/, libexec/, cli/), tests, sérialisation inter-daemons.
 Aucun fichier du dépôt n'a été modifié : tout a été exécuté sur une copie `git archive HEAD` dans
 `<scratch>/code/repo` (venv Python 3.13.18 dans `.../review/code/venv`).
