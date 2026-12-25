@@ -103,7 +103,7 @@ class LivestatusTest(ShinkenTest):
     def send_initial_broks(self):
         """Send the whole scheduler configuration, like after a reload."""
         self.sched.conf.skip_initial_broks = False
-        self.sched.brokers[BROKER] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers[BROKER] = {'broks': []}
         self.sched.fill_initial_broks(BROKER)
         self.update_broker()
 

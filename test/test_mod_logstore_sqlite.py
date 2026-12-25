@@ -124,7 +124,7 @@ class TestLogstoreSqliteLivestatus(ShinkenTest):
         cache.disable()
         self.rg.register_cache(cache)
         datamgr.load(self.rg)
-        self.sched.brokers['Default-Broker'] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers['Default-Broker'] = {'broks': []}
         self.sched.fill_initial_broks('Default-Broker')
         for brok in self.sched.brokers.pop('Default-Broker')['broks']:
             brok.prepare()

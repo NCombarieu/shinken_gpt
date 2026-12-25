@@ -62,7 +62,7 @@ class ReloadTest(BigLivestatusTest):
         def new_id(old):
             return '%s-%d' % (old, self.generation)
 
-        self.sched.brokers['reload'] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers['reload'] = {'broks': []}
         self.sched.conf.skip_initial_broks = False
         self.sched.fill_initial_broks('reload')
         broks = self.sched.brokers.pop('reload')['broks']

@@ -84,7 +84,7 @@ class TestRegenerator(ShinkenTest):
             item.maintenance_check_command = copy.copy(svc.check_command)
             item.maintenance_check_period = svc.check_period
         self.sched.conf.skip_initial_broks = False
-        self.sched.brokers['Default-Broker'] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers['Default-Broker'] = {'broks': []}
         self.sched.fill_initial_broks('Default-Broker')
         updates = [host.get_update_status_brok(), svc.get_update_status_brok()]
         self.rg = Regenerator()
@@ -106,7 +106,7 @@ class TestRegenerator(ShinkenTest):
         # in the main config file
         #
         self.sched.conf.skip_initial_broks = False
-        self.sched.brokers['Default-Broker'] = {'broks' : [], 'has_full_broks' : False}
+        self.sched.brokers['Default-Broker'] = {'broks' : []}
         self.sched.fill_initial_broks('Default-Broker')
         self.rg = Regenerator()
 
@@ -201,7 +201,7 @@ class TestRegenerator(ShinkenTest):
         self.rg.load_from_scheduler(self.sched)
 
         self.sched.conf.skip_initial_broks = False
-        self.sched.brokers['Default-Broker'] = {'broks' : [], 'has_full_broks' : False}
+        self.sched.brokers['Default-Broker'] = {'broks' : []}
         self.sched.fill_initial_broks('Default-Broker')
         # Got the initial creation ones
         t0 = time.time()

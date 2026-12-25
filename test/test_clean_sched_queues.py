@@ -105,8 +105,8 @@ class TestSchedCleanQueues(ShinkenTest):
         broks = [Brok('update', {'nb': i}) for i in range(100)]
         max_broks = 5 * (len(self.sched.hosts) + len(self.sched.services))
         self.assertLess(max_broks, 100)
-        self.sched.brokers = {'late': {'broks': list(broks), 'has_full_broks': False},
-                              'fast': {'broks': broks[-2:], 'has_full_broks': False}}
+        self.sched.brokers = {'late': {'broks': list(broks)},
+                              'fast': {'broks': broks[-2:]}}
         self.sched.broks = list(broks)
         self.sched.clean_queues()
         # A line of log comes after

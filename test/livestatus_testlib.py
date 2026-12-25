@@ -150,7 +150,7 @@ class LivestatusTest(ShinkenTest):
 
     def feed(self, broker):
         """Send every object of the scheduler to the module."""
-        self.sched.brokers['Default-Broker'] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers['Default-Broker'] = {'broks': []}
         self.sched.fill_initial_broks('Default-Broker')
         for brok in self.sched.brokers['Default-Broker']['broks']:
             brok.prepare()
