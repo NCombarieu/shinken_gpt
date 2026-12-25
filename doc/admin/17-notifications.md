@@ -197,7 +197,9 @@ Il ne concerne que les objets dont `business_impact` vaut au moins 1
 | `escalations` | autres destinataires si le problème dure (voir [escalades](13-dependances-escalades.md#escalades)) |
 
 Un problème qui change de gravité (WARNING vers CRITICAL, ou l'inverse) est
-notifié de nouveau, même avec `notification_interval 0`.
+notifié de nouveau, même avec `notification_interval 0`. Exception : un problème confirmé
+qui passe UNKNOWN (un service) ou UNREACHABLE (un hôte) ne donne ni notification ni ligne
+dans l'historique. S'il redevient ensuite ce qu'il était, rien ne part non plus.
 
 ## Tester l'envoi
 
@@ -256,7 +258,34 @@ define command {
     command_name    notify-service-by-webhook
     command_line    $LOCALPLUGINSDIR$/notify_webhook.py --type "$NOTIFICATIONTYPE$" --host "$HOSTNAME$" --service "$SERVICEDESC$" --state "$SERVICESTATE$" --output "$SERVICEOUTPUT$"
 }
+
+define command {
+    command_name    notify-host-by-webhook
+    command_line    $LOCALPLUGINSDIR$/notify_webhook.py --type "$NOTIFICATIONTYPE$" --host "$HOSTNAME$" --state "$HOSTSTATE$" --output "$HOSTOUTPUT$"
+}
 ```
+
+Le destinataire est souvent un programme (outil de ticket, salon de discussion), et non une
+personne. Déclarez-le comme un contact à part, avec ses propres règles, puis ajoutez-le aux
+`contacts` ou à un groupe :
+
+```
+define contact {
+    contact_name                    outil-tickets
+    alias                           Ouvre un ticket par problème
+    host_notification_period        24x7
+    service_notification_period     24x7
+    host_notification_options       d,r
+    service_notification_options    c,r
+    host_notification_commands      notify-host-by-webhook
+    service_notification_commands   notify-service-by-webhook
+    min_business_impact             3
+}
+```
+
+Il ne reçoit ici que les pannes, et leur fin, des objets dont le `business_impact` vaut au
+moins 3. Le programme est lancé à chaque rappel : `$NOTIFICATIONTYPE$` vaut `PROBLEM`, et
+`$SERVICEPROBLEMID$` ou `$HOSTPROBLEMID$` ne change pas pendant le même problème.
 
 Mettez chaque macro entre guillemets doubles : une sortie contient des espaces.
 Les caractères dangereux en sont déjà retirés (voir
