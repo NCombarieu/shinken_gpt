@@ -127,11 +127,11 @@ class HostsExtInfo(Items):
     # Merge extended host information into host
     def merge(self, hosts):
         for ei in self:
-            host_name = ei.get_name()
-            h = hosts.find_by_name(host_name)
-            if h is not None:
-                # FUUUUUUUUUUsion
-                self.merge_extinfo(h, ei)
+            for host_name in ei.get_name().split(','):
+                h = hosts.find_by_name(host_name.strip())
+                if h is not None:
+                    # FUUUUUUUUUUsion
+                    self.merge_extinfo(h, ei)
 
     def merge_extinfo(self, host, extinfo):
         properties = ['notes',

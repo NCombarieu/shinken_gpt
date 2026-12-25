@@ -9,7 +9,7 @@ Forme héritée de Nagios. Ces directives s'écrivent aussi sur l'hôte, dont la
 | Directive | Type | Défaut | Effet |
 |---|---|---|---|
 | `definition_order` | entier | `100` | Quand deux objets portent le même nom, celui qui a la valeur la plus basse est gardé. À égalité, voir `conflict_policy` dans [shinken.cfg](directives-shinken-cfg.md). |
-| `host_name` | texte | bloc ignoré, avec un avertissement | Hôte complété, un seul : une liste est ignorée, sans avertissement. |
+| `host_name` | texte | bloc ignoré, avec un avertissement | Hôtes complétés. |
 | `icon_image` | texte |   | Image de l'objet, transmise par Livestatus aux interfaces. |
 | `icon_image_alt` | texte |   | Texte de remplacement de `icon_image`. |
 | `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |

@@ -227,8 +227,7 @@ DESCRIPTIONS = {
     'host_name:servicedependency': "Hôtes du service maître.",
     'host_name:hostescalation': "Hôtes concernés.",
     'host_name:serviceescalation': "Hôtes du service concerné.",
-    'host_name:hostextinfo': "Hôte complété, un seul : une liste est ignorée, sans "
-                             "avertissement.",
+    'host_name:hostextinfo': "Hôtes complétés.",
     'host_name:serviceextinfo': "Hôte du service complété.",
     'host_name:arbiter': "Nom de la machine de l'arbiter, comparé à celui du système. Il sert à "
                          "un arbiter pour savoir laquelle des déclarations est la sienne, sauf "
