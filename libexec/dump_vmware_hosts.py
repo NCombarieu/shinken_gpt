@@ -100,19 +100,6 @@ def get_vm_of_host(check_esx_path, vcenter, host, auth):
     return lst
 
 
-# Create all tuples of the links for the hosts
-def create_all_links(res, rules):
-    r = []
-    for host in res:
-        for vm in res[host]:
-            # First we apply rules on the names
-            host_name = _apply_rules(host, rules)
-            vm_name = _apply_rules(vm, rules)
-            v = (('host', host_name), ('host', vm_name))
-            r.append(v)
-    return r
-
-
 def write_output(elements, path, rules):
     try:
         with open(path + '.tmp', 'w', encoding='utf-8') as f:
