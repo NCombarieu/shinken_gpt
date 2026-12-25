@@ -125,3 +125,83 @@ services métier touchés (impacts). Dans Thruk, la page d'un service métier
 montre les éléments qui le composent. Le `business_impact` (0 à 5) des
 services métier permet aussi de trier les problèmes par importance, et de
 filtrer les notifications (`min_business_impact` des contacts).
+
+## Calculer un état en Python (triggers)
+
+Une règle ne combine que des états. Pour calculer à partir des mesures (une moyenne, une
+somme, un écart), écrivez un *trigger* : un petit programme Python que le scheduler
+lance après chaque résultat d'un hôte ou d'un service.
+
+Exemple : le temps de réponse moyen de deux frontaux. Le code va dans un fichier
+`<nom>.trig`, ici `etc/triggers/temps-moyen.trig` :
+
+```python
+temps = [t for t in perfs('srv-web-*/HTTPS', 'time') if t is not None]
+if temps:
+    moyenne = sum(temps) / len(temps)
+    set_value('metier/Temps de réponse moyen',
+              output='%.2f s en moyenne' % moyenne,
+              perfdata='moyenne=%.2fs;;3' % moyenne,
+              return_code=2 if moyenne > 3 else 0)
+```
+
+Dans `shinken.cfg`, le dossier de ces fichiers :
+
+```
+triggers_dir=triggers
+```
+
+Puis `trigger_name` sur les services qui le lancent, et un service passif qui reçoit
+le résultat :
+
+```
+define service {
+    use                     generic-service
+    host_name               srv-web-01,srv-web-02
+    service_description     HTTPS
+    check_command           check_https!/
+    trigger_name            temps-moyen
+}
+
+define service {
+    use                     generic-service
+    host_name               metier
+    service_description     Temps de réponse moyen
+    check_command           check_dummy!3!Calculé par le trigger temps-moyen
+    active_checks_enabled   0
+}
+```
+
+| Fonction | Rôle |
+|---|---|
+| `perf(objet, 'mesure')` | la valeur d'une mesure, `None` si elle manque |
+| `perfs('srv-*/HTTPS', 'mesure')` | la même mesure sur plusieurs objets (liste) |
+| `allperfs(objet)` | toutes les mesures d'un objet |
+| `get_object(nom)`, `get_objects(motif)` | l'objet, ou une liste. L'état est dans `.state` |
+| `set_value(objet, output=…, perfdata=…, return_code=…)` | donne un résultat à un objet |
+| `ok`, `warning`, `critical`, `unknown`, `up`, `down` `(objet, texte)` | la même chose, en court |
+
+Un objet s'écrit `'hôte'` ou `'hôte/service'` ; `self` est celui qui vient de recevoir un
+résultat.
+
+> **Attention** — Donnez toujours le résultat à un **autre** service. Un trigger qui change
+> son propre service le fait passer de OK à WARNING, puis de nouveau à OK, à chaque check :
+> le problème n'est jamais confirmé, ou il est notifié à chaque fois
+> (`max_check_attempts 1`).
+
+Les limites :
+
+- Le code tourne dans le scheduler, avec ses droits, sans limite de temps. Un trigger lent
+  bloque toute la supervision : pas de réseau, pas de fichier.
+- Il ne voit que les hôtes et les services de son scheduler. Avec
+  [plusieurs schedulers](20-architecture-distribuee.md), reliez les hôtes concernés par une
+  dépendance ou par une règle métier.
+- `set_value` sur un objet inconnu ne fait rien et n'écrit rien.
+- Une erreur pendant le calcul met l'objet qui lance le trigger en UNKNOWN
+  (`Trigger error: …`) et s'écrit dans `schedulerd.log`. Un code invalide ou un
+  `trigger_name` inconnu fait refuser la configuration.
+- `triggers_dir` donne toujours l'avertissement `Guessing the property triggers_dir type`,
+  sans conséquence.
+
+La directive `trigger` accepte le code sur une ligne, dans l'objet lui-même. Un fichier est
+plus lisible.

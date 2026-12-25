@@ -362,9 +362,11 @@ DESCRIPTIONS = {
                          "[un service par valeur](../22-duplicate-foreach.md).",
     'default_value': "Valeur des clés de `duplicate_foreach` qui n'en ont pas.",
     'trigger': "Code Python lancé par le scheduler après chaque résultat, avec les droits du "
-               "daemon. `\\n` y marque une fin de ligne.",
+               "daemon. `\\n` y marque une fin de ligne. Voir [triggers]"
+               "(../21-business-rules.md#calculer-un-état-en-python-triggers).",
     'trigger_name': "Nom d'un fichier `<nom>.trig` d'un dossier `triggers_dir`, lancé par le "
-                    "scheduler après chaque résultat, avec les droits du daemon.",
+                    "scheduler après chaque résultat, avec les droits du daemon. Voir [triggers]"
+                    "(../21-business-rules.md#calculer-un-état-en-python-triggers).",
     'trigger_broker_raise_enabled': "1 = le résultat n'est publié qu'après le passage du "
                                     "trigger.",
     'checkmodulations': "Objets [checkmodulation](objet-checkmodulation.md) : autre commande de "
