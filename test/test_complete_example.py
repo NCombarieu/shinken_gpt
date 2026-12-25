@@ -72,9 +72,8 @@ def test_the_arbiter_accepts_it(tmp_path):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=50)
     assert result.returncode == 0, result.stdout
     assert "Things look okay" in result.stdout
-    problems = [line for line in result.stdout.splitlines()
+    assert not [line for line in result.stdout.splitlines()
                 if re.search("WARNING|ERROR|CRITICAL|Traceback", line)]
-    assert not [line for line in problems if "Guessing the property triggers_dir" not in line]
 
 
 def test_every_type_of_object_has_an_example():

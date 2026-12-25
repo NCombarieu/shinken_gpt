@@ -22,7 +22,7 @@ podman run --rm -v "$PWD":/depot:ro localhost/shinken:latest \
 ```
 
 La fin attendue est `Things look okay - No serious problems were detected during the pre-flight
-check`, avec **un** avertissement, sans conséquence : `Guessing the property triggers_dir type`.
+check`, sans aucun avertissement.
 
 `-n` donne le nom de l'arbiter. Sur les vraies machines, chacun se reconnaît à son `host_name`.
 
@@ -193,7 +193,6 @@ commande_externe.py ACKNOWLEDGE_SVC_PROBLEM_EXPIRE srv-erp-01 Mémoire 2 1 1 @+1
 
 - **Une apostrophe est refusée** dans `service_description`. Les accents sont acceptés.
 - **Un modèle a `name` et `register 0`.** Avec un `host_name` en plus, ce n'est plus un modèle.
-- **`hostextinfo` ne prend qu'un hôte.** Avec une liste, il est ignoré sans message.
 - **Une business rule reste dans un realm**, comme les parents et les dépendances.
 - **Des hôtes liés vont sur un seul scheduler.** Trop de liens, et le second scheduler n'a rien.
 - **Les périodes qui ont une année** (`2027-05-07`) sont à revoir chaque année.
