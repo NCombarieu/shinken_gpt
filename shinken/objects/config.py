@@ -822,7 +822,7 @@ class Config(Item):
         self.configuration_warnings = []
         self.triggers_dirs = []
         self.triggers = Triggers({})
-        self.packs_dirs = []
+        # The daemons never read the .pack files: only a module can fill it
         self.packs = Packs({})
         # Where each line that sets a parameter comes from, for the error messages
         self.params_sources = {}
@@ -995,9 +995,6 @@ class Config(Item):
                         cfg_dir_name = elts[1]
                     else:
                         cfg_dir_name = os.path.join(self.config_base_dir, elts[1])
-                    # Look for .pack file into it :)
-                    self.packs_dirs.append(cfg_dir_name)
-
                     # Now walk for it. Always in the same order: when an object is
                     # defined twice, the last definition is used
                     for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True,
@@ -1273,12 +1270,6 @@ class Config(Item):
     def load_triggers(self):
         for p in self.triggers_dirs:
             self.triggers.load_file(p, self.on_unread_dir(p))
-
-    # We will load all packs .pack files from all packs_dirs. They are the cfg_dir:
-    # read_config() has already reported what cannot be read
-    def load_packs(self):
-        for p in self.packs_dirs:
-            self.packs.load_file(p)
 
     # We use linkify to make the config more efficient: elements will be
     # linked, like pointers. For example, a host will have it's service,
