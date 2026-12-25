@@ -34,7 +34,7 @@ objets de ce scheduler seul.
 | `livestatus_query_cache.py`, `livestatus_query_metainfo.py` | cache des réponses, et choix des requêtes à y mettre |
 | `livestatus_response.py` | sorties `csv`, `json`, `python` et `wrapped_json` |
 | `livestatus_query_error.py` | erreur renvoyée au client, avec son code |
-| `livestatus_counters.py`, `counter.py` | compteurs de la table `status` |
+| `livestatus_counters.py` | compteurs de la table `status` |
 | `mapping.py` | colonnes de chaque table |
 | `log_line.py` | analyse d'une ligne du journal |
 

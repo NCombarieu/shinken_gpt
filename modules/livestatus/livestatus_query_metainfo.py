@@ -24,7 +24,7 @@
 
 import re
 import time
-from .counter import Counter
+from collections import Counter
 from .livestatus_lines import split_lines
 from .livestatus_stack import LiveStatusStack
 
@@ -124,7 +124,6 @@ class LiveStatusQueryMetainfo(object):
     """
 
     def __init__(self, data):
-        self.data = data
         self.cache_category = CACHE_IMPOSSIBLE
         self.query_hints: dict = {
             'target': HINT_NONE,
@@ -135,7 +134,6 @@ class LiveStatusQueryMetainfo(object):
         self.structure(data)
         self.key = str(self.structured_data)
         self.is_stats = self.keyword_counter['Stats'] > 0
-        self.client_localtime = int(time.time())
         self.stats_columns = [f[1] for f in self.structured_data if f[0] == 'Stats']
         self.filter_columns = [f[1] for f in self.structured_data if f[0] == 'Filter']
         self.columns = [x for f in self.structured_data
@@ -234,8 +232,7 @@ class LiveStatusQueryMetainfo(object):
                 _, ornum = self.split_option(line)
                 self.structured_data.append((keyword, ornum))
             elif keyword == 'Localtime':
-                _, self.client_localtime = self.split_option(line)
-                # NO # self.structured_data.append((keyword, client_localtime))
+                pass  # not in structured_data: it would make each request new for the cache
             else:
                 self.structured_data.append((keyword, line))
             self.keyword_counter[keyword] += 1
