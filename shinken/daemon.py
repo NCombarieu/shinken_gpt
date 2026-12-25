@@ -53,7 +53,6 @@ from shinken.property import StringProp, BoolProp, PathProp, ConfigPathProp, Int
     LogLevelProp, PythonizeError
 from shinken.misc.common import setproctitle
 from shinken.misc.sharedsecret import NO_SECRET, SharedSecretError, load_secret
-from shinken.profilermgr import profiler
 from shinken.safepickle import SafeUnpickler
 from shinken.util import get_memory, die_with_parent
 import pickle
@@ -140,14 +139,6 @@ class Interface(object):
         return self.app.secret_problem()
     secret_problem.need_lock = False
     secret_problem.doc = doc
-
-    doc = 'Profiling data'
-    def profiling_data(self):
-        return profiler.output_stats()
-    profiling_data.need_lock = False
-    profiling_data.doc = doc
-
-
 
     doc = 'Get the state of the daemon: modules, queues, number of objects'
     def get_stats_struct(self):
@@ -934,8 +925,6 @@ class Daemon(object):
             # Don't lock the main thread just because of the http thread
             self.http_thread.daemon = True
             self.http_thread.start()
-
-        # profiler.start()
 
 
     # TODO: we do not use pyro anymore, change the function name....
