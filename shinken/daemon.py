@@ -31,6 +31,7 @@ import time
 import signal
 import select
 import random
+import secrets
 import threading
 import traceback
 import logging
@@ -854,7 +855,11 @@ class Daemon(object):
     # The Manager is a sub-process, so we must be sure it won't have
     # a socket of your http server alive
     def _create_manager(self):
-        manager = SyncManager(('127.0.0.1', 0))
+        # On Linux a socket without a port nor a file. With an automatic port, the manager and
+        # each connection to it could have the one of Livestatus as long as the daemon runs
+        address = '\0shinken-' + secrets.token_hex(16) if sys.platform == 'linux' \
+            else ('127.0.0.1', 0)
+        manager = SyncManager(address)
         parent_pid = os.getpid()
 
         def close_http_daemon(daemon):

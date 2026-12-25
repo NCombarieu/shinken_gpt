@@ -38,6 +38,8 @@ manager = daemon._create_manager()
 queue = manager.Queue()
 queue.put("through the manager")
 print(queue.get(timeout=20))
+# Its port could be the one of Livestatus
+print(isinstance(manager.address, tuple))
 manager.shutdown()
 """ % (module, daemon)
-    assert run_python(code)[-3:] == ["through", "the", "manager"]
+    assert run_python(code)[-4:] == ["through", "the", "manager", "False"]
