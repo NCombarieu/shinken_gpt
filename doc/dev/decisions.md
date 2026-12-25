@@ -339,8 +339,15 @@ Sauf mention contraire, ces décisions datent de décembre 2026.
 - **Retiré :** export vers shinken.io (service disparu), couche de base de données
   (`shinken.db*`), Pyro5, module `shinken.webui`, scripts `bin/launch_*.sh`, option
   `use_multiprocesses_serializer` (elle arrêtait l'arbiter avec deux royaumes),
-  option `--migrate` (elle ne pouvait que planter).
-- **Conséquence.** Un module tiers qui importe un de ces fichiers doit être adapté.
+  option `--migrate` (elle ne pouvait que planter), InfluxDB et Grafana de `compose.yaml`
+  (aucun module ne les remplissait), scripts de `libexec` faits pour le module
+  `hot_dependencies`, code pour Windows, Android et Python 2.
+- **Règle.** Un nom de `shinken/` n'est retiré que si rien ne l'utilise dans le dépôt, et si un
+  module, un trigger ou une interface écrits pour Shinken 2.4 n'ont pas de raison de
+  l'appeler. Dans le doute, il est gardé, avec un commentaire (`PY3`, `basestring`…).
+- **Suite.** La CI refuse un import ou une variable qui ne sert pas (`ruff`, F401 et F841).
+- **Conséquence.** Un module tiers qui importe un de ces noms doit être adapté : la
+  [liste](../exploitation/06-mise-a-jour-retour-arriere.md#modules-écrits-pour-une-ancienne-version).
 
 ### Découverte gardée
 

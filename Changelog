@@ -121,8 +121,17 @@ Shinken ChangeLog
         - Les journaux des pollers et des reactionners grossissent plus vite ; la
              console suit log_level (WARNING). Plusieurs textes de messages ont
              changé : vérifiez une surveillance fondée sur eux.
+        - Notifications XMPP : le compte est lu dans /etc/shinken/notify_by_xmpp.ini, et non
+             plus dans le dossier des scripts. Copiez-y votre fichier avant la mise à jour.
+        - La commande check_snmp_time n'est plus fournie : son script ne l'était pas. Si un
+             de vos services l'utilise, écrivez sa définition, sinon l'arbiter ne démarre pas.
+        - InfluxDB et Grafana (profil experimental-metrics) sont retirés de compose.yaml. Rien
+             ne les remplissait. Les volumes qui existent ne sont pas supprimés.
+        - Avec stalking_options, un hôte écrit maintenant les textes qui changent. Il
+             écrivait ceux qui ne changeaient pas.
         - Un module tiers qui importe shinken.db*, shinken.memoized, shinken.webui ou
-             Pyro5 doit être adapté. Des fonctions de shinken.util ont aussi disparu.
+             Pyro5 doit être adapté. Des fonctions sans utilisateur ont aussi disparu : la
+             liste est dans la page de mise à jour.
         Un retour en arrière reste possible : le fichier de rétention se lit dans les
         deux sens. Seules les valeurs données par les commandes CHANGE_* et les réglages
         globaux faits par une commande externe sont alors perdus, et l'état des hôtes qui
@@ -166,7 +175,8 @@ Shinken ChangeLog
              répond 400 et non 500 ; un certificat inutilisable est expliqué en une ligne,
              et non plus signalé comme « port is not free » ; un refus TLS donne sa raison.
         Fix: les fichiers de diagnostic (SIGUSR2) sont privés et complets.
-        Del: appel HTTP get_config, qui ne pouvait pas fonctionner.
+        Del: appel HTTP get_config, qui ne pouvait pas fonctionner, et /profiling_data, qui
+             répondait toujours un texte vide. Pour mesurer un daemon : option --profile.
 
         EXÉCUTION DES CHECKS ET DAEMONS
         Fix: une commande qui laisse un processus en arrière-plan ne bloque plus le
@@ -358,6 +368,10 @@ Shinken ChangeLog
              liés. Une virgule en trop dans un servicedependency est ignorée.
         Fix: « + » est accepté dans un service attaché à un modèle d'hôte ; 3d_coords d'un
              hostextinfo est transmis à l'hôte ; un receiver sans port vaut 7773.
+        Fix: un hostextinfo peut nommer plusieurs hôtes. Il était ignoré sans message.
+        Fix: une directive inconnue avec un « + », écrite deux fois dans un objet, n'arrête
+             plus l'arbiter. L'ancien nom hostgroup d'un hôte accepte aussi le « + ».
+        Fix: triggers_dir ne donne plus d'avertissement à chaque chargement.
         Fix: cfg_dir est lu dans l'ordre alphabétique ; les listes gardent l'ordre écrit.
         Fix: duplicate_foreach développe toutes les plages, et une liste mal écrite ne bloque
              plus l'arbiter ; null annule aussi l'héritage des listes ; une valeur peut
@@ -376,6 +390,8 @@ Shinken ChangeLog
         Fix: règles métier : « !hôte », règle mal écrite, barre oblique inverse, modulations
              de macros ; « O,W,C of: » est UNKNOWN quand des éléments UNKNOWN l'empêchent
              d'être OK.
+        Fix: $STATUS$ et $SHORTSTATUS$ d'un hôte qui porte une règle métier donnent l'état
+             qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE.
         Fix: triggers, resultmodulation sans période, macros à la demande, macros des
              groupes, compteurs et dates du programme, enable_environment_macros 0.
         Fix: detailled-host-by-email et detailled-service-by-email acceptent
@@ -447,6 +463,11 @@ Shinken ChangeLog
         Add: shinken-healthcheck signale un daemon sans secret partagé (appel HTTP
              /secret_problem). L'arbiter signale ceux qui refusent le sien depuis 5 minutes.
         Add: shinken-healthcheck --auth-user CONTACT : l'état des hôtes vu par un contact.
+        Fix: stalking_options sur un hôte écrivait les textes qui ne changeaient pas. La ligne
+             nomme maintenant l'hôte et le service.
+        Fix: SIGUSR2 : les daemons autres que le scheduler n'annoncent plus un fichier qu'ils
+             n'écrivent pas. Des lignes DEBUG fausses du broker et du receiver sont corrigées.
+        Fix: les messages des commandes gardent leurs accents dans un terminal en UTF-8.
         Del: la ligne « Using min workers ». min_workers est accepté, sans effet.
         Del: envoi vers shinken.io ; api_key, secret et http_proxy sont sans effet.
 
@@ -527,25 +548,33 @@ Shinken ChangeLog
              déjà posés gardent leur petit numéro.
         Fix: DEL_CONTACT_DOWNTIME enlève le même downtime de contact dans tous les
              schedulers.
+        Fix: Livestatus : dans l'historique, la colonne options donne le texte entier d'une
+             ligne. Il était coupé au deuxième « : ».
+        Fix: Livestatus dit qu'un dossier pnp_path n'existe pas, au lieu de « not readable ».
         Fix: named-pipe rouvre nagios.cmd s'il est supprimé ou remplacé.
         Fix: un module externe s'arrête avec son daemon ; les modules écrits dans le style
              le plus ancien se chargent à plusieurs.
         Fix: shinken-discovery fonctionne de nouveau et filtre ce qu'il lit sur le réseau. Il
-             écrit les parents trouvés par un scan nmap avec --traceroute.
+             écrit les parents trouvés par un scan nmap avec --traceroute, et trouve les
+             modules de etc/modules avec --db et --backend.
         Enh: shinken install --local et update --local : dossier ou archive tar ou zip.
-        Add: --authfile (VMware), --password-file et SHINKEN_XEN_PASSWORD (Xen),
-             --password-file et SHINKEN_SMB_PASSWORD (partages Windows) : le mot de passe
-             n'apparaît plus dans la liste des processus.
+        Add: --password-file et SHINKEN_SMB_PASSWORD (découverte des partages Windows) : le
+             mot de passe n'apparaît plus dans la liste des processus.
         Del: commandes shinken publish, search, doc-serve et doc-compile ; modules
              shinken.db*, pyro_wrapper, memoized, easter, webui et timeseries_adapter ;
              dépendance Pyro5 ; extras sqlite, mysql et oracle ; paramètre debug_queries de
              Livestatus, sans effet ; règles de découverte fs_*, aux modèles absents.
+        Del: libexec : external_mapping.py, link_libvirt_host_vm.py, link_vmware_host_vm.py,
+             link_xen_host_vm.py et dump_vmware_hosts.py, faits pour le module
+             hot_dependencies, absent de cette version ; service_dependency_mapping.py, qui
+             plantait à chaque lancement.
 
         DÉPLOIEMENT
         Add: image conteneur unique (Containerfile), compose.yaml, quadlets Podman
              (deploy/), point d'entrée avec rôle « check », shinken-healthcheck.
         Add: paquets deb (Debian 12 et 13) et rpm (AlmaLinux 10), unités systemd :
              packaging/README.md.
+        Add: pages de manuel shinken-reload(8), shinken-secret(8) et shinken-healthcheck(8).
         Add: shinken-reload vérifie la configuration et essaie le démarrage (secret partagé,
              TLS, adresse, dossiers, compte) avant d'arrêter l'arbiter. Il affiche aussi les
              avertissements.
@@ -588,6 +617,9 @@ Shinken ChangeLog
              l'adresse, le port et le TLS du daemon.
         Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
              bin/shinken-*.py et external_commands/.
+        Del: InfluxDB et Grafana dans compose.yaml (profil experimental-metrics).
+        Del: le code pour Windows, Android et Python 2, et environ 3 000 lignes sans
+             utilisateur.
 
         CONFIGURATION D'EXEMPLE ET DOCUMENTATION
         Fix: etc/ remplacé par une configuration d'exemple neutre (un hôte localhost,
@@ -604,6 +636,19 @@ Shinken ChangeLog
         Add: libexec/check_api_json.py (check d'API JSON : valeur attendue, seuils
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
+        Add: un exemple complet de configuration, doc/exemples/fromagerie-vauquelin/ : une
+             entreprise fictive sur deux sites, tous les types d'objets, 81 cas d'usage. Un
+             tableau donne pour chacun le fichier et la page du guide.
+        Fix: les exemples commentés de etc/ se chargent une fois décommentés. Celui de
+             maintenance_period, dans generic-host, coupait toutes les notifications pendant
+             les heures ouvrées : il est retiré.
+        Enh: les fichiers daemons/*.ini ont les mêmes lignes, dans le même ordre, et des
+             commentaires en français. Aucune valeur ne change.
+        Fix: notify_by_xmpp.ini se place dans /etc/shinken : le dossier des scripts est
+             lisible par tous, et remplacé à chaque mise à jour des paquets.
+        Del: réglages sans effet de etc/ (min_workers, http_backend, hard_ssl_name_check et
+             modulesdir des .ini, log_file et lock_file de discovery.cfg), la commande
+             check_snmp_time, sans son script, la macro $LDAPBASE$ et broker-timeseries.cfg.
         Add: documentation française complète dans doc/ : administrateur (simple, avancé,
              expert), recettes, référence générée depuis le code, exploitation, Thruk,
              migration, développeur, journal des décisions.
@@ -615,7 +660,9 @@ Shinken ChangeLog
         Fix: le playbook d'exemple de Thruk changeait un mot de passe qui contient un $, et
              arrêtait le conteneur avec un guillemet. Remplacez sa ligne set_admin_password
              par celle de doc/thruk/01-conteneur.md.
-        Del: DEPLOYMENT.md et pages de documentation inexactes (ARCHITECTURE,
+        Fix: documentation : seul un objet avec « register 0 » est un modèle ; après un
+             changement de allow_commands, lancez shinken-reload puis redémarrez le broker.
+        Del: DEPLOYMENT.md, Governance.md et pages de documentation inexactes (ARCHITECTURE,
              DATABASE, LOGGING, METRICS anglais).
 
         TESTS
@@ -630,8 +677,10 @@ Shinken ChangeLog
              integration/e2e_broker.py (Livestatus et page d'état),
              integration/e2e_retention.py (rétention commune à trois schedulers), et
              integration/packages-lab.sh (paquets).
-        Enh: la CI lance ces essais avec de vrais daemons, et impose que les tests parcourent
-             80 % de shinken/.
+        Enh: la CI lance ces essais avec de vrais daemons, impose que les tests parcourent
+             80 % de shinken/, et refuse un import ou une variable qui ne sert pas.
+        Enh: l'archive source contient tous les fichiers, et les tests passent à partir d'elle.
+             test/requirements.txt est retiré : pip install -e ".[test]".
 
         LIMITES CONNUES
         - Modules tiers de Shinken 2.4 non portés : webui, graphite, mongodb,
