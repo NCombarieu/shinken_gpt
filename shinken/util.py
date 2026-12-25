@@ -48,8 +48,8 @@ except ImportError:
 from shinken.log import logger, BrokHandler
 
 try:
-    stdout_encoding = sys.stdout.encoding
-    safe_stdout = (stdout_encoding == 'UTF-8')
+    # Python 3 says 'utf-8', or what PYTHONIOENCODING holds
+    safe_stdout = str(sys.stdout.encoding).lower() in ('utf-8', 'utf8')
 except Exception as exp:
     logger.error('Encoding detection error= %s', exp)
     safe_stdout = False
@@ -68,12 +68,12 @@ def my_sort(lst, cmp_f):
 # Try to print strings, but if there is an utf8 error, go in simple ascii mode
 # (Like if the terminal do not have en_US.UTF8 as LANG for example)
 def safe_print(*args):
-    # Python 3 strings are already unicode: no str/unicode distinction, and
-    # no decode/encode round-trip needed to make them printable.
+    # A character that the output cannot write becomes a '?'
+    encoding = 'utf-8' if safe_stdout else 'ascii'
     l = []
     for e in args:
         if isinstance(e, str):
-            s = e if safe_stdout else e.encode('ascii', 'replace').decode('ascii', 'replace')
+            s = e.encode(encoding, 'replace').decode(encoding)
         else:
             s = str(e)
         l.append(s)

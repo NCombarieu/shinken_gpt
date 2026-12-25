@@ -4,6 +4,9 @@
 
 import io
 import json
+import os
+import subprocess
+import sys
 
 from conf_from_text import ConfFromText, unittest
 from shinken.util import jsonify_r, parse_memory_expr
@@ -24,6 +27,16 @@ class TestUtilHelpers(unittest.TestCase):
                                ('2X', None), ('', None)):
             with self.subTest(expr=expr):
                 self.assertEqual(expected, parse_memory_expr(expr))
+
+    def test_print_on_each_kind_of_output(self):
+        code = "from shinken.util import safe_print; safe_print('hôte', 'né\\udce9', 3)"
+        for encoding, expected in (('utf-8', 'hôte né? 3\n'), ('UTF8', 'hôte né? 3\n'),
+                                   ('ascii', 'h?te n?? 3\n'), ('latin-1', 'h?te n?? 3\n')):
+            with self.subTest(encoding=encoding):
+                output = subprocess.run(
+                    [sys.executable, '-c', code], check=True, stdout=subprocess.PIPE,
+                    env=dict(os.environ, PYTHONIOENCODING=encoding + ':strict')).stdout
+                self.assertEqual(expected, output.decode(encoding))
 
     def test_jsonify_lists_that_cannot_be_sorted(self):
         for value in ([{'b': 1}, {'a': 2}], [None, 'a'], ['b', 1, 'a']):
