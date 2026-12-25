@@ -346,8 +346,10 @@ class Receiver(Satellite):
             sched['external_commands'] = []
         for target in list(self.waiting_commands):
             if self.send_waiting_commands(target):
-                limit_queue(self.waiting_commands[target], self.MAX_WAITING_COMMANDS,
-                            'external commands for the schedulers')
+                # At the stop, the arbiter takes them
+                if not self.interrupted:
+                    limit_queue(self.waiting_commands[target], self.MAX_WAITING_COMMANDS,
+                                'external commands for the schedulers')
             else:
                 _, commands = self.commands_batches.pop(target, (None, []))
                 commands = commands + self.waiting_commands.pop(target)
