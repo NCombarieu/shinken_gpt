@@ -165,7 +165,7 @@ jobs:
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest requests
+          python -m pip install -e . pytest
       - name: Run migrated compatibility tests
         run: pytest -ra test/test_macroresolver.py test/test_complex_hostgroups.py
 
@@ -187,7 +187,7 @@ jobs:
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[test]' pytest-cov requests
+          python -m pip install -e '.[test]' pytest-cov
       - name: Run complete legacy suite
         working-directory: test
         # One version measures the part of shinken/ that the tests run (82 % in December
@@ -229,7 +229,7 @@ jobs:
             su tester -c "
               python3 -m venv venv
               . venv/bin/activate
-              pip install -q -e \"./src[test]\" requests
+              pip install -q -e \"./src[test]\"
               cd src/test
               pytest -ra --timeout=60 --timeout-method=signal"'
 
