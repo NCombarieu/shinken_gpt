@@ -394,9 +394,9 @@ Shinken ChangeLog
         Fix: $STATUS$ et $SHORTSTATUS$ d'un hôte qui porte une règle métier donnent l'état
              qu'il prend, UP ou DOWN. Un hôte DOWN était dit UNREACHABLE. Pour un hôte comme
              pour un service, une resultmodulation est prise en compte.
-        Fix: une panne garde l'importance (business_impact) d'une modulation ou d'un objet
-             touché seulement tant qu'ils s'appliquent. Avant, elle gardait la plus haute
-             jusqu'à la fin de la panne, et pouvait envoyer un SMS hors de la production.
+        Fix: à la fin d'une businessimpactmodulation, une panne reprend son importance. Avant,
+             elle gardait la plus haute jusqu'à la fin de la panne, et pouvait envoyer un SMS
+             hors de la production. Même chose quand un objet touché perd de l'importance.
         Fix: triggers, resultmodulation sans période, macros à la demande, macros des
              groupes, compteurs et dates du programme, enable_environment_macros 0.
         Fix: detailled-host-by-email et detailled-service-by-email acceptent
@@ -470,7 +470,7 @@ Shinken ChangeLog
         Add: shinken-healthcheck --auth-user CONTACT : l'état des hôtes vu par un contact.
         Fix: stalking_options sur un hôte écrivait les textes qui ne changeaient pas. La ligne
              nomme maintenant l'hôte et le service. « d » vaut pour tout check qui met l'hôte
-             DOWN.
+             DOWN. Les états sont ceux d'après les resultmodulations.
         Fix: SIGUSR2 : les daemons autres que le scheduler n'annoncent plus un fichier qu'ils
              n'écrivent pas. Des lignes DEBUG fausses du broker et du receiver sont corrigées.
         Fix: les messages des commandes gardent leurs accents dans un terminal en UTF-8.

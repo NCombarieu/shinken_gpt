@@ -26,6 +26,7 @@ from __future__ import print_function
 from __future__ import absolute_import
 import copy
 
+from conf_from_text import ConfFromText
 from shinken_test import *
 
 
@@ -68,6 +69,64 @@ class TestCritMod(ShinkenTest):
             impact.business_impact = value
             self.sched.update_business_values()
             self.assertEqual(expected, svc.business_impact)
+
+    def test_a_chain_of_problems_in_one_minute(self):
+        """Each one is the impact of the one before"""
+        always = self.sched.conf.businessimpactmodulations.find_by_name('AlwaysCritMod')
+        chain = list(self.sched.iter_hosts_and_services())[:3]
+        self.assertEqual(len(chain), 3)
+        for item in chain:
+            item.is_problem = True
+            item.my_own_business_impact = 2
+        for order in (chain, chain[::-1]):
+            for item, impact in zip(order, order[1:]):
+                item.impacts = [impact]
+            order[-1].impacts = []
+            for modulations, expected in (([always], 4), ([], 2)):
+                order[-1].business_impact_modulations = modulations
+                self.sched.update_business_values()
+                self.assertEqual([expected] * 3, [item.business_impact for item in order])
+
+
+class TestOwnImpact(ConfFromText):
+
+    def test_a_problem_is_not_its_own_impact(self):
+        """A host that is a business rule over its own services"""
+        self.load('''
+define businessimpactmodulation{
+    business_impact_modulation_name  vital
+    business_impact                  5
+}
+define host{
+    use                          gen-host
+    host_name                    h1
+    check_command                bp_rule!h1,a & h1,b
+    business_impact_modulations  vital
+}
+define service{
+    use                     gen-service
+    host_name               h1
+    service_description     a
+}
+define service{
+    use                     gen-service
+    host_name               h1
+    service_description     b
+}
+''', 'enable_problem_impacts_states_change=1\n')
+        self.assert_correct()
+        host = self.sched.hosts.find_by_name('h1')
+        service = self.sched.services.find_srv_by_name_and_hostname('h1', 'a')
+        self.scheduler_loop(3, [[service, 2, 'ko']], verbose=False)
+        self.sched.update_business_values()
+        self.assertEqual(5, service.business_impact)
+        self.assertIn(host, service.impacts)
+        self.assertNotIn(service, service.impacts)
+        for item in self.sched.iter_hosts_and_services():  # the services have the one of the host
+            item.business_impact_modulations = []
+        self.scheduler_loop(2, [[service, 0, 'ok']], verbose=False)
+        self.sched.update_business_values()
+        self.assertEqual((2, []), (service.business_impact, service.impacts))
 
 
 if __name__ == '__main__':

@@ -376,8 +376,9 @@ class SchedulingItem(Item):
         :param bool send_brok: Should a brok be emitted if the object state
                                is modified.
         """
-        # Maybe we already have this problem? If so, bailout too
-        if pb in self.source_problems:
+        # Maybe we already have this problem? If so, bailout too. Neither are we our own
+        # impact, even when what we break also breaks us
+        if pb is self or pb in self.source_problems:
             return []
 
         now = time.time()

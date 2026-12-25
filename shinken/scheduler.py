@@ -611,16 +611,23 @@ class Scheduler(object):
         # When all impacts and classic elements are updated,
         # we can update problems (their value depend on impacts, so
         # they must be done after)
-        for elt in self.iter_hosts_and_services():
-            # We first update impacts and classic elements
-            if elt.is_problem:
-                was = elt.business_impact
+        problems = [(elt, elt.business_impact) for elt in self.iter_hosts_and_services()
+                    if elt.is_problem]
+        # A problem can be the impact of another one, which is maybe before it in the
+        # list: again, until nothing changes
+        for _ in range(10):
+            changed = False
+            for elt, _was in problems:
+                last = elt.business_impact
                 elt.update_business_impact_value()
-                new = elt.business_impact
-                # Maybe one of the impacts change it's business_impact to a high value
-                # and so ask for the problem to raise too
-                if new != was:
-                    self.get_and_register_status_brok(elt)
+                changed = changed or elt.business_impact != last
+            if not changed:
+                break
+        for elt, was in problems:
+            # Maybe one of the impacts change it's business_impact to a high value
+            # and so ask for the problem to raise too
+            if elt.business_impact != was:
+                self.get_and_register_status_brok(elt)
 
 
     # The author of a custom notification, an acknowledgement or a downtime is a free text.
