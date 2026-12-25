@@ -402,9 +402,14 @@ class LiveStatus_broker(BaseModule, Daemon):
         if not self.pnp_path:
             self.pnp_path = False
         elif not os.access(self.pnp_path, os.R_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s is not readable" % self.pnp_path)
-        elif not os.access(self.pnp_path, os.F_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s does not exist" % self.pnp_path)
+            problem = 'is not readable'
+            try:
+                os.stat(self.pnp_path)
+            except FileNotFoundError:
+                problem = 'does not exist'
+            except OSError:  # a directory above it is closed
+                pass
+            logger.warning("[Livestatus Broker] PNP perfdata path %s %s" % (self.pnp_path, problem))
         if self.pnp_path and not self.pnp_path.endswith('/'):
             self.pnp_path += '/'
 
