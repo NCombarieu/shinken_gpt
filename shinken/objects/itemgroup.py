@@ -29,7 +29,7 @@
 from .item import Item, Items
 
 from shinken.brok import Brok
-from shinken.property import StringProp, ListProp, ToGuessProp, PythonizeError
+from shinken.property import ListProp, ToGuessProp, PythonizeError
 from shinken.log import logger
 from shinken.util import uniq
 

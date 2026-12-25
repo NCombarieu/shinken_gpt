@@ -198,22 +198,6 @@ class Timeperiod(Item):
             self.unresolved.extend(e for e in tpl.unresolved if get_entry_day(e) not in days)
             templates = tpl.templates + templates
 
-    # Ok timeperiods are a bit different from classic items, because we do not have a real list
-    # of our raw properties, like if we got february 1 - 15 / 3 for example
-    def get_raw_import_values(self):
-        properties = ['timeperiod_name', 'alias', 'use', 'register']
-        r = {}
-        for prop in properties:
-            if hasattr(self, prop):
-                v = getattr(self, prop)
-                r[prop] = v
-        # Now the unresolved one. The only way to get ride of same key things is to put
-        # directly the full value as the key
-        for other in self.unresolved:
-            r[other] = ''
-        return r
-
-
     def is_time_valid(self, t):
         if self.has('exclude'):
             for dr in self.exclude:
@@ -230,10 +214,6 @@ class Timeperiod(Item):
         for dr in self.dateranges:
             mins_incl.append(dr.get_min_from_t(t))
         return min(mins_incl)
-
-    # will give the first time > t which is not valid
-    def get_not_in_min_from_t(self, f):
-        pass
 
     # will look for active/un-active change. And log it
     # [1327392000] TIMEPERIOD TRANSITION: <name>;<from>;<to>
@@ -375,13 +355,10 @@ class Timeperiod(Item):
         return s
 
     def resolve_daterange(self, dateranges, entry):
-        # print "Trying to resolve ", entry
-
         res = re.search(
             r'(\d{4})-(\d{2})-(\d{2}) - (\d{4})-(\d{2})-(\d{2}) / (\d+)[\s\t]*([0-9:, -]+)', entry
         )
         if res is not None:
-            # print "Good catch 1"
             (syear, smon, smday, eyear, emon, emday, skip_interval, other) = res.groups()
             dateranges.append(
                 CalendarDaterange(
@@ -393,7 +370,6 @@ class Timeperiod(Item):
 
         res = re.search(r'(\d{4})-(\d{2})-(\d{2}) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 2"
             (syear, smon, smday, skip_interval, other) = res.groups()
             if int(skip_interval) > 1:
                 # Like in Nagios, "2026-01-01 / 7" has no end: it is every week from this day
@@ -410,7 +386,6 @@ class Timeperiod(Item):
             r'(\d{4})-(\d{2})-(\d{2}) - (\d{4})-(\d{2})-(\d{2})[\s\t]*([0-9:, -]+)', entry
         )
         if res is not None:
-            # print "Good catch 3"
             (syear, smon, smday, eyear, emon, emday, other) = res.groups()
             dateranges.append(
                 CalendarDaterange(syear, smon, smday, 0, 0, eyear, emon, emday, 0, 0, 0, other)
@@ -419,7 +394,6 @@ class Timeperiod(Item):
 
         res = re.search(r'(\d{4})-(\d{2})-(\d{2})[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 4"
             (syear, smon, smday, other) = res.groups()
             eyear = syear
             emon = smon
@@ -434,7 +408,6 @@ class Timeperiod(Item):
             entry
         )
         if res is not None:
-            # print "Good catch 5"
             (swday, swday_offset, smon, ewday,
              ewday_offset, emon, skip_interval, other) = res.groups()
             dateranges.append(
@@ -445,7 +418,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 6"
             (t0, smday, t1, emday, skip_interval, other) = res.groups()
             if t0 in Daterange.weekdays and t1 in Daterange.weekdays:
                 swday = t0
@@ -474,7 +446,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+) - (-?\d+) / (\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 7"
             (t0, smday, emday, skip_interval, other) = res.groups()
             if t0 in Daterange.weekdays:
                 swday = t0
@@ -505,9 +476,7 @@ class Timeperiod(Item):
             r'([a-z]*) (-?\d+) ([a-z]*) - ([a-z]*) (-?\d+) ([a-z]*) [\s\t]*([0-9:, -]+)', entry
         )
         if res is not None:
-            # print "Good catch 8"
             (swday, swday_offset, smon, ewday, ewday_offset, emon, other) = res.groups()
-            # print "Debug:", (swday, swday_offset, smon, ewday, ewday_offset, emon, other)
             dateranges.append(
                 MonthWeekDayDaterange(0, smon, 0, swday, swday_offset,
                                       0, emon, 0, ewday, ewday_offset, 0, other)
@@ -516,7 +485,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+) - (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 9"
             (t0, smday, emday, other) = res.groups()
             if t0 in Daterange.weekdays:
                 swday = t0
@@ -546,7 +514,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+) - ([a-z]*) (-?\d+)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 10"
             (t0, smday, t1, emday, other) = res.groups()
             if t0 in Daterange.weekdays and t1 in Daterange.weekdays:
                 swday = t0
@@ -575,7 +542,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+) ([a-z]*)[\s\t]*([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 11"
             (t0, swday_offset, t1, other) = res.groups()
             if t0 in Daterange.weekdays and t1 in Daterange.months:
                 swday = t0
@@ -591,7 +557,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*) (-?\d+)[\s\t]+([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 12"
             (t0, smday, other) = res.groups()
             if t0 in Daterange.weekdays:
                 swday = t0
@@ -622,7 +587,6 @@ class Timeperiod(Item):
 
         res = re.search(r'([a-z]*)[\s\t]+([0-9:, -]+)', entry)
         if res is not None:
-            # print "Good catch 13"
             (t0, other) = res.groups()
             if t0 in Daterange.weekdays:
                 day = t0
@@ -637,7 +601,6 @@ class Timeperiod(Item):
     # create daterange from unresolved param
     def explode(self, timeperiods):
         for entry in self.unresolved:
-            # print "Revolving entry", entry
             self.resolve_daterange(self.dateranges, entry)
         self.unresolved = []
 
@@ -647,7 +610,6 @@ class Timeperiod(Item):
         if self.has('exclude') and self.exclude != []:
             logger.debug("[timeentry::%s] have excluded %s", self.get_name(), self.exclude)
             excluded_tps = self.exclude
-            # print "I will exclude from:", excluded_tps
             for tp_name in excluded_tps:
                 tp = timeperiods.find_by_name(tp_name.strip())
                 if tp is not None:
@@ -788,18 +750,12 @@ if __name__ == '__main__':
         t = Timeperiod()
         t.timeperiod_name = ''
         t.resolve_daterange(t.dateranges, entry)
-        # t.exclude = []
-        # t.resolve_daterange(t.exclude, 'monday 00:00-19:00')
-        # t.check_valid_for_today()
         now = time.time()
-        # print "Is valid NOW?", t.is_time_valid(now)
         t_next = t.get_next_valid_time_from_t(now + 5 * 60)
         if t_next is not None:
             print("Get next valid for now + 5 min ==>", time.asctime(time.localtime(t_next)), "<==")
         else:
             print("===> No future time!!!")
-        # print "End date:", t.get_end_time()
-        # print "Next valid", time.asctime(time.localtime(t.get_next_valid_time()))
         print(str(t) + '\n\n')
 
     print("*************************************************************")

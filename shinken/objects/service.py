@@ -26,8 +26,6 @@
 """ This Class is the service one, s it manage all service specific thing.
 If you look at the scheduling part, look at the scheduling item class"""
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import itertools
 import time
 import uuid
@@ -568,7 +566,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'criticity':    'business_impact',
         'hostgroup':    'hostgroup_name',
         'hostgroups':    'hostgroup_name',
-        # 'criticitymodulations':    'business_impact_modulations',
     }
 
     # Where duplicate_foreach replaces $KEY$ and $VALUE$, with service_dependencies
@@ -908,7 +905,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                 # Maybe this key is in the NOT list, if so, skip it
                 if key in not_keys:
                     continue
-                value = key_value['VALUE']
                 new_s = self.copy()
                 # The copied service is not a duplicate_foreach, but a final
                 # object
@@ -1165,12 +1161,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                                   "(%.1f%% change < %.1f%% threshold)"
                                   % (self.host.get_name(), self.get_name(),
                                      change_ratio, threshold))
-
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the service '%s' on "
-                       "host '%s' because there is not future valid time",
-                       self.get_name(), self.host.get_name())
 
     # Raise a log entry when a downtime begins
     # SERVICE DOWNTIME ALERT: test_host_0;test_ok_0;STARTED;
@@ -1620,7 +1610,7 @@ class Services(Items):
                           (self.get_name(), hst_name)
                     s.configuration_warnings.append(err)
                     continue
-            except AttributeError as exp:
+            except AttributeError:
                 pass  # Will be catch at the is_correct moment
 
     # We look for servicegroups property in services and
@@ -1649,11 +1639,6 @@ class Services(Items):
                 cc = getattr(s, prop, None)
                 if cc:
                     cc.late_linkify_with_command(commands)
-
-    # Delete services by ids
-    def delete_services_by_id(self, ids):
-        for id in ids:
-            del self[id]
 
     # Apply implicit inheritance for special properties:
     # contact_groups, notification_interval , notification_period

@@ -23,11 +23,10 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import types
-#import time
 from shinken.misc.regenerator import Regenerator
 from shinken.util import get_obj_full_name
 from shinken.log import logger
-from .livestatus_query_metainfo import CACHE_STATES, HINT_NONE, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
+from .livestatus_query_metainfo import CACHE_STATES, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
 
 
 def itersorted(self, hints=None):
@@ -42,28 +41,28 @@ def itersorted(self, hints=None):
         try:
             preselected_ids = [self._id_by_host_name_heap[hints['host_name']]]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This host is unknown
             pass
     elif hints['target'] == HINT_HOSTS:
         try:
             preselected_ids = [self._id_by_host_name_heap[h] for h in hints['host_name'] if h in self._id_by_host_name_heap]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This host is unknown
             pass
     elif hints['target'] == HINT_HOSTS_BY_GROUP:
         try:
             preselected_ids = self._id_by_hostgroup_name_heap[hints['hostgroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICES_BY_HOST:
         try:
             preselected_ids = self._id_by_host_name_heap[hints['host_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICE:
@@ -78,7 +77,6 @@ def itersorted(self, hints=None):
             preselection = True
         except Exception as exp:
             logger.error("[Livestatus Regenerator] Hint_services exception: %s" % exp)
-            pass
     elif hints['target'] == HINT_SERVICES_BY_HOSTS:
         try:
             preselected_ids = [id for h in hints['host_name'] if h in self._id_by_host_name_heap for id in self._id_by_host_name_heap[h]]
@@ -89,14 +87,14 @@ def itersorted(self, hints=None):
         try:
             preselected_ids = self._id_by_servicegroup_name_heap[hints['servicegroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICES_BY_HOSTGROUP:
         try:
             preselected_ids = self._id_by_hostgroup_name_heap[hints['hostgroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     # The contacts, their groups, the commands and the timeperiods are not limited
@@ -222,7 +220,6 @@ class LiveStatusRegenerator(Regenerator):
                     servicegroup_service_ids = set([h.id for h in v.members])
                     # if all of the servicegroup_service_ids are in contact_service_ids
                     # then the servicegroup belongs to the contact
-                    # print "%-10s %-15s %s <= %s" % (c, v.get_name(), servicegroup_service_ids, contact_service_ids)
                     if servicegroup_service_ids <= contact_service_ids:
                         self.servicegroups._id_contact_heap.setdefault(c, []).append(v.id)
         else:
@@ -270,11 +267,6 @@ class LiveStatusRegenerator(Regenerator):
         [self.services._id_by_hostgroup_name_heap.setdefault(get_obj_full_name(hg), []).append(k) for (k, v) in self.services.items.items() for hg in v.host.hostgroups]
         for hg in list(self.services._id_by_hostgroup_name_heap.keys()):
             self.services._id_by_hostgroup_name_heap[hg].sort(key=lambda x: get_obj_full_name(self.services[x]))
-
-
-        # print self.services._id_by_host_name_heap
-        for hn in list(self.services._id_by_host_name_heap.keys()):
-            self.services._id_by_host_name_heap[hn].sort(key=lambda x: get_obj_full_name(self.services[x]))
 
     def register_cache(self, cache):
         self.cache = cache

@@ -67,7 +67,7 @@ from .hostextinfo import HostExtInfo, HostsExtInfo
 from .serviceextinfo import ServiceExtInfo, ServicesExtInfo
 from .trigger import Triggers
 from .pack import Packs
-from shinken.util import split_semicolon, bytes_to_unicode
+from shinken.util import split_semicolon
 from shinken.objects.arbiterlink import ArbiterLink, ArbiterLinks
 from shinken.objects.schedulerlink import SchedulerLink, SchedulerLinks
 from shinken.objects.reactionnerlink import ReactionnerLink, ReactionnerLinks
@@ -81,7 +81,7 @@ from shinken.property import (UnusedProp, BoolProp, IntegerProp, CharProp,
                               StringProp, LogLevelProp, ListProp, ToGuessProp,
                               PythonizeError)
 from shinken.daemon import get_cur_user, get_cur_group
-from shinken.util import jsonify_r, string_decode, string_encode, read_text_file
+from shinken.util import jsonify_r, string_decode, read_text_file
 
 
 no_longer_used_txt = ('This parameter is not longer take from the main file, but must be defined '
@@ -96,7 +96,6 @@ CONF_PICKLE_PROTOCOL = 4
 
 
 class Config(Item):
-    cache_path = "objects.cache"
     my_type = "config"
 
     # Properties:
@@ -812,7 +811,6 @@ class Config(Item):
 
 
     def __init__(self):
-        self.params = {}
         self.resource_macros_names = []
         # By default the conf is correct
         self.conf_is_correct = True
@@ -824,7 +822,7 @@ class Config(Item):
         self.configuration_warnings = []
         self.triggers_dirs = []
         self.triggers = Triggers({})
-        self.packs_dirs = []
+        # The daemons never read the .pack files: only a module can fill it
         self.packs = Packs({})
         # Where each line that sets a parameter comes from, for the error messages
         self.params_sources = {}
@@ -905,7 +903,6 @@ class Config(Item):
         self.old_properties_names_to_new()
 
     def _cut_line(self, line):
-        # punct = '"#$%&\'()*+/<=>?@[\\]^`{|}~'
         tmp = re.split("[" + string.whitespace + "]+", line, maxsplit=1)
         r = [elt for elt in tmp if elt != '']
         return r
@@ -997,9 +994,6 @@ class Config(Item):
                         cfg_dir_name = elts[1]
                     else:
                         cfg_dir_name = os.path.join(self.config_base_dir, elts[1])
-                    # Look for .pack file into it :)
-                    self.packs_dirs.append(cfg_dir_name)
-
                     # Now walk for it. Always in the same order: when an object is
                     # defined twice, the last definition is used
                     for root, dirs, cfg_files in os.walk(cfg_dir_name, followlinks=True,
@@ -1041,8 +1035,6 @@ class Config(Item):
         config = res.getvalue()
         res.close()
         return config
-
-#        self.read_config_buf(res)
 
     def read_config_buf(self, buf):
         params = []
@@ -1135,7 +1127,6 @@ class Config(Item):
         objectscfg[tmp_type].append(tmp)
         objects = {}
 
-        # print "Params", params
         self.load_params(params)
         # And then update our MACRO dict
         self.fill_resource_macros_names_macros()
@@ -1261,7 +1252,6 @@ class Config(Item):
         self.modules.fill_default()
 
 
-        # print "****************** Linkify ******************"
         self.arbiters.linkify(self.modules)
         self.modules.linkify()
 
@@ -1275,12 +1265,6 @@ class Config(Item):
     def load_triggers(self):
         for p in self.triggers_dirs:
             self.triggers.load_file(p, self.on_unread_dir(p))
-
-    # We will load all packs .pack files from all packs_dirs. They are the cfg_dir:
-    # read_config() has already reported what cannot be read
-    def load_packs(self):
-        for p in self.packs_dirs:
-            self.packs.load_file(p)
 
     # We use linkify to make the config more efficient: elements will be
     # linked, like pointers. For example, a host will have it's service,
@@ -1299,7 +1283,6 @@ class Config(Item):
             self.linkify_one_command_with_commands(self.commands, prop)
             self.ignore_unknown_command(prop)
 
-        # print "Hosts"
         # link hosts with timeperiods and commands
         self.hosts.linkify(self.timeperiods, self.commands,
                            self.contacts, self.realms,
@@ -1312,11 +1295,9 @@ class Config(Item):
         self.hostsextinfo.merge(self.hosts)
 
         # Do the simplify AFTER explode groups
-        # print "Hostgroups"
         # link hostgroups with hosts
         self.hostgroups.linkify(self.hosts, self.realms)
 
-        # print "Services"
         # link services with other objects
         self.services.linkify(self.hosts, self.commands,
                               self.timeperiods, self.contacts,
@@ -1328,7 +1309,6 @@ class Config(Item):
 
         self.servicesextinfo.merge(self.services)
 
-        # print "Service groups"
         # link servicegroups members with services
         self.servicegroups.linkify(self.hosts, self.services)
 
@@ -1341,43 +1321,33 @@ class Config(Item):
         # Link with timeperiods
         self.macromodulations.linkify(self.timeperiods)
 
-        # print "Contactgroups"
         # link contacgroups with contacts
         self.contactgroups.linkify(self.contacts)
 
-        # print "Contacts"
         # link contacts with timeperiods and commands
         self.contacts.linkify(self.timeperiods, self.commands,
                               self.notificationways)
 
-        # print "Timeperiods"
         # link timeperiods with timeperiods (exclude part)
         self.timeperiods.linkify()
 
-        # print "Servicedependency"
         self.servicedependencies.linkify(self.hosts, self.services,
                                          self.timeperiods)
 
-        # print "Hostdependency"
         self.hostdependencies.linkify(self.hosts, self.timeperiods)
-        # print "Resultmodulations"
         self.resultmodulations.linkify(self.timeperiods)
 
         self.businessimpactmodulations.linkify(self.timeperiods)
 
-        # print "Escalations"
         self.escalations.linkify(self.timeperiods, self.contacts,
                                  self.services, self.hosts)
 
         # Link discovery commands
         self.discoveryruns.linkify(self.commands)
 
-        # print "Realms"
         self.realms.linkify()
 
-        # print "Schedulers and satellites"
         # Link all links with realms
-        # self.arbiters.linkify(self.modules)
         self.schedulers.linkify(self.realms, self.modules)
         self.brokers.linkify(self.realms, self.modules)
         self.receivers.linkify(self.realms, self.modules)
@@ -1519,32 +1489,22 @@ class Config(Item):
     # (for host group ones)
     def explode(self):
         # first elements, after groups
-        # print "Contacts"
         self.contacts.explode(self.contactgroups, self.notificationways)
-        # print "Contactgroups"
         self.contactgroups.explode()
 
-        # print "Hosts"
         self.hosts.explode(self.hostgroups, self.contactgroups, self.triggers)
 
-        # print "Hostgroups"
         self.hostgroups.explode()
 
-        # print "Services"
-        # print "Initially got nb of services: %d" % len(self.services.items)
         self.services.explode(self.hosts, self.hostgroups, self.contactgroups,
                               self.servicegroups, self.servicedependencies,
                               self.triggers)
-        # print "finally got nb of services: %d" % len(self.services.items)
-        # print "Servicegroups"
         self.servicegroups.explode()
 
-        # print "Timeperiods"
         self.timeperiods.explode()
 
         self.hostdependencies.explode(self.hostgroups)
 
-        # print "Servicedependency"
         self.servicedependencies.explode(self.hostgroups)
 
         # Serviceescalations hostescalations will create new escalations
@@ -1565,15 +1525,10 @@ class Config(Item):
     # So elements will have their configured properties
     def apply_inheritance(self):
         # inheritance properties by template
-        # print "Hosts"
         self.hosts.apply_inheritance()
-        # print "Contacts"
         self.contacts.apply_inheritance()
-        # print "Services"
         self.services.apply_inheritance()
-        # print "Servicedependencies"
         self.servicedependencies.apply_inheritance()
-        # print "Hostdependencies"
         self.hostdependencies.apply_inheritance()
         # Also timeperiods
         self.timeperiods.apply_inheritance()
@@ -1590,7 +1545,6 @@ class Config(Item):
 
     # Use to apply implicit inheritance
     def apply_implicit_inheritance(self):
-        # print "Services"
         self.services.apply_implicit_inheritance(self.hosts)
 
 
@@ -1940,12 +1894,6 @@ class Config(Item):
         if self.use_regexp_matching:
             logger.error("use_regexp_matching parameter is not managed.")
             r &= False
-        # if self.ochp_command != '':
-        #      logger.error("ochp_command parameter is not managed.")
-        #      r &= False
-        # if self.ocsp_command != '':
-        #      logger.error("ocsp_command parameter is not managed.")
-        #      r &= False
         return r
 
 
@@ -2205,8 +2153,7 @@ class Config(Item):
     # It create a graph. All hosts are connected to their
     # parents, and hosts without parent are connected to host 'root'.
     # services are link to the host. Dependencies are managed
-    # REF: doc/pack-creation.png
-    def create_packs(self, nb_packs):
+    def create_packs(self):
         # We create a graph with host in nodes
         g = Graph()
         g.add_nodes(self.hosts)
@@ -2314,12 +2261,10 @@ class Config(Item):
         # The load balancing is for a loop, so all
         # hosts of a realm (in a pack) will be dispatch
         # in the schedulers of this realm
-        # REF: doc/pack-agregation.png
 
         # Count the numbers of elements in all the realms, to compare it the total number of hosts
         nb_elements_all_realms = 0
         for r in self.realms:
-            # print "Load balancing realm", r.get_name()
             nominal_schedulers = r.get_nominal_schedulers()
             nb_schedulers = len(nominal_schedulers)
 
@@ -2386,7 +2331,6 @@ class Config(Item):
     # New confs are independent with checks. The only communication
     # That can be need is macro in commands
     def cut_into_parts(self):
-        # print "Scheduler configured:", self.schedulers
         # I do not care about alive or not. User must have set a spare if need it
         nb_parts = len([s for s in self.schedulers if not s.spare])
 
@@ -2399,7 +2343,6 @@ class Config(Item):
         # theses configurations)
         self.confs = {}
         for i in range(0, nb_parts):
-            # print "Create Conf:", i, '/', nb_parts -1
             cur_conf = self.confs[i] = Config()
 
             # Now we copy all properties of conf into the new ones
@@ -2407,7 +2350,6 @@ class Config(Item):
                 if entry.managed and not isinstance(entry, UnusedProp):
                     val = getattr(self, prop)
                     setattr(cur_conf, prop, val)
-                    # print "Copy", prop, val
 
             # we need a deepcopy because each conf
             # will have new hostgroups
@@ -2451,11 +2393,9 @@ class Config(Item):
         # Just create packs. There can be numerous ones
         # In pack we've got hosts and service
         # packs are in the realms
-        # REF: doc/pack-creation.png
-        self.create_packs(nb_parts)
+        self.create_packs()
 
         # We've got all big packs and get elements into configurations
-        # REF: doc/pack-agregation.png
         offset = 0
         for r in self.realms:
             schedulers = r.get_nominal_schedulers()
@@ -2475,9 +2415,7 @@ class Config(Item):
 
         # We've nearly have hosts and services. Now we want REALS hosts (Class)
         # And we want groups too
-        # print "Finishing packs"
         for i in self.confs:
-            # print "Finishing pack Nb:", i
             cfg = self.confs[i]
 
             # Create ours classes

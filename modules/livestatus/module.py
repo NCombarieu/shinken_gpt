@@ -85,11 +85,8 @@ from .livestatus_client_thread import (
 # actually "sub-"imported by logstore_sqlite or some others
 # until they are corrected to import from the good place we need them here:
 
-from .livestatus_stack import LiveStatusStack
-from .log_line import (
-    Logline,
-    LOGCLASS_INVALID
-)
+from .livestatus_stack import LiveStatusStack  # noqa: F401
+from .log_line import Logline, LOGCLASS_INVALID  # noqa: F401
 
 #############################################################################
 
@@ -206,9 +203,6 @@ class LiveStatus_broker(BaseModule, Daemon):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        # We can be in a scheduler. If so, we keep a link to it to speed up regenerator phase
-        self.scheduler = None
-        self.plugins = []
         self.host = getattr(modconf, 'host', '127.0.0.1')
         if self.host == '*':
             self.host = '0.0.0.0'
@@ -402,9 +396,14 @@ class LiveStatus_broker(BaseModule, Daemon):
         if not self.pnp_path:
             self.pnp_path = False
         elif not os.access(self.pnp_path, os.R_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s is not readable" % self.pnp_path)
-        elif not os.access(self.pnp_path, os.F_OK):
-            logger.warning("[Livestatus Broker] PNP perfdata path %s does not exist" % self.pnp_path)
+            problem = 'is not readable'
+            try:
+                os.stat(self.pnp_path)
+            except FileNotFoundError:
+                problem = 'does not exist'
+            except OSError:  # a directory above it is closed
+                pass
+            logger.warning("[Livestatus Broker] PNP perfdata path %s %s" % (self.pnp_path, problem))
         if self.pnp_path and not self.pnp_path.endswith('/'):
             self.pnp_path += '/'
 
@@ -472,14 +471,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.setup_logstore()
         self.open_logstore()
 
-        self.load_plugins()
         self.main_thread_run()
-
-    # Here we will load all plugins (pages) under the webui/plugins
-    # directory. Each one can have a page, views and htdocs dir that we must
-    # route correctly
-    def load_plugins(self):
-        pass
 
     def manage_brok(self, brok):
         """We use this method mostly for the unit tests"""

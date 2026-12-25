@@ -61,7 +61,6 @@ class Error:
     class Interrupted(LiveStatusClientError):
         pass
 
-    client_error = ClientError('Error on communication channel')
     client_left = ClientLeft('Client closed connection')
     interrupted = Interrupted('interrupted')
 
@@ -79,11 +78,10 @@ class LiveStatusClientThread(threading.Thread):
         '''
         super(LiveStatusClientThread, self).__init__()
         self.client_sock = client_sock
-        self.client_address = client_address
         # For the logs: an accepted unix socket has an empty address
         self.client_name = ('%s:%s' % client_address[:2] if isinstance(client_address, tuple)
                             else 'unix socket')
-        broker = self.livestatus_broker = livestatus_broker
+        broker = livestatus_broker
         broker_db = copy.copy(broker.db)
         broker_db.max_logs_age = 0
         self.livestatus = LiveStatus(broker.datamgr, broker.query_cache,
@@ -95,14 +93,12 @@ class LiveStatusClientThread(threading.Thread):
         self.buffer = bytearray()  # data received and not handled yet
         self.searched = 0  # no end of request before this position of the buffer
         self.max_request_size = broker.max_request_size
-        self.start_time = time.time()
         # Monotonic times, only used for the timeouts
         self.last_read = self.last_write = time.monotonic()
         self.write_timeout = self.read_timeout = IO_TIMEOUT
         self.idle_timeout = broker.idle_timeout
         self.max_wait_time = broker.max_wait_time
         self.logger = logger
-        self.last_query_time = None
         self.requests_received = 0  # number of requests received
 
     def __str__(self):
@@ -193,7 +189,6 @@ class LiveStatusClientThread(threading.Thread):
 
                 request = self.get_request()
                 if request is not None:
-                    self.last_query_time = time.time()
                     return request
                 if len(self.buffer) > self.max_request_size:
                     raise Error.ClientError('Request larger than %d bytes refused'

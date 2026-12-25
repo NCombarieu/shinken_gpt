@@ -41,7 +41,7 @@ except ImportError:
 
 from shinken.log import logger
 from .mapping import (
-    table_class_map, find_filter_converter, list_livestatus_attributes, Problem, Column)
+    table_class_map, find_filter_converter, Problem, Column)
 from .livestatus_response import LiveStatusResponse
 from .livestatus_stack import LiveStatusStack
 from .livestatus_lines import split_lines
@@ -84,8 +84,6 @@ class LiveStatusQuery(object):
         self.table = None
         self.columns = []
         self.filtercolumns = []
-        self.prefiltercolumns = []
-        self.outputcolumns = []
         self.stats_group_by = []
         self.stats_columns = []
         self.aliases = []
@@ -103,8 +101,6 @@ class LiveStatusQuery(object):
 
         # When was this query launched?
         self.tic = time.time()
-        # Clients can also send their local time with the request
-        self.client_localtime = self.tic
 
         # This is mostly used in the Response.format... which needs to know
         # the class behind a queries table
@@ -112,7 +108,7 @@ class LiveStatusQuery(object):
 
     def __str__(self):
         output = "LiveStatusRequest:\n"
-        for attr in ["table", "columns", "filtercolumns", "prefiltercolumns", "aliases", "stats_group_by", "stats_query"]:
+        for attr in ["table", "columns", "filtercolumns", "aliases", "stats_group_by", "stats_query"]:
             output += "request %s: %s\n" % (attr, getattr(self, attr))
         return output
 
@@ -204,10 +200,10 @@ class LiveStatusQuery(object):
             elif keyword == 'Filter':
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
-                except ValueError as err:
+                except ValueError:
                     try:
                         _, attribute, operator, reference = self.split_option(line, 2) + ['']
-                    except ValueError as err:
+                    except ValueError:
                         raise self.invalid('invalid Filter header')
                 if operator in self.filter_operators:
                     # Cut off the table name
@@ -218,7 +214,6 @@ class LiveStatusQuery(object):
                     # Put a function on top of the filter_stack which implements
                     # the desired operation
                     self.filtercolumns.append(attribute)
-                    self.prefiltercolumns.append(attribute)
                     self.filter_stack.put_stack(self.make_filter(operator, attribute, reference))
                     if self.table == 'log':
                         self.db.add_filter(operator, attribute, reference)
@@ -303,7 +298,7 @@ class LiveStatusQuery(object):
                     raise self.invalid('invalid Separators header')
                 self.response.separators = separators
             elif keyword == 'Localtime':
-                _, self.client_localtime = self.split_option(line)
+                self.split_option(line)  # accepted, but all the times are the ones of the server
             elif keyword == 'COMMAND':
                 _, self.extcmd = line.split(' ', 1)
             else:
@@ -347,7 +342,6 @@ class LiveStatusQuery(object):
 
         # Make columns unique
         self.filtercolumns = list(set(self.filtercolumns))
-        self.prefiltercolumns = list(set(self.prefiltercolumns))
         self.stats_columns = list(set(self.stats_columns))
 
         if self.stats_query:
@@ -357,14 +351,8 @@ class LiveStatusQuery(object):
             elif len(self.stats_group_by) > 0:
                 self.columns = self.stats_group_by + self.stats_columns
             self.group_columns = [self.get_column(name) for name in self.stats_group_by]
-            #if len(self.stats_columns) > 0 and len(self.columns) == 0:
             if len(self.stats_columns) > 0:
                 self.columns = self.stats_columns + self.columns
-        else:
-            if len(self.columns) == 0:
-                self.outputcolumns = list_livestatus_attributes(self.table)
-            else:
-                self.outputcolumns = self.columns
 
         # Make one big filter where the single filters are anded
         self.filter_stack.and_elements(self.filter_stack.qsize())
@@ -372,7 +360,7 @@ class LiveStatusQuery(object):
         # Get the function which implements the Filter: statements
         filter_func = self.filter_stack.get_stack()
         without_filter = len(self.filtercolumns) == 0
-        cs = LiveStatusConstraints(filter_func, without_filter, self.authuser)
+        cs = LiveStatusConstraints(filter_func, without_filter)
 
         # Remember the number of stats filters. We need these numbers as columns later.
         # But we need to ask now, because get_live_data() will empty the stack
@@ -383,7 +371,7 @@ class LiveStatusQuery(object):
             # If the pnpgraph_present column is involved, then check
             # with each request if the pnp perfdata path exists
             self.pnp_path_readable = bool(
-                'pnpgraph_present' in self.columns + self.filtercolumns + self.prefiltercolumns
+                'pnpgraph_present' in self.columns + self.filtercolumns
                 and self.pnp_path and os.access(self.pnp_path, os.R_OK))
             # Apply the filters on the broker's host/service/etc elements. Now, because
             # an error must come before the beginning of the answer.
@@ -525,17 +513,6 @@ class LiveStatusQuery(object):
         applies the filter functions first. The remaining objects are
         converted to simple dicts which have only the keys that were
         requested through Column: attributes. """
-        # We will use prefiltercolumns here for some serious speedup.
-        # For example, if nagvis wants Filter: host_groups >= hgxy
-        # we don't have to use the while list of hostgroups in
-        # the innermost loop
-        # Filter: host_groups >= linux-servers
-        # host_groups is a service attribute
-        # We can get all services of all hosts of all hostgroups and filter at the end
-        # But it would save a lot of time to already filter the hostgroups. This means host_groups must be hard-coded
-        # Also host_name, but then we must filter the second step.
-        # And a mixture host_groups/host_name with FilterAnd/Or? Must have several filter functions
-
         handler = self.objects_get_handlers.get(self.table, None)
         if not handler:
             logger.warning("[Livestatus Query] Got unhandled table: %s" % (self.table))
@@ -626,7 +603,6 @@ class LiveStatusQuery(object):
         maxidx = self.stats_filter_stack.qsize()
         for i in range(maxidx):
             # Stats:-statements were put on a Lifo, so we need to reverse the number
-            #stats_number = str(maxidx - i - 1)
             stats_number = maxidx - i - 1
             # First, get a filter for the attributes mentioned in Stats: statements
             filtfunc = self.stats_filter_stack.get()

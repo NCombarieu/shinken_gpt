@@ -24,7 +24,6 @@
 
 
 from shinken.property import StringProp, IntegerProp
-from shinken.log import logger
 from shinken.util import uniq
 
 from .itemgroup import Itemgroup, Itemgroups

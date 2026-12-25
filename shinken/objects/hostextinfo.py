@@ -93,7 +93,6 @@ class HostExtInfo(Item, metaclass=AutoSlots):
     # host_name is needed
     def is_correct(self):
         state = True
-        cls = self.__class__
 
         return state
 

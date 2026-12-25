@@ -28,10 +28,7 @@ to look at the schedulingitem class that manage all
 scheduling/consume check smart things :)
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import time
-import itertools
 
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
@@ -42,7 +39,6 @@ from shinken.util import (format_t_into_dhms_format, to_hostnames_list, get_obj_
                           to_name_if_possible, to_command_call, strip_and_uniq,
                           get_exclude_match_expr)
 from shinken.property import BoolProp, IntegerProp, FloatProp, CharProp, StringProp, ListProp
-from shinken.graph import Graph
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
@@ -670,7 +666,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'retry_check_interval': 'retry_interval',
         'criticity': 'business_impact',
         'hostgroup': 'hostgroups',
-        # 'criticitymodulations': 'business_impact_modulations',
     }
 
 #######
@@ -835,7 +830,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def get_groupnames(self):
         groupnames = ''
         for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupnames : %s' % (hg.get_name()))
             if groupnames == '':
                 groupnames = hg.get_name()
             else:
@@ -1202,13 +1196,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                       % (self.get_name(), change_ratio, threshold))
 
 
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the host '%s' "
-                       "because there is not future valid time",
-                       self.get_name())
-
-
     # Raise a log entry when a downtime begins
     # HOST DOWNTIME ALERT: test_host_0;STARTED; Host has entered a period of scheduled downtime
     def raise_enter_downtime_log_entry(self):
@@ -1532,7 +1519,6 @@ class Hosts(Items):
                 else:
                     err = "the parent '%s' on host '%s' is unknown!" % (parent, h.get_name())
                     self.configuration_warnings.append(err)
-            # print("Me,", h.host_name, "define my parents", new_parents)
             # We find the id, we replace the names
             h.parents = new_parents
 
@@ -1543,8 +1529,6 @@ class Hosts(Items):
         for r in realms:
             if getattr(r, 'default', False):
                 default_realm = r
-        # if default_realm is None:
-        #    print("Error: there is no default realm defined!")
         for h in self:
             if h.realm is not None:
                 p = realms.find_by_name(h.realm.strip())
@@ -1553,8 +1537,6 @@ class Hosts(Items):
                     h.configuration_errors.append(err)
                 h.realm = p
             else:
-                # print("Notice: applying default realm %s to host %s"
-                #       % (default_realm.get_name(), h.get_name()))
                 h.realm = default_realm
                 h.got_default_realm = True
 

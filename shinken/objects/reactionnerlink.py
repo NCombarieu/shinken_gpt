@@ -23,7 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
-from shinken.property import BoolProp, IntegerProp, StringProp, ListProp
+from shinken.property import IntegerProp, StringProp, ListProp
 
 
 class ReactionnerLink(SatelliteLink):

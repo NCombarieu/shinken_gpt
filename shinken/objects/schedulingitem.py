@@ -30,8 +30,6 @@ will find all scheduling related functions, like the schedule
 or the consume_check. It's a very important class!
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import re
 import random
 import time
@@ -68,7 +66,6 @@ class SchedulingItem(Item):
     current_problem_id = 0
     check_variants = ("state", "maintenance")
     default_check_variant = "state"
-    maintenance_downtime = None
 
     # Call by serialize to data-ify the host
     # we do a dict because list are too dangerous for
@@ -324,8 +321,6 @@ class SchedulingItem(Item):
             now = time.time()
             period = cm.modulation_period
             if period is None or period.is_time_valid(now):
-                # print("My self", self.get_name(), "go from crit",)
-                # self.business_impact, "to crit", cm.business_impact
                 self.business_impact = cm.business_impact
                 in_modulation = True
                 # We apply the first available, that's all
@@ -579,12 +574,8 @@ class SchedulingItem(Item):
                 if dep.last_state_update < now - cls.cached_check_horizon:
                     # Fred : passive only checked host dependency ...
                     i = dep.launch_check(now, ref_check, dependent=True)
-                    # i = dep.launch_check(now, ref_check)
                     if i is not None:
                         checks.append(i)
-                # else:
-                # print("DBG: **************** The state is FRESH",)
-                # dep.host_name, time.asctime(time.localtime(dep.last_state_update))
         return checks
 
     # Main scheduling function
@@ -965,8 +956,6 @@ class SchedulingItem(Item):
         e = EventHandler(cmd, timeout=cls.event_handler_timeout,
                          env=self.get_command_env(event_handler, data),
                          ref=self, reactionner_tag=rt)
-        # print("DBG: Event handler call created")
-        # print("DBG: ",e.__dict__)
         self.raise_event_handler_log_entry(event_handler)
 
         # ok we can put it in our temp action queue
@@ -1233,8 +1222,6 @@ class SchedulingItem(Item):
 
         # OK following a previous OK. perfect if we were not in SOFT
         if c.exit_status == 0 and self.last_state in (OK_UP, 'PENDING'):
-            # print("Case 1 (OK following a previous OK):)
-            # code:%s last_state:%s" % (c.exit_status, self.last_state)
             self.unacknowledge_problem()
             # action in return can be notification or other checks (dependencies)
             if (self.state_type == 'SOFT') and self.last_state != 'PENDING':
@@ -1249,8 +1236,6 @@ class SchedulingItem(Item):
         # OK following a NON-OK.
         elif c.exit_status == 0 and self.last_state not in (OK_UP, 'PENDING'):
             self.unacknowledge_problem()
-            # print("Case 2 (OK following a NON-OK):)
-            #  code:%s last_state:%s" % (c.exit_status, self.last_state)
             if self.state_type == 'SOFT':
                 # OK following a NON-OK still in SOFT state
                 if not c.is_dependent():
@@ -1281,7 +1266,6 @@ class SchedulingItem(Item):
         # Volatile part
         # Only for service
         elif c.exit_status != 0 and getattr(self, 'is_volatile', False):
-            # print("Case 3 (volatile only)")
             # There are no repeated attempts, so the first non-ok results
             # in a hard state
             self.attempt = 1
@@ -1302,8 +1286,6 @@ class SchedulingItem(Item):
 
         # NON-OK follows OK. Everything was fine, but now trouble is ahead
         elif c.exit_status != 0 and self.last_state in (OK_UP, 'PENDING'):
-            # print("Case 4: NON-OK follows OK: code:%s last_state:%s" %)
-            #  (c.exit_status, self.last_state)
             # This is the first NON-OK result, even if it is the first of all (PENDING)
             self.attempt = 1
             if self.is_max_attempts():
@@ -1332,8 +1314,6 @@ class SchedulingItem(Item):
         # check at self.max_check_attempts
         # when we go in hard, we send notification
         elif c.exit_status != 0 and self.last_state != OK_UP:
-            # print("Case 5 (no OK in a no OK): code:%s last_state:%s state_type:%s" %)
-            # (c.exit_status, self.last_state,self.state_type)
             if self.state_type == 'SOFT':
                 if not c.is_dependent():
                     self.add_attempt()
@@ -1367,7 +1347,6 @@ class SchedulingItem(Item):
                 # not restart notifications)
                 if self.state != self.last_state:
                     self.update_hard_unknown_phase_state()
-                    # print(self.last_state, self.last_state_type, self.state_type, self.state)
                     if not self.in_hard_unknown_reach_phase and not \
                             self.was_in_hard_unknown_reach_phase:
                         self.unacknowledge_problem_if_not_sticky()
@@ -2006,7 +1985,6 @@ class SchedulingItem(Item):
                          "checked (%s), do not launch the check !", self.host_name)
             return None
 
-        # def launch_check(self, t, ref_check=None, force=False):
         c = None
         cls = self.__class__
 
@@ -2058,7 +2036,6 @@ class SchedulingItem(Item):
                       dependency_check=True)
 
             self.actions.append(c)
-            # print("Creating new check with new id : %d, old id : %d" % (c.id, c_in_progress.id))
             return c.id
 
         if force or check_variant != self.default_check_variant or \
@@ -2175,7 +2152,6 @@ class SchedulingItem(Item):
 
         # If it's bp_rule, we got a rule :)
         if base_cmd == 'bp_rule':
-            # print("Got rule", elts, cmd)
             self.got_business_rule = True
             rule = ''
             if len(elts) >= 2:
@@ -2194,7 +2170,6 @@ class SchedulingItem(Item):
 
                 fact = DependencyNodeFactory(self)
                 node = fact.eval_cor_pattern(rule, hosts, services, running)
-                # print("got node", node)
                 self.processed_business_rule = rule
                 self.business_rule = node
 
@@ -2290,7 +2265,6 @@ class SchedulingItem(Item):
     # We ask us to manage our own internal check,
     # like a business based one
     def manage_internal_check(self, hosts, services, c):
-        # print("DBG, ask me to manage a check!")
         if c.command.startswith('bp_'):
             try:
                 # Re evaluate the business rule to take into account macro
@@ -2318,18 +2292,15 @@ class SchedulingItem(Item):
         c.long_output = c.output
         c.check_time = time.time()
         c.exit_status = state
-        # print("DBG, setting state", state)
 
 
     # If I'm a business rule service/host, I register myself to the
     # elements I will depend on, so They will have ME as an impact
     def create_business_rules_dependencies(self):
         if self.got_business_rule:
-            # print("DBG: ask me to register me in my dependencies", self.get_name())
             elts = self.business_rule.list_all_elements()
             # I will register myself in this
             for e in elts:
-                # print("I register to the element", e.get_name())
                 # all states, every timeperiod, and inherit parents
                 e.add_business_rule_act_dependency(self, ['d', 'u', 's', 'f', 'c', 'w'], None, True)
                 # Enforces child hosts/services notification options if told to
@@ -2345,7 +2316,7 @@ class SchedulingItem(Item):
         for t in self.triggers:
             try:
                 t.eval(self)
-            except Exception as exp:
+            except Exception:
                 logger.error(
                     "We got an exception from a trigger on %s for %s",
                     self.get_full_name(), traceback.format_exc()

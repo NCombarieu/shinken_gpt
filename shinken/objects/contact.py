@@ -265,10 +265,6 @@ class Contacts(Items):
     inner_class = Contact
 
     def linkify(self, timeperiods, commands, notificationways):
-        # self.linkify_with_timeperiods(timeperiods, 'service_notification_period')
-        # self.linkify_with_timeperiods(timeperiods, 'host_notification_period')
-        # self.linkify_command_list_with_commands(commands, 'service_notification_commands')
-        # self.linkify_command_list_with_commands(commands, 'host_notification_commands')
         self.linkify_with_notificationways(notificationways)
 
     # We've got a notificationways property with , separated contacts names
@@ -327,7 +323,6 @@ class Contacts(Items):
                     setattr(c, p, c.properties[p].default)
 
             if need_notificationway:
-                # print "Create notif way with", params
                 cname = getattr(c, 'contact_name', getattr(c, 'alias', ''))
                 nw_name = cname + '_inner_notificationway'
                 notificationways.new_inner_member(nw_name, params)

@@ -9,12 +9,11 @@
 from shinken.cli_compat import optparse
 import os
 import subprocess
-import sys
 import tempfile
 from xml.etree.ElementTree import ElementTree, ParseError
 
 VERSION = '0.1.1'
-DEFAULT_CMD = ['sudo', 'nmap'] if os.name != 'nt' else ['nmap']
+DEFAULT_CMD = ['sudo', 'nmap']
 
 parser = optparse.OptionParser(
     '%prog [options] -t nmap scanning targets', version='%prog ' + VERSION
@@ -72,14 +71,6 @@ class DetectedHost:
 
     def get_name(self):
         return self.host_name or self.ip or None
-
-    def is_vmware_esx(self):
-        if self.mac_vendor.lower() != 'vmware':
-            return False
-        return all(port in self.open_ports for port in [22, 80, 443, 902, 903, 5989])
-
-    def is_vmware_vm(self):
-        return not self.is_vmware_esx() and self.mac_vendor.lower() == 'vmware'
 
     def add_os_possibility(self, os_name, osgen, accuracy, os_type, vendor):
         try:

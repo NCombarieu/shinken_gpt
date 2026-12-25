@@ -46,10 +46,6 @@ class Realm(Itemgroup):
         'higher_realms': ListProp(default=[], split_on_coma=True),
         'default':       BoolProp(default=False),
         'broker_complete_links':       BoolProp(default=False),
-        # 'alias': {'required':  True, 'fill_brok': ['full_status']},
-        # 'notes': {'required': False, 'default':'', 'fill_brok': ['full_status']},
-        # 'notes_url': {'required': False, 'default':'', 'fill_brok': ['full_status']},
-        # 'action_url': {'required': False, 'default':'', 'fill_brok': ['full_status']},
     })
 
     running_properties = Item.running_properties.copy()
@@ -127,16 +123,6 @@ class Realm(Itemgroup):
             for receiver in realm.receivers:
                 if not receiver.spare and receiver.manage_sub_realms:
                     self.nb_receivers += 1
-
-    # Return the list of satellites of a certain type
-    # like reactionner -> self.reactionners
-    def get_satellties_by_type(self, type):
-        if hasattr(self, type + 's'):
-            return getattr(self, type + 's')
-        else:
-            logger.debug("[realm] do not have this kind of satellites: %s", type)
-            return []
-
 
     def fill_potential_satellites_by_type(self, sat_type):
         setattr(self, 'potential_%s' % sat_type, [])
@@ -270,7 +256,6 @@ class Realm(Itemgroup):
             c = r.give_satellite_cfg()
             cfg['reactionners'][r.id] = c
 
-        # print "***** Preparing a satellites conf for a scheduler", cfg
         return cfg
 
 

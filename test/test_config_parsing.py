@@ -61,7 +61,7 @@ class TestFilesOrder(ConfFromText):
             raw = conf.read_config_buf(conf.read_config([main]))
             conf.create_objects(raw)
             conf.load_triggers()
-            conf.load_packs()
+            conf.packs.load_file(root)  # the daemons never do it, but a module can
         return conf
 
     def test_last_definition_does_not_depend_on_the_filesystem(self):

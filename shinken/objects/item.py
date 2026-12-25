@@ -30,7 +30,7 @@ import time
 import itertools
 from copy import copy
 
-from shinken.util import safe_print, PY3, basestring
+from shinken.util import safe_print, basestring
 from shinken.commandcall import CommandCall
 from shinken.property import (StringProp, ListProp, BoolProp,
                               IntegerProp, ToGuessProp, PythonizeError)
@@ -53,7 +53,6 @@ class Item(object):
         'use':                      ListProp(default=None, split_on_coma=True),
         'name':                     StringProp(default=''),
         'definition_order':         IntegerProp(default=100),
-        # TODO: find why we can't uncomment this line below.
         'register':                 BoolProp(default=True),
     }
 
@@ -406,19 +405,19 @@ Like temporary attributes such as "imported_from", etc.. """
                         value = self.customs[prop]
                     if self.has_plus(prop):
                         value.insert(0, self.get_plus_and_delete(prop))
-                        # value = self.get_plus_and_delete(prop) + ',' + value
                     self.customs[prop] = value
         for prop in self.customs:
             value = self.customs[prop]
             if self.has_plus(prop):
                 value.insert(0, self.get_plus_and_delete(prop))
                 self.customs[prop] = value
-        # We can get custom properties in plus, we need to get all
-        # entires and put
-        # them into customs
-        cust_in_plus = self.get_all_plus_and_delete()
-        for prop in cust_in_plus:
-            self.customs[prop] = cust_in_plus[prop]
+        # Without a _, it is a directive that no inheritance read, because this class does not
+        # know it: not a custom variable, but an attribute as if it had no +
+        for (prop, value) in self.get_all_plus_and_delete().items():
+            if prop.startswith('_'):
+                self.customs[prop] = value
+            elif not hasattr(self, prop):
+                setattr(self, prop, value)
         return self.customs
 
 
@@ -432,8 +431,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
     def get_all_plus_and_delete(self):
         res = {}
-        props = self.plus.keys()  # we delete entries, so no for ... in ...
-        for prop in props:
+        for prop in list(self.plus):  # a copy: we delete entries
             res[prop] = self.get_plus_and_delete(prop)
         return res
 
@@ -478,22 +476,10 @@ Like temporary attributes such as "imported_from", etc.. """
                 value = getattr(self, old_name)
                 setattr(self, new_name, value)
                 delattr(self, old_name)
-
-
-    # The arbiter is asking us our raw value before all explode or linking
-    def get_raw_import_values(self):
-        r = {}
-        properties = self.__class__.properties.keys()
-        # Register is not by default in the properties
-        if 'register' not in properties:
-            properties.append('register')
-
-        for prop in properties:
-            if hasattr(self, prop):
-                v = getattr(self, prop)
-                # print prop, ":", v
-                r[prop] = v
-        return r
+            # The constructor puts a value with a + aside. The main configuration has none
+            elif (old_name in getattr(self, 'plus', ()) and new_name not in self.plus and
+                    not hasattr(self, new_name)):
+                self.plus[new_name] = self.get_plus_and_delete(old_name)
 
 
     def add_downtime(self, downtime):
@@ -736,7 +722,6 @@ Like temporary attributes such as "imported_from", etc.. """
     def linkify_with_triggers(self, triggers):
         # Get our trigger string and trigger names in the same list
         self.triggers.extend([self.trigger_name])
-        # print "I am linking my triggers", self.get_full_name(), self.triggers
         new_triggers = []
         for tname in self.triggers:
             if tname == '':
@@ -950,7 +935,6 @@ class Items(object):
             self.items.pop(item.id)
         except KeyError:
             safe_print("ERROR: Internal Issue, this case should not happen %s " % item)
-            pass
 
 
     def index_item(self, item):
@@ -1065,11 +1049,6 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.old_properties_names_to_new()
-
-
-    def pythonize(self):
-        for id in self.items:
-            self.items[id].pythonize()
 
 
     def find_tpl_by_name(self, name):
@@ -1190,19 +1169,6 @@ class Items(object):
     def is_correct(self):
         # we are ok at the beginning. Hope we still ok at the end...
         r = True
-        # Some class do not have twins, because they do not have names
-        # like servicedependencies
-        twins = getattr(self, 'twins', None)
-        if twins is not None:
-            # Ok, look at no twins (it's bad!)
-            for id in twins:
-                i = self.items[id]
-                logger.warning("[items] %s.%s is duplicated from %s",
-                               i.__class__.my_type,
-                               i.get_name(),
-                               getattr(i, 'imported_from', "unknown source"))
-
-
         # Then look if we have some errors in the conf
         # Juts print warnings, but raise errors
         for err in self.configuration_warnings:
@@ -1524,11 +1490,9 @@ class Items(object):
     # expression. The ones of a template are for us, as nobody looks at it later.
     def evaluate_hostgroup_expression(self, item, expr, hosts, hostgroups,
                                       look_in='hostgroups'):
-        # print "\n"*10, "looking for expression", expr
         # Maybe exp is a list, like numerous hostgroups entries in a service, link them
         if isinstance(expr, list):
             expr = '|'.join(expr)
-        # print "\n"*10, "looking for expression", expr
         if look_in == 'hostgroups':
             f = ComplexExpressionFactory(look_in, hostgroups, hosts)
         else:  # templates

@@ -44,7 +44,6 @@ class LiveStatusWaitQuery(LiveStatusQuery):
         self.response = LiveStatusResponse()
         self.wait_start = time.monotonic()
         self.wait_timeout = 0
-        self.wait_trigger = 'all'
         # Calls which give the WaitCondition headers to the log store. They are
         # done again each time the condition is checked, see get_live_data_log()
         self.log_filters = []
@@ -79,10 +78,8 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     else:
                         host_name, service_description = item.split(' ', 1)
                     self.filtercolumns.append('host_name')
-                    self.prefiltercolumns.append('host_name')
                     self.filter_stack.put(self.make_filter('=', 'host_name', host_name))
                     self.filtercolumns.append('description')
-                    self.prefiltercolumns.append('description')
                     self.filter_stack.put(self.make_filter('=', 'description', service_description))
                     # A WaitQuery works like an ordinary Query. But if
                     # we already know which object we're watching for
@@ -94,21 +91,18 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 elif self.table == 'hosts':
                     attribute = self.strip_table_from_column('name')
                     self.filtercolumns.append('name')
-                    self.prefiltercolumns.append('name')
                     self.filter_stack.put(self.make_filter('=', 'name', item))
                     metafilter += "Filter: host_name = %s\n" % (item,)
                 else:
                     attribute = self.strip_table_from_column('name')
                     self.filtercolumns.append('name')
-                    self.prefiltercolumns.append('name')
                     self.filter_stack.put(self.make_filter('=', 'name', item))
                     # For the other tables this works like an ordinary query.
                     # In the future there might be more lookup-tables
             elif keyword == 'WaitTrigger':
-                _, self.wait_trigger = self.split_option(line)
-                if self.wait_trigger not in ('check', 'state', 'log',
-                                             'downtime', 'comment', 'command'):
-                    self.wait_trigger = 'all'
+                # Accepted, but not used: the condition is checked again whatever happens,
+                # as with the trigger "all"
+                self.split_option(line)
             elif keyword == 'WaitCondition':
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
@@ -125,7 +119,6 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                     # Put a function on top of the filter_stack which implements
                     # the desired operation
                     self.filtercolumns.append(attribute)
-                    self.prefiltercolumns.append(attribute)
                     self.filter_stack.put(self.make_filter(operator, attribute, reference))
                     if self.table == 'log':
                         self.log_filters.append(('add_filter', (operator, attribute, reference)))
@@ -157,10 +150,8 @@ class LiveStatusWaitQuery(LiveStatusQuery):
                 # This line is not valid or not implemented
                 logger.warning("[Livestatus Wait Query] Received a line of input "
                                "which i can't handle: '%s'", line)
-                pass
         # Make columns unique
         self.filtercolumns = list(set(self.filtercolumns))
-        self.prefiltercolumns = list(set(self.prefiltercolumns))
 
         # Make one big filter where the single filters are anded
         self.filter_stack.and_elements(self.filter_stack.qsize())
@@ -186,7 +177,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
             else:
                 # If the pnpgraph_present column is involved, then check
                 # with each request if the pnp perfdata path exists
-                if ('pnpgraph_present' in self.columns + self.filtercolumns + self.prefiltercolumns
+                if ('pnpgraph_present' in self.columns + self.filtercolumns
                         and self.pnp_path and os.access(self.pnp_path, os.R_OK)):
                     self.pnp_path_readable = True
                 else:
@@ -209,18 +200,6 @@ class LiveStatusWaitQuery(LiveStatusQuery):
         applies the filter functions first. The remaining objects are
         converted to simple dicts which have only the keys that were
         requested through Column: attributes. """
-        # We will use prefiltercolumns here for some serious speedup.
-        # For example, if nagvis wants Filter: host_groups >= hgxy
-        # we don't have to use the while list of hostgroups in
-        # the innermost loop
-        # Filter: host_groups >= linux-servers
-        # host_groups is a service attribute
-        # We can get all services of all hosts of all hostgroups and filter at the end
-        # But it would save a lot of time to already filter the hostgroups.
-        # This means host_groups must be hard-coded.
-        # Also host_name, but then we must filter the second step.
-        # And a mixture host_groups/host_name with FilterAnd/Or? Must have several filter functions
-
         handler = self.objects_get_handlers.get(self.table, None)
         if not handler:
             logger.warning("[Livestatus Wait Query] Got unhandled table: %s", self.table)
@@ -235,7 +214,7 @@ class LiveStatusWaitQuery(LiveStatusQuery):
         # put back the big filter function
         self.filter_stack.put_stack(filter_func)
         without_filter = len(self.filtercolumns) == 0
-        return LiveStatusConstraints(filter_func, without_filter, self.authuser)
+        return LiveStatusConstraints(filter_func, without_filter)
 
     def get_live_data_log(self, cs):
         """Return the first log line which fulfils the condition, if any.

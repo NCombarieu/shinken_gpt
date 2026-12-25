@@ -74,7 +74,6 @@ class LiveStatusCommandQuery(LiveStatusQuery):
                 # This line is not valid or not implemented
                 logger.warning("[Livestatus Broker Command Query] Received a line of input "
                                "which i can't handle: '%s'" % line)
-                pass
 
     def launch_query(self):
         """ Prepare the request object's filter stacks """
@@ -86,10 +85,6 @@ class LiveStatusCommandQuery(LiveStatusQuery):
             logger.info("[Livestatus] Command from %s (AuthUser: %s): %s", self.client,
                         self.declared_user or 'none', describe_command(self.extcmd))
             # External command are send back to broker
-            # TODO: check and clean this:
-            # Somehow this line seems to prevent us from sending external
-            # commands from THruk with accents:
-            # self.extcmd = self.extcmd.decode('utf8', 'replace')
             e = ExternalCommand(self.extcmd)
             self.return_queue.put(e)
         return []
