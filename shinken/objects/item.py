@@ -413,12 +413,13 @@ Like temporary attributes such as "imported_from", etc.. """
             if self.has_plus(prop):
                 value.insert(0, self.get_plus_and_delete(prop))
                 self.customs[prop] = value
-        # We can get custom properties in plus, we need to get all
-        # entires and put
-        # them into customs
-        cust_in_plus = self.get_all_plus_and_delete()
-        for prop in cust_in_plus:
-            self.customs[prop] = cust_in_plus[prop]
+        # Without a _, it is a directive that no inheritance read, because this class does not
+        # know it: not a custom variable, but an attribute as if it had no +
+        for (prop, value) in self.get_all_plus_and_delete().items():
+            if prop.startswith('_'):
+                self.customs[prop] = value
+            elif not hasattr(self, prop):
+                setattr(self, prop, value)
         return self.customs
 
 
@@ -432,8 +433,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
     def get_all_plus_and_delete(self):
         res = {}
-        props = self.plus.keys()  # we delete entries, so no for ... in ...
-        for prop in props:
+        for prop in list(self.plus):  # a copy: we delete entries
             res[prop] = self.get_plus_and_delete(prop)
         return res
 
@@ -478,6 +478,10 @@ Like temporary attributes such as "imported_from", etc.. """
                 value = getattr(self, old_name)
                 setattr(self, new_name, value)
                 delattr(self, old_name)
+            # The constructor puts a value with a + aside. The main configuration has none
+            elif (old_name in getattr(self, 'plus', ()) and new_name not in self.plus and
+                    not hasattr(self, new_name)):
+                self.plus[new_name] = self.get_plus_and_delete(old_name)
 
 
     # The arbiter is asking us our raw value before all explode or linking
