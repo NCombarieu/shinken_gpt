@@ -1442,20 +1442,22 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             2: "N",
         }
         if self.got_business_rule:
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return "D" if self.is_business_rule_down() else "U"
         else:
             return mapping.get(self.state_id, "n/a")
 
     def get_status(self):
         if self.got_business_rule:
-            mapping = {
-                0: "UP",
-                1: "DOWN",
-                2: "UNREACHABLE",
-            }
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return "DOWN" if self.is_business_rule_down() else "UP"
         else:
             return self.state
+
+    def is_business_rule_down(self):
+        """Read the state of our rule like the result of a check: see consume_result."""
+        state = self.business_rule.get_state()
+        if state == 1:
+            return bool(self.__class__.use_aggressive_host_checking)
+        return state != 0
 
     def get_downtime(self):
         return str(self.scheduled_downtime_depth)
