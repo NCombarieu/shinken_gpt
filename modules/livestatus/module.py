@@ -206,9 +206,6 @@ class LiveStatus_broker(BaseModule, Daemon):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        # We can be in a scheduler. If so, we keep a link to it to speed up regenerator phase
-        self.scheduler = None
-        self.plugins = []
         self.host = getattr(modconf, 'host', '127.0.0.1')
         if self.host == '*':
             self.host = '0.0.0.0'
@@ -477,14 +474,7 @@ class LiveStatus_broker(BaseModule, Daemon):
             self.setup_logstore()
         self.open_logstore()
 
-        self.load_plugins()
         self.main_thread_run()
-
-    # Here we will load all plugins (pages) under the webui/plugins
-    # directory. Each one can have a page, views and htdocs dir that we must
-    # route correctly
-    def load_plugins(self):
-        pass
 
     def manage_brok(self, brok):
         """We use this method mostly for the unit tests"""

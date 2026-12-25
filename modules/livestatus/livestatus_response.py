@@ -30,17 +30,17 @@ import csv
 from io import StringIO
 
 try:
-    from ujson import dumps, loads
+    from ujson import dumps
 except ImportError:
     try:
-        from simplejson import dumps, loads, JSONEncoder
+        from simplejson import dumps, JSONEncoder
         # ujson's dumps() cannot handle a separator parameter, which is
         # needed to avoid unnecessary spaces in the json output
         # That's why simplejson and json manipulate the encoder class
         JSONEncoder.item_separator = ','
         JSONEncoder.key_separator = ':'
     except ImportError:
-        from json import dumps, loads, JSONEncoder
+        from json import dumps, JSONEncoder
         JSONEncoder.item_separator = ','
         JSONEncoder.key_separator = ':'
 
@@ -96,15 +96,6 @@ generator value at its index in this list.
             else:
                 tot += len(encode_part(value))
         return tot
-
-    def clean(self):
-        idx = len(self) - 1
-        while idx >= 0:
-            v = self[idx]
-            if isinstance(v, LiveStatusListResponse):
-                v.clean()
-            idx -= 1
-        del self[:]
 
 
 class LiveStatusResponse:
@@ -173,9 +164,6 @@ class LiveStatusResponse:
         else:
             try:
                 return str(value)
-            except UnicodeEncodeError as err:
-                logger.warning('UnicodeEncodeError on str() of: %r : %s' % (value, err))
-                return value.encode('utf-8', 'replace')
             except Exception as err:
                 logger.warning('Unexpected error on str() of: %r : %s' % (value, err))
                 return ''
@@ -321,9 +309,6 @@ class LiveStatusResponse:
                     else:
                         try:
                             l.append(str(value))
-                        except UnicodeEncodeError as err:
-                            logger.warning('UnicodeEncodeError on str() of: %r : %s' % (value, err))
-                            l.append(value.encode("utf-8", "replace"))
                         except Exception as err:
                             logger.warning('Unexpected error on str() of: %r : %s' % (value, err))
                             l.append("")
@@ -337,10 +322,6 @@ class LiveStatusResponse:
                         showheader = True
                     else:
                         showheader = True
-                        if len(columns) == 0:
-                            # Show all available columns
-                            #columns = sorted(object.keys())
-                            pass
             elif self.columnheaders == 'on':
                 showheader = True
 

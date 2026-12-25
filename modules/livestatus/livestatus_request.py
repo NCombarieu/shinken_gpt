@@ -38,7 +38,6 @@ class LiveStatusRequest:
 
     def __init__(self, data, datamgr, query_cache, db, pnp_path, return_queue, counters,
                  allow_commands=True, client='unknown'):
-        self.data = data
         self.allow_commands = allow_commands
         self.client = client  # name of the client, for the logs
         # Runtime data form the global LiveStatus object
