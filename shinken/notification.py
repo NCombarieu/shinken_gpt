@@ -202,13 +202,6 @@ class Notification(Action, metaclass=AutoSlots):
         return self.t_to_go is not None and t >= self.t_to_go
 
 
-    def is_administrative(self):
-        if self.type in ('PROBLEM', 'RECOVERY'):
-            return False
-        else:
-            return True
-
-
     def __str__(self):
         return "Notification %d status:%s command:%s ref:%s t_to_go:%s" % \
                (self.id, self.status, self.command, getattr(self, 'ref', 'unknown'),

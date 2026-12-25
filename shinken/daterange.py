@@ -114,12 +114,6 @@ class Timerange(object):
     def get_end_sec_from_morning(self):
         return self.hend * 3600 + self.mend * 60
 
-    def get_first_sec_out_from_morning(self):
-        # If start at 0:0, the min out is the end
-        if self.hstart == 0 and self.mstart == 0:
-            return self.hend * 3600 + self.mend * 60
-        return 0
-
     def is_time_valid(self, t):
         sec_from_morning = get_sec_from_morning(t)
         return (self.is_valid and
@@ -159,7 +153,6 @@ class Daterange(object):
         'june': 6, 'july': 7, 'august': 8, 'september': 9,
         'october': 10, 'november': 11, 'december': 12
     }
-    rev_weekdays = dict((v, k) for k, v in weekdays.items())
     rev_months = dict((v, k) for k, v in months.items())
 
     # One day out of N from the start of the range: "day 1 - 15 / 5" is the 1st, 6th and 11th
@@ -204,10 +197,6 @@ class Daterange(object):
     def get_weekday_id(cls, weekday):
         return Daterange.weekdays[weekday]
 
-    @classmethod
-    def get_weekday_by_id(cls, weekday_id):
-        return Daterange.rev_weekdays[weekday_id]
-
     def get_days(self, now):
         """First and last day of the range, as (year, month, day) couples.
 
@@ -240,12 +229,6 @@ class Daterange(object):
         mins = []
         for tr in self.timeranges:
             mins.append(tr.get_sec_from_morning())
-        return min(mins)
-
-    def get_min_sec_out_from_morning(self):
-        mins = []
-        for tr in self.timeranges:
-            mins.append(tr.get_first_sec_out_from_morning())
         return min(mins)
 
     def get_min_from_t(self, t):

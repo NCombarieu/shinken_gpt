@@ -38,19 +38,10 @@ from logging.handlers import TimedRotatingFileHandler
 
 from .brok import Brok
 
-try:
-    from shinken.misc.termcolor import cprint, colored
-except (SyntaxError, ImportError) as exp:
-    # Outch can't import a cprint, do a simple print
-    def cprint(s, color='', end=''):
-        print(s)
-
-    def colored(text, color=None, on_color=None, attrs=None):
-        return text
+# cprint is not used here: the tests of the modules import it from this file
+from shinken.misc.termcolor import cprint, colored  # noqa: F401
 
 
-# obj = None
-# name = None
 human_timestamp_log = False
 
 _brokhandler_ = None

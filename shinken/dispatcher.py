@@ -84,8 +84,6 @@ class Dispatcher:
                 sat_name = getattr(satellite, key)
                 satellite.set_arbiter_satellitemap(arbiter.satellitemap.get(sat_name, {}))
 
-        self.dispatch_queue = {'schedulers': [], 'reactionners': [],
-                               'brokers': [], 'pollers': [], 'receivers': []}
         self.elements = []  # all elements, sched and satellites
         self.satellites = []  # only satellites not schedulers
 
