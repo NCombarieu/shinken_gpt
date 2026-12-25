@@ -101,7 +101,7 @@ une configuration de cette taille.
    | 3, avec de vrais daemons | 10 | 2 graves | 0 |
    | 4, avec de vrais daemons | 5 | 2 graves | 3 : 1 grave, 2 moyennes |
    | Contrôles des corrections suivantes | 32 | 2 graves | 13 : les 2 graves, 11 moyennes ou mineures |
-   | Contrôles des rafales de résultats et de commandes | 17 | 3 graves | 9 : les 3 graves, 6 moyennes ou mineures |
+   | Contrôles des rafales, puis des toutes dernières corrections | 32 | 3 graves | 14 : les 3 graves, 11 moyennes ou mineures |
 
    **Plusieurs tours ont trouvé des défauts que les corrections avaient ajoutés.** La
    régression critique : quand une machine sur deux tombait, l'autre n'exécutait plus
@@ -119,6 +119,12 @@ une configuration de cette taille.
    l'ancienne : 1 250 suites d'événements au hasard, avec un reactionner qui s'absente. Aucun
    retour à la normale n'est parti seul. Le seul défaut trouvé est corrigé : un contact
    prévenu par deux reactionners pouvait rester sur « CRITICAL » d'un côté.
+
+   Cette dernière correction a elle-même demandé deux reprises : l'alerte d'un contact retiré
+   de la configuration se perdait, puis partait parfois deux fois. La règle finale est la plus
+   simple, celle d'avant ce travail : le message déjà prêt part. Elle a été comparée à
+   l'ancienne version sur 2 050 suites d'événements au hasard, environ 15 450 messages, avec
+   des contacts qui partent, reviennent ou changent de nom : aucun message ne manque.
 5. **Essais sur du vrai**, chacun contrôlé par un autre relecteur que son auteur : un vrai
    Thruk et un vrai NagVis, le Python de Debian 12, une machine AlmaLinux 10 avec SELinux
    actif, les quadlets sous un vrai systemd, deux machines avec TLS et NFS, et la charge.
@@ -242,7 +248,10 @@ contact était comparée à l'heure du dernier check, et non à celle de l'envoi
 **Reste.** `inherits_parent` d'une dépendance ne vaut que pour les checks, pas pour les
 notifications. Un problème notifié à un seul contact est considéré comme notifié : un
 autre contact, absent à ce moment, n'a que le rappel suivant. Un problème fini avant l'envoi
-de son message reste dans l'historique comme notifié, mais rien n'est envoyé.
+de son message reste dans l'historique comme notifié, mais rien n'est envoyé. Un contact
+retiré de la configuration reçoit encore le message qui l'attendait ; son remplaçant n'a que
+le rappel suivant. Avec deux modules de rétention à la fois, un scheduler qui reprend les
+hôtes de deux autres peut envoyer deux fois un message qui attendait.
 
 ## Planification et commandes externes
 
@@ -296,6 +305,8 @@ réglage d'hôte changé dans la configuration était écrasé par la rétention
 
 - Une commande externe peut être exécutée deux fois si le scheduler meurt juste
   après l'avoir exécutée, avant de répondre.
+- Un arrêt de l'arbiter pendant qu'il envoie plus de 35 000 commandes d'un coup peut perdre
+  celles qui suivent. Leur nombre est dans son journal.
 - Un event handler que le reactionner n'a pas encore pris est perdu au rechargement ou au
   redémarrage du scheduler.
 - Le résultat d'un check en cours au moment d'un rechargement est perdu ; le suivant vient
