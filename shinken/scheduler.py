@@ -1259,19 +1259,22 @@ class Scheduler(object):
         :param dict data: retention data as built by :meth:`get_retention_data`
         """
         objects = []
+        untold = []
         ret_hosts = data.get('hosts', {})
         for ret_h_name in ret_hosts:
             h = self.hosts.find_by_name(ret_h_name)
             if h is not None:
-                self.restore_object_retention_data(h, ret_hosts[ret_h_name])
+                if self.restore_object_retention_data(h, ret_hosts[ret_h_name]):
+                    untold.append(h)
                 objects.append(h)
 
         ret_services = data.get('services', {})
         for (ret_s_h_name, ret_s_desc) in ret_services:
             s = self.services.find_srv_by_name_and_hostname(ret_s_h_name, ret_s_desc)
             if s is not None:
-                self.restore_object_retention_data(
-                    s, ret_services[(ret_s_h_name, ret_s_desc)])
+                if self.restore_object_retention_data(
+                        s, ret_services[(ret_s_h_name, ret_s_desc)]):
+                    untold.append(s)
                 objects.append(s)
 
         # The files of the older versions do not have them
@@ -1292,6 +1295,13 @@ class Scheduler(object):
         for o in objects:
             o.reprocess_state()
 
+        # Somebody else may have the place of the contact who left, and with
+        # notification_interval 0 no other message would come. Now, or a message restored later
+        # could have the same number
+        for o in untold:
+            o.current_notification_number = 0
+            o.create_notifications('PROBLEM')
+
     def restore_object_retention_data(self, o, data):
         """Restore the retention data of a single host or service.
 
@@ -1304,6 +1314,8 @@ class Scheduler(object):
 
         :param o: the host or service to restore
         :param dict data: the retention data of this object
+        :return: True if nobody will be told of its problem: only a contact who left the
+            configuration was about to be
         """
         self.restore_retention_properties(o, self.relink_modified_properties(o, data))
         # The comments below make broks with the whole state: a broker gets them before the
@@ -1312,12 +1324,14 @@ class Scheduler(object):
         o.forget_checks_too_far()
 
         # Re-link the objects loaded from the previous run
+        lost_problem = False
         for a in list(o.notifications_in_progress.values()):
             a.ref = o
             if a.contact:
                 a.contact = self.contacts.find_by_name(a.contact.get_name())
                 if a.contact is None:
                     # He is not in the configuration any more
+                    lost_problem = lost_problem or (a.type, a.status) == ('PROBLEM', 'scheduled')
                     del o.notifications_in_progress[a.id]
                     continue
             if self.is_id_of_another(self.actions, a):
@@ -1367,6 +1381,8 @@ class Scheduler(object):
                 if c:
                     new_notified_contacts.add(c)
             o.notified_contacts = new_notified_contacts
+        return lost_problem and not o.notified_contacts and not any(
+            a.type == 'PROBLEM' for a in o.notifications_in_progress.values())
 
 
     # Some hosts come from another scheduler, with its numbers. It can have the same ones as this
