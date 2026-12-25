@@ -44,11 +44,10 @@ from shinken.comment import Comment
 from shinken.objects.schedulerlink import SchedulerLink
 from shinken.objects.reactionnerlink import ReactionnerLink
 from shinken.objects.brokerlink import BrokerLink
-from shinken.objects.receiverlink import ReceiverLink
 from shinken.objects.pollerlink import PollerLink
 
 from shinken.log import logger
-from .log_line import LOGCLASS_INFO, LOGCLASS_ALERT, LOGCLASS_PROGRAM, LOGCLASS_NOTIFICATION, LOGCLASS_PASSIVECHECK, LOGCLASS_COMMAND, LOGCLASS_STATE, LOGCLASS_INVALID, LOGCLASS_ALL, LOGOBJECT_INFO, LOGOBJECT_HOST, LOGOBJECT_SERVICE, LOGOBJECT_CONTACT, Logline, LoglineWrongFormat
+from .log_line import Logline
 from shinken.misc.common import DICT_MODATTR
 from functools import reduce
 
@@ -89,12 +88,10 @@ def join_with_separators(request, *args):
         return args
     else:
         return None
-    pass
 
 
 def worst_host_state(state_1, state_2):
     """Return the worst of two host states."""
-    #lambda x: reduce(lambda g, c: c if g == 0 else (c if c == 1 else g), (y.state_id for y in x), 0),
     if state_2 == 0:
         return state_1
     if state_1 == 1:
@@ -104,7 +101,6 @@ def worst_host_state(state_1, state_2):
 
 def worst_service_state(state_1, state_2):
     """Return the worst of two service states."""
-    #reduce(lambda g, c: c if g == 0 else (c if c == 2 else (c if (c == 3 and g != 2) else g)), (z.state_id for y in x for z in y.services if z.state_type_id == 1), 0),
     if state_2 == 0:
         return state_1
     if state_1 == 2:
@@ -192,7 +188,6 @@ def get_livestatus_full_name(item, req):
             return [item.host_name, item.service_description]
         else:
             return item.host_name
-        pass
 
 
 def get_interval_length(req):
@@ -754,7 +749,6 @@ livestatus_attribute_map = {
         'state': {
             'description': 'The current state of the host (0: up, 1: down, 2: unreachable)',
             'function': lambda item, req: item.state_id,
-            #'function': i_am_state,
             'datatype': int,
         },
         'state_type': {
@@ -1270,7 +1264,6 @@ livestatus_attribute_map = {
         },
         'host_state': {
             'description': 'The current state of the host (0: up, 1: down, 2: unreachable)',
-            ##'function': lambda item, req: item.host.lsm_state(req),
         },
         'host_state_type': {
             'description': 'Type of the current state (0: soft, 1: hard)',
@@ -4512,24 +4505,13 @@ def servicegroup_redirect_factory(attribute):
     return lambda item, req: getattr(item.servicegroup, attribute)(req)
 
 
-def catchall_factory(name, req):
-    def method(*args):
-        logger.info("[Livestatus Broker Mapping] Tried to handle unknown method %s" % name)
-        if args:
-            logger.info("[Livestatus Broker Mapping] It had arguments: %s" % str(args))
-    return method
-
-
-#print "FINISHING THE ATTRIBUTE MAPPING>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>"
 for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime', 'Comment', 'Hostgroup', 'Servicegroup', 'Contactgroup', 'SchedulerLink', 'PollerLink', 'ReactionnerLink', 'BrokerLink', 'Problem', 'Logline', 'Config', 'Column']:
     cls = [t[1] for t in list(table_class_map.values()) if t[0] == objtype][0]
-    setattr(cls, 'livestatus_attributes', [])
     for attribute in livestatus_attribute_map[objtype]:
         entry = livestatus_attribute_map[objtype][attribute]
         if 'function' in entry:
             setattr(cls, 'lsm_'+attribute, entry['function'])
             if 'datatype' in entry:
-                #getattr(cls, 'lsm_'+attribute).im_func.datatype = entry['datatype']
                 getattr(cls, 'lsm_'+attribute).datatype = entry['datatype']
             elif attribute.startswith('num_'):
                 # With this, we don't need to explicitly set int datatype for attributes like num_services_hard_state_ok
@@ -4562,11 +4544,6 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
         elif objtype == 'Logline' and attribute.startswith('current_contact_'):
             setattr(cls, 'lsm_'+attribute, log_contact_redirect_factory('lsm_'+attribute.replace('current_contact_', '')))
             getattr(cls, 'lsm_'+attribute).datatype = getattr(Contact, 'lsm_'+attribute.replace('current_contact_', '')).datatype
-        else:
-            pass
-            # let the lambda return a default value
-            # setattr(cls, 'lsm_'+attribute, lambda item, req: 0)
-            # getattr(cls, 'lsm_'+attribute).im_func.datatype =?
         # _Every_ attribute _must_ have a description
         getattr(cls, 'lsm_'+attribute).description = entry['description']
     if objtype == 'Host':
@@ -4614,7 +4591,6 @@ for objtype in ['Host', 'Service', 'Contact', 'Command', 'Timeperiod', 'Downtime
     for attribute in sorted([x for x in livestatus_attribute_map[objtype]]):
         cls.lsm_columns.append(attribute)
 
-#print "FINISHED THE ATTRIBUTE MAPPING<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
 
 def string_to_number(string):
     """An int if possible: a float can be compared with an int column too"""
@@ -4624,7 +4600,7 @@ def string_to_number(string):
         return float(string)
 
 
-def find_filter_converter(table, attribute, reverse=False):
+def find_filter_converter(table, attribute):
     """Return a function which converts a string to the attribute's data type"""
 
     tableclass = table_class_map[table][1]
@@ -4648,8 +4624,3 @@ def find_filter_converter(table, attribute, reverse=False):
             return None
         else:
             return None
-
-
-def list_livestatus_attributes(table):
-    tableclass = table_class_map[table][0]
-    return sorted(livestatus_attribute_map[tableclass].keys())
