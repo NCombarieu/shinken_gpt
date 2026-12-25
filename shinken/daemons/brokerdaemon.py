@@ -313,7 +313,6 @@ class Broker(BaseSatellite):
 
     # Get a brok. Our role is to put it in the modules
     # DO NOT CHANGE data of b!!!
-    # REF: doc/broker-modules.png (4-5)
     def manage_brok(self, b):
         # Call all modules if they catch the call
         for mod in self.modules_manager.get_internal_instances():
@@ -399,7 +398,6 @@ class Broker(BaseSatellite):
 
 
     # We get new broks from schedulers
-    # REF: doc/broker-modules.png (2)
     def get_new_broks(self, type='scheduler'):
         # Get the good links tab for looping..
         links = self.get_links_from_type(type)
@@ -750,7 +748,6 @@ class Broker(BaseSatellite):
             self.external_module_broks = deque()
 
         # and for external queues
-        # REF: doc/broker-modules.png (3)
         # We put to external queues broks that was not already send
         t0 = time.time()
         # We are sending broks as a big list, more efficient than one by one
@@ -794,7 +791,6 @@ class Broker(BaseSatellite):
                 break
 
             # Ok, we can get the brok, and doing something with it
-            # REF: doc/broker-modules.png (4-5)
             # We un serialize the brok before consume it
             b.prepare()
             _t = time.time()
@@ -846,7 +842,6 @@ class Broker(BaseSatellite):
             self.setup_new_conf()
 
             # Do the modules part, we have our modules in self.modules
-            # REF: doc/broker-modules.png (1)
             self.hook_point('load_retention')
 
             # Now the main loop

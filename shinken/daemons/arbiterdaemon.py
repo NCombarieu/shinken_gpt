@@ -370,7 +370,6 @@ class Arbiter(Daemon):
 
     def load_config_file(self):
         logger.info("Loading configuration")
-        # REF: doc/shinken-conf-dispatching.png (1)
         buf = self.conf.read_config(self.config_files)
         raw_objects = self.conf.read_config_buf(buf)
 
@@ -519,7 +518,6 @@ class Arbiter(Daemon):
         self.conf.clean()
 
         # Even if the conf is not correct: the errors about the realms are found here
-        # REF: doc/shinken-conf-dispatching.png (2)
         logger.info("Cutting the hosts and services into parts")
         self.confs = self.conf.cut_into_parts()
 
@@ -972,7 +970,6 @@ class Arbiter(Daemon):
         # As in the loop below: the master may have spoken during these checks
         if self.must_run:
             self.dispatcher.check_dispatch()
-            # REF: doc/shinken-conf-dispatching.png (3)
             self.dispatcher.dispatch()
             self.dispatcher.push_host_names()
 
@@ -1019,7 +1016,6 @@ class Arbiter(Daemon):
                 self.must_run = False
                 break
 
-            # REF: doc/shinken-conf-dispatching.png (3)
             _t = time.time()
             self.dispatcher.dispatch()
             self.dispatcher.push_host_names()

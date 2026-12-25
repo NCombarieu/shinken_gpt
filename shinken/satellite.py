@@ -574,7 +574,6 @@ class Satellite(BaseSatellite):
 
 
     # Return the chk to scheduler and clean them
-    # REF: doc/shinken-action-queues.png (6)
     def do_manage_returns(self):
         # For all schedulers, we check for waitforhomerun
         # and we send back results
@@ -1000,7 +999,6 @@ class Satellite(BaseSatellite):
 
     # We get new actions from schedulers, we create a Message and we
     # put it in the s queue (from master to slave)
-    # REF: doc/shinken-action-queues.png (1)
     def do_get_new_actions(self):
         # Here are the differences between a
         # poller and a reactionner:
@@ -1050,7 +1048,6 @@ class Satellite(BaseSatellite):
                         continue
                     logger.debug("Ask actions to %d, got %d", sched_id, len(tmp))
                     # We 'tag' them with sched_id and put into queue for workers
-                    # REF: doc/shinken-action-queues.png (2)
                     self.add_actions(tmp, sched_id)
                     count += len(tmp)
                 else:  # no con? make the connection
@@ -1234,7 +1231,6 @@ class Satellite(BaseSatellite):
             self.get_new_actions()
 
             # We send all finished checks
-            # REF: doc/shinken-action-queues.png (6)
             self.manage_returns()
 
         # Get objects from our modules that are not worker based

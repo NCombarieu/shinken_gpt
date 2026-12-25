@@ -458,9 +458,6 @@ class Receiver(Satellite):
             # and start external modules too
             self.modules_manager.start_external_instances()
 
-            # Do the modules part, we have our modules in self.modules
-            # REF: doc/receiver-modules.png (1)
-
             # Now the main loop
             self.do_mainloop()
 

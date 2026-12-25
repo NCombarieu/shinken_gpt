@@ -194,7 +194,6 @@ class Dispatcher:
         for elt in self.elements:
             # Not alive needs new need_conf
             # and spare too if they do not have already a conf
-            # REF: doc/shinken-scheduler-lost.png (1)
             if not elt.alive or hasattr(elt, 'conf') and elt.conf is None:
                 elt.need_conf = True
 
@@ -594,7 +593,6 @@ class Dispatcher:
 
 
     # Manage the dispatch
-    # REF: doc/shinken-conf-dispatching.png (3)
     def dispatch(self):
         if not self.are_daemons_known():
             return
@@ -677,8 +675,6 @@ class Dispatcher:
                         conf.push_flavor = ((self.marks[conf.id] << self.MARK_POSITION)
                                             + random.randint(1, 1000000))
                         self.my_flavors.add(conf.push_flavor)
-                        # REF: doc/shinken-conf-dispatching.png (3)
-                        # REF: doc/shinken-scheduler-lost.png (2)
                         override_conf = sched.get_override_configuration()
                         satellites_for_sched = r.get_satellites_links_for_scheduler()
                         s_conf = r.serialized_confs[conf.id]
