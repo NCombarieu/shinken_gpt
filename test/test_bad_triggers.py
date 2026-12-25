@@ -56,6 +56,11 @@ class TestBadTriggers(ConfFromText):
         self.load_file(b"\xef\xbb\xbfself.output = 'x'\n")
         self.assert_correct()
 
+    def test_the_directory_of_the_triggers_is_a_known_parameter(self):
+        self.load_file(b"self.output = 'x'\n")
+        self.assert_correct()
+        self.assertNotIn('triggers_dir', self.logs())
+
     def test_inline_code(self):
         self.load("""define service{
     use                 gen-service

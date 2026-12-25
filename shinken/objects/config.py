@@ -877,7 +877,7 @@ class Config(Item):
                 elif key in self.running_properties:
                     logger.warning("using a the running property %s in a config file", key)
                     val = self.running_properties[key].pythonize(clean_params[key])
-                elif key.startswith('$') or key in ['cfg_file', 'cfg_dir']:
+                elif key.startswith('$') or key in ['cfg_file', 'cfg_dir', 'triggers_dir']:
                     # it's a macro or a useless now param, we don't touch this
                     val = value
                 else:

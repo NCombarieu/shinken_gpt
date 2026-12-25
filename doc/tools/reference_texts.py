@@ -606,9 +606,7 @@ FILE_DIRECTIVES = [
     ('resource_file', 'chemin', "Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un "
                                 "dossier chargé par `cfg_dir`, comme `resource.d`."),
     ('triggers_dir', 'chemin', "Dossier de fichiers `.trig`, sous-dossiers compris : voir "
-                               "`trigger_name` d'un [hôte](objet-host.md). Répétable. L'arbiter "
-                               "écrit l'avertissement « Guessing the property triggers_dir "
-                               "type », sans conséquence."),
+                               "`trigger_name` d'un [hôte](objet-host.md). Répétable."),
 ]
 
 CONFIG_DESCRIPTIONS = {

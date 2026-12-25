@@ -235,8 +235,6 @@ Les limites :
 - Une erreur pendant le calcul met l'objet qui lance le trigger en UNKNOWN
   (`Trigger error: …`) et s'écrit dans `schedulerd.log`. Un code invalide ou un
   `trigger_name` inconnu fait refuser la configuration.
-- `triggers_dir` donne toujours l'avertissement `Guessing the property triggers_dir type`,
-  sans conséquence.
 
 La directive `trigger` accepte le code sur une ligne, dans l'objet lui-même. Un fichier est
 plus lisible.

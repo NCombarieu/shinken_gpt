@@ -15,7 +15,7 @@ Ces directives ne sont suivies que dans le fichier donné à l'arbiter (`-c`), p
 | `cfg_dir` | chemin | Dossier dont tous les fichiers `.cfg` sont chargés, sous-dossiers compris, dans l'ordre alphabétique. Répétable : les dossiers sont lus dans l'ordre des lignes. Un sous-dossier illisible est ignoré, avec un avertissement. |
 | `cfg_file` | chemin | Fichier chargé. Répétable. |
 | `resource_file` | chemin | Comme `cfg_file`. Les macros `$NOM$` peuvent aussi être dans un dossier chargé par `cfg_dir`, comme `resource.d`. |
-| `triggers_dir` | chemin | Dossier de fichiers `.trig`, sous-dossiers compris : voir `trigger_name` d'un [hôte](objet-host.md). Répétable. L'arbiter écrit l'avertissement « Guessing the property triggers_dir type », sans conséquence. |
+| `triggers_dir` | chemin | Dossier de fichiers `.trig`, sous-dossiers compris : voir `trigger_name` d'un [hôte](objet-host.md). Répétable. |
 
 Une ligne `$NOM$=valeur` crée la macro `$NOM$`, utilisable dans toutes les commandes : voir [macros](macros.md). Les plus connues sont `$USER1$` à `$USER256$`.
 
