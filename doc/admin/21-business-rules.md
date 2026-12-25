@@ -45,6 +45,12 @@ change. D'où `check_interval 1` : avec les 5 minutes et les 3 tentatives de
 l'élément. `max_check_attempts 1` ne fait pas de fausse alerte, car la panne des
 éléments est déjà confirmée.
 
+> **Note** — Avec `enable_problem_impacts_states_change=1`, comme dans le `shinken.cfg`
+> fourni, le service métier s'affiche UNKNOWN (un hôte calculé : UNREACHABLE) dès qu'un
+> élément est en panne confirmée, même si la règle reste OK : un frontal sur deux, par
+> exemple. Son prochain check affiche le vrai état. Aucune notification ne part pour cet
+> UNKNOWN.
+
 ## Syntaxe
 
 | Élément | Signification |
@@ -105,6 +111,34 @@ service : écrivez `r:.*,HTTPS`.
 Exemple : « au moins 2 frontaux sur l'ensemble du groupe `web` » :
 `bp_rule!2 of: g:web,HTTPS`.
 
+### Un hôte calculé, une règle par hôte
+
+Un **hôte** peut aussi avoir une règle : même syntaxe, UP si la règle est OK, DOWN sinon.
+Et `$HOSTNAME$` dans une règle est le nom de l'hôte qui la porte : une seule définition
+donne un résumé à chaque hôte d'un groupe.
+
+```
+define host {
+    use                 generic-host
+    host_name           grappe-web
+    alias               Grappe web : au moins un frontal répond
+    check_command       bp_rule!srv-web-01 | srv-web-02
+    check_interval      1
+    max_check_attempts  1
+    business_rule_output_template   $([$STATUS$: $HOSTNAME$] )$
+}
+
+define service {
+    use                             generic-service
+    hostgroup_name                  web
+    service_description             Site complet
+    check_command                   bp_rule!$HOSTNAME$,HTTPS & $HOSTNAME$,Charge
+    check_interval                  1
+    max_check_attempts              1
+    business_rule_output_template   $STATUS$ $([$STATUS$: $SERVICEDESC$] )$
+}
+```
+
 ## Notifications des business rules
 
 Le service métier notifie comme tout service. Directives utiles :
@@ -113,6 +147,7 @@ Le service métier notifie comme tout service. Directives utiles :
 |---|---|
 | `business_rule_smart_notifications 1` | pas de notification si tous les éléments en panne sont déjà acquittés |
 | `business_rule_downtime_as_ack 1` | avec la directive précédente : un élément en downtime, ou dont l'hôte est en downtime, compte comme acquitté |
+| `business_rule_host_notification_options`, `business_rule_service_notification_options` | remplacent `notification_options` des hôtes et des services **membres** de la règle, pour tous leurs contacts. `n` : seul le service métier notifie |
 | `business_rule_output_template` | modèle du texte de sortie ; **sans lui, la sortie est vide**. La partie entre `$(` et `)$` est répétée pour chaque élément en problème. Le modèle de l'exemple donne `CRITICAL [CRITICAL: srv-bdd-01,MySQL]` |
 
 Contactez l'équipe métier sur le service métier, et l'équipe technique sur
