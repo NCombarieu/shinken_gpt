@@ -259,14 +259,14 @@ class TestStagedFiles:
         assert not re.search(r"(?m)^\s*host\s+0\.0\.0\.0", active)
 
     def test_scripts_use_the_python_of_the_packages(self, staged):
-        scripts = 0
+        scripts = set()
         for path in (staged / "usr/lib/shinken").rglob("*"):
             if path.is_file() and path.stat().st_mode & 0o111:
                 assert path.stat().st_mode & 0o777 == 0o755, path
                 first = path.read_text(encoding="utf-8").splitlines()[0]
                 assert first in ("#!/bin/sh", "#!/usr/lib/shinken/venv/bin/python3"), path
-                scripts += 1
-        assert scripts > 10
+                scripts.add(path.name)
+        assert scripts >= {path.name for path in (ROOT / "libexec").rglob("*.py")}
 
     def test_manual_pages(self, staged):
         for role in ROLES:

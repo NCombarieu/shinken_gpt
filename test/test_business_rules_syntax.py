@@ -30,6 +30,7 @@ import tempfile
 
 from shinken_test import *
 from shinken.dependencynode import DependencyNodeFactory
+from shinken.macroresolver import MacroResolver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOC = os.path.join(HERE, '..', 'doc', 'admin', '21-business-rules.md')
@@ -80,6 +81,8 @@ DOC_RULES = {
     'r:^srv-web-[0-9]+,HTTPS': 2,
     'l:prod,HTTPS': 2,
     't:serveur-linux,HTTPS': 2,
+    'srv-web-01 | srv-web-02': 2,
+    '$HOSTNAME$,HTTPS & $HOSTNAME$,Charge': 2,
 }
 
 
@@ -127,9 +130,10 @@ class TestBusinessRulesSyntax(ShinkenTest):
     def test_rules_of_the_documentation(self):
         with io.open(DOC, encoding='utf-8') as f:
             page = f.read().replace('\\|', '|')
+        web = self.sched.hosts.find_by_name('srv-web-01').get_data_for_checks()
         for (rule, nb_elements) in DOC_RULES.items():
             self.assertIn(rule, page)
-            node = self.eval_rule(rule)
+            node = self.eval_rule(MacroResolver().resolve_simple_macros_in_string(rule, web))
             self.assertTrue(node.is_valid(), (rule, node.configuration_errors))
             self.assertEqual(nb_elements, len(node.list_all_elements()), rule)
         # Do not forget a new one. "…" is not a real rule.
