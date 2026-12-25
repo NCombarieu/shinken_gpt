@@ -3,7 +3,6 @@
 *.egg-info
 build
 dist
-INSTALLED_FILES
 # dpkg-buildpackage
 debian/.debhelper
 debian/debhelper-build-stamp
@@ -16,7 +15,6 @@ debian/*.substvars
 .project
 .pydevproject
 .settings
-.ropeproject
 __pycache__/
 .venv/
 venv/
@@ -47,23 +45,8 @@ Thumbs.db
 \#*#
 
 *.debug
-*pack_distribution.dat
 test/tmp/*dat
 env/
-
-# Documentation #
-#################
-docs/build
-docs/tools/media/
-docs/tools/pages/
-
-
-# test and coverage
-test/tmp/.cov*
-
-
-# Pbr
-pbr-*.egg/
 
 # Secrets: real certs/keys dropped in etc/certs or etc/ssh_keys for
 # check_nrpe_ssl / check_by_ssh should never end up in this public repo.
