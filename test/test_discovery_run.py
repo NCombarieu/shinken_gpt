@@ -569,6 +569,14 @@ class TestShippedConfiguration(DiscoveryTest):
                          self.properties(files['web1/web1.cfg']))
         self.assertEqual('web1', self.properties(files['192.0.2.11/192.0.2.11.cfg'])['parents'])
 
+    def test_modules_of_the_shipped_configuration(self):
+        """--db and --backend name a module of etc/modules."""
+        config = Config()
+        config.read_config_silent = 1
+        modules = config.read_config_buf(config.read_config(
+            [os.path.join(REPO, 'etc', 'discovery', 'discovery.cfg')]))['module']
+        self.assertIn(['livestatus'], [module['module_name'] for module in modules])
+
 
 if __name__ == '__main__':
     unittest.main()
