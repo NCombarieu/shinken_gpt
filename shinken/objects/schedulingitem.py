@@ -915,6 +915,9 @@ class SchedulingItem(Item):
         now = time.time()
         for n in list(self.notifications_in_progress.values()):
             if n.type in ('PROBLEM', 'RECOVERY') or not n.is_launchable(now):
+                if n.type == 'RECOVERY' and n.contact and n.status == 'scheduled':
+                    # No reactionner took it: he still believes that the problem is there
+                    self.notified_contacts.add(n.contact)
                 self.remove_in_progress_notification(n)
 
 

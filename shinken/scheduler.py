@@ -683,10 +683,9 @@ class Scheduler(object):
                         elif a.options & Notification.INCREMENT:
                             item.set_notification_number(a.notif_nb)
 
-                    # The problem is over, sent or not: the next one is for everybody. But until
-                    # the reactionner takes this message, a new problem can cancel it
+                    # The problem is over, sent or not: the next one is for everybody
                     if a.type == 'RECOVERY':
-                        item.notified_contacts = {c.contact for c in childnotifications}
+                        item.notified_contacts.clear()
 
                     # A problem that nobody got is tried again, and with a notification_interval
                     # the others are repeated. Leave the master in the actions list, it will be
@@ -788,13 +787,8 @@ class Scheduler(object):
 
         If it comes before the reactionner takes the message, it cancels this message.
         """
-        if action.is_a == 'notification' and action.type in ('PROBLEM', 'RECOVERY'):
-            # The one of a message from the retention is only a copy
-            contact = self.contacts.find_by_name(action.contact.get_name())
-            if action.type == 'RECOVERY':
-                action.ref.notified_contacts.discard(contact)
-            elif contact is not None:
-                action.ref.notified_contacts.add(contact)
+        if action.is_a == 'notification' and action.type == 'PROBLEM':
+            action.ref.notified_contacts.add(action.contact)
 
 
     # Called by poller and reactionner to send result
@@ -1320,6 +1314,12 @@ class Scheduler(object):
         # Re-link the objects loaded from the previous run
         for a in list(o.notifications_in_progress.values()):
             a.ref = o
+            if a.contact:
+                a.contact = self.contacts.find_by_name(a.contact.get_name())
+                if a.contact is None:
+                    # He is not in the configuration any more
+                    del o.notifications_in_progress[a.id]
+                    continue
             if self.is_id_of_another(self.actions, a):
                 del o.notifications_in_progress[a.id]
                 a.id = Action.id

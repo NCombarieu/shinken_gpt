@@ -239,6 +239,8 @@ Shinken ChangeLog
              pendant que l'objet est de nouveau en panne.
         Fix: quand un problème finit avant l'envoi de son message, ni le problème ni le
              retour à la normale ne sont envoyés. Seul le second pouvait partir.
+        Fix: un contact prévenu par deux reactionners, par mail et par SMS par exemple, reçoit
+             le retour à la normale des deux côtés, même si l'un des deux s'est absenté.
         Fix: une notification_period changée s'applique aussi aux problèmes en attente.
         Fix: la date de la dernière notification ne vient plus de l'horloge du reactionner,
              qui peut être fausse.
