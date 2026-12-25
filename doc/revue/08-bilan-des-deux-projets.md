@@ -8,7 +8,7 @@ deux portages de Shinken en Python 3, ce qui a été réuni et où on en est.
 - **`Guillaume001`** : le fork `Guillaume001/shinken`, branche `python3`, commit
   `9e174bd37` (22/12/2026).
 
-État au 25/12/2026, commit `26e02cf13` de la branche `claude/fervent-johnson-xa0igg`.
+État au 25/12/2026, commit `26e02cf13`.
 Le travail est fini et validé ici. Il reste à l'essayer chez vous : voir
 [où on en est](#où-on-en-est).
 
@@ -176,6 +176,8 @@ Les autres refus et leurs raisons :
   l'arrêter : configuration, secret partagé, certificats.
 - **Configuration** : une erreur nomme l'objet, la directive et le fichier.
 - **Installation native** : paquets deb et rpm avec systemd, en plus des conteneurs.
+- **Nettoyage** : le code sans utilisateur est retiré, la documentation et `etc/` sont
+  corrigés, et un [exemple complet](../exemples/README.md) montre 81 cas d'usage.
 
 Le détail, thème par thème, est dans l'[état des lieux](06-etat-des-lieux.md).
 

@@ -45,7 +45,8 @@ daemons, et des erreurs de configuration autrefois ignorées bloquent le démarr
 
 ## Chiffres
 
-**Tous les chiffres qui changent sont ici.** Relevé du 25/12/2026, au commit
+**Les chiffres qui changent sont ici.** Le [bilan](08-bilan-des-deux-projets.md) en répète
+une partie. Relevé du 25/12/2026, au commit
 `26e02cf13`. Les mesures de durée viennent d'une machine de développement de
 quatre processeurs : seul le rapport avant/après compte. Celles qui portent un
 astérisque datent du commit `94388b85c` et n'ont pas été refaites.
@@ -136,6 +137,11 @@ une configuration de cette taille.
    21 arrêts, brutaux pour la plupart. Loin de ces arrêts, aucune notification n'a manqué. Une
    seule était de trop, après un rechargement. Autour d'un arrêt brutal, une notification
    peut manquer ou partir deux fois.
+
+7. **Nettoyage**, une fois le reste fini : huit lecteurs ont cherché le code mort, les textes
+   faux et les cas d'usage sans exemple, 213 constats en tout. Cinq autres relecteurs ont
+   contrôlé le résultat, voir
+   [la section qui en parle](#code-mort-configuration-fournie-et-exemple).
 
 Une première revue, du 31/10/2026 (rapports 01 à 05), décrivait un état plus ancien.
 Elle reste dans l'historique git : `git show 66101cc01:doc/revue/SYNTHESE.md`.
@@ -644,13 +650,42 @@ Le poller et le reactionner ne sont pas isolés du système, à cause des plugin
 
 **Avant.** La CI était verte, mais elle ne voyait pas les pannes décrites plus haut. 164
 faux tests, sans contenu, gonflaient le total et quatre suites étaient désactivées sans
-bruit. Les tests ne
-passaient pas la configuration par la sérialisation, comme le fait la production :
+bruit. Les tests ne passaient pas la configuration par la sérialisation, comme le fait la production :
 plusieurs pannes étaient donc invisibles.
 
 **Maintenant.** La suite donne le même résultat en un processus, dans n'importe quel
 ordre. Un test ignoré pour une raison inconnue est un échec. La CI lance les tests
 sur quatre versions de Python et avec celui de Debian 12 (3.11.2), `ruff` et `mypy` sur
 tout le dépôt, l'image, les quadlets avec un vrai systemd, les paquets, les quatre tests de
-bout en bout et un essai avec un vrai Thruk. Elle impose que les tests parcourent 80 % de `shinken/`. Tous ses
-travaux réussissent sur GitHub.
+bout en bout et un essai avec un vrai Thruk. Elle impose que les tests parcourent 80 % de
+`shinken/`, et refuse un import ou une variable qui ne sert pas. Tous ses travaux réussissent
+sur GitHub.
+
+## Code mort, configuration fournie et exemple
+
+**Avant.** Le code gardait des restes de Windows, d'Android, de Python 2, de Pyro et d'un
+site disparu (shinken.io) : une centaine d'imports et deux cents lignes en commentaire sans
+utilité. `compose.yaml` proposait un InfluxDB et un Grafana que rien ne remplissait. Six
+scripts de `libexec` servaient un module absent, ou plantaient. Dans `etc/`, des exemples
+commentés ne se chargeaient pas une fois décommentés. Aucun exemple ne montrait une
+configuration complète.
+
+**Maintenant.**
+
+- Ces restes sont retirés : environ 2 700 lignes de `shinken/`, `modules/`, `bin/` et
+  `libexec/`. La règle suivie, et ce qui est gardé pour les modules tiers, sont dans les
+  [décisions](../dev/decisions.md#code-sans-utilisateur-retiré).
+- Les fichiers de `etc/` ont une seule forme et des commentaires vrais. Aucune valeur par
+  défaut n'a changé. Tous leurs exemples se chargent.
+- Un [exemple complet](../exemples/README.md), une entreprise fictive sur deux sites, montre
+  81 cas d'usage et tous les types d'objets. Un tableau dit où chacun est écrit et expliqué.
+- Les défauts trouvés pendant ce nettoyage sont corrigés : `stalking_options` inversé sur les
+  hôtes, historique de Livestatus coupé à un « : », `hostextinfo` ignoré avec plusieurs hôtes,
+  `$STATUS$` faux pour un hôte qui porte une règle métier, arbiter arrêté par une directive
+  inconnue avec un « + ».
+
+**Preuve.** Les réponses de Livestatus (677), des configurations chargées (167) et des objets
+sérialisés (282) ont été comparés avant et après : aucune différence. L'exemple a tourné avec
+de vrais daemons, chacun sur sa propre machine simulée, y compris la perte de la machine
+principale. `test_complete_example.py`, `test_shipped_configuration.py`, `test_stalking.py`,
+`test_business_rule_host_status.py`, `test_host_extented_info.py`, `test_packaging.py`.
