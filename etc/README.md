@@ -1,9 +1,9 @@
 # Configuration d'exemple de Shinken
 
 Ce dossier est une configuration **d'exemple**, neutre, qui démarre telle
-quelle : un seul hôte supervisé (`localhost`, le serveur Shinken) et un
-contact `admin`. Il est monté en lecture seule sur `/etc/shinken` dans les
-conteneurs.
+quelle : un seul hôte supervisé (`localhost`, le serveur Shinken), un contact
+`admin` et un compte de consultation `guest`. Il est monté en lecture seule sur
+`/etc/shinken` dans les conteneurs.
 
 **Avec des conteneurs ou les paquets, c'est cette configuration qui démarre.** Les noms
 de fichiers n'ont pas d'importance pour les objets : Shinken lit tous les `.cfg` des
@@ -44,7 +44,7 @@ dossier, git l'ignore : **ne l'ajoutez jamais à un dépôt**. Voir
 | `shinken.cfg` | Fichier principal lu par l'arbiter : dossiers chargés et paramètres globaux. |
 | `hosts/` | Hôtes supervisés (`define host`). `exemples.cfg` : modèles commentés. |
 | `services/` | Services (`define service`). `exemples.cfg` : modèles commentés. |
-| `hostgroups/`, `servicegroups/`, `contactgroups/` | Groupes. |
+| `hostgroups/`, `servicegroups/`, `contactgroups/` | Groupes. `contactgroups/exemples.cfg` : groupe d'astreinte commenté. |
 | `contacts/` | Personnes notifiées et comptes de consultation. |
 | `templates/` | Modèles (`generic-host`, `generic-service`, `generic-contact`, fréquences de check). |
 | `commands/` | Commandes de check, de notification et de rechargement. |

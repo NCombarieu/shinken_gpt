@@ -32,9 +32,10 @@ define host {
 lui-même de `generic-host`. Une directive écrite dans l'objet l'emporte
 toujours sur celle du modèle.
 
-> **Note** — `name` (nom du modèle) et `host_name` (nom de l'hôte) sont deux
-> choses distinctes. Un objet peut avoir les deux : il est alors à la fois un
-> hôte réel et un modèle.
+> **Attention** — Un objet réel ne sert pas de modèle, même s'il a un `name` : seul un
+> objet avec `register 0` est un modèle. Un hôte dont le `use` nomme autre chose est
+> chargé sans rien hériter, avec un simple `WARNING` (`use/inherit from an unknown
+> template`) : sans `check_command`, il n'est plus vérifié et reste toujours *UP*.
 
 ## Héritage multiple
 

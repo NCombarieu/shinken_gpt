@@ -68,8 +68,10 @@ données conservé. Voir [rétention](admin/25-retention.md).
 
 ### Comment superviser l'hôte Podman lui-même ?
 
-Les checks « locaux » mesurent le conteneur poller. Supervisez l'hôte comme
-un serveur distant (SSH ou NRPE) à l'adresse `host.containers.internal`.
+Les services fournis « Charge » et « Disque racine » mesurent déjà la charge de l'hôte et
+le système de fichiers qui contient les conteneurs. Pour le reste (autres disques, mémoire,
+programmes), supervisez l'hôte comme un serveur distant (SSH ou NRPE) à l'adresse
+`host.containers.internal`.
 
 ### Le ping ne fonctionne pas.
 

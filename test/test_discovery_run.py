@@ -546,15 +546,14 @@ class TestShippedConfiguration(DiscoveryTest):
         """The configuration of etc/, the real runner and a fake nmap."""
         etc = self.path('etc')
         shutil.copytree(os.path.join(REPO, 'etc'), etc)
-        for path, name, value in (
-                ('resource.d/paths.cfg', '$PLUGINSDIR$', os.path.join(REPO, 'libexec')),
-                ('discovery/discovery.cfg', 'log_file', self.path('log'))):
-            with open(os.path.join(etc, path), encoding='utf-8') as handle:
-                lines = handle.readlines()
-            self.assertEqual(1, len([line for line in lines if line.startswith(name + '=')]))
-            self.write(os.path.join(etc, path), ''.join(
-                '%s=%s\n' % (name, value) if line.startswith(name + '=') else line
-                for line in lines))
+        paths = os.path.join(etc, 'resource.d', 'paths.cfg')
+        with open(paths, encoding='utf-8') as handle:
+            lines = handle.readlines()
+        start = '$PLUGINSDIR$='
+        self.assertEqual(1, len([line for line in lines if line.startswith(start)]))
+        self.write(paths, ''.join(
+            '%s%s\n' % (start, os.path.join(REPO, 'libexec')) if line.startswith(start) else line
+            for line in lines))
         os.mkdir(self.path('bin'))
         self.write('bin/sudo', NMAP)
         os.chmod(self.path('bin', 'sudo'), 0o755)
@@ -568,6 +567,14 @@ class TestShippedConfiguration(DiscoveryTest):
         self.assertEqual({'host_name': 'web1', 'address': '192.0.2.10', 'use': 'generic-host'},
                          self.properties(files['web1/web1.cfg']))
         self.assertEqual('web1', self.properties(files['192.0.2.11/192.0.2.11.cfg'])['parents'])
+
+    def test_modules_of_the_shipped_configuration(self):
+        """--db and --backend name a module of etc/modules."""
+        config = Config()
+        config.read_config_silent = 1
+        modules = config.read_config_buf(config.read_config(
+            [os.path.join(REPO, 'etc', 'discovery', 'discovery.cfg')]))['module']
+        self.assertIn(['livestatus'], [module['module_name'] for module in modules])
 
 
 if __name__ == '__main__':

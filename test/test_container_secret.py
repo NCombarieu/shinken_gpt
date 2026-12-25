@@ -111,7 +111,8 @@ def test_the_image_receives_all_the_code():
 
 @pytest.mark.parametrize("path", [
     "etc/shared_secret", "shared_secret", "modules/shared_secret", "etc/resource.d/secrets.cfg",
-    "etc/certs/server.pem", "bin/server.key", "db.secret", "secrets/smtp", ".env"])
+    "etc/certs/server.pem", "etc/notify_by_xmpp.ini", "bin/server.key", "db.secret", "secrets/smtp",
+    ".env"])
 def test_the_image_receives_no_secret(path):
     lines = (ROOT / ".containerignore").read_text().splitlines()
     assert is_ignored(path, [line for line in lines if line and not line.startswith("#")])

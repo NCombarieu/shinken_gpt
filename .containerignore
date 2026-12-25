@@ -5,6 +5,7 @@
 # Secrets : clés privées, certificats, mots de passe, réglages locaux
 etc/certs
 etc/ssh_keys
+etc/notify_by_xmpp.ini
 **/*.key
 **/*.pem
 **/*.p12

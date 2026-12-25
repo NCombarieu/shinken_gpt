@@ -3,7 +3,7 @@
 # image, to deploy or to run the tests from the sdist. It has all the files of
 # the repository: the CI compares them.
 include MANIFEST.in Changelog COPYING THANKS README README.rst
-include CONTRIBUTING.rst DEVELOPMENT.md FOR_PACKAGERS Governance.md .gitignore shinken/.gitignore
+include CONTRIBUTING.rst DEVELOPMENT.md FOR_PACKAGERS .gitignore shinken/.gitignore
 recursive-include .github *
 include requirements.txt requirements.lock requirements-build.in requirements-build.lock Containerfile compose.yaml .containerignore .env.example
 recursive-include bin *
