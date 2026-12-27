@@ -38,7 +38,7 @@ Les notifications suivent la même règle, mais depuis le conteneur
 | SNMP | poller → cible | 161/UDP | communauté (v2c) ou compte (v3) | `etc/resource.d/snmp.cfg` | agent SNMP | [SNMP](recettes/snmp.md) |
 | Windows | poller → cible | 12489, 5666, 5985/5986 | mot de passe NSClient++, NRPE, compte WinRM | `etc/resource.d/` | NSClient++ conseillé | [Windows](recettes/windows.md) |
 | Bases de données | poller → cible | 3306, 5432… | compte en lecture seule | `etc/resource.d/databases.cfg` | non | [Bases de données](recettes/bases-de-donnees.md) |
-| **Passif** | **cible → Shinken** | 50000 (Livestatus) via SSH | clé SSH vers le serveur de supervision | côté cible | script émetteur | [Checks passifs](15-checks-passifs-commandes-externes.md) |
+| **Passif** | **cible → Shinken** | 2222 (récepteur `passive-ssh`), ou SSH relayé vers Livestatus | clé SSH vers le serveur de supervision, liée à un hôte | côté cible | `shinken-passive-send` en cron / tâche planifiée | [Passif SSH](recettes/passif-ssh.md), [checks passifs](15-checks-passifs-commandes-externes.md) |
 
 ### Comment choisir
 

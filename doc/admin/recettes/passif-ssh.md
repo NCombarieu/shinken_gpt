@@ -27,10 +27,17 @@ Fichiers fournis :
 | Fichier | Rôle |
 |---|---|
 | `containers/shinken-passive-receive` | récepteur (dans l'image) |
-| rôle `passive-ssh` de l'image, service `passive-ssh` de `compose.yaml`, `deploy/quadlet/shinken-passive-ssh.*` | sshd non-root dédié |
+| rôle `passive-ssh` de l'image, service `passive-ssh` de `compose.yaml`, `deploy/quadlet-passive/` | sshd non-root dédié |
 | `etc/templates/passive-service.cfg`, `etc/commands/check_passive_stale.cfg` | modèle de service passif avec contrôle de fraîcheur |
 | `contrib/checks/passive/shinken-passive-send` | client Linux (sh + cron) |
 | `contrib/checks/passive/shinken-passive-send.ps1` | client Windows (PowerShell + tâche planifiée) |
+
+Le récepteur n'existe que dans l'image de conteneur. Avec les paquets deb ou
+rpm ([installation native](../../exploitation/14-installation-native.md)),
+utilisez le relais SSH vers Livestatus décrit dans
+[soumettre depuis une autre machine](../15-checks-passifs-commandes-externes.md#3-soumettre-depuis-une-autre-machine) ;
+les scripts clients de `contrib/checks/passive/` ne s'y appliquent pas, car ils
+envoient le format de ce récepteur.
 
 ## Sécurité
 
@@ -124,9 +131,15 @@ podman-compose --profile passive up -d passive-ssh
 podman-compose logs passive-ssh          # « Server listening on 0.0.0.0 port 2222. »
 ```
 
-Avec les quadlets : copier aussi `deploy/quadlet/shinken-passive-ssh.container`
-et `shinken-passive-ssh.volume`, puis
-`systemctl --user daemon-reload && systemctl --user start shinken-passive-ssh`.
+Avec les quadlets, ce récepteur est dans un dossier à part,
+`deploy/quadlet-passive/` : la copie de `deploy/quadlet/*` ne l'installe pas,
+car sans `authorized_keys` il redémarrerait en boucle. Une fois
+`etc/passive/authorized_keys` en place :
+
+```bash
+cp deploy/quadlet-passive/* ~/.config/containers/systemd/
+systemctl --user daemon-reload && systemctl --user start shinken-passive-ssh
+```
 
 Ouvrez le port 2222/tcp du serveur aux seules machines clientes (pare-feu).
 Le port publié se change avec `SHINKEN_PASSIVE_PORT` dans `.env`. Après

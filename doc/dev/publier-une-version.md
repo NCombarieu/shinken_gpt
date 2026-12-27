@@ -34,7 +34,7 @@ sauf la partie « Statut du projet » de `README.rst` et le `Changelog`.
 | `shinken/bin/__init__.py` | `VERSION` : c'est la version que les daemons affichent |
 | `Containerfile` | `ARG SHINKEN_VERSION` et l'exemple en tête |
 | `compose.yaml`, `.env.example` | valeur de `SHINKEN_VERSION` |
-| `deploy/quadlet/*.container` | `Image=`, six fichiers |
+| `deploy/quadlet/*.container`, `deploy/quadlet-passive/*.container` | `Image=`, sept fichiers |
 | `integration/quadlet-lab.sh` | `VERSION=`, en tête |
 | `deploy/README.md`, `plugins-local/README.md`, `doc/exploitation/04-demarrage-au-boot.md` | exemples avec le nom de l'image |
 | `manpages/sources/*.rst` | `:Version:`, puis pages à régénérer |
