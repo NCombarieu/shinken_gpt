@@ -24,7 +24,6 @@
 from __future__ import absolute_import
 from functools import partial
 
-import re
 from shinken_test import unittest, ShinkenTest
 
 

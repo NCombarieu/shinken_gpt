@@ -29,8 +29,9 @@
 from .item import Item, Items
 
 from shinken.brok import Brok
-from shinken.property import StringProp, ListProp, ToGuessProp
+from shinken.property import ListProp, ToGuessProp, PythonizeError
 from shinken.log import logger
+from shinken.util import uniq
 
 
 # TODO: subclass Item & Items for Itemgroup & Itemgroups?
@@ -52,18 +53,22 @@ class Itemgroup(Item):
         self.init_running_properties()
 
         for key in params:
-
-            if key in self.properties:
-                val = self.properties[key].pythonize(params[key])
-            elif key in self.running_properties:
-                warning = "using a the running property %s in a config file" % key
-                self.configuration_warnings.append(warning)
-                val = self.running_properties[key].pythonize(params[key])
-            else:
-                warning = "Guessing the property %s type because it is not in %s object properties" % \
-                          (key, cls.__name__)
-                self.configuration_warnings.append(warning)
-                val = ToGuessProp.pythonize(params[key])
+            try:
+                if key in self.properties:
+                    val = self.properties[key].pythonize(params[key])
+                elif key in self.running_properties:
+                    warning = "using a the running property %s in a config file" % key
+                    self.configuration_warnings.append(warning)
+                    val = self.running_properties[key].pythonize(params[key])
+                else:
+                    warning = "Guessing the property %s type because it is not in %s object properties" % \
+                              (key, cls.__name__)
+                    self.configuration_warnings.append(warning)
+                    val = ToGuessProp.pythonize(params[key])
+            except (PythonizeError, ValueError) as expt:
+                err = "Error while pythonizing parameter '%s': %s" % (key, expt)
+                self.configuration_errors.append(err)
+                continue
 
             setattr(self, key, val)
 
@@ -104,6 +109,16 @@ class Itemgroup(Item):
             self.members = []
         add_fun(self.members, member)
 
+    def warn_not_defined(self, member, source):
+        """Warn that the group only exists because a member names it: often a typing error.
+
+        :param member: name of the first of these members
+        :param source: where it is defined, as given by Items.get_source()
+        """
+        self.configuration_warnings.append(
+            "this group is not defined, it is created with only the ones that name it, like "
+            "'%s'%s" % (member, source))
+
     def add_string_unknown_member(self, member):
         add_fun = list.extend if isinstance(member, list) else list.append
         if not self.unknown_members:
@@ -127,15 +142,22 @@ class Itemgroup(Item):
     def is_correct(self):
         res = True
 
+        # The interfaces show the alias
+        if getattr(self, 'alias', '') == '':
+            self.alias = self.get_name()
+
         if self.unknown_members:
             for m in self.unknown_members:
                 logger.error("[itemgroup::%s] as %s, got unknown member %s",
                              self.get_name(), self.__class__.my_type, m)
             res = False
 
+        for err in self.configuration_warnings:
+            logger.warning("[%s::%s] %s", self.__class__.my_type, self.get_name(), err)
+
         if self.configuration_errors != []:
             for err in self.configuration_errors:
-                logger.error("[itemgroup] %s", err)
+                logger.error("[%s::%s] %s", self.__class__.my_type, self.get_name(), err)
             res = False
 
         return res
@@ -181,3 +203,42 @@ class Itemgroups(Items):
         if g is None:
             return []
         return getattr(g, 'members', [])
+
+
+    def add_members_of_sub_groups(self, prop):
+        """Add to the groups the members of their sub groups, at any depth.
+
+        :param prop: name of the property that lists the sub groups
+        """
+        sub_groups = {}
+        for group in self:
+            names = [name.strip() for name in getattr(group, prop, '').split(',')]
+            subs = [(name, self.find_by_name(name)) for name in uniq(names) if name]
+            for name in [name for (name, sub) in subs if sub is None]:
+                group.configuration_warnings.append(
+                    "the %s got an unknown group '%s'%s, it is ignored"
+                    % (prop, name, self.get_source(group)))
+            sub_groups[group.id] = [sub for (_, sub) in subs if sub is not None]
+
+        members = {}
+        for group in self:
+            if not sub_groups[group.id]:
+                continue
+            # A group can be there by several ways, but it is seen only once
+            seen = set()
+            to_see = [group]
+            members[group.id] = []
+            while to_see:
+                current = to_see.pop()
+                if current.id in seen:
+                    continue
+                seen.add(current.id)
+                members[group.id].extend(getattr(current, 'members', None) or [])
+                to_see.extend(reversed(sub_groups[current.id]))
+            if any(group in sub_groups[group_id] for group_id in seen):
+                group.configuration_warnings.append(
+                    "there is a loop in the %s%s" % (prop, self.get_source(group)))
+
+        for group in self:
+            if group.id in members:
+                group.members = members[group.id]

@@ -24,7 +24,6 @@
 
 import time
 import traceback
-import io
 
 from shinken.log import logger
 
@@ -59,7 +58,10 @@ class LiveStatus(object):
 
     """
 
-    def __init__(self, datamgr, query_cache, db, pnp_path, return_queue, counters=None):
+    def __init__(self, datamgr, query_cache, db, pnp_path, return_queue, counters=None,
+                 allow_commands=True, client='unknown'):
+        self.allow_commands = allow_commands
+        self.client = client  # who sends the requests, for the logs
         self.datamgr = datamgr
         self.query_cache = query_cache
         self.db = db
@@ -98,8 +100,10 @@ class LiveStatus(object):
         handles the execution of the request and formatting of the result.
         """
         request = LiveStatusRequest(data, self.datamgr, self.query_cache, self.db,
-                                    self.pnp_path, self.return_queue, self.counters)
+                                    self.pnp_path, self.return_queue, self.counters,
+                                    self.allow_commands, self.client)
         request.parse_input(data)
+        self.count_event('requests')
         # sort alphabetically on the query type :
         queries = sorted(request.queries, key=lambda q: q.my_type)
         # have to tuple it for testing with 'in' in _is_valid_queries() just after:
@@ -133,6 +137,8 @@ class LiveStatus(object):
                 and query == queries[cur_idx] and query.my_type == 'query'
             )
             output, keepalive = query.process_query()
+        elif request.wants_acknowledgement:
+            output, keepalive = LiveStatusResponse(responseheader='fixed16').respond()
         else:
             output = ''  # no command, query, or anything could be parsed from the input data.
 

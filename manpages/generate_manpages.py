@@ -1,4 +1,8 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
+
+# Write manpages/*.8 from sources/*.rst. Needs docutils:
+#   python3 -m venv venv && venv/bin/pip install docutils
+#   venv/bin/python manpages/generate_manpages.py
 
 # Author: Thibault Cohen <thibault.cohen@savoirfairelinux.com>
 # Inspired from http://docutils.sourceforge.net/tools/rst2man.py
@@ -7,7 +11,7 @@ import locale
 import os
 try:
     locale.setlocale(locale.LC_ALL, '')
-except:
+except locale.Error:
     pass
 
 from docutils.core import publish_file

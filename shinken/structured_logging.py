@@ -12,9 +12,11 @@ Usage:
 import json
 import logging
 import sys
-from logging import Formatter, StreamHandler, FileHandler
+from logging import Formatter, StreamHandler
 from pathlib import Path
 from typing import Optional
+
+from shinken.log import ColorStreamHandler, LogFileHandler
 
 
 class StructuredFormatter(Formatter):
@@ -80,14 +82,24 @@ class _NotShinkenFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         name = record.name
-        return not (name == SHINKEN_LOGGER_NAME or
+        # The brokers and the receivers give it their own name, see Log.load_obj()
+        return not (name in (SHINKEN_LOGGER_NAME, logging.getLogger(SHINKEN_LOGGER_NAME).name) or
                     name.startswith(SHINKEN_LOGGER_NAME + '.'))
+
+
+class _RequestedLevelFilter(_NotShinkenFilter):
+    """Reject the records of the ``Shinken`` logger under its log level.
+
+    The logger itself lets more go through, for its log files and the broks.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        shinken_logger = logging.getLogger(SHINKEN_LOGGER_NAME)
+        return super().filter(record) or record.levelno >= shinken_logger.requested_level
 
 
 def _remove_shinken_console_handlers() -> None:
     """Remove the legacy console handlers of the ``Shinken`` logger."""
-    from shinken.log import ColorStreamHandler
-
     shinken_logger = logging.getLogger(SHINKEN_LOGGER_NAME)
     for handler in list(shinken_logger.handlers):
         if isinstance(handler, ColorStreamHandler):
@@ -122,11 +134,12 @@ def setup_logging(
     # to the root logger: without care every line would be printed twice.
     # - human format: the root console handler ignores Shinken records;
     # - JSON format: the legacy console handler is removed so that JSON is
-    #   the only console output.
+    #   the only console output, at the level that the legacy one would have.
     console_handler = StreamHandler(sys.stderr)
     console_handler.setFormatter(formatter)
     if json_format:
         _remove_shinken_console_handlers()
+        console_handler.addFilter(_RequestedLevelFilter())
     else:
         console_handler.addFilter(_NotShinkenFilter())
     root_logger.addHandler(console_handler)
@@ -134,54 +147,11 @@ def setup_logging(
     # File handler — if log file specified
     if log_file:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = FileHandler(log_file)
+        file_handler = LogFileHandler(log_file)
         file_handler.setFormatter(formatter)
         root_logger.addHandler(file_handler)
 
     # Reduce verbosity of chatty libraries
-    logging.getLogger('Pyro5').setLevel(logging.WARNING)
     logging.getLogger('bottle').setLevel(logging.WARNING)
 
     return root_logger
-
-
-class LogContext:
-    """Context manager for adding extra fields to log records.
-
-    Usage:
-        with LogContext(host_id='web-01', service_id='HTTP'):
-            logger.info("Check executed")  # Will include host_id and service_id
-    """
-
-    def __init__(self, **fields) -> None:
-        self.fields = fields
-        self._token = None
-
-    def __enter__(self):
-        # Add fields to the logging context (thread-local)
-        adapter = logging.LoggerAdapter(
-            logging.getLogger(),
-            extra=self.fields,
-        )
-        return adapter
-
-    def __exit__(self, *args):
-        pass
-
-
-def create_daemon_logger(
-    daemon_name: str,
-    level: str = 'INFO',
-) -> logging.Logger:
-    """Create a logger for a specific daemon module.
-
-    Args:
-        daemon_name: Logger name (e.g., 'shinken.daemons.arbiterdaemon')
-        level: Logging level
-
-    Returns:
-        Configured logger
-    """
-    logger = logging.getLogger(daemon_name)
-    logger.setLevel(getattr(logging, level.upper()))
-    return logger

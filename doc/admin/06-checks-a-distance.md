@@ -20,8 +20,8 @@ Un check actif est **toujours** exécuté dans le conteneur **poller** (voir
 - les fichiers (clés, certificats, jetons) doivent être visibles **dans le
   conteneur**, avec les bons droits pour l'utilisateur du conteneur ;
 - tout test manuel se fait **dans le poller** :
-  `podman exec shinken-poller <commande>` (quadlets) ou
-  `podman-compose exec poller <commande>`.
+  `podman-compose exec poller <commande>`, comme dans les exemples de cette
+  page. Avec les quadlets, écrivez `podman exec shinken-poller <commande>`.
 
 Les notifications suivent la même règle, mais depuis le conteneur
 **reactionner** (relais SMTP, passerelle SMS).
@@ -77,8 +77,8 @@ ceux de l'hôte. Ce que voit le conteneur dépend du mode d'espace de noms :
 Pour savoir où vous en êtes :
 
 ```bash
-podman exec shinken-poller cat /proc/self/uid_map    # correspondance des UID
-podman exec shinken-poller ls -ln /etc/shinken/ssh_keys/
+podman-compose exec poller cat /proc/self/uid_map    # correspondance des UID
+podman-compose exec poller ls -ln /etc/shinken/ssh_keys/
 ```
 
 La seconde commande doit montrer `10001 10001` comme propriétaire des
@@ -164,7 +164,7 @@ define host {
 
 define command {
     command_name    check_by_ssh_hote
-    command_line    $NAGIOSPLUGINSDIR$/check_by_ssh -H $HOSTADDRESS$ -l $_HOSTSSHUSER$ -i $_HOSTSSHKEY$ -o StrictHostKeyChecking=accept-new -t 15 -C "$ARG1$"
+    command_line    $NAGIOSPLUGINSDIR$/check_by_ssh -H $HOSTADDRESS$ -l $_HOSTSSHUSER$ -i $_HOSTSSHKEY$ -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -t 15 -C "$ARG1$"
 }
 ```
 
@@ -177,30 +177,35 @@ La commande fournie `check_by_ssh` passe
   enregistrée dans `/var/lib/shinken/.ssh/known_hosts` (le dossier est créé
   si besoin) ;
 - **connexions suivantes** : si la clé d'hôte a changé, la connexion est
-  refusée (`Host key verification failed`) et le service passe UNKNOWN.
+  refusée et le service passe UNKNOWN, avec une ligne de `@` pour message.
   C'est voulu : soit le serveur a été réinstallé, soit quelqu'un s'interpose.
 
-Une commande `check_by_ssh` écrite **sans** cette option refuse tout hôte
+Elle passe aussi `-o LogLevel=ERROR`, à garder dans vos propres commandes :
+`check_by_ssh` rend UNKNOWN dès que `ssh` écrit un avertissement, donc au premier check
+de chaque serveur (`Warning: Permanently added …`), et à tous les checks d'un serveur
+qui affiche une bannière avant la connexion.
+
+Une commande `check_by_ssh` écrite **sans** `StrictHostKeyChecking=accept-new` refuse tout hôte
 absent de `known_hosts`, donc échoue dès le premier check avec
 `Host key verification failed`. Deux corrections : ajouter l'option, ou
 pré-remplir le fichier :
 
 ```bash
-podman exec shinken-poller sh -c \
+podman-compose exec poller sh -c \
   'mkdir -p ~/.ssh && ssh-keyscan -t ed25519 192.0.2.10 >> ~/.ssh/known_hosts'
 ```
 
 Après une réinstallation légitime d'un serveur supervisé :
 
 ```bash
-podman exec shinken-poller ssh-keygen -R 192.0.2.10
+podman-compose exec poller ssh-keygen -R 192.0.2.10
 ```
 
 ### Rotation de la clé
 
 1. Générer la nouvelle clé (`id_ed25519_2026`) à côté de l'ancienne.
 2. Ajouter la nouvelle clé publique dans les `authorized_keys` de **tout**
-   le parc, à côté de l'ancienne (même options de restriction).
+   le parc, à côté de l'ancienne (mêmes options de restriction).
 3. Changer `$SSHKEY$` dans `etc/resource.d/ssh.cfg`, recharger la
    configuration, vérifier qu'aucun check SSH ne passe UNKNOWN.
 4. Retirer l'ancienne clé publique du parc, puis l'ancienne clé privée.
@@ -234,8 +239,11 @@ pare-feu de l'hôte.
   simple client.
 - Le nom virtuel (en-tête `Host`) et le SNI sont pris dans l'adresse de
   l'hôte : déclarez l'hôte avec son **nom DNS** comme `address`.
-- Le certificat du serveur est vérifié avec les autorités du conteneur. Une
-  autorité interne s'ajoute à l'image, pas en désactivant la vérification.
+- `check_https` **ne vérifie pas** le certificat : un site avec un certificat
+  autosigné ou au nom d'un autre reste OK. `check_https_verified` et
+  `check_api_json.py` le vérifient, avec les autorités du conteneur (voir
+  [HTTP/HTTPS](recettes/http-tls.md#3-vérifier-le-certificat)). Une autorité
+  interne s'ajoute à l'image, pas en désactivant la vérification.
 - Les secrets (mot de passe Basic, jeton) ne doivent pas apparaître dans
   `check_command` :
 
@@ -247,10 +255,10 @@ pare-feu de l'hôte.
 
 ## Vérifier un check à distance, dans l'ordre
 
-1. **Résolution** : `podman exec shinken-poller getent hosts <nom>`.
-2. **Réseau** : `podman exec shinken-poller /usr/lib/nagios/plugins/check_tcp -H <cible> -p <port>`.
+1. **Résolution** : `podman-compose exec poller getent hosts <nom>`.
+2. **Réseau** : `podman-compose exec poller /usr/lib/nagios/plugins/check_tcp -H <cible> -p <port>`.
 3. **Identité** : la clé, le certificat, le jeton sont-ils lisibles par
-   l'UID 10001 ? `podman exec shinken-poller ls -ln /etc/shinken/ssh_keys/`.
+   l'UID 10001 ? `podman-compose exec poller ls -ln /etc/shinken/ssh_keys/`.
 4. **Commande complète** : copier l'*Expanded Command* de Thruk et la
    relancer dans le poller, puis `echo $?`.
 5. **Côté cible** : journal de sshd (`journalctl -u sshd`), de NRPE, du

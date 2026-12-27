@@ -1,0 +1,113 @@
+.\" Man page generated from reStructuredText
+.\" by the Docutils 0.23 manpage writer.
+.
+.
+.nr rst2man-indent-level 0
+.
+.de1 rstReportMargin
+\\$1 \\n[an-margin]
+level \\n[rst2man-indent-level]
+level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
+-
+\\n[rst2man-indent0]
+\\n[rst2man-indent1]
+\\n[rst2man-indent2]
+..
+.de1 INDENT
+.\" .rstReportMargin pre:
+. RS \\$1
+. nr rst2man-indent\\n[rst2man-indent-level] \\n[an-margin]
+. nr rst2man-indent-level +1
+.\" .rstReportMargin post:
+..
+.de UNINDENT
+. RE
+.\" indent \\n[an-margin]
+.\" old: \\n[rst2man-indent\\n[rst2man-indent-level]]
+.nr rst2man-indent-level -1
+.\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
+.in \\n[rst2man-indent\\n[rst2man-indent-level]]u
+..
+.TH "shinken-reload" "8" "2026-12-25" "2.4.3" "Shinken commands"
+.SH Name
+shinken-reload \- Check the configuration, then restart the arbiter to load it
+.SH SYNOPSIS
+.INDENT 0.0
+.INDENT 3.5
+\fBshinken\-reload\fP [\-c \fIFILE\fP] [\-\-force]
+.UNINDENT
+.UNINDENT
+.SH DESCRIPTION
+.sp
+Shinken has no hot reload: the arbiter reads the configuration once, at its start.
+\fBshinken\-reload\fP checks the configuration, then stops the arbiter properly. Its container (restart
+policy) or its systemd unit (Restart=always) starts it again. The other daemons go on working
+meanwhile, and receive the new configuration.
+.sp
+When the arbiter could not start again, nothing is stopped: it keeps the current configuration, and
+the errors are printed. They come from the configuration, or from what the arbiter needs at its
+start: its account, its address, its directories, the shared secret, the TLS certificate. The
+warnings of a valid configuration are printed too.
+.sp
+Run it on the machine or in the container of the arbiter. Run by root, the check uses the account of
+the arbiter. With less rights than the arbiter, only the configuration is checked, and a line says it.
+.sp
+The external commands RELOAD_CONFIG and RESTART_PROGRAM use it, with the commands
+\fBreload\-shinken\fP and \fBrestart\-shinken\fP of the configuration.
+.SH OPTIONS
+.INDENT 0.0
+.INDENT 3.5
+.INDENT 0.0
+.TP
+.B  \-h\fP,\fB  \-\-help
+Show this help message
+.TP
+.BI \-c \ FILE\fR,\fB \ \-\-config\fB= FILE
+Main configuration file of the running arbiter, which is found by the
+lock_file of this file. Default: shinken.cfg in $SHINKEN_CONFIG, else
+in /etc/shinken
+.TP
+.B  \-\-force
+Stop the arbiter even if neither a container nor a systemd service
+starts it again. The configuration is checked anyway
+.UNINDENT
+.UNINDENT
+.UNINDENT
+.SH EXIT STATUS
+.INDENT 0.0
+.INDENT 3.5
+0 if the arbiter was told to stop, 1 if nothing was stopped (errors in the configuration, no
+arbiter here, or nothing to start it again), and 2 for a bad option.
+.UNINDENT
+.UNINDENT
+.SH ENVIRONMENT
+.INDENT 0.0
+.TP
+.B SHINKEN_CONFIG
+Directory of the configuration, instead of /etc/shinken.
+.UNINDENT
+.SH EXAMPLES
+.sp
+With the deb and rpm packages:
+.INDENT 0.0
+.INDENT 3.5
+.sp
+.EX
+sudo shinken\-reload
+.EE
+.UNINDENT
+.UNINDENT
+.sp
+With containers:
+.INDENT 0.0
+.INDENT 3.5
+.sp
+.EX
+podman exec shinken\-arbiter shinken\-reload
+.EE
+.UNINDENT
+.UNINDENT
+.SH SEE ALSO
+.sp
+\fBshinken\-arbiter\fP(8)
+.\" End of generated man page.

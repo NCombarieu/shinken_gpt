@@ -1,14 +1,17 @@
-<!-- Page générée par doc/tools/gen_reference.py depuis le code : ne pas modifier à la main. -->
-
+<!-- Page générée par doc/tools/gen_reference.py : ne pas la modifier à la main. Les textes sont dans doc/tools/reference_texts.py. -->
 
 # Référence de la configuration
 
-Pages générées depuis le code de cette version. Pour comprendre les concepts, commencer par le [parcours administrateur](../README.md).
+Pages générées depuis le code de cette version. Elles disent aussi ce que Shinken accepte sans s'en servir. Pour comprendre les notions, commencer par le [parcours administrateur](../README.md).
 
-- [Directives de shinken.cfg](directives-shinken-cfg.md)
-- [Macros](macros.md)
-- [Commandes externes](commandes-externes.md)
-- [Glossaire](../../glossaire.md) et [FAQ](../../faq.md)
+| Où l'écrire | Page |
+|---|---|
+| `shinken.cfg` | [Directives de shinken.cfg](directives-shinken-cfg.md) |
+| `daemons/*.ini` | [Options des daemons](options-daemons-ini.md) |
+| `modules/*.cfg` | [Paramètres des modules](parametres-modules.md) |
+| environnement, `.env` | [Variables d'environnement](variables-environnement.md) |
+| lignes de commande des objets `command` | [Macros](macros.md) |
+| Livestatus, `nagios.cmd` | [Commandes externes](commandes-externes.md) |
 
 ## Objets de configuration
 
@@ -43,4 +46,8 @@ Pages générées depuis le code de cette version. Pour comprendre les concepts,
 - [Règle de découverte (discoveryrule)](objet-discoveryrule.md)
 - [Exécution de découverte (discoveryrun)](objet-discoveryrun.md)
 
-Régénérer ces pages : `python doc/tools/gen_reference.py`.
+Les anciens noms `normal_check_interval`, `retry_check_interval`, `criticity` et `min_criticity` sont encore acceptés, à la place de `check_interval`, `retry_interval`, `business_impact` et `min_business_impact`. Dans `shinken.cfg`, `nagios_user`, `nagios_group` et `modulesdir` valent `shinken_user`, `shinken_group` et `modules_dir`.
+
+Voir aussi le [glossaire](../../glossaire.md) et la [FAQ](../../faq.md).
+
+Régénérer ces pages après une modification du code : `python doc/tools/gen_reference.py`.

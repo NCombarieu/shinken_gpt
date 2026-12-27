@@ -23,13 +23,10 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import types
-#import time
-from shinken.objects import Contact
-from shinken.objects import NotificationWay
 from shinken.misc.regenerator import Regenerator
-from shinken.util import safe_print, get_obj_full_name
+from shinken.util import get_obj_full_name
 from shinken.log import logger
-from .livestatus_query_metainfo import HINT_NONE, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
+from .livestatus_query_metainfo import CACHE_STATES, HINT_HOST, HINT_HOSTS, HINT_SERVICES_BY_HOST, HINT_SERVICE, HINT_SERVICES_BY_HOSTS, HINT_SERVICES, HINT_HOSTS_BY_GROUP, HINT_SERVICES_BY_GROUP, HINT_SERVICES_BY_HOSTGROUP
 
 
 def itersorted(self, hints=None):
@@ -44,28 +41,28 @@ def itersorted(self, hints=None):
         try:
             preselected_ids = [self._id_by_host_name_heap[hints['host_name']]]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This host is unknown
             pass
     elif hints['target'] == HINT_HOSTS:
         try:
             preselected_ids = [self._id_by_host_name_heap[h] for h in hints['host_name'] if h in self._id_by_host_name_heap]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This host is unknown
             pass
     elif hints['target'] == HINT_HOSTS_BY_GROUP:
         try:
             preselected_ids = self._id_by_hostgroup_name_heap[hints['hostgroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICES_BY_HOST:
         try:
             preselected_ids = self._id_by_host_name_heap[hints['host_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICE:
@@ -80,7 +77,6 @@ def itersorted(self, hints=None):
             preselection = True
         except Exception as exp:
             logger.error("[Livestatus Regenerator] Hint_services exception: %s" % exp)
-            pass
     elif hints['target'] == HINT_SERVICES_BY_HOSTS:
         try:
             preselected_ids = [id for h in hints['host_name'] if h in self._id_by_host_name_heap for id in self._id_by_host_name_heap[h]]
@@ -91,21 +87,25 @@ def itersorted(self, hints=None):
         try:
             preselected_ids = self._id_by_servicegroup_name_heap[hints['servicegroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
     elif hints['target'] == HINT_SERVICES_BY_HOSTGROUP:
         try:
             preselected_ids = self._id_by_hostgroup_name_heap[hints['hostgroup_name']]
             preselection = True
-        except Exception as exp:
+        except Exception:
             # This service is unknown
             pass
-    if 'authuser' in hints:
+    # The contacts, their groups, the commands and the timeperiods are not limited
+    # to an AuthUser, like in MK Livestatus
+    if 'authuser' in hints and hasattr(self, '_id_contact_heap'):
         if preselection:
             try:
-                for id in [pid for pid in preselected_ids if pid in self._id_contact_heap[hints['authuser']]]:
-                    yield self.items[id]
+                visible_ids = set(self._id_contact_heap[hints['authuser']])
+                for id in preselected_ids:
+                    if id in visible_ids:
+                        yield self.items[id]
             except Exception:
                 # this hints['authuser'] was not in self._id_contact_heap
                 # we do nothing, so the caller gets an empty list
@@ -126,10 +126,22 @@ def itersorted(self, hints=None):
 
 
 class LiveStatusRegenerator(Regenerator):
+
+    # The contacts table shows them all
+    skipped_contact_props = ()
+
+    # Option of the module: refuse the queries without an AuthUser header
+    require_authuser = False
+    # Option of the module: longest regular expression that a client can use
+    max_regex_length = 2048
+
     def __init__(self, service_authorization_strict=False, group_authorization_strict=True):
         super(LiveStatusRegenerator, self).__init__()
         self.service_authorization_strict = service_authorization_strict
         self.group_authorization_strict = group_authorization_strict
+
+        # A client can ask something before the first configuration is there
+        self.before_publish()
 
     def all_done_linking(self, inst_id):
         """In addition to the original all_done_linking our items will get sorted"""
@@ -137,36 +149,24 @@ class LiveStatusRegenerator(Regenerator):
         # We will relink all objects if need. If we are in a scheduler, this function will just bailout
         # because it's not need :)
         super(LiveStatusRegenerator, self).all_done_linking(inst_id)
+        if self.in_scheduler_mode:
+            # So nothing new was built: sort the objects of the scheduler
+            self.before_publish()
 
-        # now sort the item collections by name
-        safe_print("SORTING HOSTS AND SERVICES")
-        # First install a new attribute _id_heap, which holds the
-        # item ids in sorted order
-        setattr(self.services, '_id_heap', list(self.services.items.keys()))
-        self.services._id_heap.sort(key=lambda x: get_obj_full_name(self.services.items[x]))
-        setattr(self.hosts, '_id_heap', list(self.hosts.items.keys()))
-        self.hosts._id_heap.sort(key=lambda x: get_obj_full_name(self.hosts.items[x]))
-        setattr(self.contacts, '_id_heap', list(self.contacts.items.keys()))
-        self.contacts._id_heap.sort(key=lambda x: get_obj_full_name(self.contacts.items[x]))
-        setattr(self.servicegroups, '_id_heap', list(self.servicegroups.items.keys()))
-        self.servicegroups._id_heap.sort(key=lambda x: get_obj_full_name(self.servicegroups.items[x]))
-        setattr(self.hostgroups, '_id_heap', list(self.hostgroups.items.keys()))
-        self.hostgroups._id_heap.sort(key=lambda x: get_obj_full_name(self.hostgroups.items[x]))
-        setattr(self.contactgroups, '_id_heap', list(self.contactgroups.items.keys()))
-        self.contactgroups._id_heap.sort(key=lambda x: get_obj_full_name(self.contactgroups.items[x]))
-        setattr(self.commands, '_id_heap', list(self.commands.items.keys()))
-        self.commands._id_heap.sort(key=lambda x: get_obj_full_name(self.commands.items[x]))
-        setattr(self.timeperiods, '_id_heap', list(self.timeperiods.items.keys()))
-        self.timeperiods._id_heap.sort(key=lambda x: get_obj_full_name(self.timeperiods.items[x]))
-        # Then install a method for accessing the lists' elements in sorted order
-        setattr(self.services, '__itersorted__', types.MethodType(itersorted, self.services))
-        setattr(self.hosts, '__itersorted__', types.MethodType(itersorted, self.hosts))
-        setattr(self.contacts, '__itersorted__', types.MethodType(itersorted, self.contacts))
-        setattr(self.servicegroups, '__itersorted__', types.MethodType(itersorted, self.servicegroups))
-        setattr(self.hostgroups, '__itersorted__', types.MethodType(itersorted, self.hostgroups))
-        setattr(self.contactgroups, '__itersorted__', types.MethodType(itersorted, self.contactgroups))
-        setattr(self.commands, '__itersorted__', types.MethodType(itersorted, self.commands))
-        setattr(self.timeperiods, '__itersorted__', types.MethodType(itersorted, self.timeperiods))
+        # Everything is new now. We should clean the cache
+        self.cache.wipeout()
+
+    def before_publish(self):
+        """Sort the item collections by name, and index them"""
+
+        for items in (self.services, self.hosts, self.contacts, self.servicegroups,
+                      self.hostgroups, self.contactgroups, self.commands, self.timeperiods):
+            # First install a new attribute _id_heap, which holds the
+            # item ids in sorted order
+            items._id_heap = sorted(items.items.keys(),
+                                    key=lambda x: get_obj_full_name(items.items[x]))
+            # Then install a method for accessing the lists' elements in sorted order
+            items.__itersorted__ = types.MethodType(itersorted, items)
 
         # Speedup authUser requests by populating _id_contact_heap with contact-names as key and
         # an array with the associated host and service ids
@@ -220,7 +220,6 @@ class LiveStatusRegenerator(Regenerator):
                     servicegroup_service_ids = set([h.id for h in v.members])
                     # if all of the servicegroup_service_ids are in contact_service_ids
                     # then the servicegroup belongs to the contact
-                    # print "%-10s %-15s %s <= %s" % (c, v.get_name(), servicegroup_service_ids, contact_service_ids)
                     if servicegroup_service_ids <= contact_service_ids:
                         self.servicegroups._id_contact_heap.setdefault(c, []).append(v.id)
         else:
@@ -244,7 +243,6 @@ class LiveStatusRegenerator(Regenerator):
         setattr(self.services, '_id_by_service_name_heap', dict([(get_obj_full_name(v), k) for (k, v) in self.services.items.items()]))
         setattr(self.services, '_id_by_host_name_heap', dict())
         [self.services._id_by_host_name_heap.setdefault(get_obj_full_name(v.host), []).append(k) for (k, v) in self.services.items.items()]
-        logger.debug("[Livestatus Regenerator] Id by Hostname heap: %s" % str(self.services._id_by_host_name_heap))
         for hn in list(self.services._id_by_host_name_heap.keys()):
             self.services._id_by_host_name_heap[hn].sort(key=lambda x: get_obj_full_name(self.services[x]))
 
@@ -270,61 +268,13 @@ class LiveStatusRegenerator(Regenerator):
         for hg in list(self.services._id_by_hostgroup_name_heap.keys()):
             self.services._id_by_hostgroup_name_heap[hg].sort(key=lambda x: get_obj_full_name(self.services[x]))
 
-
-        # print self.services._id_by_host_name_heap
-        for hn in list(self.services._id_by_host_name_heap.keys()):
-            self.services._id_by_host_name_heap[hn].sort(key=lambda x: get_obj_full_name(self.services[x]))
-
-
-        # Everything is new now. We should clean the cache
-        self.cache.wipeout()
-
-    def manage_initial_contact_status_brok(self, b):
-        """overwrite it, because the original method deletes some values"""
-        data = b.data
-        cname = data['contact_name']
-        safe_print("Contact with data", data)
-        c = self.contacts.find_by_name(cname)
-        if c:
-            self.update_element(c, data)
-        else:
-            safe_print("Creating Contact:", cname)
-            c = Contact({})
-            self.update_element(c, data)
-            self.contacts.add_item(c)
-
-        # Now manage notification ways too
-        # Same than for contacts. We create or
-        # update
-        nws = c.notificationways
-        safe_print("Got notif ways", nws)
-        new_notifways = []
-        for cnw in nws:
-            nwname = cnw.notificationway_name
-            nw = self.notificationways.find_by_name(nwname)
-            if not nw:
-                safe_print("Creating notif way", nwname)
-                nw = NotificationWay([])
-                self.notificationways.add_item(nw)
-            # Now update it
-            for prop in NotificationWay.properties:
-                if hasattr(cnw, prop):
-                    setattr(nw, prop, getattr(cnw, prop))
-            new_notifways.append(nw)
-
-            # Linking the notification way
-            # With commands
-            self.linkify_commands(nw, 'host_notification_commands')
-            self.linkify_commands(nw, 'service_notification_commands')
-
-            # Now link timeperiods
-            self.linkify_a_timeperiod(nw, 'host_notification_period')
-            self.linkify_a_timeperiod(nw, 'service_notification_period')
-
-        c.notificationways = new_notifways
-
     def register_cache(self, cache):
         self.cache = cache
 
-    def before_after_hook(self, brok, obj):
-        self.cache.impact_assessment(brok, obj)
+    def update_element(self, e, data):
+        def state():
+            return getattr(e, 'state_id', None), getattr(e, 'state_type_id', None)
+        old_state = state()
+        super(LiveStatusRegenerator, self).update_element(e, data)
+        if state() != old_state:
+            self.cache.invalidate_category(CACHE_STATES)

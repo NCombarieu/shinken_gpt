@@ -8,50 +8,14 @@ Provides:
 """
 
 from shinken.cli_compat import optparse
+import cProfile
 import logging
+import os
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 
-from shinken.bin import VERSION
+from shinken.log import logger
 from shinken.structured_logging import setup_logging
-
-
-def add_common_options(parser: optparse.OptionParser) -> None:
-    """Add common options to a daemon's option parser.
-
-    Args:
-        parser: optparse.OptionParser instance to add options to
-    """
-    parser.add_option(
-        '-d', '--daemon',
-        action='store_true',
-        dest='is_daemon',
-        help='Run in daemon mode (fork to background)'
-    )
-    parser.add_option(
-        '--verbose',
-        action='store_true',
-        dest='verbose',
-        help='Enable verbose output (DEBUG level)'
-    )
-    parser.add_option(
-        '--debug',
-        action='store_true',
-        dest='debug',
-        help='Enable debug output (very verbose)'
-    )
-    parser.add_option(
-        '--json-logs',
-        action='store_true',
-        dest='json_logs',
-        help='Output structured JSON logs (for log aggregation)'
-    )
-    parser.add_option(
-        '--logfile',
-        dest='log_file',
-        metavar='FILE',
-        help='Log file path (default: log to stderr only)'
-    )
 
 
 LOGGING_OPTION_DESTS = ('verbose', 'debug', 'json_logs', 'log_file')
@@ -60,9 +24,9 @@ LOGGING_OPTION_DESTS = ('verbose', 'debug', 'json_logs', 'log_file')
 def add_logging_options(parser: optparse.OptionParser) -> None:
     """Add logging controls without reintroducing daemon-specific parsers."""
     parser.add_option('--verbose', action='store_true', default=False,
-                      help='Enable informational logging')
+                      help='Log at INFO level on the console, whatever log_level is')
     parser.add_option('--debug', action='store_true', default=False,
-                      help='Enable debug logging')
+                      help='Log at DEBUG level on the console and in the log files')
     parser.add_option('--json-logs', action='store_true', default=False,
                       help='Emit structured JSON logs')
     parser.add_option('--logfile', dest='log_file', metavar='FILE', default=None,
@@ -79,6 +43,26 @@ def daemon_kwargs(options: optparse.Values) -> dict:
             if key not in LOGGING_OPTION_DESTS}
 
 
+def run_daemon(daemon, profile_file: Optional[str] = None) -> None:
+    """Run a daemon until its end, and tell where its main thread spent its time.
+
+    Args:
+        daemon: The daemon, not started
+        profile_file: File to write for the ``pstats`` module, None for no profile
+    """
+    if not profile_file:
+        daemon.main()
+        return
+    # The daemon will change its directory
+    profile_file = os.path.abspath(profile_file)
+    profile = cProfile.Profile()
+    try:
+        profile.runcall(daemon.main)
+    finally:
+        # Also when the daemon ends with sys.exit()
+        profile.dump_stats(profile_file)
+
+
 def setup_logging_from_options(
     daemon_name: str,
     options: optparse.Values,
@@ -92,13 +76,12 @@ def setup_logging_from_options(
     Returns:
         Configured logger
     """
-    # Determine log level from verbosity
-    if options.debug:
-        level = 'DEBUG'
-    elif options.verbose:
-        level = 'INFO'
-    else:
-        level = 'WARNING'
+    level = 'WARNING'
+    if options.debug or options.verbose:
+        level = 'DEBUG' if options.debug else 'INFO'
+        # The daemon will read log_level later, and this is the one that wins
+        logger.forced_level = level
+        logger.setLevel(level)
 
     # Convert log_file to Path if provided
     log_file = None

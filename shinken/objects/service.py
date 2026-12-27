@@ -26,28 +26,21 @@
 """ This Class is the service one, s it manage all service specific thing.
 If you look at the scheduling part, look at the scheduling item class"""
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import itertools
 import time
 import uuid
 import re
 
-try:
-    from ClusterShell.NodeSet import NodeSet, NodeSetParseRangeError
-except ImportError:
-    NodeSet = None
-
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
 
 from shinken.autoslots import AutoSlots
-from shinken.util import strip_and_uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
+from shinken.util import strip_and_uniq, uniq, format_t_into_dhms_format, to_svc_hst_distinct_lists, \
     get_key_value_sequence, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX, GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT, \
     GET_KEY_VALUE_SEQUENCE_ERROR_NODE, to_list_string_of_names, to_list_of_names, to_name_if_possible, \
-    is_complex_expr
+    to_command_call, is_complex_expr, split_key_values
 from shinken.property import BoolProp, IntegerProp, FloatProp,\
-    CharProp, StringProp, ListProp, DictProp
+    CharProp, StringProp, ListProp, DictProp, PythonizeError
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
@@ -87,31 +80,34 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'is_volatile':
             BoolProp(default=False, fill_brok=['full_status']),
         'check_command':
-            StringProp(fill_brok=['full_status']),
+            StringProp(fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(fill_brok=['full_status', 'check_result']),
+            IntegerProp(fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_service':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
@@ -125,15 +121,18 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'process_perf_data':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'retain_status_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the state'),
         'retain_nonstatus_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the comments and the settings'),
         'notification_interval':
             IntegerProp(default=60, fill_brok=['full_status']),
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['w', 'u', 'c', 'r', 'f', 's'],
                      fill_brok=['full_status'], split_on_coma=True),
@@ -161,7 +160,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'failure_prediction_enabled':
             BoolProp(default=False, fill_brok=['full_status']),
         'parallelize_check':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the checks are always launched in parallel'),
 
         # Shinken specific
         'poller_tag':
@@ -180,7 +180,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'time_to_orphanage':
             IntegerProp(default=300, fill_brok=['full_status']),
         'merge_host_contacts':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], managed=False,
+                     help='a service takes the contacts of its host only when it has none'),
         'labels':
             ListProp(default=[], fill_brok=['full_status'], merging='join'),
         'host_dependency_enabled':
@@ -257,8 +258,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # Maintenance part
         'maintenance_check_command':
             StringProp(default='', fill_brok=['full_status']),
-        'maintenance_period':
-            StringProp(default='', brok_transformation=to_name_if_possible, fill_brok=['full_status']),
         'maintenance_checks_enabled':
             BoolProp(default=False, fill_brok=['full_status']),
         'maintenance_check_period':
@@ -504,6 +503,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'last_maintenance_state_change':
             FloatProp(default=0.0, fill_brok=['full_status', 'check_result'], retention=True),
+        # The date of the last maintenance check that said "in maintenance"
+        'maintenance_confirmed_at':
+            IntegerProp(default=0, retention=True),
     })
 
     # Mapping between Macros and properties (can be prop or a function)
@@ -564,8 +566,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         'criticity':    'business_impact',
         'hostgroup':    'hostgroup_name',
         'hostgroups':    'hostgroup_name',
-        # 'criticitymodulations':    'business_impact_modulations',
     }
+
+    # Where duplicate_foreach replaces $KEY$ and $VALUE$, with service_dependencies
+    expandables = ('check_command', 'display_name', 'aggregation', 'event_handler')
 
 #######
 #                   __ _                       _   _
@@ -615,6 +619,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if hasattr(self, 'name'):
             return self.name
         return 'SERVICE-DESCRIPTION-MISSING'
+
+    # The name of only one servicegroup, see get_groupnames() for all of them
+    def get_groupname(self):
+        return self.servicegroups[0].get_name() if self.servicegroups else ''
 
     # Get the servicegroups names
     def get_groupnames(self):
@@ -685,6 +693,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
         desc = getattr(self, 'service_description', 'unnamed')
         hname = getattr(self, 'host_name', 'unnamed')
+        # Without a host, the full name is the same for all the services
+        name = self.get_full_name() if self.host else self.get_name()
 
         special_properties = ('check_period', 'notification_interval', 'host_name',
                               'hostgroup_name', 'notification_period')
@@ -698,13 +708,13 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # Then look if we have some errors in the conf
         # Juts print(warnings, but raise errors)
         for err in self.configuration_warnings:
-            logger.warning("[service::%s] %s", desc, err)
+            logger.warning("[service::%s] %s", name, err)
 
         # Raised all previously saw errors like unknown contacts and co
         if self.configuration_errors != []:
             state = False
             for err in self.configuration_errors:
-                logger.error("[service::%s] %s", self.get_full_name(), err)
+                logger.error("[service::%s] %s", name, err)
 
         # If no notif period, set it to None, mean 24x7
         if not hasattr(self, 'notification_period'):
@@ -721,18 +731,18 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
         # If we got an event handler, it should be valid
         if getattr(self, 'event_handler', None) and not self.event_handler.is_valid():
-            logger.error("%s: my event_handler %s is invalid",
-                         self.get_name(), self.event_handler.command)
+            logger.error("%s: my event_handler '%s' is invalid, it is not a defined command",
+                         name, self.event_handler.get_command_name())
             state = False
 
-        if not hasattr(self, 'check_command'):
-            logger.error("%s: I've got no check_command", self.get_name())
+        if getattr(self, 'check_command', None) is None:
+            logger.error("%s: I've got no check_command", name)
             state = False
         # Ok got a command, but maybe it's invalid
         else:
             if not self.check_command.is_valid():
-                logger.error("%s: my check_command %s is invalid",
-                             self.get_name(), self.check_command.command)
+                logger.error("%s: my check_command '%s' is invalid, it is not a defined "
+                             "command", name, self.check_command.get_command_name())
                 state = False
             if self.got_business_rule:
                 if not self.business_rule.is_valid():
@@ -751,6 +761,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         elif self.host is None:
             logger.error("The service '%s' got an unknown host_name '%s'.", desc, self.host_name)
             state = False
+
+        self.warn_maintenance_check_problems()
 
         if not hasattr(self, 'check_period'):
             self.check_period = None
@@ -816,6 +828,51 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         # And the parent/child dep lists too
         srv.register_son_in_parent_child_dependencies(self)
 
+    def warn_about_key_values(self, host, prop, entry, not_entry):
+        """Warn about what is probably a mistake in the lists of a duplicate_foreach.
+
+        It is never an error: such lists have always been accepted.
+
+        :param host:      the host that has the lists. It keeps the warnings
+        :param prop:      the name of its custom property
+        :param entry:     the list of the keys
+        :param not_entry: the list of the keys to exclude
+        """
+        warnings = []
+        for (name, text) in ((prop, entry), ('_!' + prop[1:], not_entry)):
+            if text.startswith('+'):
+                warnings.append("the '+' of %s is a part of its first key: a custom macro cannot "
+                                "be added to the one of a template, write the whole list" % name)
+
+        used = set(re.findall(r'\$(VALUE\d*)\$', ' '.join(
+            [getattr(self, expandable, '') for expandable in self.expandables] +
+            getattr(self, 'service_dependencies', []))))
+        missing = {}
+        for (key, values) in split_key_values(entry):
+            if key.strip() in strip_and_uniq(not_entry.split(',')):
+                continue
+            # A $( in a key or in a value is the one of another value, badly closed
+            closed = re.match(r'(?:\s*\$\((?:(?!\$\(|\)\$).)*\)\$)*\s*$', values)
+            if not closed or not key.strip() or '$(' in key or ')$' in key:
+                # The value can be a password: it must not go to the log
+                warnings.append("'%s' in %s is not well written: an element is key$(value)$, "
+                                "and a comma separates it from the next one"
+                                % (re.sub(r'(?s)\(.*', '(...', key + values).strip(), prop))
+                continue
+            nb_values = values.count(')$')
+            given = {'VALUE%d' % (i + 1) for i in range(nb_values)}
+            if nb_values or hasattr(self, 'default_value'):
+                given.update(('VALUE', 'VALUE1'))
+            for name in used - given:
+                missing.setdefault(name, []).append(key.strip())
+        for (name, keys) in sorted(missing.items()):
+            warnings.append("the service '%s' uses $%s$, but these keys of %s do not give it: %s"
+                            % (self.get_name(), name, prop, ', '.join(keys)))
+        for warning in warnings:
+            # Several services can use the same list
+            if warning not in host.configuration_warnings:
+                host.configuration_warnings.append(warning)
+
     def duplicate(self, host):
         ''' For a given host, look for all copy we must create for for_each property
         :type host: shinken.objects.host.Host
@@ -833,8 +890,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         entry = host.customs[prop]
         # Look at the list of the key we do NOT want maybe,
         # for _disks it will be _!disks
-        not_entry = host.customs.get('_' + '!' + prop[1:], '').split(',')
-        not_keys = strip_and_uniq(not_entry)
+        not_entry = host.customs.get('_' + '!' + prop[1:], '')
+        not_keys = strip_and_uniq(not_entry.split(','))
+        self.warn_about_key_values(host, prop, entry, not_entry)
 
         default_value = getattr(self, 'default_value', '')
         # Transform the generator string to a list
@@ -847,7 +905,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                 # Maybe this key is in the NOT list, if so, skip it
                 if key in not_keys:
                     continue
-                value = key_value['VALUE']
                 new_s = self.copy()
                 # The copied service is not a duplicate_foreach, but a final
                 # object
@@ -866,12 +923,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                             new_s.service_description = self.service_description.replace(
                                 '$' + key + '$', safe_key_value
                             )
-                    # Here is a list of property where we will expand the $KEY$ by the value
-                    _the_expandables = ['check_command',
-                                        'display_name',
-                                        'aggregation',
-                                        'event_handler']
-                    for prop in _the_expandables:
+                    for prop in self.expandables:
                         if hasattr(self, prop):
                             # here we can replace VALUE, VALUE1, VALUE2,...
                             setattr(new_s, prop, getattr(new_s, prop).replace('$' + key + '$',
@@ -1014,18 +1066,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             return True
         return False
 
-    # The last time when the state was not OK
-    def last_time_non_ok_or_up(self):
-        non_ok_times = list(filter(
-            lambda x: x > self.last_time_ok,
-            [self.last_time_warning, self.last_time_critical, self.last_time_unknown]
-        ))
-        if len(non_ok_times) == 0:
-            last_time_non_ok = 0  # program_start would be better
-        else:
-            last_time_non_ok = min(non_ok_times)
-        return last_time_non_ok
-
     # Add a log entry with a SERVICE ALERT like:
     # SERVICE ALERT: server;Load;UNKNOWN;HARD;1;I don't know what to say...
     def raise_alert_log_entry(self, check_variant=None):
@@ -1049,7 +1089,14 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     # Add a log entry with a Freshness alert like:
     # Warning: The results of host 'Server' are stale by 0d 0h 0m 58s (threshold=0d 1h 0m 0s).
     # I'm forcing an immediate check of the host.
+    # t_stale_by: seconds after the threshold, None if the service never had a result
     def raise_freshness_log_entry(self, t_stale_by, t_threshold):
+        if t_stale_by is None:
+            logger.warning("The service '%s' on host '%s' has no result yet (threshold=%s).  I'm "
+                           "forcing an immediate check of the service.",
+                           self.get_name(), self.host.get_name(),
+                           format_t_into_dhms_format(t_threshold))
+            return
         logger.warning("The results of service '%s' on host '%s' are stale "
                        "by %s (threshold=%s).  I'm forcing an immediate check "
                        "of the service.",
@@ -1072,7 +1119,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             naglog_result('critical', "SERVICE NOTIFICATION: %s;%s;%s;%s;%s;%s"
                                       % (contact.get_name(),
                                          self.host.get_name(), self.get_name(), state,
-                                         command.get_name(), self.output))
+                                         command.get_command_name(), self.output))
 
     # Raise a log entry with a Eventhandler alert like
     # SERVICE EVENT HANDLER: test_host_0;test_ok_0;OK;SOFT;4;eventhandler
@@ -1081,7 +1128,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             naglog_result('critical', "SERVICE EVENT HANDLER: %s;%s;%s;%s;%s;%s"
                                       % (self.host.get_name(), self.get_name(),
                                          self.state, self.state_type,
-                                         self.attempt, command.get_name()))
+                                         self.attempt, command.get_command_name()))
 
 
     # Raise a log entry with a Eventhandler alert like
@@ -1090,7 +1137,8 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.__class__.log_event_handlers:
             naglog_result('critical', "SERVICE SNAPSHOT: %s;%s;%s;%s;%s;%s"
                           % (self.host.get_name(), self.get_name(),
-                             self.state, self.state_type, self.attempt, command.get_name()))
+                             self.state, self.state_type, self.attempt,
+                             command.get_command_name()))
 
 
     # Raise a log entry with FLAPPING START alert like
@@ -1113,12 +1161,6 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                                   "(%.1f%% change < %.1f%% threshold)"
                                   % (self.host.get_name(), self.get_name(),
                                      change_ratio, threshold))
-
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the service '%s' on "
-                       "host '%s' because there is not future valid time",
-                       self.get_name(), self.host.get_name())
 
     # Raise a log entry when a downtime begins
     # SERVICE DOWNTIME ALERT: test_host_0;test_ok_0;STARTED;
@@ -1151,19 +1193,21 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     def manage_stalking(self, c):
         need_stalk = False
         if c.status == 'waitconsume':
-            if c.exit_status == 0 and 'o' in self.stalking_options:
+            # consume_result will do the same after us
+            status = self.modulate_exit_status(c.exit_status)
+            if status == 0 and 'o' in self.stalking_options:
                 need_stalk = True
-            elif c.exit_status == 1 and 'w' in self.stalking_options:
+            elif status == 1 and 'w' in self.stalking_options:
                 need_stalk = True
-            elif c.exit_status == 2 and 'c' in self.stalking_options:
+            elif status == 2 and 'c' in self.stalking_options:
                 need_stalk = True
-            elif c.exit_status == 3 and 'u' in self.stalking_options:
+            elif status == 3 and 'u' in self.stalking_options:
                 need_stalk = True
 
             if c.output == self.output:
                 need_stalk = False
         if need_stalk:
-            logger.info("Stalking %s: %s", self.get_name(), c.output)
+            logger.info("Stalking %s: %s", self.get_full_name(), c.output)
 
     # Give data for checks's macros
     def get_data_for_checks(self):
@@ -1179,8 +1223,9 @@ class Service(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        return not contact.want_service_notification(self.last_chk, self.state,
-                                                     n.type, self.business_impact, n.command_call)
+        # The period is about now: the last check can be old, or older than a reminder
+        return not contact.want_service_notification(time.time(), self.state, n.type,
+                                                     self.business_impact, n.command_call)
 
     def get_duration_sec(self):
         return str(int(self.duration_sec))
@@ -1203,27 +1248,20 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     def get_check_command(self):
         return self.check_command.get_name()
 
-    # Check if a notification for this service is suppressed at this time
-    def notification_is_blocked_by_item(self, type, t_wished=None):
-        if t_wished is None:
-            t_wished = time.time()
-
-        #  TODO
-        # forced notification
-        # pass if this is a custom notification
-
+    # Check if a notification for this service is suppressed at this time. Do not look at the
+    # period here: see notification_is_blocked_by_item()
+    def notification_is_blocked_now(self, type):
         # Block if notifications are program-wide disabled
         if not self.enable_notifications:
-            return True
-
-        # Does the notification period allow sending out this notification?
-        if self.notification_period is not None \
-                and not self.notification_period.is_time_valid(t_wished):
             return True
 
         # Block if notifications are disabled for this service
         if not self.notifications_enabled:
             return True
+
+        # Like in Nagios, the state does not matter for a custom notification
+        if type == 'CUSTOM':
+            return False
 
         # Block if the current status is in the notification_options w,u,c,r,f,s
         if 'n' in self.notification_options:
@@ -1266,6 +1304,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.state_type == 'SOFT' and type == 'PROBLEM':
             return True
 
+        # Block if another object explains the problem
+        if type == 'PROBLEM' and self.is_no_action_dependent():
+            return True
+
         # Block if the problem has already been acknowledged
         if self.problem_has_been_acknowledged and type != 'ACKNOWLEDGEMENT':
             return True
@@ -1274,8 +1316,10 @@ class Service(SchedulingItem, metaclass=AutoSlots):
         if self.is_flapping and type not in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return True
 
-        # Block if host is down
-        if self.host.state != self.host.ok_up:
+        # Block if host is down. If nothing says it because it is only passive, and never got a
+        # result, it is not: Nagios starts with hosts that are UP. Wait for an active check.
+        if self.host.state != self.host.ok_up and \
+                (self.host.state != 'PENDING' or self.host.active_checks_enabled):
             return True
 
         # Block if business rule smart notifications is enabled and all its
@@ -1292,13 +1336,15 @@ class Service(SchedulingItem, metaclass=AutoSlots):
     # command. It must be enabled locally and globally
     def get_obsessive_compulsive_processor_command(self):
         cls = self.__class__
-        if not cls.obsess_over or not self.obsess_over_service:
+        if not cls.obsess_over or not self.obsess_over_service or cls.ocsp_command is None:
             return
 
         m = MacroResolver()
         data = self.get_data_for_event_handler()
         cmd = m.resolve_command(cls.ocsp_command, data)
-        e = EventHandler(cmd, timeout=cls.ocsp_timeout)
+        e = EventHandler(cmd, timeout=cls.ocsp_timeout, ref=self,
+                         reactionner_tag=cls.ocsp_command.reactionner_tag)
+        e.type = 'ocsp_command'
 
         # ok we can put it in our temp action queue
         self.actions.append(e)
@@ -1311,7 +1357,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
             3: "U",
         }
         if self.got_business_rule:
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return mapping.get(self.get_business_rule_status(), "n/a")
         else:
             return mapping.get(self.state_id, "n/a")
 
@@ -1324,7 +1370,7 @@ class Service(SchedulingItem, metaclass=AutoSlots):
                 2: "CRITICAL",
                 3: "UNKNOWN",
             }
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return mapping.get(self.get_business_rule_status(), "n/a")
         else:
             return self.state
 
@@ -1351,9 +1397,10 @@ class Services(Items):
         name = getattr(tpl, 'name', '')
         hname = getattr(tpl, 'host_name', '')
         if not name and not hname:
+            # Not an error: this is how a service is disabled
             mesg = "a %s template has been defined without name nor " \
                    "host_name%s" % (objcls, self.get_source(tpl))
-            tpl.configuration_errors.append(mesg)
+            tpl.configuration_warnings.append(mesg)
         elif name:
             tpl = self.index_template(tpl)
         self.templates[tpl.id] = tpl
@@ -1393,18 +1440,6 @@ class Services(Items):
                 return
         self.items[item.id] = item
 
-    # Inheritance for just a property
-    def apply_partial_inheritance(self, prop):
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            i.get_property_by_inheritance(prop, 0)
-            # If a "null" attribute was inherited, delete it
-            try:
-                if getattr(i, prop) == 'null':
-                    delattr(i, prop)
-            except AttributeError:
-                pass
-
     def apply_inheritance(self):
         """ For all items and templates inherite properties and custom
             variables.
@@ -1420,15 +1455,9 @@ class Services(Items):
 
 
     def linkify_templates(self):
-        # First we create a list of all templates
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
-            self.linkify_item_templates(i)
-
-        # Then we set the tags issued from the built templates
-        # for i in self:
-        for i in itertools.chain(self.items.values(),
-                                 self.templates.values()):
+        super(Services, self).linkify_templates()
+        # The service templates can be turned into services: they need their tags too
+        for i in self.templates.values():
             i.tags = self.get_all_tags(i)
 
 
@@ -1463,8 +1492,7 @@ class Services(Items):
         self.linkify_s_by_sg(servicegroups)
         self.linkify_one_command_with_commands(commands, 'check_command')
         self.linkify_one_command_with_commands(commands, 'event_handler')
-        self.linkify_one_command_with_commands(commands, 'snapshot_command')
-        self.linkify_one_command_with_commands(commands, 'maintenance_check_command')
+        self.linkify_optional_commands(commands)
         self.linkify_with_contacts(contacts)
         self.linkify_with_resultmodulations(resultmodulations)
         self.linkify_with_business_impact_modulations(businessimpactmodulations)
@@ -1502,17 +1530,38 @@ class Services(Items):
                     host.configuration_errors.append(err)
                     continue
                 # Looks for corresponding services
-                services = self.get_ovr_services_from_expression(host, sdescr)
+                try:
+                    services = self.get_ovr_services_from_expression(host, sdescr)
+                except re.error as exp:
+                    err = "Error: invalid expression '%s' in the service override '%s': %s" % \
+                          (sdescr, ovr, exp)
+                    host.configuration_errors.append(err)
+                    continue
                 if not services:
                     err = "Warn: trying to override property '%s' on " \
                           "service identified by '%s' " \
                           "but it's unknown for this host" % (prop, sdescr)
                     host.configuration_warnings.append(err)
                     continue
-                value = Service.properties[prop].pythonize(value)
+                if prop.startswith('_'):  # custom macro
+                    for service in services:
+                        service.customs[prop.upper()] = value
+                    continue
+                prop = Service.old_properties.get(prop, prop)
+                if prop not in Service.properties:
+                    err = "Error: trying to override '%s', an unknown property for service '%s'" % \
+                          (prop, sdescr)
+                    host.configuration_errors.append(err)
+                    continue
                 for service in services:
                     # Pythonize the value because here value is str.
-                    setattr(service, prop, value)
+                    try:
+                        setattr(service, prop, Service.properties[prop].pythonize(value))
+                    except (PythonizeError, ValueError) as exp:
+                        err = "Error: invalid value '%s' to override the property '%s' of the " \
+                              "service '%s': %s" % (value, prop, sdescr, exp)
+                        host.configuration_errors.append(err)
+                        break
 
     def get_ovr_services_from_expression(self, host, sdesc):
         hostname = getattr(host, "host_name", "")
@@ -1563,7 +1612,7 @@ class Services(Items):
                           (self.get_name(), hst_name)
                     s.configuration_warnings.append(err)
                     continue
-            except AttributeError as exp:
+            except AttributeError:
                 pass  # Will be catch at the is_correct moment
 
     # We look for servicegroups property in services and
@@ -1572,8 +1621,7 @@ class Services(Items):
         for s in self:
             new_servicegroups = []
             if hasattr(s, 'servicegroups') and s.servicegroups != '':
-                for sg_name in s.servicegroups:
-                    sg_name = sg_name.strip()
+                for sg_name in strip_and_uniq(s.servicegroups):
                     sg = servicegroups.find_by_name(sg_name)
                     if sg is not None:
                         new_servicegroups.append(sg)
@@ -1594,11 +1642,6 @@ class Services(Items):
                 if cc:
                     cc.late_linkify_with_command(commands)
 
-    # Delete services by ids
-    def delete_services_by_id(self, ids):
-        for id in ids:
-            del self[id]
-
     # Apply implicit inheritance for special properties:
     # contact_groups, notification_interval , notification_period
     # So service will take info from host if necessary
@@ -1611,7 +1654,9 @@ class Services(Items):
                 if not hasattr(s, prop) and hasattr(s, 'host_name'):
                     h = hosts.find_by_name(s.host_name)
                     if h is not None and hasattr(h, prop):
-                        setattr(s, prop, getattr(h, prop))
+                        value = getattr(h, prop)
+                        # Each service has its own list
+                        setattr(s, prop, list(value) if isinstance(value, list) else value)
 
     # Create dependencies for services (daddy ones)
     def apply_dependencies(self):
@@ -1658,7 +1703,7 @@ class Services(Items):
                 duplicate_for_hosts.append(hname)
 
         # remove duplicate items from duplicate_for_hosts:
-        duplicate_for_hosts = list(set(duplicate_for_hosts))
+        duplicate_for_hosts = uniq(duplicate_for_hosts)
 
         # Ok now we clean the duplicate_for_hosts with all hosts
         # of the not
@@ -1721,14 +1766,14 @@ class Services(Items):
         # Now really create the services
         if is_complex_expr(hname):
             hnames = self.evaluate_hostgroup_expression(
-                hname.strip(), hosts, hosts.templates, look_in='templates')
-            for name in hnames:
-                self._local_create_service(hosts, name, service)
+                service, hname.strip(), hosts, hosts.templates, look_in='templates')
         else:
-            hnames = [n.strip() for n in hname.split(',') if n.strip()]
-            for hname in hnames:
-                for name in hosts.find_hosts_that_use_template(hname):
-                    self._local_create_service(hosts, name, service)
+            hnames = [name for tname in hname.split(',') if tname.strip()
+                      for name in hosts.find_hosts_that_use_template(tname.strip())]
+        for name in hnames:
+            self._local_create_service(hosts, name, service)
+        if hnames:
+            self.report_templates_errors([service])
 
 
     def explode_services_duplicates(self, hosts, s):
@@ -1777,8 +1822,8 @@ class Services(Items):
                     sgs = s.servicegroups
                 else:
                     sgs = s.servicegroups.split(',')
-                for sg in sgs:
-                    servicegroups.add_member([shname, sname], sg.strip())
+                for sg in strip_and_uniq(sgs):
+                    servicegroups.add_member([shname, sname], sg, self.get_source(s))
 
     def register_service_dependencies(self, s, servicedependencies):
         """
@@ -1792,6 +1837,11 @@ class Services(Items):
         # the link pass will be done after
         sdeps = [d.strip() for d in
                  getattr(s, "service_dependencies", [])]
+        if len(sdeps) % 2:
+            s.configuration_warnings.append(
+                "service_dependencies must be host,service,host,service: the last value '%s' "
+                "is alone and is ignored, from %s"
+                % (sdeps[-1], getattr(s, 'imported_from', "unknown source")))
         # %2=0 are for hosts, !=0 are for service_description
         i = 0
         hname = ''
@@ -1823,9 +1873,6 @@ class Services(Items):
         :param triggers:            The triggers container
         """
 
-        # items::explode_trigger_string_into_triggers
-        self.explode_trigger_string_into_triggers(triggers)
-
         for t in self.templates.values():
             self.explode_contact_groups_into_contacts(t, contactgroups)
             self.explode_services_from_templates(hosts, t)
@@ -1842,8 +1889,7 @@ class Services(Items):
             self.explode_contact_groups_into_contacts(s, contactgroups)
 
             hnames = getattr(s, "host_name", '')
-            hnames = list(set([n.strip() for n in hnames.split(',') if n.strip()]))
-            # hnames = strip_and_uniq(hnames)
+            hnames = strip_and_uniq(hnames.split(','))
             # We will duplicate if we have multiple host_name
             # or if we are a template (so a clean service)
             if len(hnames) == 1:
@@ -1877,6 +1923,10 @@ class Services(Items):
         for s in self:
             self.register_service_into_servicegroups(s, servicegroups)
             self.register_service_dependencies(s, servicedependencies)
+
+        # items::explode_trigger_string_into_triggers
+        # Not before: a copy of a service does not keep the triggers
+        self.explode_trigger_string_into_triggers(triggers)
 
 
     # Will create all business tree for the

@@ -25,7 +25,6 @@
 from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
-sys.setcheckinterval(10000)
 
 
 class TestConfig(ShinkenTest):
@@ -35,7 +34,6 @@ class TestConfig(ShinkenTest):
 
     def test_service_dependencies(self):
         self.print_header()
-        now = time.time()
         test_host_0 = self.sched.hosts.find_by_name("test_host_0")
         test_host_1 = self.sched.hosts.find_by_name("test_host_1")
         test_host_0.checks_in_progress = []
@@ -87,7 +85,6 @@ class TestConfig(ShinkenTest):
 
     def test_host_dependencies(self):
         self.print_header()
-        now = time.time()
         #
         #   A  <------  B  <--
         #   ^                 \---  C
@@ -99,7 +96,6 @@ class TestConfig(ShinkenTest):
         host_D = self.sched.hosts.find_by_name("test_host_D")
 
         # the most important: test_ok_0 is in the chk_depend_of-list of test_ok_1
-        #self.assertTrue(host_A in [x[0] for x in host_C.chk_depend_of])
         print(host_C.act_depend_of)
         print(host_C.chk_depend_of)
         print(host_C.chk_depend_of_me)
@@ -114,7 +110,6 @@ class TestConfig(ShinkenTest):
         self.assertIn(host_B, [x[0] for x in host_A.act_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_A.act_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_B.act_depend_of_me])
-        #self.assertEqual([], host_C.act_depend_of_me) # D in here
         self.assertIn(host_B, [x[0] for x in host_A.chk_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_A.chk_depend_of_me])
         self.assertIn(host_C, [x[0] for x in host_B.chk_depend_of_me])
@@ -130,7 +125,6 @@ class TestConfig(ShinkenTest):
 
     def test_host_inherits_dependencies(self):
         self.print_header()
-        now = time.time()
         #
         #   A  <------  B  <--
         #   ^                 \---  C   <--  D
@@ -151,10 +145,6 @@ class TestConfig(ShinkenTest):
         self.assertIn(host_A, [x[0] for x in host_C.act_depend_of])
         self.assertIn(host_B, [x[0] for x in host_C.act_depend_of])
         self.assertIn(host_C, [x[0] for x in host_D.act_depend_of])
-
-        # and through inherits_parent....
-        #self.assertTrue(host_A in [x[0] for x in host_D.act_depend_of])
-        #self.assertTrue(host_B in [x[0] for x in host_D.act_depend_of])
 
 
     # Now test a in service service_dep definition. More easierto use than create a full new object
@@ -252,7 +242,6 @@ class TestConfig(ShinkenTest):
 
     def test_disabled_host_service_dependencies(self):
         self.print_header()
-        now = time.time()
         test_host_0 = self.sched.hosts.find_by_name("test_host_0")
         test_host_0.checks_in_progress = []
         test_host_0.act_depend_of = []  # ignore the router
@@ -264,7 +253,4 @@ class TestConfig(ShinkenTest):
 
 
 if __name__ == '__main__':
-    import cProfile
-    command = """unittest.main()"""
     unittest.main()
-    #cProfile.runctx( command, globals(), locals(), filename="Thruk.profile" )

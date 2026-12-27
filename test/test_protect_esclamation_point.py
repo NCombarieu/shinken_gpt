@@ -37,7 +37,6 @@ class TestProtectEscalmationPoint(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

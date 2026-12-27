@@ -22,37 +22,28 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 import time
+import codecs
 import re
 import copy
+import functools
+import itertools
 import sys
 import os
 import json
 import platform
+import resource
 import traceback
 
-PY3 = sys.version_info >= (3,)
-if PY3:
-    basestring = str
-    unicode = str
-else:
-    basestring = basestring
-    unicode = unicode
-    
-try:
-    from ClusterShell.NodeSet import NodeSet, NodeSetParseRangeError
-except ImportError:
-    NodeSet = None
+# No use on Python 3: kept for the third-party modules written for Python 2 and 3
+PY3 = True
+basestring = str
+unicode = str
+
+from shinken.log import logger, BrokHandler
 
 try:
-    import resource
-except ImportError:
-    resource = None
-
-from shinken.log import logger
-
-try:
-    stdout_encoding = sys.stdout.encoding
-    safe_stdout = (stdout_encoding == 'UTF-8')
+    # Python 3 says 'utf-8', or what PYTHONIOENCODING holds
+    safe_stdout = str(sys.stdout.encoding).lower() in ('utf-8', 'utf8')
 except Exception as exp:
     logger.error('Encoding detection error= %s', exp)
     safe_stdout = False
@@ -60,23 +51,18 @@ except Exception as exp:
 
 
 def my_sort(lst, cmp_f):
-    if not PY3:
-        lst = sorted(lst, cmp=cmp_f)
-    else:
-        from functools import cmp_to_key
-        lst = sorted(lst, key=cmp_to_key(cmp_f))
-    return lst
+    return sorted(lst, key=functools.cmp_to_key(cmp_f))
 
 # ########## Strings #############
 # Try to print strings, but if there is an utf8 error, go in simple ascii mode
 # (Like if the terminal do not have en_US.UTF8 as LANG for example)
 def safe_print(*args):
-    # Python 3 strings are already unicode: no str/unicode distinction, and
-    # no decode/encode round-trip needed to make them printable.
+    # A character that the output cannot write becomes a '?'
+    encoding = 'utf-8' if safe_stdout else 'ascii'
     l = []
     for e in args:
         if isinstance(e, str):
-            s = e if safe_stdout else e.encode('ascii', 'replace').decode('ascii', 'replace')
+            s = e.encode(encoding, 'replace').decode(encoding)
         else:
             s = str(e)
         l.append(s)
@@ -135,7 +121,7 @@ def jsonify_r(obj):
         try:
             json.dumps(obj)
             return obj
-        except Exception as exp:
+        except Exception:
             return None
     properties = list(cls.properties.keys())
     if hasattr(cls, 'running_properties'):
@@ -149,10 +135,13 @@ def jsonify_r(obj):
             if isinstance(v, set):
                 v = list(v)
             if isinstance(v, list):
-                v = sorted(v)
+                try:
+                    v = sorted(v)
+                except TypeError:
+                    pass  # The elements cannot be compared: keep the order
             json.dumps(v)
             res[prop] = v
-        except Exception as exp:
+        except Exception:
             if isinstance(v, list):
                 lst = []
                 for _t in v:
@@ -165,9 +154,6 @@ def jsonify_r(obj):
                         continue
                     if t and hasattr(_t, t + '_name'):
                         lst.append(getattr(_t, t + '_name'))
-                    else:
-                        pass
-                        # print "CANNOT MANAGE OBJECT", _t, type(_t), t
                 res[prop] = lst
             else:
                 t = getattr(v.__class__, 'my_type', '')
@@ -179,35 +165,20 @@ def jsonify_r(obj):
                     continue
                 if t and hasattr(v, t + '_name'):
                     res[prop] = getattr(v, t + '_name')
-                # else:
-                #    print "CANNOT MANAGE OBJECT", v, type(v), t
     return res
 
 # ################################## TIME ##################################
-# @memoized
-def get_end_of_day(year, month_id, day):
-    end_time = (year, month_id, day, 23, 59, 59, 0, 0, -1)
-    end_time_epoch = time.mktime(end_time)
-    return end_time_epoch
-
-
-# @memoized
-def print_date(t):
-    return time.asctime(time.localtime(t))
-
-
-# @memoized
 def get_day(t):
-    return int(t - get_sec_from_morning(t))
+    now = time.localtime(t)
+    return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday))
 
 
-# Same but for week day
-def get_wday(t):
-    t_lt = time.localtime(t)
-    return t_lt.tm_wday
+# Start of the day after the one of t. The days do not all last 86400 seconds.
+def get_next_day(t):
+    now = time.localtime(t)
+    return int(get_start_of_day(now.tm_year, now.tm_mon, now.tm_mday + 1))
 
 
-# @memoized
 def get_sec_from_morning(t):
     t_lt = time.localtime(t)
     h = t_lt.tm_hour
@@ -216,7 +187,6 @@ def get_sec_from_morning(t):
     return h * 3600 + m * 60 + s
 
 
-# @memoized
 def get_start_of_day(year, month_id, day):
     start_time = (year, month_id, day, 00, 00, 00, 0, 0, -1)
     try:
@@ -235,6 +205,11 @@ def format_t_into_dhms_format(t):
     h, m = divmod(m, 60)
     d, h = divmod(h, 24)
     return '%sd %sh %sm %ss' % (d, h, m, s)
+
+
+# A date for the logs, in local time: 2027-01-04 14:05:09
+def format_date(t):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t))
 
 
 # ################################ Pythonization ###########################
@@ -289,30 +264,6 @@ def to_bool(val):
         return False
 
 
-def from_bool_to_string(b):
-    if b:
-        return '1'
-    else:
-        return '0'
-
-
-def from_bool_to_int(b):
-    if b:
-        return 1
-    else:
-        return 0
-
-
-def from_list_to_split(val):
-    val = ','.join(['%s' % v for v in val])
-    return val
-
-
-def from_float_to_int(val):
-    val = int(val)
-    return val
-
-
 # Functions for brok_transformations
 # They take 2 parameters: ref, and a value
 # ref is the item like a service, and value
@@ -333,6 +284,13 @@ def to_list_of_names(ref, tab):
 def to_name_if_possible(ref, value):
     if value:
         return value.get_name()
+    return ''
+
+
+# Give what the configuration has for a command: its name and its arguments
+def to_command_call(ref, value):
+    if value:
+        return value.call
     return ''
 
 
@@ -360,13 +318,6 @@ def to_svc_hst_distinct_lists(ref, tab):
             name = e.get_dbg_name()
             r['hosts'].append(name)
     return r
-
-
-# Will expand the value with macros from the
-# host/service ref before brok it
-def expand_with_macros(ref, value):
-    from shinken.macroresolver import MacroResolver
-    return MacroResolver().resolve_simple_macros_in_string(value, ref.get_data_for_checks())
 
 
 # Just get the string name of the object
@@ -420,15 +371,6 @@ def unique_value(val):
 
 
 # ##################### Sorting ################
-def scheduler_no_spare_first(x, y):
-    if x.spare and not y.spare:
-        return 1
-    elif x.spare and y.spare:
-        return 0
-    else:
-        return -1
-
-
 # -1 is x first, 0 equal, 1 is y first
 def alive_then_spare_then_deads(x, y):
     # First are alive
@@ -450,6 +392,7 @@ def alive_then_spare_then_deads(x, y):
 
 
 # -1 is x first, 0 equal, 1 is y first
+# No user in this tree: kept for the third-party modules
 def sort_by_ids(x, y):
     if x.id < y.id:
         return -1
@@ -491,119 +434,96 @@ def nighty_five_percent(t):
 
 
 # #################### Cleaning ##############
+def uniq(tab):
+    """Remove the duplicates of a list and keep its order.
+
+    The order of a set changes at each start, and with it the order of what the
+    administrator wrote in the configuration.
+    """
+    return list(dict.fromkeys(tab))
+
+
 def strip_and_uniq(tab):
-    new_tab = set()
-    for elt in tab:
-        val = elt.strip()
-        if (val != ''):
-            new_tab.add(val)
-    return list(new_tab)
+    return uniq(val for val in (elt.strip() for elt in tab) if val)
 
 
 # ################### Pattern change application (mainly for host) #######
 
-
-def expand_xy_pattern(pattern):
-    ns = NodeSet(str(pattern))
-    if len(ns) > 1:
-        for elem in ns:
-            for a in expand_xy_pattern(elem):
-                yield a
-    else:
-        yield pattern
+# The numbers in brackets of a key, like in "Unit [1-3] Port [01-48,51]". There is
+# at least a - or a comma: [1], [C] or [a-b] are normal characters of a name
+KEY_RANGES = r'\[(?=[\d\s]*[-,])[\d\s,/-]*\]'
 
 
-# This function is used to generate all pattern change as
-# recursive list.
-# for example, for a [(1,3),(1,4),(1,5)] xy_couples,
-# it will generate a 60 item list with:
-# Rule: [1, '[1-5]', [1, '[1-4]', [1, '[1-3]', []]]]
-# Rule: [1, '[1-5]', [1, '[1-4]', [2, '[1-3]', []]]]
-# ...
-def got_generation_rule_pattern_change(xy_couples):
-    res = []
-    xy_cpl = xy_couples
-    if xy_couples == []:
-        return []
-    (x, y) = xy_cpl[0]
-    for i in range(x, y + 1):
-        n = got_generation_rule_pattern_change(xy_cpl[1:])
-        if n != []:
-            for e in n:
-                res.append([i, '[%d-%d]' % (x, y), e])
-        else:
-            res.append([i, '[%d-%d]' % (x, y), []])
-    return res
+def expand_key_ranges(key):
+    """Get the keys of a key that has ranges, in their order.
 
+    A range is 1-10, 01-10 for numbers with two digits, or 1-10/2 for one number
+    in two.
 
-# this function apply a recursive pattern change
-# generate by the got_generation_rule_pattern_change
-# function.
-# It take one entry of this list, and apply
-# recursively the change to s like:
-# s = "Unit [1-3] Port [1-4] Admin [1-5]"
-# rule = [1, '[1-5]', [2, '[1-4]', [3, '[1-3]', []]]]
-# output = Unit 3 Port 2 Admin 1
-def apply_change_recursive_pattern_change(s, rule):
-    # print "Try to change %s" % s, 'with', rule
-    # new_s = s
-    (i, m, t) = rule
-    # print "replace %s by %s" % (r'%s' % m, str(i)), 'in', s
-    s = s.replace(r'%s' % m, str(i))
-    # print "And got", s
-    if t == []:
-        return s
-    return apply_change_recursive_pattern_change(s, t)
+    :param key: for example ``eth[0-1]/[1-2,5]``
+    :return: ``['eth0/1', 'eth0/2', 'eth0/5', 'eth1/1', 'eth1/2', 'eth1/5']``.
+        None if a range is not valid
+    """
+    parts = []
+    last = 0
+    for mat in re.finditer(KEY_RANGES, key):
+        numbers = []
+        for elt in mat.group()[1:-1].split(','):
+            mat_range = re.match(r'(\d+)(?:-(\d+)(?:/(\d+))?)?$', elt.strip())
+            if mat_range is None:
+                return None
+            (first, end, step) = mat_range.groups()
+            (start, stop, step) = (int(first), int(end or first), int(step or 1))
+            if stop < start or step == 0:
+                return None
+            numbers.extend(str(number).zfill(len(first))
+                           for number in range(start, stop + 1, step))
+        parts.extend(([key[last:mat.start()]], numbers))
+        last = mat.end()
+    parts.append([key[last:]])
+    return uniq(''.join(elts) for elts in itertools.product(*parts))
+
 
 # For service generator, get dict from a _custom properties
 # as _disks   C$(80%!90%),D$(80%!90%)$,E$(80%!90%)$
 # return {'C': '80%!90%', 'D': '80%!90%', 'E': '80%!90%'}
 # And if we have a key that look like [X-Y] we will expand it
-# into Y-X+1 keys
+# into Y-X+1 keys, see expand_key_ranges
 GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR = 0
 GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX = 1
 GET_KEY_VALUE_SEQUENCE_ERROR_NODEFAULT = 2
 GET_KEY_VALUE_SEQUENCE_ERROR_NODE = 3
 
 
+# One element of such a list. It ends with a comma, but not with one of a range nor of a
+# value. The values are taken together, from the first $( to the )$ that ends the element:
+# trying the ways to share them here takes a time that doubles with each one of them
+KEY_VALUES = re.compile(r"""(?x)
+\s*(?P<key>(?:%(ranges)s|(?!%(ranges)s)[^,])+?)(?P<values>(?:\s*\$\(.*?\)\$\s*)?)(?:,|$)
+""" % {'ranges': KEY_RANGES})
+
+
+def split_key_values(entry):
+    """Get the elements of a list of keys. The empty ones, between two commas, are ignored.
+
+    :param entry: for example ``C$(80%)$$(90%)$, D``
+    :return: the key and the text of its values for each element:
+        ``[('C', '$(80%)$$(90%)$'), ('D', '')]``
+    """
+    return [(mat.group('key'), mat.group('values')) for mat in KEY_VALUES.finditer(entry)
+            if mat.group('key').strip() or mat.group('values')]
+
+
 def get_key_value_sequence(entry, default_value=None):
     array1 = []
     array2 = []
-    conf_entry = entry
 
-    # match a key$(value1..n)$
-    keyval_pattern_txt = r"""
-\s*(?P<key>[^,]+?)(?P<values>(\s*\$\(.*?\)\$\s*)*)(?:[,]|$)
-"""
-    keyval_pattern = re.compile('(?x)' + keyval_pattern_txt)
-    # match a whole sequence of key$(value1..n)$
-    all_keyval_pattern = re.compile('(?x)^(' + keyval_pattern_txt + ')+$')
-    # match a single value
-    value_pattern = re.compile(r'(?:\s*\$\((?P<val>.*?)\)\$\s*)')
-    # match a sequence of values
-    all_value_pattern = re.compile(r'^(?:\s*\$\(.*?\)\$\s*)+$')
-
-    if all_keyval_pattern.match(conf_entry):
-        for mat in re.finditer(keyval_pattern, conf_entry):
-            r = {'KEY': mat.group('key')}
-            # The key is in mat.group('key')
-            # If there are also value(s)...
-            if mat.group('values'):
-                if all_value_pattern.match(mat.group('values')):
-                    # If there are multiple values, loop over them
-                    valnum = 1
-                    for val in re.finditer(value_pattern, mat.group('values')):
-                        r['VALUE' + str(valnum)] = val.group('val')
-                        valnum += 1
-                else:
-                    # Value syntax error
-                    return (None, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX)
-            else:
-                r['VALUE1'] = None
-            array1.append(r)
-    else:
-        # Something is wrong with the values. (Maybe unbalanced '$(')
-        # TODO: count opening and closing brackets in the pattern
+    for (key, values) in split_key_values(entry):
+        r = {'KEY': key, 'VALUE1': None}
+        for (valnum, value) in enumerate(re.findall(r'\$\((.*?)\)\$', values), 1):
+            r['VALUE' + str(valnum)] = value
+        array1.append(r)
+    if not array1:
         return (None, GET_KEY_VALUE_SEQUENCE_ERROR_SYNTAX)
 
     # now fill the empty values with the default value
@@ -616,115 +536,13 @@ def get_key_value_sequence(entry, default_value=None):
         r['VALUE'] = r['VALUE1']
 
     # Now create new one but for [X-Y] matchs
-    #  array1 holds the original entries. Some of the keys may contain wildcards
-    #  array2 is filled with originals and inflated wildcards
-
-    if NodeSet is None:
-        # The pattern that will say if we have a [X-Y] key.
-        pat = re.compile(r'\[(\d*)-(\d*)\]')
-
     for r in array1:
-
-        key = r['KEY']
-        orig_key = r['KEY']
-
-        # We have no choice, we cannot use NodeSet, so we use the
-        # simple regexp
-        if NodeSet is None:
-            m = pat.search(key)
-            got_xy = (m is not None)
-        else:  # Try to look with a nodeset check directly
-            try:
-                ns = NodeSet(str(key))
-                # If we have more than 1 element, we have a xy thing
-                got_xy = (len(ns) != 1)
-            except NodeSetParseRangeError:
-                return (None, GET_KEY_VALUE_SEQUENCE_ERROR_NODE)
-                pass  # go in the next key
-
-        # Now we've got our couples of X-Y. If no void,
-        # we were with a "key generator"
-
-        if got_xy:
-            # Ok 2 cases: we have the NodeSet lib or not.
-            # if not, we use the dumb algo (quick, but manage less
-            # cases like /N or , in patterns)
-            if NodeSet is None:  # us the old algo
-                still_loop = True
-                xy_couples = []  # will get all X-Y couples
-                while still_loop:
-                    m = pat.search(key)
-                    if m is not None:  # we've find one X-Y
-                        (x, y) = m.groups()
-                        (x, y) = (int(x), int(y))
-                        xy_couples.append((x, y))
-                        # We must search if we've gotother X-Y, so
-                        # we delete this one, and loop
-                        key = key.replace('[%d-%d]' % (x, y), 'Z' * 10)
-                    else:  # no more X-Y in it
-                        still_loop = False
-
-                # Now we have our xy_couples, we can manage them
-
-                # We search all pattern change rules
-                rules = got_generation_rule_pattern_change(xy_couples)
-
-                # Then we apply them all to get ours final keys
-                for rule in rules:
-                    res = apply_change_recursive_pattern_change(orig_key, rule)
-                    new_r = {}
-                    for key in r:
-                        new_r[key] = r[key]
-                    new_r['KEY'] = res
-                    array2.append(new_r)
-
-            else:
-                # The key was just a generator, we can remove it
-                # keys_to_del.append(orig_key)
-
-                # We search all pattern change rules
-                # rules = got_generation_rule_pattern_change(xy_couples)
-                nodes_set = expand_xy_pattern(orig_key)
-                new_keys = list(nodes_set)
-
-                # Then we apply them all to get ours final keys
-                for new_key in new_keys:
-                    # res = apply_change_recursive_pattern_change(orig_key, rule)
-                    new_r = {}
-                    for key in r:
-                        new_r[key] = r[key]
-                    new_r['KEY'] = new_key
-                    array2.append(new_r)
-        else:
-            # There were no wildcards
-            array2.append(r)
-    # t1 = time.time()
-    # print "***********Diff", t1 -t0
+        keys = expand_key_ranges(r['KEY'])
+        if keys is None:
+            return (None, GET_KEY_VALUE_SEQUENCE_ERROR_NODE)
+        array2.extend(dict(r, KEY=key) for key in keys)
 
     return (array2, GET_KEY_VALUE_SEQUENCE_ERROR_NOERROR)
-
-
-# ############################## Files management #######################
-# We got a file like /tmp/toto/toto2/bob.png And we want to be sure the dir
-# /tmp/toto/toto2/ will really exists so we can copy it. Try to make if if need
-# and return True/False if succeed
-def expect_file_dirs(root, path):
-    dirs = os.path.normpath(path).split('/')
-    dirs = [d for d in dirs if d != '']
-    # We will create all directory until the last one
-    # so we are doing a mkdir -p .....
-    # TODO: and windows????
-    tmp_dir = root
-    for d in dirs:
-        _d = os.path.join(tmp_dir, d)
-        logger.info('Verify the existence of file %s', _d)
-        if not os.path.exists(_d):
-            try:
-                os.mkdir(_d)
-            except Exception:
-                return False
-        tmp_dir = _d
-    return True
 
 
 # ####################### Services/hosts search filters  #######################
@@ -911,8 +729,6 @@ def get_exclude_match_expr(pattern):
 # ##################### system related utility functions  #####################
 
 def get_memory(who="self"):
-    if resource is None:
-        return 0
     if who == "self":
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     elif who == "children":
@@ -929,7 +745,7 @@ def parse_memory_expr(expr):
     try:
         if expr.endswith("K"):
             value = float(expr[:-1]) * 1024
-        if expr.endswith("M"):
+        elif expr.endswith("M"):
             value = float(expr[:-1]) * 1048576
         elif expr.endswith("G"):
             value = float(expr[:-1]) * 1073741824
@@ -959,7 +775,6 @@ def free_memory():
         logger.debug(traceback.format_exc())
 
 
-# Bytes to unicode
 def die_with_parent(parent_pid, sig=None):
     """Make the calling (child) process die when its parent process dies.
 
@@ -1005,6 +820,29 @@ def parent_is_gone(parent_pid):
     return os.getppid() != parent_pid
 
 
+def leave_parent_daemon(parent_pid, http_daemon):
+    """Prepare a process forked by a daemon: worker or external module.
+
+    The process dies with its daemon and closes its copy of the listening
+    socket, so that a daemon killed with SIGKILL can be restarted on the same
+    port. Its logs are not turned into broks any more: they would only pile up
+    in this process, where nobody takes them.
+
+    :param int parent_pid: pid of the daemon, taken before the fork
+    :param http_daemon: HTTP server of the daemon, or None. It is never
+        stopped here: that would wait for threads that only exist in the parent
+    """
+    die_with_parent(parent_pid)
+    if http_daemon is not None:
+        try:
+            http_daemon.close_listening_sockets()
+        except Exception as exp:
+            logger.warning("Cannot close the inherited HTTP socket: %s", exp)
+    for handler in list(logger.handlers):
+        if isinstance(handler, BrokHandler):
+            logger.removeHandler(handler)
+
+
 def read_text_file(path):
     """Read a configuration text file and return its content as ``str``.
 
@@ -1037,19 +875,35 @@ def string_decode(s):
 
 # Bytes to unicode
 def bytes_to_unicode(s):
-    if isinstance(s, str) and not PY3:  # python3 already is unicode in str
-        return s.decode('utf8', 'ignore')
-    if PY3 and isinstance(s, bytes):
+    if isinstance(s, bytes):
         return s.decode('utf8', 'ignore')
     return s
 
 
+def _decode_as_cp1252(exp):
+    return exp.object[exp.start:exp.end].decode('cp1252', 'replace'), exp.end
+
+
+codecs.register_error('shinken-cp1252', _decode_as_cp1252)
+
+
+def decode_command_output(data):
+    """Decode the complete output of a command.
+
+    The output is expected in UTF-8. The bytes that are not valid UTF-8 are
+    read as cp1252, the superset of latin-1 written by many old plugins: the
+    accented characters are kept, whatever the encoding.
+    """
+    return data.decode('utf-8', 'shinken-cp1252')
+
+
 # Unicode to bytes
+# No user in this tree: kept for the third-party modules
 def string_encode(s):
     return unicode_to_bytes(s)
 
 
 def unicode_to_bytes(s):
-    if isinstance(s, str) and PY3:
+    if isinstance(s, str):
         return s.encode('utf8', 'ignore')
     return s

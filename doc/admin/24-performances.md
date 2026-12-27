@@ -31,9 +31,14 @@ Dans la définition du poller (`etc/pollers/poller-master.cfg`) :
 
 | Directive | Rôle | Valeur fournie |
 |---|---|---|
-| `min_workers` / `max_workers` | nombre de processus d'exécution ; `0` = un par processeur | 0 / 0 |
+| `max_workers` | nombre de processus d'exécution ; `0` = un par processeur de la machine. Tous sont lancés au démarrage : `min_workers` n'a pas d'effet | 0 |
 | `processes_by_worker` | checks exécutés en parallèle par processus | 256 |
 | `polling_interval` | secondes entre deux demandes de travail au scheduler | 1 |
+
+Le plus souvent, ces valeurs suffisent : c'est la mémoire et le processeur que
+prennent les **plugins** qui limitent la machine. Baissez `processes_by_worker` si
+elle ne supporte pas autant de checks en même temps. Dans un conteneur limité en
+processeurs, fixez `max_workers` : `0` compte ceux de la machine hôte.
 
 Le reactionner a les mêmes directives pour les notifications et event
 handlers.
@@ -45,27 +50,66 @@ handlers.
 
 | Directive | Effet sur les performances |
 |---|---|
-| `max_service_check_spread`, `max_host_check_spread` | étalement des premiers checks au démarrage (minutes) : évite un pic |
+| `max_service_check_spread`, `max_host_check_spread` | étalement des premiers checks des nouveaux objets, et des checks en retard après un arrêt (minutes) : évite un pic |
 | `enable_environment_macros=0` | ne pas exporter toutes les macros en variables d'environnement (coûteux) |
-| `flap_history` | mémoire : 4 octets × `flap_history` × (hôtes + services) |
-| `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin |
+| `max_plugins_output_length` | taille maximale conservée de la sortie d'un plugin (65 536 caractères dans le fichier fourni) : elle circule entre tous les daemons |
 | `interval_length` | durée en secondes d'une unité d'intervalle (60) : ne pas modifier |
+
+## Mesures de référence
+
+1 000 hôtes et 10 000 services, les réglages fournis, tous les daemons sur une machine de
+4 cœurs virtuels (partagée avec d'autres travaux). « Cœurs » : temps de processeur par
+seconde, plugins compris.
+
+| Plugin | Intervalle | Checks de service par seconde : faits / prévus | Latence moyenne | Cœurs, au total | dont poller |
+|---|---|---|---|---|---|
+| `/bin/true` | 5 min | 33 / 33 | 1,9 s | 0,4 | 0,07 |
+| `/bin/true` | 1 min | 169 / 167 | 2,2 s | 0,8 | 0,4 |
+| petit script shell | 1 min | 165 / 167 | 2,2 s | 1,0 | 0,6 |
+| petit script Python | 5 min | 34 / 33 | 2,1 s | 1,7 | 1,4 |
+| petit script Python | 1 min | **86** / 167 | **84 s** | 3,4 | 3,3 |
+
+- **La première limite est le processeur que prennent les plugins.** Un plugin Python
+  coûte ici environ 40 ms de processeur, même s'il ne fait rien : les 4 cœurs ne
+  dépassent pas 86 checks par seconde. Tout continue, mais chaque check a plus d'une minute
+  de retard.
+- Mémoire réelle (PSS) : 1,2 Go en tout, dont broker 0,45 Go, scheduler 0,3 Go, arbiter
+  0,2 Go, reactionner 0,14 Go, poller 0,1 Go.
+- Démarrage : vérifier la configuration prend 6 à 10 s. Le scheduler a la sienne environ
+  10 s après le départ de l'arbiter, et Livestatus montre tout après 20 à 30 s.
+- Rétention : `retention.dat` fait 5 Mo. L'enregistrer prend 1 à 3 s. Pendant ce temps, le
+  scheduler répond en 1 s environ au pire, et Livestatus ne ralentit pas.
+
+La mémoire du scheduler et du broker monte pendant les quinze à vingt premiers
+rechargements, puis se stabilise : comptez deux fois celle du départ. Avec 1 000 hôtes et
+4 500 services, le scheduler passe de 160 à 290 Mo, puis ne bouge plus jusqu'au
+trente-deuxième.
+
+Pour cela, le conteneur et l'unité systemd du scheduler ont la variable d'environnement
+`MALLOC_ARENA_MAX=2`. Si vous le lancez autrement, donnez-la-lui aussi : la bibliothèque C
+garde sinon de la mémoire libre pour chaque thread, et le même scheduler atteint 1 Go après
+32 rechargements, sans se stabiliser.
 
 ## Mesurer
 
-- **StatsD** : `statsd_enabled=1` dans `shinken.cfg` (l'arbiter transmet le
-  réglage aux autres daemons) envoie les métriques internes (taille des files, temps de
-  traitement des requêtes HTTP entre daemons) vers un serveur StatsD.
+- **StatsD** : les métriques internes de tous les daemons (files d'attente,
+  latence, temps de traitement), voir
+  [métriques](27-metriques.md#2-les-métriques-internes-de-shinken).
 - **Livestatus** : la table `status` donne des compteurs globaux
   (`GET status`), voir [Livestatus](26-livestatus.md).
 - **Latence** : la colonne `latency` des services (écart entre l'heure prévue
   et l'heure réelle d'un check) est le meilleur indicateur de saturation.
-  Une latence qui grandit signale des pollers débordés.
+  Quelques secondes sont normales. Une latence qui grandit signale des pollers
+  débordés, ou un poller qui ne répond plus. Aucun journal ne dit qu'un poller est
+  débordé : surveillez cette valeur. Quand la charge baisse, le retard se résorbe seul.
 
 ```bash
 printf 'GET services\nStats: avg latency\nStats: max latency\nStats: avg execution_time\n\n' \
-    | nc 127.0.0.1 50000
+    | nc -N 127.0.0.1 50000
 ```
+
+La réponse donne la latence moyenne, la latence maximale et la durée moyenne d'un
+check, en secondes : `1.66;2.92;0.41`.
 
 ## Le serveur lui-même
 

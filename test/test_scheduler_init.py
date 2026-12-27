@@ -18,141 +18,199 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-#
-# This file is used to test reading and processing of config files
-#
+"""A scheduler gets its first configuration from a real arbiter.
 
-from __future__ import print_function
-from __future__ import absolute_import
+The scheduler lives in the process of the test, that can look inside. The
+arbiter is started with -d: it leaves the process group of the test and only its
+pid file tells how to stop it.
+"""
+
 import os
+import signal
 import subprocess
-from time import sleep
+import sys
+import time
 
-import pytest
+import bottle
+import conf_from_text
+from http_test_server import unused_local_port
+from shinken_test import time_hacker, unittest
 
-from shinken_test import *
-
-import shinken.log as shinken_log
-
+from shinken import http_client, http_daemon
 from shinken.daemons.schedulerdaemon import Shinken
-from shinken.daemons.arbiterdaemon import Arbiter
+from shinken.log import logger
 
-daemons_config = {
-    Shinken:      "etc/test_scheduler_init/schedulerd.ini",
-    Arbiter:    ["etc/test_scheduler_init/shinken.cfg"]
+DAEMONS = """
+define arbiter{
+    arbiter_name        arbiter-1
+    address             localhost
+    port                %(arbiter)d
 }
+define scheduler{
+    scheduler_name      scheduler-1
+    address             localhost
+    port                %(scheduler)d
+}
+define poller{
+    poller_name         poller-1
+    address             localhost
+    port                %(poller)d
+}
+define poller{
+    poller_name         poller-ssl
+    address             localhost
+    port                %(poller)d
+    use_ssl             1
+}
+define reactionner{
+    reactionner_name    reactionner-1
+    address             localhost
+    port                %(reactionner)d
+    passive             1
+}
+define broker{
+    broker_name         broker-1
+    address             localhost
+    port                %(broker)d
+}
+define host{
+    use                 gen-host
+    host_name           srv1
+    address             127.0.0.1
+    contacts            admin
+}
+define service{
+    use                 gen-service
+    host_name           srv1
+    service_description disks
+    contacts            admin
+}
+""" + conf_from_text.contacts('admin')
+
+ARBITER_FUNCTIONS = {
+    'get_external_commands', 'get_running_id', 'got_conf', 'have_conf', 'ping', 'push_broks',
+    'push_host_names', 'put_conf', 'remove_from_conf', 'run_external_commands', 'set_log_level',
+    'wait_new_conf', 'what_i_managed'}
+SATELLITE_FUNCTIONS = {'get_checks', 'put_results', 'fill_initial_broks', 'get_broks'}
 
 
-pytest.skip(
-    "scheduler process integration test still depends on the legacy daemon harness",
-    allow_module_level=True,
-)
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    with open('/proc/%d/stat' % pid) as fd:  # a zombie is dead
+        return fd.read().rpartition(')')[2].split()[0] != 'Z'
 
 
-class testSchedulerInit(ShinkenTest):
+@unittest.skipUnless(sys.platform.startswith('linux'), 'needs /proc')
+class TestSchedulerInit(conf_from_text.ConfFromText):
+
     def setUp(self):
         time_hacker.set_real_time()
+        self.ports = {name: unused_local_port()
+                      for name in ('arbiter', 'scheduler', 'poller', 'reactionner', 'broker')}
+        self.config = self.write_conf(DAEMONS % self.ports)
+        self.arbiter_pidfile = os.path.join(self.conf_dir, 'arbiterd.pid')
+        with open(self.config, 'a', encoding='utf-8') as fd:
+            fd.write('lock_file=%s\nworkdir=%s\nlocal_log=%s/arbiterd.log\n'
+                     'modules_dir=%s\nidontcareaboutsecurity=1\n'
+                     % (self.arbiter_pidfile, self.conf_dir, self.conf_dir, self.conf_dir))
 
-    def create_daemon(self):
-        cls = Shinken
-        return cls(daemons_config[cls], False, True, False, None, '')
+    def keep_the_process_as_it_is(self):
+        """A daemon changes these for its whole process, here the one of all the tests"""
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(setattr, http_daemon, 'daemon_inst', http_daemon.daemon_inst)
+        self.addCleanup(setattr, logger, 'handlers', logger.handlers[:])
+        self.addCleanup(logger.setLevel, logger.level)
+        self.addCleanup(http_client._client_defaults.update, dict(http_client._client_defaults))
+        bottle.app.push()
+        self.addCleanup(bottle.app.pop)
 
-    def _get_subproc_data(self, proc):
+    def start_scheduler(self):
+        path = os.path.join(self.conf_dir, 'schedulerd.ini')
+        with open(path, 'w', encoding='utf-8') as fd:
+            fd.write('[daemon]\nworkdir=%(dir)s\npidfile=%(dir)s/schedulerd.pid\n'
+                     'local_log=%(dir)s/schedulerd.log\nhost=127.0.0.1\nport=%(port)d\n'
+                     'modules_dir=%(dir)s\nidontcareaboutsecurity=1\n'
+                     % {'dir': self.conf_dir, 'port': self.ports['scheduler']})
+        daemon = Shinken(path, False, True, False, None)
+        self.addCleanup(daemon.do_stop)
+        daemon.load_config_file()
+        daemon.do_daemon_init_and_start(fake=True)
+        daemon.load_modules_manager()
+        daemon.http_daemon.register(daemon.interface)
+        return daemon
+
+    def start_arbiter(self):
+        self.addCleanup(self.stop_arbiter)
+        arbiter = subprocess.run(
+            [sys.executable, os.path.join('..', 'bin', 'shinken-arbiter'), '-c', self.config, '-d'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+            cwd=os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(0, arbiter.returncode, arbiter.stdout)
+
+    def stop_arbiter(self):
+        """Returns if it stopped when asked to, and make sure that it is stopped"""
         try:
-            proc.terminate()  # make sure the proc has exited..
-            proc.wait()
-        except Exception as err:
-            print(("prob on terminate and wait subproc: %s" % err))
-        data = {}
-        data['out'] = proc.stdout.read()
-        data['err'] = proc.stderr.read()
-        data['rc'] = proc.returncode
-        return data
+            with open(self.arbiter_pidfile) as fd:
+                pid = int(fd.read())
+        except (OSError, ValueError):  # not started, or already stopped
+            return True
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if is_running(pid):
+                os.killpg(os.getpgid(pid), sig)
+            deadline = time.monotonic() + 10
+            while is_running(pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not is_running(pid):
+                return sig == signal.SIGTERM
+        return False
 
-    def tearDown(self):
-        proc = getattr(self, 'arb_proc', None)
-        if proc:
-            self._get_subproc_data(proc)  # so to terminate / wait it..
-            print("HEHE", proc.__dict__)
+    def arbiter_log(self):
+        with open(os.path.join(self.conf_dir, 'arbiterd.log'), encoding='utf-8') as fd:
+            return fd.read()
 
     def test_scheduler_init(self):
+        self.keep_the_process_as_it_is()
+        daemon = self.start_scheduler()
+        self.assertLessEqual(ARBITER_FUNCTIONS, set(daemon.http_daemon.registered_fun))
+        self.assertFalse(SATELLITE_FUNCTIONS & set(daemon.http_daemon.registered_fun))
 
-        shinken_log.local_log = None  # otherwise get some "trashs" logs..
-        d = self.create_daemon()
+        self.start_arbiter()
+        deadline = time.monotonic() + 30
+        while not daemon.new_conf and time.monotonic() < deadline:
+            daemon.handleRequests(0.05)
+        self.assertTrue(daemon.new_conf, self.arbiter_log())
+        daemon.setup_new_conf()
+        self.assertEqual(['srv1'], [host.host_name for host in daemon.sched.hosts])
 
-        d.load_config_file()
+        # The functions for the other daemons came without hiding the first ones
+        self.assertLessEqual(ARBITER_FUNCTIONS | SATELLITE_FUNCTIONS,
+                             set(daemon.http_daemon.registered_fun))
 
-        d.http_backend = 'wsgiref'
-        d.do_daemon_init_and_start(fake=True)
-        d.load_modules_manager()
+        # use_ssl makes the good uri, and the reactionners are set up like the pollers
+        pollers = {poller['name']: poller for poller in daemon.pollers.values()}
+        self.assertEqual({'poller-1': 'http://localhost:%(poller)d/' % self.ports,
+                          'poller-ssl': 'https://localhost:%(poller)d/' % self.ports},
+                         {name: poller['uri'] for name, poller in pollers.items()})
+        reactionner, = daemon.reactionners.values()
+        self.assertEqual('http://localhost:%(reactionner)d/' % self.ports, reactionner['uri'])
 
-        # Test registered function list
-        d.http_daemon.register(d.interface)
-        reg_list = d.http_daemon.registered_fun
-        expected_list = ['get_external_commands', 'get_running_id', 'got_conf', 'have_conf',
-                         'ping', 'push_broks', 'push_host_names', 'put_conf', 'remove_from_conf',
-                         'run_external_commands', 'set_log_level', 'wait_new_conf', 'what_i_managed']
-        for fun in expected_list:
-            assert(fun in reg_list)
+        # Only what comes before and after the main loop
+        daemon.sched.must_run = False
+        daemon.sched.run()
+        service, = daemon.sched.services
+        self.assertEqual(['check'], [check.is_a for check in daemon.sched.checks.values()
+                                     if check.ref is service])
 
-        # Launch an arbiter so that the scheduler get a conf and init
-        # notice: set this process master with preexec_fn=os.setsid so when we kill it
-        # it will also kill sons
-        args = ["../bin/shinken-arbiter.py", "-c", daemons_config[Arbiter][0], "-d"]
-        print("Launching sub arbiter with", args)
-        proc = self.arb_proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    preexec_fn=os.setsid)
+        # The scheduler only calls the passive satellites. This one does not answer.
+        for poller in pollers.values():
+            self.assertNotIn('con', poller)
+        self.assertIsNone(reactionner['con'])
 
-        # Ok, now the conf
-        d.wait_for_initial_conf(timeout=20)
-        self.assertTrue(d.new_conf)
-
-        d.setup_new_conf()
-
-        # Test registered function list again, so that there is no overriden functions
-        reg_list = d.http_daemon.registered_fun
-        expected_list = ['get_external_commands', 'get_running_id', 'got_conf', 'have_conf',
-                         'ping', 'push_broks', 'push_host_names', 'put_conf', 'remove_from_conf',
-                         'run_external_commands', 'set_log_level', 'wait_new_conf', 'what_i_managed',
-                         'get_checks', 'put_results', 'fill_initial_broks', 'get_broks']
-        for fun in expected_list:
-            assert(fun in reg_list)
-
-
-        # Test that use_ssl parameter generates the good uri
-        print(d.pollers)
-        if d.pollers[list(d.pollers.keys())[0]]['use_ssl']:
-            assert d.pollers[list(d.pollers.keys())[0]]['uri'] == 'https://localhost:7771/'
-        else:
-            assert d.pollers[list(d.pollers.keys())[0]]['uri'] == 'http://localhost:7771/'
-
-
-        # Test receivers are init like pollers
-        assert d.reactionners != {}  # Previously this was {} for ever
-        assert d.reactionners[list(d.reactionners.keys())[0]]['uri'] == 'http://localhost:7769/' # Test dummy value
-
-        # I want a simple init
-        d.must_run = False
-        d.sched.must_run = False
-        d.sched.run()
-
-        # Test con key is missing or not. Passive daemon should have one
-        assert 'con' not in d.pollers[list(d.pollers.keys())[0]] # Ensure con key is not here, deamon is not passive so we did not try to connect
-        assert d.reactionners[list(d.reactionners.keys())[0]]['con'] is None  # Previously only pollers were init (sould be None), here daemon is passive
-
-        # "Clean" shutdown
-        sleep(2)
-        try:
-            pid = int(open("tmp/arbiterd.pid").read())
-            print(("KILLING %d" % pid)*50)
-            os.kill(int(open("tmp/arbiterd.pid").read()), 2)
-            d.do_stop()
-        except Exception as err:
-            data = self._get_subproc_data(proc)
-            data.update(err=err)
-            self.assertTrue(False,
-                "Could not read pid file or so : %(err)s\n"
-                "rc=%(rc)s\nstdout=%(out)s\nstderr=%(err)s" % data)
+        self.assertTrue(self.stop_arbiter(), 'the arbiter did not stop on SIGTERM')
+        self.assertFalse(os.path.exists(self.arbiter_pidfile), self.arbiter_log())
 
 
 if __name__ == '__main__':

@@ -34,7 +34,6 @@ class TestDefinitionOrder(ShinkenTest):
 
     def test_definition_order(self):
         print("Get the hosts and services")
-        now = time.time()
         svc_specific = self.sched.services.find_srv_by_name_and_hostname("test_host_specific", "ZE-SERVICE")
         svc_generic  = self.sched.services.find_srv_by_name_and_hostname("test_host_generic", "ZE-SERVICE")
         

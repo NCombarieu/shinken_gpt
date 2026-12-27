@@ -26,6 +26,7 @@ from .itemgroup import Itemgroup, Itemgroups
 from shinken.util import get_obj_name
 from shinken.property import StringProp, IntegerProp
 from shinken.log import logger
+from shinken.util import uniq
 
 
 class Hostgroup(Itemgroup):
@@ -60,49 +61,6 @@ class Hostgroup(Itemgroup):
             return self.members
         else:
             return []
-
-    def get_hostgroup_members(self):
-        if self.has('hostgroup_members'):
-            return [m.strip() for m in self.hostgroup_members.split(',')]
-        else:
-            return []
-
-    # We fillfull properties with template ones if need
-    # Because hostgroup we call may not have it's members
-    # we call get_hosts_by_explosion on it
-    def get_hosts_by_explosion(self, hostgroups):
-        # First we tag the hg so it will not be explode
-        # if a son of it already call it
-        self.already_explode = True
-
-        # Now the recursive part
-        # rec_tag is set to False every HG we explode
-        # so if True here, it must be a loop in HG
-        # calls... not GOOD!
-        if self.rec_tag:
-            logger.error("[hostgroup::%s] got a loop in hostgroup definition", self.get_name())
-            return self.get_hosts()
-
-        # Ok, not a loop, we tag it and continue
-        self.rec_tag = True
-
-        hg_mbrs = self.get_hostgroup_members()
-        for hg_mbr in hg_mbrs:
-            hg = hostgroups.find_by_name(hg_mbr.strip())
-            if hg is not None:
-                value = hg.get_hosts_by_explosion(hostgroups)
-                if value is not None:
-                    self.add_string_member(value)
-
-        return self.get_hosts()
-
-
-    def is_correct(self):
-        r = super(Hostgroup, self).is_correct()
-        # Set display_name if need
-        if getattr(self, 'alias', '') == '':
-            self.alias = getattr(self, 'hostgroup_name', '')
-        return r
 
 class Hostgroups(Itemgroups):
     name_property = "hostgroup_name"  # is used for finding hostgroups
@@ -141,7 +99,7 @@ class Hostgroups(Itemgroups):
                         hg.add_string_unknown_member(mbr)
 
             # Make members uniq
-            new_mbrs = list(set(new_mbrs))
+            new_mbrs = uniq(new_mbrs)
 
             # We find the id, we replace the names
             hg.replace_members(new_mbrs)
@@ -150,7 +108,7 @@ class Hostgroups(Itemgroups):
             for h in hg.members:
                 h.hostgroups.append(hg)
                 # and be sure we are uniq in it
-                h.hostgroups = list(set(h.hostgroups))
+                h.hostgroups = uniq(h.hostgroups)
 
     # More than an explode function, but we need to already
     # have members so... Will be really linkify just after
@@ -191,31 +149,16 @@ class Hostgroups(Itemgroups):
 
     # Add a host string to a hostgroup member
     # if the host group do not exist, create it
-    def add_member(self, hname, hgname):
+    def add_member(self, hname, hgname, source=''):
         hg = self.find_by_name(hgname)
         # if the id do not exist, create the hg
         if hg is None:
             hg = Hostgroup({'hostgroup_name': hgname, 'alias': hgname, 'members': hname})
+            hg.warn_not_defined(hname, source)
             self.add(hg)
         else:
             hg.add_string_member(hname)
 
     # Use to fill members with hostgroup_members
     def explode(self):
-        # We do not want a same hg to be explode again and again
-        # so we tag it
-        for tmp_hg in self.items.values():
-            tmp_hg.already_explode = False
-        for hg in self.items.values():
-            if hg.has('hostgroup_members') and not hg.already_explode:
-                # get_hosts_by_explosion is a recursive
-                # function, so we must tag hg so we do not loop
-                for tmp_hg in self.items.values():
-                    tmp_hg.rec_tag = False
-                hg.get_hosts_by_explosion(self)
-
-        # We clean the tags
-        for tmp_hg in self.items.values():
-            if hasattr(tmp_hg, 'rec_tag'):
-                del tmp_hg.rec_tag
-            del tmp_hg.already_explode
+        self.add_members_of_sub_groups('hostgroup_members')

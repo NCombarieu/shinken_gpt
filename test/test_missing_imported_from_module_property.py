@@ -23,32 +23,22 @@
 #
 
 from __future__ import absolute_import
-import os
-import time
 
-from shinken_test import (
-    ShinkenTest, time_hacker, unittest
-)
-
-from shinken.modulesmanager import ModulesManager
-from shinken.objects.module import Module
-from shinken.log import logger
-
-modules_dir = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'module_missing_imported_from_module_property')
+from shinken_test import ShinkenTest, unittest
 
 
 class TestMissingimportedFrom(ShinkenTest):
 
     def setUp(self):
-        #logger.setLevel('DEBUG')
         self.setup_with_file('etc/shinken_missing_imported_from_module_property.cfg')
 
     # we are loading a module (dummy_arbiter) that is givving objects WITHOUT
     # setting imported_from. One host got a warning, and this can crash without the imported_from setting
     # in the arbiterdaemon part.
     def test_missing_imported_from(self):
-        self.assertTrue(self.sched.conf.is_correct)
-    
+        self.assertTrue(self.conf.conf_is_correct)
+        # Given by the module
+        self.assertIsNotNone(self.sched.hosts.find_by_name('dummyhost1'))
 
 
 if __name__ == '__main__':

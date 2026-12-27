@@ -69,18 +69,41 @@ class Notification(Action, metaclass=AutoSlots):
         'check_time':          IntegerProp(default=0),
         'module_type':         StringProp(default='fork', fill_brok=['full_status']),
         'worker':              StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':           IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'creation_time':       IntegerProp(default=0),
         'enable_environment_macros': BoolProp(default=False),
         # Keep a list of currently active escalations
         'already_start_escalations':  StringProp(default=set()),
         'priority':            IntegerProp(default=100),
-
+        # For the custom notifications, acknowledgements and downtimes
+        'author':              StringProp(default=''),
+        'author_name':         StringProp(default=''),
+        'author_alias':        StringProp(default=''),
+        'comment':             StringProp(default=''),
+        # Options of a custom notification, see below
+        'options':             IntegerProp(default=0),
+        # "Master" notification: when it should leave. t_to_go is the next try, that can be later:
+        # start of the notification period, end of what blocks it...
+        'due_at':              IntegerProp(default=0),
+        # "Master" notification of a problem: when something blocked it for the last time.
+        # 0 if nothing did, or if a result confirmed the problem since.
+        'blocked_at':          IntegerProp(default=0),
+        # Since when nothing blocks it any more, 0 during a block, and how long nothing blocked it
+        # between the blocks before this one: see SchedulingItem.look_for_block()
+        'free_since':          IntegerProp(default=0),
+        'free_time':           IntegerProp(default=0),
     }
+
+    # Bits of the options of a custom notification
+    BROADCAST = 1  # to the normal and to the escalated contacts
+    FORCED = 2  # whatever the periods and the options are
+    INCREMENT = 4  # count it in the notification number
 
     macros = {
         'NOTIFICATIONTYPE':         'type',
-        'NOTIFICATIONRECIPIENTS':   'recipients',
+        'NOTIFICATIONRECIPIENTS':   'get_recipients',
         'NOTIFICATIONISESCALATED':  'escalated',
         'NOTIFICATIONAUTHOR':       'author',
         'NOTIFICATIONAUTHORNAME':   'author_name',
@@ -100,7 +123,7 @@ class Notification(Action, metaclass=AutoSlots):
                  start_time=0, end_time=0, notification_type=0, id=None,
                  notif_nb=1, timeout=10, env={}, module_type='fork',
                  reactionner_tag='None', enable_environment_macros=0,
-                 priority=100):
+                 priority=100, author='', comment='', options=0):
 
         self.is_a = 'notification'
         self.type = type
@@ -154,6 +177,18 @@ class Notification(Action, metaclass=AutoSlots):
         self.already_start_escalations = set()
         self.enable_environment_macros = enable_environment_macros
         self.priority = priority
+        self.author = author
+        # Filled if the author is a contact
+        self.author_name = ''
+        self.author_alias = ''
+        self.comment = comment
+        self.options = options
+        self.due_at = t_to_go or 0
+        self.forget_block()
+
+    def forget_block(self):
+        """Nothing blocks this "master" notification, and it has no result to wait for."""
+        self.blocked_at = self.free_since = self.free_time = 0
 
     # return a copy of the check but just what is important for execution
     # So we remove the ref and all
@@ -163,14 +198,8 @@ class Notification(Action, metaclass=AutoSlots):
 
 
     def is_launchable(self, t):
-        return t >= self.t_to_go
-
-
-    def is_administrative(self):
-        if self.type in ('PROBLEM', 'RECOVERY'):
-            return False
-        else:
-            return True
+        # No time to go (it can come from the retention): never launched
+        return self.t_to_go is not None and t >= self.t_to_go
 
 
     def __str__(self):
@@ -181,6 +210,11 @@ class Notification(Action, metaclass=AutoSlots):
 
     def get_id(self):
         return self.id
+
+
+    # There is one notification by contact
+    def get_recipients(self):
+        return self.contact.get_name() if self.contact is not None else ''
 
 
     def get_return_from(self, n):
@@ -245,3 +279,13 @@ class Notification(Action, metaclass=AutoSlots):
         if not hasattr(self, 'u_time'):
             self.u_time = 0
             self.s_time = 0
+        for prop in ('author', 'author_name', 'author_alias', 'comment'):
+            if not hasattr(self, prop):
+                setattr(self, prop, '')
+        if not hasattr(self, 'options'):
+            self.options = 0
+        for prop in ('blocked_at', 'free_since', 'free_time'):
+            if not hasattr(self, prop):
+                setattr(self, prop, 0)
+        if not hasattr(self, 'due_at'):
+            self.due_at = self.t_to_go or 0

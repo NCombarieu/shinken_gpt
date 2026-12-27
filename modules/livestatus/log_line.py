@@ -55,7 +55,6 @@ class Logline(dict):
     def __init__(self, sqlite_cursor=None, sqlite_row=None, line=None, srcdict=None):
         if srcdict != None:
             for col in Logline.columns:
-                logger.info("[Livestatus Log Lines] Set %s, %s"% (col, srcdict[col]))
                 setattr(self, col, srcdict[col])
         elif sqlite_cursor != None and sqlite_row != None:
             for idx, col in enumerate(sqlite_cursor):
@@ -151,6 +150,27 @@ class Logline(dict):
                     logclass = LOGCLASS_ALERT
                     host_name, state_type, comment = options.split(';', 2)
 
+                elif type == 'SERVICE MAINTENANCE ALERT':
+                    # SERVICE MAINTENANCE ALERT: test_host_0;test_ok_0;PRODUCTION;output
+                    logobject = LOGOBJECT_SERVICE
+                    logclass = LOGCLASS_ALERT
+                    host_name, service_description, state_type, plugin_output = options.split(';', 3)
+                elif type == 'HOST MAINTENANCE ALERT':
+                    logobject = LOGOBJECT_HOST
+                    logclass = LOGCLASS_ALERT
+                    host_name, state_type, plugin_output = options.split(';', 2)
+
+                elif type == 'CONTACT DOWNTIME ALERT':
+                    # CONTACT DOWNTIME ALERT: test_contact;STARTED; Contact has entered...
+                    logobject = LOGOBJECT_CONTACT
+                    logclass = LOGCLASS_ALERT
+                    contact_name, state_type, comment = options.split(';', 2)
+
+                elif type == 'TIMEPERIOD TRANSITION':
+                    # TIMEPERIOD TRANSITION: 24x7;-1;1  <-- only in the message, as MK does
+                    logobject = LOGOBJECT_INFO
+                    logclass = LOGCLASS_STATE
+
                 elif type == 'SERVICE NOTIFICATION':
                     # tust_cuntuct;test_host_0;test_ok_0;CRITICAL;notify-service;i am CRITICAL  <-- normal
                     # SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;DOWNTIMESTART (OK);notify-service;OK
@@ -177,14 +197,18 @@ class Logline(dict):
                     logobject = LOGOBJECT_HOST
                     logclass = LOGCLASS_PASSIVECHECK
                     host_name, state, plugin_output = options.split(';', 2)
-                elif type == 'SERVICE EVENT HANDLER':
+                # MK Livestatus puts the lines of the types it does not know,
+                # like the next four ones, in the class INFO
+                elif type in ('SERVICE EVENT HANDLER', 'SERVICE SNAPSHOT'):
                     # SERVICE EVENT HANDLER: test_host_0;test_ok_0;CRITICAL;SOFT;1;eventhandler
                     logobject = LOGOBJECT_SERVICE
+                    logclass = LOGCLASS_INFO
                     host_name, service_description, state, state_type, attempt, command_name = options.split(';', 5)
                     state = service_states[state]
 
-                elif type == 'HOST EVENT HANDLER':
+                elif type in ('HOST EVENT HANDLER', 'HOST SNAPSHOT'):
                     logobject = LOGOBJECT_HOST
+                    logclass = LOGCLASS_INFO
                     host_name, state, state_type, attempt, command_name = options.split(';', 4)
                     state = host_states[state]
 

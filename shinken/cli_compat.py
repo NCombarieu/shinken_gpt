@@ -55,20 +55,9 @@ class OptionParser(argparse.ArgumentParser):
                 kwargs["type"] = converted
         return self.add_argument(*option_strings, **kwargs)
 
-    def add_option_group(self, group):
-        return group
-
     def parse_args(self, args=None, values=None):
         namespace, extras = super().parse_known_args(args)
         return namespace, extras
-
-
-class OptionGroup:
-    def __init__(self, parser, title, description=None):
-        self.parser = parser
-
-    def add_option(self, *option_strings, **kwargs):
-        return self.parser.add_option(*option_strings, **kwargs)
 
 
 Values = SimpleNamespace
@@ -76,7 +65,6 @@ Values = SimpleNamespace
 
 class _Namespace:
     OptionParser = OptionParser
-    OptionGroup = OptionGroup
     Values = Values
 
 

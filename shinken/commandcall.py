@@ -111,6 +111,13 @@ class CommandCall(DummyCommandCall, metaclass=AutoSlots):
     def get_name(self):
         return self.call
 
+    def get_command_name(self):
+        """Return the name as it was written, even if no command has it.
+
+        The arguments can be passwords: they must not go to the log.
+        """
+        return self.call.split('!')[0].strip()
+
     def __getstate__(self):
         """Call by pickle to dataify the comment without object references."""
         cls = self.__class__

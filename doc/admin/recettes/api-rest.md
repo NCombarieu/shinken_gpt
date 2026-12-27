@@ -32,9 +32,10 @@ define command {
 | `-a utilisateur:motdepasse` | authentification Basic (secret dans une macro de ressource) |
 | `-w 2 -c 5` | WARNING au-delà de 2 s, CRITICAL au-delà de 5 s |
 
-> **Note** — Dans l'image, `check_http` est la nouvelle implémentation
-> fondée sur libcurl (`check_curl`). Les options sont les mêmes ; la
-> liste complète : `podman exec shinken-poller /usr/lib/nagios/plugins/check_http --help`.
+> **Attention** — `check_http` ne vérifie pas le certificat TLS.
+> `check_curl`, avec presque les mêmes options, le fait si vous ajoutez `-D` (voir
+> [vérifier le certificat](http-tls.md#3-vérifier-le-certificat)). Liste des
+> options : `podman-compose exec poller /usr/lib/nagios/plugins/check_curl --help`.
 
 La limite de cette approche : une regex sur du JSON est fragile (ordre des
 clés, imbrication, valeurs numériques). Dès qu'il faut lire un champ ou
@@ -77,6 +78,9 @@ Le champ se désigne par un **chemin à points** ; un nombre désigne un
 | seuils minimums | `--min -w 10 -c 2` | la valeur descend à 2 (WARNING à 10) : quota restant, nœuds actifs |
 | aucun | — | jamais : le check affiche simplement la valeur (OK) |
 
+Un booléen JSON s'écrit avec une majuscule : `-e True` ou `-e False`. `null` s'écrit
+`-e None`.
+
 ### Ce que rend le script
 
 | Situation | État | Exemple de sortie |
@@ -90,9 +94,9 @@ Le champ se désigne par un **chemin à points** ; un nombre désigne un
 | champ absent | UNKNOWN | `API UNKNOWN - champ 'queue.size' absent de la réponse` |
 | valeur non numérique avec des seuils | UNKNOWN | `API UNKNOWN - status='ok' n'est pas un nombre` |
 
-Le temps de réponse est toujours fourni en perfdata (`time`), ainsi que la
-valeur comparée quand des seuils sont donnés : de quoi tracer des courbes
-(voir [métriques](../27-metriques.md)).
+Dès que l'API répond avec un code 2xx, le temps de réponse est fourni en
+perfdata (`time`), ainsi que la valeur comparée quand des seuils sont donnés :
+de quoi tracer des courbes (voir [métriques](../27-metriques.md)).
 
 ### Commandes fournies
 
@@ -128,7 +132,7 @@ define service {
 define service {
     use                     generic-service
     host_name               api-commandes
-    service_description     API file d'attente
+    service_description     API file en attente
     check_command           check_api_json_threshold!https://api.example.com/metrics!queue.depth!500!2000
 }
 
@@ -170,7 +174,7 @@ n'est pas versionné. `podman unshare` est nécessaire en mode rootless : voir
 define service {
     use                     generic-service
     host_name               api-commandes
-    service_description     API santé (authentifiée)
+    service_description     API santé authentifiée
     check_command           check_api_json_token!https://api.example.com/v1/health!status!ok!/etc/shinken/certs/api-commandes.token
 }
 ```
@@ -196,12 +200,12 @@ privée, ajoutez l'autorité à l'image dérivée (voir
 plutôt que d'utiliser `--insecure`, qui désactive toute vérification.
 
 Pour surveiller l'expiration du certificat, ajoutez un service
-`check_https_certificate` (voir [HTTP/HTTPS](http-tls.md)).
+`check_https_certificate_verified` (voir [HTTP/HTTPS](http-tls.md)).
 
 ## 5. Tester depuis le poller
 
 ```bash
-podman exec shinken-poller /usr/local/lib/shinken/libexec/check_api_json.py \
+podman-compose exec poller /usr/local/lib/shinken/libexec/check_api_json.py \
     -u https://api.example.com/health -k status -e ok
 echo "code retour : $?"
 ```
@@ -209,11 +213,9 @@ echo "code retour : $?"
 Pour voir le JSON brut et trouver le bon chemin :
 
 ```bash
-podman exec shinken-poller python3 -c \
+podman-compose exec poller python3 -c \
   'import json,urllib.request; print(json.dumps(json.load(urllib.request.urlopen("https://api.example.com/health")), indent=2))'
 ```
-
-(avec podman-compose : `podman-compose exec poller …`.)
 
 ## Dépannage
 
@@ -222,6 +224,6 @@ podman exec shinken-poller python3 -c \
 | `injoignable : [Errno -2] Name or service not known` | le nom ne se résout pas **depuis le conteneur** (voir [DNS des conteneurs](../../exploitation/02-configuration.md#résolution-dns-depuis-les-conteneurs)) |
 | `injoignable : [SSL: CERTIFICATE_VERIFY_FAILED]` | autorité inconnue du conteneur, ou nom ne correspondant pas au certificat |
 | `HTTP 401` / `HTTP 403` | jeton absent, expiré, ou sans droit sur ce point d'accès |
-| `jeton illisible : Permission denied` | droits du fichier : refaire `podman unshare chown 10001:10001` |
+| `jeton illisible : [Errno 13] Permission denied: '…'` | droits du fichier : refaire `podman unshare chown 10001:10001` |
 | `champ '…' absent de la réponse` | chemin faux : afficher le JSON brut (ci-dessus) ; attention aux listes (`items.0.state`) |
 | `(Service Check Timed Out)` | l'API met plus de 60 s : réduire `-t` pour obtenir un message plus parlant |

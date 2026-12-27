@@ -36,7 +36,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         self.assertFalse(self.conf.conf_is_correct)
-        #self.show_logs()
 
 
 if __name__ == '__main__':

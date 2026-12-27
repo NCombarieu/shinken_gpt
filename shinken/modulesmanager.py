@@ -22,19 +22,18 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import importlib
 import os
 import time
 import sys
 import traceback
-from shinken.imports import StringIO as cStringIO
 
 
-from os.path import join, isdir, abspath, dirname
+from os.path import join, isdir, abspath
 from os import listdir
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
-from shinken.misc import importlib
 
 
 # We need to manage pre-2.0 module types with _ into the new 2.0 - mode
@@ -48,8 +47,7 @@ class ModulesManager(object):
     def __init__(self, modules_type, modules_path, modules):
         self.modules_path = modules_path
         self.modules_type = modules_type
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(plug.module_type) for plug in modules]
+        self.set_modules(modules)
         self.imported_modules = []
         self.modules_assoc = []
         self.instances = []
@@ -64,8 +62,12 @@ class ModulesManager(object):
 
     # Set the modules requested for this manager
     def set_modules(self, modules):
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(mod.module_type) for mod in modules]
+        self.modules = []
+        for mod in modules:
+            if getattr(mod, 'module_type', ''):
+                self.modules.append(mod)
+            else:
+                logger.error("The module %s has no module_type, I cannot load it", mod.get_name())
 
 
     def set_max_queue_size(self, max_queue_size):
@@ -89,17 +91,15 @@ class ModulesManager(object):
             return
         # if the module have a 'properties' and a 'get_instance'
         # then we are happy and we'll use that:
-        try:
-            mod.properties
-            mod.get_instance
-        except AttributeError:
+        if not hasattr(mod, 'properties') or not hasattr(mod, 'get_instance'):
             return
         return mod
 
 
     @classmethod
     def try_very_bad_load(cls, mod_dir):
-        prev_module = sys.modules.get('module')  # cache locally any previously imported 'module' ..
+        # put aside any previously imported 'module', or it would be imported again
+        prev_module = sys.modules.pop('module', None)
         logger.warning(
             "Trying to load %r as an (very-)old-style shinken \"module\" : "
             "by adding its path to sys.path. This can be (very) bad in case "
@@ -190,9 +190,9 @@ class ModulesManager(object):
             # Maybe it's a retry
             if not late_start and inst.init_try > 1:
                 # Do not try until 5 sec, or it's too loopy
-                if inst.last_init_try > time.time() - 5:
+                if inst.last_init_try > time.monotonic() - 5:
                     return False
-            inst.last_init_try = time.time()
+            inst.last_init_try = time.monotonic()
 
             # If it's an external, create/update Queues()
             if inst.is_external:
@@ -202,10 +202,7 @@ class ModulesManager(object):
         except Exception as e:
             logger.error("The instance %s raised an exception %s, I remove it!",
                          inst.get_name(), str(e))
-            output = cStringIO.StringIO()
-            traceback.print_exc(file=output)
-            logger.error("Back trace of this remove: %s", output.getvalue())
-            output.close()
+            logger.error("Back trace of this remove: %s", traceback.format_exc())
             return False
         return True
 
@@ -220,7 +217,9 @@ class ModulesManager(object):
 
     # Put an instance to the restart queue
     def set_to_restart(self, inst):
-        self.to_restart.append(inst)
+        # It can fail several times before we restart it
+        if inst not in self.to_restart:
+            self.to_restart.append(inst)
 
 
     # actually only arbiter call this method with start_external=False..
@@ -279,11 +278,20 @@ class ModulesManager(object):
             logger.debug("Ask stop process for %s", inst.get_name())
             inst.stop_process()
             logger.debug("Stop process done")
+        # An internal one has no process to stop, but it can hold a port or a thread
+        elif callable(getattr(inst, 'quit', None)):
+            try:
+                inst.quit()
+            except Exception:
+                logger.error("The module %s failed to quit: %s",
+                             inst.get_name(), traceback.format_exc())
 
         inst.clear_queues(self.manager)
 
         # Then do not listen anymore about it
         self.instances.remove(inst)
+        if inst in self.to_restart:
+            self.to_restart.remove(inst)
 
 
     def check_alive_instances(self):

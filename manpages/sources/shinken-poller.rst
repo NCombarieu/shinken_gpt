@@ -37,8 +37,8 @@ OPTIONS
   -h, --help                                    Show this help message
   --version                                     Show program's version number 
   --debugfile=DEBUGFILE                         Enable debug logging to *DEBUGFILE*
-  -p PROFILE, --profile=PROFILE                 Dump a profile file. Need the python cProfile librairy
+  -p PROFILE, --profile=PROFILE                 Dump a profile file. Need the python cProfile library
   --verbose                                 Log at INFO level on the console
-  --debug                                   Log at DEBUG level on the console
+  --debug                                   Log at DEBUG level on the console and in the log files
   --json-logs                               Emit one JSON object per log line (for log aggregation)
   --logfile=FILE                            Also write the logs to *FILE*

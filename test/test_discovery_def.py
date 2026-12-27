@@ -28,6 +28,8 @@ from shinken_test import *
 
 
 class TestDiscoveryConf(ShinkenTest):
+    # shinken-discovery loads the configuration itself
+    pickle_conf = False
 
     def setUp(self):
         self.setup_with_file('etc/shinken_discovery_def.cfg')

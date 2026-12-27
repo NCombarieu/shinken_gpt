@@ -6,8 +6,7 @@ host=127.0.0.1
 port=@PORT@
 idontcareaboutsecurity=0
 daemon_enabled=1
-use_ssl=0
-hard_ssl_name_check=0
+@TLS@
 http_backend=auto
 daemon_thread_pool_size=8
 use_local_log=1

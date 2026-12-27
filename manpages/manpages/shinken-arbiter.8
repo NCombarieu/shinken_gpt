@@ -76,22 +76,22 @@ Show program\(aqs version number
 Enable debug logging to \fIDEBUGFILE\fP
 .TP
 .BI \-p \ PROFILE\fR,\fB \ \-\-profile\fB= PROFILE
-Dump a profile file. Need the python cProfile librairy
+Dump a profile file. Need the python cProfile library
 .TP
 .BI \-a \ ANALYSE\fR,\fB \ \-\-analyse\fB= ANALYSE
 Dump an analyse statistics file, for support
 .TP
-.BI \-m \ MIGRATE\fR,\fB \ \-\-migrate\fB= MIGRATE
-Migrate the raw configuration read from the arbiter to another module. \-\-> VERY EXPERIMENTAL!
-.TP
 .BI \-n \ ARB_NAME\fR,\fB \ \-\-name\fB= ARB_NAME
 Give the arbiter name to use. Optionnal, will use the hostaddress if not provide to find it.
+.TP
+.BI \-\-dump_conf\fB= FILE
+Write the configuration in this JSON file, as the arbiter understood it. WARNING: with the passwords it holds (contacts, macros, commands). Only you can read the file. Add \-v to stop there
 .TP
 .B  \-\-verbose
 Log at INFO level on the console
 .TP
 .B  \-\-debug
-Log at DEBUG level on the console
+Log at DEBUG level on the console and in the log files
 .TP
 .B  \-\-json\-logs
 Emit one JSON object per log line (for log aggregation)

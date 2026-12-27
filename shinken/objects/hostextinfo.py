@@ -93,7 +93,6 @@ class HostExtInfo(Item, metaclass=AutoSlots):
     # host_name is needed
     def is_correct(self):
         state = True
-        cls = self.__class__
 
         return state
 
@@ -128,11 +127,11 @@ class HostsExtInfo(Items):
     # Merge extended host information into host
     def merge(self, hosts):
         for ei in self:
-            host_name = ei.get_name()
-            h = hosts.find_by_name(host_name)
-            if h is not None:
-                # FUUUUUUUUUUsion
-                self.merge_extinfo(h, ei)
+            for host_name in ei.get_name().split(','):
+                h = hosts.find_by_name(host_name.strip())
+                if h is not None:
+                    # FUUUUUUUUUUsion
+                    self.merge_extinfo(h, ei)
 
     def merge_extinfo(self, host, extinfo):
         properties = ['notes',
@@ -140,7 +139,8 @@ class HostsExtInfo(Items):
                       'icon_image',
                       'icon_image_alt',
                       'vrml_image',
-                      'statusmap_image']
+                      'statusmap_image',
+                      '3d_coords']
         # host properties have precedence over hostextinfo properties
         for p in properties:
             if getattr(host, p) == '' and getattr(extinfo, p) != '':

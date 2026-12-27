@@ -1,23 +1,19 @@
-<!-- Page générée par doc/tools/gen_reference.py depuis le code : ne pas modifier à la main. -->
-
+<!-- Page générée par doc/tools/gen_reference.py : ne pas la modifier à la main. Les textes sont dans doc/tools/reference_texts.py. -->
 
 # Realm (realm)
 
-Directives acceptées dans un bloc `define realm { ... }`. Une directive absente prend la valeur par défaut indiquée ; « obligatoire » signifie qu'aucune valeur par défaut n'est prévue : la définir (directement ou par un modèle), sauf si la description indique qu'elle est déduite.
+Directives d'un bloc `define realm { ... }`. La colonne « Défaut » dit ce que vaut une directive absente ; vide = rien. « Obligatoire » : sans elle, la configuration est refusée. Elle peut venir d'un modèle (`use`).
 
-| Directive | Type | Défaut | Description |
+| Directive | Type | Défaut | Effet |
 |---|---|---|---|
-| `broker_complete_links` | booléen (0/1) | 0 |  |
-| `default` | booléen (0/1) | 0 | Realm par défaut des objets qui n'en précisent pas. |
-| `definition_order` | entier | `100` |  |
-| `higher_realms` | liste |  |  |
-| `imported_from` | texte | `unknown` | Renseigné automatiquement : fichier source de la définition. |
-| `members` | liste |  | Membres du groupe (pour un groupe de services : couples hôte,service). |
-| `name` | texte |  | Nom du modèle, utilisé par « use » dans les autres objets. |
-| `realm_members` | liste |  | Sous-realms de ce realm. |
+| `broker_complete_links` | 0 ou 1 | `0` | 0 = chaque morceau de la configuration est confié à un seul broker du realm. 1 = tous les brokers du realm reçoivent tout. |
+| `default` | 0 ou 1 | `0` | 1 = realm des hôtes et des daemons qui n'en nomment pas. Un seul realm doit l'avoir. |
+| `definition_order` | entier | `100` | Quand deux objets portent le même nom, celui qui a la valeur la plus basse est gardé. À égalité, voir `conflict_policy` dans [shinken.cfg](directives-shinken-cfg.md). |
+| `members` | liste |   | Valeur de la macro `$REALMMEMBERS$`. N'attache aucun hôte : utiliser la directive `realm` de l'hôte ou du groupe d'hôtes. |
+| `name` | texte |   | Nom du modèle, utilisé par `use` dans les autres objets. |
+| `realm_members` | liste |   | Realms contenus dans celui-ci. |
 | `realm_name` | texte | **obligatoire** | Nom unique du realm. |
-| `register` | booléen (0/1) | 1 | 0 = l'objet est un modèle et n'est pas instancié. |
-| `unknown_members` | liste |  |  |
-| `use` | liste |  | Modèle(s) dont l'objet hérite, séparés par des virgules (le premier est prioritaire). |
+| `register` | 0 ou 1 | `1` | 0 = l'objet n'est qu'un modèle, il n'est pas créé. |
+| `use` | liste |   | Modèles dont l'objet hérite, séparés par des virgules. Le premier est prioritaire. |
 
 Retour à l'[index de la référence](README.md).

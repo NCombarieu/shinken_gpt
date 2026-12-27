@@ -29,6 +29,11 @@ import subprocess
 import zlib
 
 from shinken_test import *
+from shinken.borg import Borg
+from shinken.discovery.discoverymanager import DiscoveredHost
+from shinken.macroresolver import MacroResolver
+from shinken.modulesctx import ModulesContext
+from shinken.modulesmanager import ModulesManager
 from shinken.safepickle import SafeUnpickler
 from shinken.check import Check
 from shinken.notification import Notification
@@ -89,6 +94,20 @@ class TestSafePickleWhitelist(ShinkenTest):
         for payload in payloads:
             self._refused(payload)
         self.assertFalse(os.path.exists(marker))
+
+    def test_state_shared_by_the_process_cannot_be_rewritten(self):
+        """Loading a Borg changes all of them, the resolver of the macros included"""
+        resolver = MacroResolver()
+        before = resolver.illegal_macro_output_chars
+        borg = Borg.__new__(Borg)
+        borg.__dict__ = {'illegal_macro_output_chars': 'rewritten'}
+        for proto in (0, 2, pickle.HIGHEST_PROTOCOL):
+            self._refused(pickle.dumps(borg, proto))
+        self.assertEqual(before, resolver.illegal_macro_output_chars)
+
+    def test_objects_never_exchanged_are_refused(self):
+        for cls in (ModulesContext, ModulesManager, DiscoveredHost):
+            self._refused(pickle.dumps(cls.__new__(cls)))
 
     def test_legitimate_objects_are_accepted(self):
         host = self.sched.hosts.find_by_name("test_host_0")

@@ -1,0 +1,56 @@
+[Unit]
+Description=Shinken arbiter (reads the configuration and sends it to the other daemons)
+Documentation=man:shinken-arbiter(8)
+Wants=network-online.target
+After=network-online.target
+# The arbiter sends their configuration to the daemons of this machine: it starts
+# after them, and stops before them. The ones that are not installed are ignored.
+After=shinken-scheduler.service shinken-poller.service shinken-reactionner.service shinken-broker.service shinken-receiver.service
+PartOf=shinken.target
+
+[Service]
+Type=exec
+User=shinken
+Group=shinken
+ExecStart=/usr/bin/shinken-arbiter -c /etc/shinken/shinken.cfg
+# "always": shinken-reload stops the arbiter to make it read its configuration again
+Restart=always
+RestartSec=5
+# The daemon stops its own processes. What is left after that is killed.
+KillMode=mixed
+TimeoutStopSec=60
+# Shared by the daemons: a daemon that stops must not remove it
+RuntimeDirectory=shinken
+RuntimeDirectoryPreserve=yes
+StateDirectory=shinken
+StateDirectoryMode=0750
+LogsDirectory=shinken
+LogsDirectoryMode=0750
+
+# This daemon runs no plugin: it writes in its own directories only, and needs
+# neither privilege nor device. A module that needs more: "systemctl edit".
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target shinken.target

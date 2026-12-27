@@ -23,4 +23,7 @@
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
 
-from .module import get_instance, properties
+from .module import get_instance, properties  # noqa: F401 (read by the modules manager)
+
+# External log stores (mongodb...) import these names from the package
+from .module import LiveStatusStack, LOGCLASS_INVALID, Logline  # noqa: F401

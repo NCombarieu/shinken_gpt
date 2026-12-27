@@ -5,8 +5,9 @@
 #   (format docker : le format OCI par défaut de Podman supprime le HEALTHCHECK)
 #   podman-compose up -d
 #
-# Pour un démarrage automatique au boot, préférez les quadlets de deploy/quadlet/
-# (podman-compose ne relance rien après un redémarrage de l'hôte).
+# Pour un démarrage automatique au boot, préférez les quadlets de deploy/quadlet/ :
+# podman-compose ne relance rien après un redémarrage de l'hôte, sauf si
+# podman-restart.service est activé (doc/exploitation/04-demarrage-au-boot.md).
 name: shinken
 
 x-shinken: &shinken
@@ -16,10 +17,13 @@ x-shinken: &shinken
     args:
       SHINKEN_VERSION: ${SHINKEN_VERSION:-2.4.3}
       VCS_REF: ${SHINKEN_VCS_REF:-unknown}
+      # Date du commit, pour une wheel reproductible (git log -1 --format=%ct)
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-315532800}
   # Image versionnée : gardez l'ancienne version pour pouvoir revenir en arrière
   # (SHINKEN_VERSION=<ancienne> podman-compose up -d).
   image: localhost/shinken:${SHINKEN_VERSION:-2.4.3}
-  restart: unless-stopped
+  # Seule politique que podman-restart.service relance au boot
+  restart: always
   environment:
     TZ: ${TZ:-Europe/Paris}
     SHINKEN_CONTAINER_DNS: "1"
@@ -27,8 +31,36 @@ x-shinken: &shinken
     SHINKEN_MODULES_DIR: /usr/local/lib/shinken/modules
   security_opt:
     - no-new-privileges:true
+    # Lancés par root sur une machine avec AppArmor (vu sur Debian 13), le profil de Podman
+    # et no-new-privileges interdisent ensemble les signaux dans le conteneur : ni arrêt
+    # propre, ni rétention, ni rechargement. Sans root, Podman n'applique pas ce profil.
+    - apparmor=unconfined
+    # SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les
+    # fichiers créés par un autre dans les volumes communs (secret partagé).
+    - label=level:s0
   cap_drop:
     - ALL
+  # Image en lecture seule : les daemons n'écrivent que dans les deux volumes
+  # et dans ces répertoires en mémoire (copie de la configuration, fichiers pid,
+  # fichiers temporaires des plugins).
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+    - /run/shinken:mode=1777
+  # Limites larges, par conteneur : elles protègent l'hôte d'une fuite ou d'un
+  # emballement. À régler dans .env.
+  mem_limit: ${SHINKEN_MEM_LIMIT:-4g}
+  pids_limit: ${SHINKEN_PIDS_LIMIT:-1024}
+  # Le scheduler enregistre sa rétention à l'arrêt : lui en laisser le temps
+  stop_grace_period: 60s
+  # Sortie des conteneurs (podman-compose logs). Avec Docker : json-file.
+  # Les fichiers du volume shinken-logs ont leur propre rotation.
+  logging:
+    driver: ${SHINKEN_LOG_DRIVER:-k8s-file}
+    options:
+      max-size: ${SHINKEN_LOG_SIZE:-10mb}
+  # shinken-data contient aussi le secret partagé des daemons (shared_secret),
+  # créé au premier démarrage : ce volume doit être commun aux six conteneurs.
   # « z » minuscule : label SELinux partagé, les six conteneurs montent les
   # mêmes volumes (un « Z » privé empêcherait le partage).
   volumes:
@@ -45,9 +77,12 @@ x-shinken: &shinken
     retries: 3
     start_period: 60s
 
-# Volumes supplémentaires des conteneurs qui exécutent des commandes
-# (checks et notifications) : scripts de check maison en lecture seule.
+# Conteneurs qui exécutent des commandes (checks et notifications) :
+# - scripts de check maison en lecture seule ;
+# - limite de processus plus haute : chaque worker (un par processeur sur le
+#   poller) lance jusqu'à 256 commandes à la fois, de deux processus ou plus.
 x-plugins-local: &plugins-local ./plugins-local:/usr/local/lib/shinken/plugins-local:ro,z
+x-workers-pids-limit: &workers-pids-limit ${SHINKEN_WORKERS_PIDS_LIMIT:-8192}
 
 services:
   arbiter:
@@ -72,21 +107,25 @@ services:
   poller:
     <<: *shinken
     command: ["poller"]
+    pids_limit: *workers-pids-limit
     volumes:
       - ./etc:/etc/shinken:ro,z
       - shinken-data:/var/lib/shinken:z
       - shinken-logs:/var/log/shinken:z
       - *plugins-local
     # check_icmp ouvre une socket brute (NET_RAW) ; ping/check_ping utilisent
-    # les sockets ICMP non privilégiées autorisées par ping_group_range.
+    # les sockets ICMP non privilégiées autorisées par ping_group_range. 10001 est
+    # le groupe des daemons dans l'image : sans root, le noyau refuse une plage plus
+    # large que les numéros prêtés au compte, et le poller ne démarre pas.
     cap_add:
       - NET_RAW
     sysctls:
-      net.ipv4.ping_group_range: "0 2147483647"
+      net.ipv4.ping_group_range: "10001 10001"
 
   reactionner:
     <<: *shinken
     command: ["reactionner"]
+    pids_limit: *workers-pids-limit
     volumes:
       - ./etc:/etc/shinken:ro,z
       - shinken-data:/var/lib/shinken:z
@@ -99,6 +138,10 @@ services:
     ports:
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_WEBUI_PORT:-8081}:8080"
       - "${SHINKEN_BIND:-127.0.0.1}:${SHINKEN_LIVESTATUS_PORT:-50000}:50000"
+    # Le port de Livestatus est dans la plage des connexions sortantes : sans cette ligne,
+    # l'une d'elles peut le prendre, et Livestatus ne démarre pas tant qu'elle dure.
+    sysctls:
+      net.ipv4.ip_local_reserved_ports: "50000"
     # Le broker n'est sain que si Livestatus répond aussi (Thruk en dépend).
     healthcheck:
       test: ["CMD", "shinken-healthcheck", "--daemon", "broker", "--livestatus", "--timeout", "5"]
@@ -111,55 +154,6 @@ services:
     <<: *shinken
     command: ["receiver"]
 
-  influxdb:
-    profiles: ["experimental-metrics"]
-    image: docker.io/library/influxdb:2.7-alpine
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8086:8086"
-    environment:
-      TZ: ${TZ:-Europe/Paris}
-      DOCKER_INFLUXDB_INIT_MODE: setup
-      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_ADMIN_USER:-admin}
-      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_ADMIN_PASSWORD:-change-me-please}
-      DOCKER_INFLUXDB_INIT_ORG: shinken
-      DOCKER_INFLUXDB_INIT_BUCKET: shinken
-      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN:-change-me-please}
-    volumes:
-      - influxdb-data:/var/lib/influxdb2:Z
-    healthcheck:
-      test: ["CMD", "influx", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 30s
-
-  grafana:
-    profiles: ["experimental-metrics"]
-    image: docker.io/grafana/grafana:${GRAFANA_VERSION:-11.6.0}
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:3000:3000"
-    environment:
-      TZ: ${TZ:-Europe/Paris}
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-please}
-      INFLUXDB_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN:-change-me-please}
-    volumes:
-      - grafana-data:/var/lib/grafana:Z
-      - ./etc/grafana/provisioning:/etc/grafana/provisioning:ro,z
-    depends_on:
-      influxdb:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 30s
-
 volumes:
   shinken-data:
   shinken-logs:
-  influxdb-data:
-  grafana-data:

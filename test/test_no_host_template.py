@@ -38,7 +38,6 @@ class TestNoHostTemplate(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("my_host")
         b = host.is_correct()
         self.assertTrue(b)

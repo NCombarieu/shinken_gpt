@@ -2,7 +2,8 @@
 """Check the relative links of the documentation.
 
 Scans the Markdown files of doc/, the root README.rst / DEVELOPMENT.md /
-Governance.md and the ``doc/...`` paths quoted in the comments of etc/:
+CONTRIBUTING.rst, packaging/README.md and the ``doc/...`` paths quoted in the
+comments of etc/:
 
 * every relative link must point to an existing file or directory;
 * an ``#anchor`` must match a heading of the target page, using the GitHub
@@ -107,7 +108,8 @@ def doc_files():
         for name in files:
             if name.endswith('.md'):
                 yield os.path.join(directory, name)
-    for name in ('README.rst', 'DEVELOPMENT.md', 'Governance.md', 'CONTRIBUTING.rst'):
+    for name in ('README.rst', 'DEVELOPMENT.md', 'CONTRIBUTING.rst',
+                 'packaging/README.md'):
         path = os.path.join(ROOT, name)
         if os.path.exists(path):
             yield path

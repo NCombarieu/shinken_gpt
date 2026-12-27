@@ -24,7 +24,7 @@ import re
 event_type_pattern = re.compile(
     r'^\[[0-9]{10}] (?:HOST|SERVICE) (ALERT|NOTIFICATION|FLAPPING|DOWNTIME)(?: ALERT)?:.*'
 )
-event_types = {
+event_types: dict[str, dict] = {
     'NOTIFICATION': {
         # ex: "[1402515279] SERVICE NOTIFICATION:
         # admin;localhost;check-ssh;CRITICAL;notify-service-by-email;Connection refused"
@@ -123,7 +123,7 @@ class LogEvent:
                     self.data['attempts'] = int(self.data['attempts'])
 
     def __iter__(self):
-        return self.data.items()
+        return iter(self.data.items())
 
     def __len__(self):
         return len(self.data)

@@ -9,6 +9,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Read only, for all jobs: nothing is published here. The actions are given by
+# the commit of a release, since a tag can be moved: test/test_ci_workflow.py.
 permissions:
   contents: read
 
@@ -18,10 +20,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -46,8 +50,10 @@ jobs:
   packaging:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
@@ -60,7 +66,7 @@ jobs:
       - name: Check distribution content
         run: |
           python - <<'PY'
-          import glob, tarfile, zipfile
+          import glob, subprocess, tarfile, zipfile
           wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           tops = {name.split("/")[0] for name in wheel}
           assert "modules" not in tops, tops
@@ -68,6 +74,11 @@ jobs:
           for needed in ("libexec/notify_by_email.py", "Containerfile", "deploy/quadlet",
                          "integration/e2e_smoke.py"):
               assert any(needed in name for name in sdist), needed
+          # MANIFEST.in: the tests run from the sdist
+          files = {name.partition("/")[2] for name in sdist}
+          tracked = subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0")
+          missing = [name for name in tracked if name and name not in files]
+          assert not missing, missing
           assert not any(name.endswith((".key", ".pem")) for name in sdist)
           print("distribution content OK")
           PY
@@ -78,43 +89,88 @@ jobs:
           shinken-arbiter --version
           shinken --version
           shinken-healthcheck --help > /dev/null
+          shinken-secret create --file "$RUNNER_TEMP/shared_secret"
+          shinken-secret check --file "$RUNNER_TEMP/shared_secret"
+      - name: Build the wheel twice with the locked tools and compare
+        run: |
+          python -m pip install --require-hashes -r requirements-build.lock
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          for n in 1 2; do
+            git worktree add --detach "$RUNNER_TEMP/src$n"
+            python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/wheel$n" "$RUNNER_TEMP/src$n"
+            sleep 2
+          done
+          sha256sum "$RUNNER_TEMP"/wheel?/*.whl
+          cmp "$RUNNER_TEMP"/wheel1/*.whl "$RUNNER_TEMP"/wheel2/*.whl
 
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
       - name: Install lint tooling
-        run: python -m pip install ruff
-      - name: Lint fatal errors
-        run: ruff check shinken bin cli modules libexec integration test --select E9,F7,F82
+        run: python -m pip install ruff==0.16.9 mypy==2.3.1 uv==0.11.32
+      - name: Lint the whole tree with the rules of pyproject.toml
+        run: ruff check
+      - name: Find the calls that Python 3 refuses
+        run: mypy
+      - name: Lock files match the dependencies of pyproject.toml
+        run: |
+          containers/lock-requirements.sh
+          git diff --exit-code -- requirements.lock requirements-build.lock
       - name: Inventory modernization debt (fails on files that do not parse)
         run: python integration/modernization_audit.py
       - name: Lint Containerfile
-        run: docker run --rm -i docker.io/hadolint/hadolint:v2.12.0 < Containerfile
-      - name: Lint shell scripts
+        # v2.12.0
         run: >-
-          shellcheck -S warning containers/entrypoint.sh integration/podman-lab.sh
-          plugins-local/check_example.sh integration/e2e/plugins/check_state.sh
+          docker run --rm -i
+          docker.io/hadolint/hadolint@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e
+          < Containerfile
+      - name: Lint shell scripts
+        # test/libexec: scripts that are wrong on purpose
+        run: git ls-files -z '*.sh' ':!test/libexec' | xargs -0 shellcheck -S warning
+
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      # The reference pages are generated from the code, that must be importable
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Links between the pages
+        run: python doc/tools/check_links.py
+      - name: Reference pages are up to date
+        run: python doc/tools/gen_reference.py --check
 
   compatibility-tests:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest requests
+          python -m pip install -e . pytest
       - name: Run migrated compatibility tests
         run: pytest -ra test/test_macroresolver.py test/test_complex_hostgroups.py
 
@@ -124,33 +180,70 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install test environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest pytest-timeout requests
+          python -m pip install -e '.[test]' pytest-cov
       - name: Run complete legacy suite
         working-directory: test
-        run: pytest -ra --timeout=60 --timeout-method=signal --junitxml=../legacy-results.xml
+        # One version measures the part of shinken/ that the tests run (82 % in December
+        # 2026, without the daemons that they launch). Raise the floor, never lower it.
+        env:
+          COV_OPTIONS: >-
+            ${{ matrix.python-version == '3.13'
+            && '--cov --cov-config=../pyproject.toml --cov-fail-under=80' || '' }}
+        run: >-
+          pytest -ra --timeout=60 --timeout-method=signal --junitxml=../legacy-results.xml
+          $COV_OPTIONS
       - name: Upload legacy test diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: legacy-test-results-${{ matrix.python-version }}
           path: legacy-results.xml
           if-no-files-found: warn
           retention-days: 7
 
+  debian-12-suite:
+    # Its Python is 3.11.2, older than the 3.11 of setup-python: tarfile, ssl and
+    # logging.handlers do not do the same thing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the complete suite with the Python of Debian 12
+        run: |
+          docker run --rm -v "$PWD:/src:ro" docker.io/library/debian:12 sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends openssl procps python3-venv
+            useradd --create-home tester
+            cd /home/tester
+            cp -r /src src
+            chown -R tester: src
+            su tester -c "
+              python3 -m venv venv
+              . venv/bin/activate
+              pip install -q -e \"./src[test]\"
+              cd src/test
+              pytest -ra --timeout=60 --timeout-method=signal"'
+
   container:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build rootless container
         run: |
           podman build --format docker --tag shinken:test --file Containerfile \
@@ -162,7 +255,18 @@ jobs:
           podman run --rm shinken:test /usr/local/lib/shinken/libexec/notify_by_email.py --help > /dev/null
           podman run --rm shinken:test sh -c 'for p in check_ping check_icmp check_http check_tcp check_dig check_snmp check_nrpe check_by_ssh check_snmp_storage.pl; do test -x "/usr/lib/nagios/plugins/$p" || { echo "missing $p"; exit 1; }; done; command -v pkill'
           podman run --rm shinken:test sh -c 'test "$(id -u)" != 0'
+          podman run --rm shinken:test python -c 'import argparse, os; assert os.path.exists(argparse.__cached__)'
           podman image inspect shinken:test --format '{{ index .Labels "org.opencontainers.image.version" }} {{ .Config.Healthcheck.Test }}'
+      - name: The image has the code of the repository, and nothing is missing
+        run: |
+          mkdir "$RUNNER_TEMP/image"
+          podman run --rm shinken:test sh -c '
+            cd "$(python -c "import shinken; print(shinken.__path__[0])")/.." &&
+            tar cf - shinken -C /usr/local/lib/shinken modules libexec cli' |
+            tar xf - -C "$RUNNER_TEMP/image"
+          for folder in shinken modules libexec cli; do
+            diff -r -x __pycache__ -x .gitignore -x 'dummy_*' "$folder" "$RUNNER_TEMP/image/$folder"
+          done
       - name: Configuration check through the entrypoint
         run: podman run --rm -v "$PWD/etc:/etc/shinken:ro" -e SHINKEN_CONTAINER_DNS=1 shinken:test check
 
@@ -170,20 +274,93 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Deploy Shinken and execute real checks
         run: bash integration/podman-lab.sh
 
-  e2e:
-    # Six daemons started natively: checks, Livestatus, e-mail notification,
-    # nagios.cmd and retention across a scheduler restart.
+  thruk:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
+          persist-credentials: false
+      - name: Use a real Thruk with Shinken
+        run: bash integration/thruk-lab.sh
+
+  native-packages:
+    # deb and rpm packages: built, then installed in a container with systemd
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "almalinux:10"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the packages
+        run: packaging/build.sh "docker.io/library/${{ matrix.image }}" "$RUNNER_TEMP/packages"
+      - name: Let the containers use PAM
+        # AppArmor recognizes the programs by their path. It gives the profile of the
+        # unix_chkpwd of the runner to the one of AlmaLinux, which cannot read its own
+        # /etc/shadow: sudo fails
+        run: |
+          profile=/etc/apparmor.d/unix-chkpwd
+          if [ -e "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
+      - name: Install, run real checks, upgrade, remove
+        # root: the sandbox of the units needs it
+        env:
+          PODMAN: sudo podman
+        run: >-
+          integration/packages-lab.sh "docker.io/library/${{ matrix.image }}"
+          "$RUNNER_TEMP/packages"
+
+  quadlets:
+    # Podman 5 from Debian 13: the runner has Podman 4.9
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dry run of the quadlet generator
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src docker.io/library/debian:trixie sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends podman python3-pytest
+            test -x /usr/libexec/podman/quadlet
+            python3 -m pytest -rs -p no:cacheprovider --noconftest test/test_quadlets.py'
+      - name: Install them for an ordinary user, with systemd, and use them
+        # root: the machine is a container, where Podman runs others. AppArmor of Ubuntu
+        # refuses to an ordinary user the namespaces of a rootless Podman.
+        env:
+          PODMAN: sudo podman
+        run: |
+          sudo sysctl --ignore --write kernel.apparmor_restrict_unprivileged_userns=0
+          integration/quadlet-lab.sh
+
+  e2e:
+    # Six daemons started natively: checks, Livestatus, e-mail notification,
+    # nagios.cmd and retention across a scheduler restart. Then nine:
+    # failover, ten on two machines, one of them silent, seven: schedulers with the same
+    # retention file, and six again: what Livestatus shows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install Shinken
         run: |
@@ -191,14 +368,22 @@ jobs:
           python -m pip install .
       - name: Run the end-to-end smoke test
         run: python integration/e2e_smoke.py --installed --workdir "$RUNNER_TEMP/e2e"
+      - name: Run it again over TLS
+        run: python integration/e2e_smoke.py --installed --tls --workdir "$RUNNER_TEMP/e2e-tls"
+      - name: Kill the daemons that lead, then lose one machine out of two
+        run: python integration/e2e_ha.py --installed --workdir "$RUNNER_TEMP/e2e-ha"
+      - name: Stop, kill and move schedulers that have the same retention file
+        run: python integration/e2e_retention.py --installed --workdir "$RUNNER_TEMP/e2e-retention"
+      - name: Look at Livestatus while a scheduler is down, then removed
+        run: python integration/e2e_broker.py --installed --workdir "$RUNNER_TEMP/e2e-broker"
       - name: Upload e2e logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.python-version }}
           path: |
-            ${{ runner.temp }}/e2e/log
-            ${{ runner.temp }}/e2e/out
-            ${{ runner.temp }}/e2e/etc
+            ${{ runner.temp }}/e2e*/**/log
+            ${{ runner.temp }}/e2e*/**/out
+            ${{ runner.temp }}/e2e*/**/etc
           if-no-files-found: warn
           retention-days: 7

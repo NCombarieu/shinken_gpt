@@ -24,53 +24,42 @@
 
 import re
 import time
-from .counter import Counter
+from collections import Counter
+from .livestatus_lines import split_lines
 from .livestatus_stack import LiveStatusStack
-from shinken.log import logger
 
 
-def has_not_more_than(list1, list2):
-    return len(set(list1).difference(set(list2))) == 0
+# Stats: <aggregator> <column>
+STATS_AGGREGATORS = ('sum', 'min', 'max', 'avg', 'std', 'suminv', 'avginv')
+
 
 """
-There are several categories for queries. Their main difference is the kind
-of event which invalidates the corresponding cache.
+There are several categories for queries. Their difference is the kind of
+event which makes a stored answer wrong. A new configuration removes them all.
 
 - CACHE_IMPOSSIBLE
+the filters or the statistics need a column which can change at any time,
+without the cache knowing it (acknowledged, downtimes, output, times...)
 
-- CACHE_PROGRAM_STATIC
-applies to queries which ask for version numbers etc.
+- CACHE_STATES
+they only need the state of the hosts and services, or what comes from the
+configuration. Wrong after a change of state or state type.
 
-- CACHE_GLOBAL_STATS
-applies to stats queries which ask for state only and don't refer to a specific host/service.
-invalidated by a state change (check_result_brok)
-
-- CACHE_GLOBAL_STATS_WITH_STATETYPE
-the same, but takes hard/soft states into account.
-invalidated by a state change
-invalidated by a state_type change
-
-- CACHE_GLOBAL_STATS_WITH_STATUS
-applies to queries which ask for status (in_downtime/active/passive/...)
-invalidated by changes in status update broks
-
-- CACHE_HOST_STATS
-
-- CACHE_SERVICE_STATS
-
-- CACHE_IRREVERSIBLE_HISTORY
-applies to queries which want to read log data from a time in the past.
-If the columns are not of any type which can change later, this query
-can be cached forever.
-
+- CACHE_HISTORY
+log lines of the past, which do not change.
 """
 CACHE_IMPOSSIBLE = 0
-CACHE_PROGRAM_STATIC = 1
-CACHE_GLOBAL_STATS = 2
-CACHE_GLOBAL_STATS_WITH_STATETYPE = 3
-CACHE_HOST_STATS = 4
-CACHE_SERVICE_STATS = 5
-CACHE_IRREVERSIBLE_HISTORY = 6
+CACHE_STATES = 1
+CACHE_HISTORY = 2
+
+STATE_COLUMNS = {'name', 'host_name', 'description', 'state', 'state_type', 'contacts',
+                 'groups', 'host_groups'}
+HISTORY_COLUMNS = {'attempt', 'class', 'command_name', 'comment', 'contact_name', 'host_name',
+                   'message', 'options', 'plugin_output', 'service_description', 'state',
+                   'state_type', 'time', 'type', 'current_host_groups',
+                   'current_service_groups'}
+# The last lines may not be there yet, if they had to wait in a scheduler
+HISTORY_DELAY = 600
 
 """
 Sometimes it is possible to see from the list of filters that this query's purpose
@@ -92,42 +81,34 @@ HINT_SERVICES_BY_GROUP = 9
 
 class LiveStatusQueryMetainfoFilterStack(LiveStatusStack):
     """
-    This is a filterstack which produces a text representation of
-    a and/or-filter-tree, similar to sql.
-    It can be used some time for text analysis.
+    This is a filterstack which keeps the tree of the filters, made of
+    ('Filter', attribute, operator, reference), ('Negate', filter),
+    ('And', [filters]) and ('Or', [filters]).
     """
 
-    def __init__(self, *args, **kw):
-        self.type = 'text'
-        self.__class__.__bases__[0].__init__(self, *args, **kw)
+    def combine(self, kind, num):
+        if num > 1:
+            members = []
+            for node in self.take(num):
+                # (a and b) and c = a and b and c
+                members.extend(node[1] if node[0] == kind else [node])
+            self.put_stack((kind, members))
 
     def not_elements(self):
-        top_filter = self.get_stack()
-        negate_filter = '(NOT ' + top_filter + ')'
-        self.put_stack(negate_filter)
+        self.put_stack(('Negate', *self.take(1)))
 
     def and_elements(self, num):
         """Take num filters from the stack, and them and put the result back"""
-        if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
-            and_filter = '(' + (' AND ').join(filters) + ')'
-            self.put_stack(and_filter)
+        self.combine('And', num)
 
     def or_elements(self, num):
         """Take num filters from the stack, or them and put the result back"""
-        if num > 1:
-            filters = []
-            for _ in range(num):
-                filters.append(self.get_stack())
-            or_filter = '(' + (' OR ').join(filters) + ')'
-            self.put_stack(or_filter)
+        self.combine('Or', num)
 
     def get_stack(self):
         """Return the top element from the stack or a filter which is always true"""
         if self.qsize() == 0:
-            return ''
+            return ('And', [])
         else:
             return self.get()
 
@@ -143,22 +124,22 @@ class LiveStatusQueryMetainfo(object):
     """
 
     def __init__(self, data):
-        self.data = data
         self.cache_category = CACHE_IMPOSSIBLE
-        self.query_hints = {
+        self.query_hints: dict = {
             'target': HINT_NONE,
         }
         self.table = 'TABLE_IS_NOT_SET'
         self.keyword_counter = Counter()
         self.metainfo_filter_stack = LiveStatusQueryMetainfoFilterStack()
         self.structure(data)
-        self.key = hash(str(self.structured_data))
+        self.key = str(self.structured_data)
         self.is_stats = self.keyword_counter['Stats'] > 0
-        self.client_localtime = int(time.time())
         self.stats_columns = [f[1] for f in self.structured_data if f[0] == 'Stats']
         self.filter_columns = [f[1] for f in self.structured_data if f[0] == 'Filter']
-        self.columns = [x for f in self.structured_data if f[0] == 'Columns' for x in f[1]]
+        self.columns = [x for f in self.structured_data
+                        if f[0] in ('Columns', 'StatsGroupBy') for x in f[1]]
         self.categorize()
+        self.choose_hint()
 
     def __str__(self):
         text = "table %s\n" % self.table
@@ -169,28 +150,13 @@ class LiveStatusQueryMetainfo(object):
         text += "is_cacheable %s\n" % str(self.cache_category != CACHE_IMPOSSIBLE)
         return text
 
-    def add_filter(self, operator, attribute, reference):
-        self.metainfo_filter_stack.put_stack(self.make_text_filter(operator, attribute, reference))
-
-    def add_filter_and(self, andnum):
-        self.metainfo_filter_stack.and_elements(andnum)
-
-    def add_filter_or(self, ornum):
-        self.metainfo_filter_stack.or_elements(ornum)
-
-    def add_filter_not(self):
-        self.metainfo_filter_stack.not_elements()
-
-    def make_text_filter(self, operator, attribute, reference):
-        return '%s%s%s' % (attribute, operator, reference)
-
     def structure(self, data):
         """
         Reformat the lines of a query so that they are a list of tuples
         where the first element is the keyword
         """
         self.structured_data = []
-        for line in data.splitlines():
+        for line in split_lines(data):
             line = line.strip()
             # Tools like NagVis send KEYWORK:option, and we prefer to have
             # a space following the:
@@ -224,22 +190,21 @@ class LiveStatusQueryMetainfo(object):
                 self.query_hints['authuser'] = authuser
             elif keyword == 'Filter':
                 try:
-                    _, attribute, operator, reference = re.split(r"[\s]+", line, 3)
-                except Exception:
-                    _, attribute, operator = re.split(r"[\s]+", line, 2)
+                    _, attribute, operator, reference = self.split_option(line, 3)
+                except ValueError:
+                    _, attribute, operator = self.split_option(line, 2)
                     reference = ''
-                self.metainfo_filter_stack.put_stack(self.make_text_filter(operator, attribute, reference))
-                if reference != '_REALNAME':
-                    attribute = self.strip_table_from_column(attribute)
-                    self.structured_data.append((keyword, attribute, operator, reference))
+                attribute = self.strip_table_from_column(attribute)
+                self.metainfo_filter_stack.put_stack((keyword, attribute, operator, reference))
+                self.structured_data.append((keyword, attribute, operator, reference))
             elif keyword == 'And':
                 _, andnum = self.split_option(line)
                 self.structured_data.append((keyword, andnum))
-                self.metainfo_filter_stack.and_elements(andnum)
+                self.metainfo_filter_stack.and_elements(int(andnum))
             elif keyword == 'Or':
                 _, ornum = self.split_option(line)
                 self.structured_data.append((keyword, ornum))
-                self.metainfo_filter_stack.or_elements(ornum)
+                self.metainfo_filter_stack.or_elements(int(ornum))
             elif keyword == 'Negate':
                 self.structured_data.append((keyword,))
                 self.metainfo_filter_stack.not_elements()
@@ -249,14 +214,14 @@ class LiveStatusQueryMetainfo(object):
             elif keyword == 'Stats':
                 try:
                     _, attribute, operator, reference = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference.startswith('as '):
+                    if attribute in STATS_AGGREGATORS and reference.startswith('as '):
                         attribute, operator = operator, attribute
-                    elif attribute in ['sum', 'min', 'max', 'avg', 'std'] and reference == '=':
+                    elif attribute in STATS_AGGREGATORS and reference == '=':
                         attribute, operator = operator, attribute
                         reference = ''
                 except Exception:
                     _, attribute, operator = self.split_option(line, 3)
-                    if attribute in ['sum', 'min', 'max', 'avg', 'std']:
+                    if attribute in STATS_AGGREGATORS:
                         attribute, operator = operator, attribute
                     reference = ''
                 self.structured_data.append((keyword, attribute, operator, reference))
@@ -266,27 +231,23 @@ class LiveStatusQueryMetainfo(object):
             elif keyword == 'StatsOr':
                 _, ornum = self.split_option(line)
                 self.structured_data.append((keyword, ornum))
-            elif keyword == 'Separators':
-                _, sep1, sep2, sep3, sep4 = line.split(' ', 5)
-                self.structured_data.append((keyword, sep1, sep2, sep3, sep4))
             elif keyword == 'Localtime':
-                _, self.client_localtime = self.split_option(line)
-                # NO # self.structured_data.append((keyword, client_localtime))
+                pass  # not in structured_data: it would make each request new for the cache
             else:
-                logger.warning("[Livestatus Query Metainfo] Received a line of input which i can't handle: '%s'" % line)
-                self.structured_data.append((keyword, 'Received a line of input which i can\'t handle: %s' % line))
+                self.structured_data.append((keyword, line))
             self.keyword_counter[keyword] += 1
         self.metainfo_filter_stack.and_elements(self.metainfo_filter_stack.qsize())
-        self.flat_filter = self.metainfo_filter_stack.get_stack()
+        filter_tree = self.metainfo_filter_stack.get_stack()
+        # What every object of the answer fulfils
+        self.conditions = filter_tree[1] if filter_tree[0] == 'And' else [filter_tree]
 
     def split_command(self, line, splits=1):
         """Create a list from the words of a line"""
         return line.split(' ', splits)
 
     def split_option(self, line, splits=1):
-        """Like split_commands, but converts numbers to int data type"""
-        x = [(i.isdigit() and int(i)) or i for i in [token.strip() for token in re.split(r"[\s]+", line, splits)]]
-        return x
+        """Like split_command, for any kind of space. The arguments are strings."""
+        return re.split(r"\s+", line, maxsplit=splits)
 
     def split_option_with_columns(self, line):
         """Split a line in a command and a list of words"""
@@ -298,199 +259,95 @@ class LiveStatusQueryMetainfo(object):
         to say service_state instead of state"""
         bygroupmatch = re.compile(r'(\w+)by.*group').search(self.table)
         if bygroupmatch:
-            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', bygroupmatch.group(1)) + '_', '', column, count=1)
         else:
-            return re.sub(re.sub('s$', '', self.table) + '_', '', column, 1)
+            return re.sub(re.sub('s$', '', self.table) + '_', '', column, count=1)
 
     def is_a_closed_chapter(self):
-        """
-        When the query is asking for log events from a time interval in the
-        past, we can assume that the response will be a good candidate for
-        caching. A precondition is, that only attributes are involved, which
-        can not change over time. (ex. current_host_num_critical_services)
-        """
-        logline_elements = ['attempt', 'class', 'command_name', 'comment', 'contact_name', 'host_name', 'message', 'options', 'plugin_output', 'service_description', 'state', 'state_type', 'time', 'type']
-        logline_elements.extend(['current_host_groups', 'current_service_groups'])
-        if self.table == 'log':
-            limits = sorted([(f[2], int(f[3])) for f in self.structured_data if f[0] == 'Filter' and f[1] == 'time'], key=lambda x: x[1])
-
-            if len(limits) == 2 and limits[1][1] <= int(time.time()) and limits[0][0].startswith('>') and limits[1][0].startswith('<'):
-                if has_not_more_than(self.columns, logline_elements):
-                    return True
-        return False
+        """Whether the query only asks for log lines of the past."""
+        limits = [float(condition[3]) for condition in self.conditions
+                  if condition[0] == 'Filter' and condition[1] == 'time'
+                  and condition[2] in ('<', '<=')]
+        return bool(limits) and min(limits) <= time.time() - HISTORY_DELAY
 
     def categorize(self):
         """
-        Analyze the formalized query (which table, which columns, which
-        filters, stats or not,...) and find a suitable cache_category.
+        Find a cache_category for the query. The columns of the rows do not
+        matter: the cache keeps the objects, and they are read for each answer.
         """
-        # self.table, self.structured_data
-        if self.table == 'status' and has_not_more_than(self.columns, ['livestatus_version', 'program_version', 'program_start']):
-            self.cache_category = CACHE_PROGRAM_STATIC
-        elif not self.keyword_counter['Filter'] and self.table == 'host' and has_not_more_than(self.columns, ['name', 'custom_variable_names', 'custom_variable_values', 'services']):
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.table == 'log' and self.is_stats and has_not_more_than(self.stats_columns, ['state']):
-            # and only 1 timefilter which is >=
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.table == 'services' and self.is_stats and has_not_more_than(self.stats_columns, ['state']):
-            # and only 1 timefilter which is >=
-            self.cache_category = CACHE_GLOBAL_STATS
-        elif self.is_a_closed_chapter():
-            self.cache_category = CACHE_IRREVERSIBLE_HISTORY
-        elif self.table == 'services' and not self.is_stats and has_not_more_than(self.columns, ['host_name', 'description', 'state', 'state_type']):
-            self.cache_category = CACHE_SERVICE_STATS
-        else:
-            pass
-            logger.debug("[Livestatus Query Metainfo] I cannot cache this %s" % str(self))
+        columns = set(self.filter_columns + self.stats_columns)
+        if self.is_stats:
+            # The groups of the statistics
+            columns.update(self.columns)
+        if self.table in ('hosts', 'services') and columns <= STATE_COLUMNS:
+            self.cache_category = CACHE_STATES
+        elif self.table == 'log' and columns <= HISTORY_COLUMNS and self.is_a_closed_chapter():
+            self.cache_category = CACHE_HISTORY
 
-        # Initial implementation only respects the = operator (~ may be an option in the future)
-        all_filters = sorted([str(f[1]) for f in self.structured_data if (f[0] == 'Filter')])
-        eq_filters = sorted([str(f[1]) for f in self.structured_data if (f[0] == 'Filter' and f[2] == '=')])
-        unique_eq_filters = sorted({}.fromkeys(eq_filters).keys())
-        ge_contains_filters = sorted([str(f[1]) for f in self.structured_data if (f[0] == 'Filter' and f[2] == '>=')])
-        unique_ge_contains_filters = sorted({}.fromkeys(ge_contains_filters).keys())
-        logger.debug("[Livestatus Query Metainfo] ge_contains_filters: %s" % str(ge_contains_filters))
-        logger.debug("[Livestatus Query Metainfo] unique_ge_contains_filters: %s" % str(unique_ge_contains_filters))
-        if [f for f in self.structured_data if f[0] == 'Negate']:
-            # HANDS OFF!!!!
-            # This might be something like:
-            # NOT (description=test_ok_00 AND host_name=test_host_005)
-            # Using hints to preselect the hosts/services will result in
-            # absolutely wrong results.
-            pass
-        elif self.table == 'hosts' or self.table == 'hostsbygroup':
-            # Do we have exactly 1 Filter, which is 'name'?
-            if eq_filters == ['name']:
-                if len(eq_filters) == len([f for f in self.structured_data if (f[0] == 'Filter' and f[1] == 'name')]):
-                    self.query_hints['target'] = HINT_HOST
-                    self.query_hints['host_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[2] == '=')][0]
-                # this helps: thruk_host_detail, thruk_host_status_detail, thruk_service_detail, nagvis_host_icon
-            elif unique_eq_filters ==  ['name']:
-                # we want a lot of services selected by
-                # Filter: host_name
-                # Filter: host_name
-                # ...
-                # Or: n
-                hosts = []
-                only_hosts = True
-                try:
-                    num_hosts = 0
-                    for i, _ in enumerate(self.structured_data):
-                        if self.structured_data[i][0] == 'Filter' and self.structured_data[i][1] == 'name':
-                            if self.structured_data[i+1][0] == 'Filter' and self.structured_data[i+1][1] == 'name':
-                                num_hosts += 1
-                                hosts.append(self.structured_data[i][3])
-                            elif self.structured_data[i+1][0] == 'Or' and self.structured_data[i+1][1] == num_hosts + 1:
-                                num_hosts += 1
-                                hosts.append(self.structured_data[i][3])
-                                only_hosts = True
-                            else:
-                                only_hosts = False
-                except Exception as exp:
-                    only_hosts = False
-                if only_hosts:
-                    if len(hosts) == len([x for x in self.structured_data if x[0] == 'Filter' and x[1] == 'name']):
-                        hosts = list(set(hosts))
-                        hosts.sort()
-                        self.query_hints['target'] = HINT_HOSTS
-                        self.query_hints['host_name'] = hosts
+    def equal_values(self, node, attributes):
+        """The values of these attributes, if this filter only sets them with =."""
+        filters = node[1] if node[0] == 'And' else [node]
+        values = {f[1]: f[3] for f in filters if f[0] == 'Filter' and f[2] == '='}
+        if len(filters) == len(attributes) and set(values) == set(attributes):
+            return tuple(values[attribute] for attribute in attributes)
+        return None
+
+    def possible_values(self, conditions, *attributes):
+        """
+        All the values that these attributes can have in the answer, thanks to
+        one = or to several = in the same Or. An empty list if there is no limit.
+        """
+        for node in conditions:
+            values = [self.equal_values(member, attributes)
+                      for member in (node[1] if node[0] == 'Or' else [node])]
+            if values and None not in values:
+                return sorted(set(values))
+        return []
+
+    def choose_hint(self):
+        """
+        Find a filter which allows to look at a few objects only: the services
+        of a host for example. It must be a condition for the whole request,
+        that is a member of the top level And: a member of an Or, or something
+        negated, does not limit the answer.
+        """
+        conditions = self.conditions
+        # What is contained in a list
+        groups = {f[1]: f[3] for f in conditions if f[0] == 'Filter' and f[2] == '>='}
+        hints = self.query_hints
+        if self.table in ('hosts', 'hostsbygroup'):
+            names = [name for name, in self.possible_values(conditions, 'name')]
+            if len(names) == 1:
+                # this helps: thruk_host_detail, thruk_host_status_detail,
+                # thruk_service_detail, nagvis_host_icon
+                hints.update(target=HINT_HOST, host_name=names[0])
+            elif names:
                 # this helps: nagvis host icons
-            elif ge_contains_filters == ['groups']:
-                # we want the all the hosts in a hostgroup
-                if len(ge_contains_filters) == len([f for f in self.structured_data if (f[0] == 'Filter' and (f[1] == 'groups' or f[1] == 'name'))]):
-                    self.query_hints['target'] = HINT_HOSTS_BY_GROUP
-                    self.query_hints['hostgroup_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[2] == '>=')][0]
+                hints.update(target=HINT_HOSTS, host_name=names)
+            elif 'groups' in groups:
                 # this helps: nagvis hostgroup
-        elif self.table == 'services' or self.table == 'servicesbygroup' or self.table == 'servicesbyhostgroup':
-            if eq_filters == ['host_name']:
-                # Do we have exactly 1 Filter, which is 'host_name'?
-                # In this case, we want the services of this single host
-                if len(eq_filters) == len([f for f in self.structured_data if (f[0] == 'Filter' and f[1] == 'host_name')]):
-                    self.query_hints['target'] = HINT_SERVICES_BY_HOST
-                    self.query_hints['host_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[2] == '=')][0]
-                # this helps: multisite_host_detail
-            elif eq_filters == ['description', 'host_name']:
-                # We want one specific service
-                self.query_hints['target'] = HINT_SERVICE
-                self.query_hints['host_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[1] == 'host_name' and f[2] == '=')][0]
-                self.query_hints['service_description'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[1] == 'description' and f[2] == '=')][0]
+                hints.update(target=HINT_HOSTS_BY_GROUP, hostgroup_name=groups['groups'])
+        elif self.table in ('services', 'servicesbygroup', 'servicesbyhostgroup'):
+            names = [name for name, in self.possible_values(conditions, 'host_name')]
+            descriptions = self.possible_values(conditions, 'description')
+            services = self.possible_values(conditions, 'host_name', 'description')
+            if len(names) == 1 and len(descriptions) == 1:
                 # this helps: multisite_service_detail, thruk_service_detail, nagvis_service_icon
-            elif unique_eq_filters ==  ['host_name']:
-                # we want a lot of services selected by
-                # Filter: host_name
-                # Filter: host_name
-                # ...
-                # Or: n
-                hosts = []
-                only_hosts = True
-                try:
-                    num_hosts = 0
-                    for i, _ in enumerate(self.structured_data):
-                        if self.structured_data[i][0] == 'Filter' and self.structured_data[i][1] == 'host_name':
-                            if self.structured_data[i+1][0] == 'Filter' and self.structured_data[i+1][1] == 'host_name':
-                                num_hosts += 1
-                                hosts.append(self.structured_data[i][3])
-                            elif self.structured_data[i+1][0] == 'Or' and self.structured_data[i+1][1] == num_hosts + 1:
-                                num_hosts += 1
-                                hosts.append(self.structured_data[i][3])
-                                only_hosts = True
-                            else:
-                                only_hosts = False
-                except Exception as exp:
-                    only_hosts = False
-                if only_hosts:
-                    if len(hosts) == len([x for x in self.structured_data if x[0] == 'Filter' and x[1] == 'host_name']):
-                        hosts = list(set(hosts))
-                        hosts.sort()
-                        self.query_hints['target'] = HINT_SERVICES_BY_HOSTS
-                        self.query_hints['host_name'] = hosts
+                hints.update(target=HINT_SERVICE, host_name=names[0],
+                             service_description=descriptions[0][0])
+            elif len(names) == 1:
+                # this helps: multisite_host_detail
+                hints.update(target=HINT_SERVICES_BY_HOST, host_name=names[0])
+            elif names:
                 # this helps: nagvis host icons
-            elif unique_eq_filters ==  ['description', 'host_name']:
-                # we want a lot of services selected by
-                # Filter: host_name
-                # Filter: service_description
-                # And: 2
-                services = []
-                only_services = True
-                try:
-                    for i, _ in enumerate(self.structured_data):
-                        if self.structured_data[i][0] == 'Filter' and self.structured_data[i][1] == 'host_name':
-                            if self.structured_data[i+1][0] == 'Filter' and self.structured_data[i+1][1] == 'description' and self.structured_data[i+2][0] == 'And' and self.structured_data[i+2][1] == 2:
-                                services.append((self.structured_data[i][3], self.structured_data[i+1][3]))
-                            elif self.structured_data[i-1][0] == 'Filter' and self.structured_data[i-1][1] == 'description' and self.structured_data[i+1][0] == 'And' and self.structured_data[i+1][1] == 2:
-                                services.append((self.structured_data[i][3], self.structured_data[i-1][3]))
-                            else:
-                                only_services = False
-                                break
-                except Exception as exp:
-                    only_services = False
-                if only_services:
-                    if len(services) == len([x for x in self.structured_data if x[0] == 'Filter' and x[1] == 'description']):
-#len([None for stmt in self.structured_data if stmt[0] == 'Filter' and stmt[1] == 'description']):
-                        services = set(services)
-                        hosts = set([svc[0] for svc in services])
-                        # num_hosts < num_services / 2
-                        # hint : hosts_names
-                        if len(hosts) == 1:
-                            self.query_hints['target'] = HINT_SERVICES_BY_HOST
-                            self.query_hints['host_name'] = hosts.pop()
-                        else:
-                            self.query_hints['target'] = HINT_SERVICES
-                            self.query_hints['host_names_service_descriptions'] = services
-            elif ge_contains_filters == ['groups']:
-                # we want the all the services in a servicegroup
-                logger.debug("[Livestatus Query Metainfo] structure_date: %s" % str(self.structured_data))
-                if len(ge_contains_filters) == len([f for f in self.structured_data if (f[0] == 'Filter' and (f[1] == 'groups' or f[1] == 'description'))]):
-                    self.query_hints['target'] = HINT_SERVICES_BY_GROUP
-                    self.query_hints['servicegroup_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[2] == '>=')][0]
+                hints.update(target=HINT_SERVICES_BY_HOSTS, host_name=names)
+            elif services:
+                # Filter: host_name, Filter: service_description, And: 2, ... Or: n
+                hints.update(target=HINT_SERVICES, host_names_service_descriptions=services)
+            elif 'groups' in groups:
                 # this helps: nagvis servicegroup
-            elif ge_contains_filters == ['host_groups']:
-                # we want the services of all the hosts in a hostgroup
-                pass
-                # Do we have exactly 1 Filter, which is 'host_name'?
-                # In this case, we want the services of this single host
-                if len(ge_contains_filters) == len([f for f in self.structured_data if (f[0] == 'Filter' and f[1].startswith('host'))]):
-                    self.query_hints['target'] = HINT_SERVICES_BY_HOSTGROUP
-                    self.query_hints['hostgroup_name'] = [f[3] for f in self.structured_data if (f[0] == 'Filter' and f[2] == '>=')][0]
+                hints.update(target=HINT_SERVICES_BY_GROUP, servicegroup_name=groups['groups'])
+            elif 'host_groups' in groups:
                 # this helps: nagvis hostgroup
-
+                hints.update(target=HINT_SERVICES_BY_HOSTGROUP,
+                             hostgroup_name=groups['host_groups'])
