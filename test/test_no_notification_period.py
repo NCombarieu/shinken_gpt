@@ -36,7 +36,6 @@ class TestNoNotificationPeriod(ShinkenTest):
     # so a None, but always valid in create_notification
     def test_no_notification_period(self):
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

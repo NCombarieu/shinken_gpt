@@ -38,7 +38,6 @@ class TestGroupwithNoAlias(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         hg = self.sched.hostgroups.find_by_name("NOALIAS")
         self.assertIsNot(hg, None)
         print(hg.__dict__)

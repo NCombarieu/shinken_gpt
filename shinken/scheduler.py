@@ -22,33 +22,55 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import copy
 import time
 import os
-from shinken.imports import StringIO as cStringIO
 import tempfile
 import traceback
+from collections import Counter
 from shinken.safepickle import SafeUnpickler
 
 import threading
 
+from shinken.action import Action
 from shinken.external_command import ExternalCommand
 from shinken.check import Check
+from shinken.commandcall import CommandCall
 from shinken.notification import Notification
 from shinken.eventhandler import EventHandler
 from shinken.brok import Brok
 from shinken.downtime import Downtime
 from shinken.contactdowntime import ContactDowntime
-from shinken.comment import Comment
+from shinken.comment import Comment, new_id
 from shinken.acknowledge import Acknowledge
 from shinken.log import logger
 from shinken.util import nighty_five_percent, get_memory
 from shinken.load import Load
-from shinken.http_client import HTTPClient, HTTPExceptions
+from shinken.http_client import HTTPClient, HTTPExceptions, HTTPNotReady
 from shinken.stats import statsmgr
-from shinken.misc.common import DICT_MODATTR
+from shinken.misc.common import DICT_MODATTR, RateLimiter
+
+
+# Seconds to wait for the result of a notification, if the orphans are disabled for the checks
+LOST_NOTIFICATION_DELAY = 300
+
+
+def only_logs(broks):
+    """The broks to keep for a broker that will get all the objects again.
+
+    The alerts and the notifications are in the lines of log: the history of Livestatus has no
+    other source. The other broks are older than the state of the objects.
+    """
+    return [b for b in broks if b.type == 'log']
+
 
 class Scheduler(object):
     """Please Add a Docstring to describe the class here"""
+
+    # Seconds before we send actions again to a passive satellite that does not take them
+    PASSIVE_REFUSAL_DELAY = 5
+    # Lines of log that wait for a broker that is stopped. With many objects there can be more
+    MAX_WAITING_LOGS = 10000
 
     def __init__(self, scheduler_daemon):
         '''
@@ -64,6 +86,10 @@ class Scheduler(object):
         # and to not wait for them, we put them here and
         # use them later
 
+        # For each host or service, its passive results that came while another one was not read:
+        # their dates, exit statuses and outputs
+        self.next_passive_results = {}
+
         # Every N seconds we call functions like consume, del zombies
         # etc. All of theses functions are in recurrent_works with the
         # every tick to run. So must be an integer > 0
@@ -72,44 +98,52 @@ class Scheduler(object):
         self.recurrent_works = {
             0: ('update_downtimes_and_comments', self.update_downtimes_and_comments, 1),
             1: ('schedule', self.schedule, 1),  # just schedule
-            2: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
+            # The results of the commands too, before a message leaves: the one of a service must
+            # know the state of its host
+            2: ('get_new_results', self.get_new_actions, 1),
+            3: ('consume_results', self.consume_results, 1),  # incorporate checks and dependencies
 
             # now get the news actions (checks, notif) raised
-            3: ('get_new_actions', self.get_new_actions, 1),
-            4: ('get_new_broks', self.get_new_broks, 1),  # and broks
-            5: ('scatter_master_notifications', self.scatter_master_notifications, 1),
-            6: ('delete_zombie_checks', self.delete_zombie_checks, 1),
-            7: ('delete_zombie_actions', self.delete_zombie_actions, 1),
+            4: ('get_new_actions', self.get_new_actions, 1),
+            5: ('get_new_broks', self.get_new_broks, 1),  # and broks
+            6: ('scatter_master_notifications', self.scatter_master_notifications, 1),
+            7: ('delete_zombie_checks', self.delete_zombie_checks, 1),
+            8: ('delete_zombie_actions', self.delete_zombie_actions, 1),
             # 3: (self.delete_unwanted_notifications, 1),
-            8: ('check_freshness', self.check_freshness, 10),
-            9: ('clean_caches', self.clean_caches, 1),
-            10: ('update_retention_file', self.update_retention_file, 3600),
-            11: ('check_orphaned', self.check_orphaned, 60),
+            9: ('check_freshness', self.check_freshness, 10),
+            10: ('clean_caches', self.clean_caches, 1),
+            11: ('update_retention_file', self.update_retention_file, 3600),
+            12: ('check_orphaned', self.check_orphaned, 60),
             # For NagVis like tools: update our status every 10s
-            12: ('get_and_register_update_program_status_brok',
+            13: ('get_and_register_update_program_status_brok',
                  self.get_and_register_update_program_status_brok, 10),
             # Check for system time change. And AFTER get new checks
             # so they are changed too.
-            13: ('check_for_system_time_change', self.sched_daemon.check_for_system_time_change, 1),
+            14: ('check_for_system_time_change', self.sched_daemon.check_for_system_time_change, 1),
             # launch if need all internal checks
-            14: ('manage_internal_checks', self.manage_internal_checks, 1),
+            15: ('manage_internal_checks', self.manage_internal_checks, 1),
             # clean some times possible overridden Queues, to do not explode in memory usage
             # every 1/4 of hour
-            15: ('clean_queues', self.clean_queues, 1),
+            16: ('clean_queues', self.clean_queues, 1),
             # Look for new business_impact change by modulation every minute
-            16: ('update_business_values', self.update_business_values, 60),
+            17: ('update_business_values', self.update_business_values, 60),
             # Reset the topology change flag if need
-            17: ('reset_topology_change_flag', self.reset_topology_change_flag, 1),
-            18: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
-            19: ('send_broks_to_modules', self.send_broks_to_modules, 1),
-            20: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
+            18: ('reset_topology_change_flag', self.reset_topology_change_flag, 1),
+            19: ('check_for_expire_acknowledge', self.check_for_expire_acknowledge, 1),
+            20: ('send_broks_to_modules', self.send_broks_to_modules, 1),
+            21: ('get_objects_from_from_queues', self.get_objects_from_from_queues, 1),
+            # A module of the scheduler can also ask for a reload
+            22: ('check_admin_command', self.check_admin_command, 1),
+            23: ('look_for_blocked_problems', self.look_for_blocked_problems, 10),
         }
 
         # stats part
         self.nb_checks_send = 0
-        self.nb_actions_send = 0
         self.nb_broks_send = 0
         self.nb_check_received = 0
+
+        # For the failures of the commands that run after each check
+        self.repeated_failures = RateLimiter(period=3600)
 
         # Log init
         logger.load_obj(self)
@@ -125,7 +159,6 @@ class Scheduler(object):
         self.broks = []
 
         # Some flags
-        self.has_full_broks = False  # have a initial_broks in broks queue?
         self.need_dump_memory = False  # set by signal 1
         self.need_objects_dump = False  # set by signal 2
 
@@ -134,19 +167,23 @@ class Scheduler(object):
 
         # Now fake initialize for our satellites
         self.brokers = {}
+        # The lines of log of the previous configurations, for the brokers that did not come yet
+        self.waiting_logs = {}
         self.pollers = {}
         self.reactionners = {}
 
 
+    # The results that wait stay: during a reload, the satellites give the ones of the
+    # notifications that are in progress, and the retention gives us these ones back
     def reset(self):
         self.must_run = True
-        with self.waiting_results_lock:
-            del self.waiting_results[:]
+        for bname, e in self.brokers.items():
+            self.waiting_logs[bname] = only_logs(e['broks'])
         for o in self.checks, self.actions, self.downtimes,\
                 self.contact_downtimes, self.comments,\
                 self.brokers:
             o.clear()
-        del self.broks[:]
+        self.broks[:] = only_logs(self.broks)
 
     def iter_hosts_and_services(self):
         for what in (self.hosts, self.services):
@@ -175,6 +212,13 @@ class Scheduler(object):
         self.timeperiods = conf.timeperiods
         self.commands = conf.commands
         self.triggers = conf.triggers
+        # During an update machine by machine, an older arbiter does not know the running
+        # properties added since. Without one of them, the retention can not be saved.
+        for items in (self.hosts, self.services, self.contacts):
+            for o in items:
+                for prop, entry in o.__class__.running_properties.items():
+                    if not hasattr(o, prop):
+                        setattr(o, prop, copy.copy(entry.default))
         self.triggers.compile()
         self.triggers.load_objects(self)
 
@@ -186,8 +230,6 @@ class Scheduler(object):
             self.conf.late_linkify()
             logger.debug("Late command relink in %d", time.time() - t0)
 
-        # self.status_file = StatusFile(self)
-        #  External status file
         # From Arbiter. Use for Broker to differentiate schedulers
         self.instance_id = conf.instance_id
         # Tag our hosts with our instance_id
@@ -199,6 +241,9 @@ class Scheduler(object):
         self.instance_name = conf.instance_name
         # and push flavor
         self.push_flavor = conf.push_flavor
+
+        # To know, at each save, what the external commands changed
+        self.configured_program_state = self.get_program_state()
 
         # Now we can update our 'ticks' for special calls
         # like the retention one, etc
@@ -231,11 +276,11 @@ class Scheduler(object):
 
 
     def dump_objects(self):
-        d = tempfile.gettempdir()
-        p = os.path.join(d, 'scheduler-obj-dump-%d' % time.time())
+        # A name that nobody can guess and mode 0600: the directory is public
+        fd, p = tempfile.mkstemp(prefix='scheduler-obj-dump-')
         logger.info('Opening the DUMP FILE %s', p)
         try:
-            f = open(p, 'w')
+            f = os.fdopen(fd, 'w', encoding='utf-8')
             f.write('Scheduler DUMP at %d\n' % time.time())
             for c in self.checks.values():
                 s = 'CHECK: %s:%s:%s:%s:%s:%s\n' % \
@@ -255,11 +300,10 @@ class Scheduler(object):
 
 
     def dump_config(self):
-        d = tempfile.gettempdir()
-        p = os.path.join(d, 'scheduler-conf-dump-%d' % time.time())
+        fd, p = tempfile.mkstemp(prefix='scheduler-conf-dump-')
         logger.info('Opening the DUMP FILE %s', p)
         try:
-            f = open(p, 'w')
+            f = os.fdopen(fd, 'w', encoding='utf-8')
             f.write('Scheduler config DUMP at %d\n' % time.time())
             self.conf.dump(f)
             f.close()
@@ -269,6 +313,10 @@ class Scheduler(object):
     # Load the external command
     def load_external_command(self, e):
         self.external_command = e
+
+
+    def check_admin_command(self):
+        self.external_command.check_admin_command()
 
 
     # We've got activity in the fifo, we get and run commands
@@ -318,12 +366,12 @@ class Scheduler(object):
         self.checks[c.id] = c
         # A new check means the host/service changes its next_check
         # need to be refreshed
+        self.add_waiting_broks(c.ref)
         b = c.ref.get_next_schedule_brok()
         self.add(b)
 
 
     def add_EventHandler(self, action):
-        # print "Add an event Handler", elt.id
         self.actions[action.id] = action
 
 
@@ -339,8 +387,7 @@ class Scheduler(object):
 
     def add_Comment(self, comment):
         self.comments[comment.id] = comment
-        b = comment.ref.get_update_status_brok()
-        self.add(b)
+        self.get_and_register_status_brok(comment.ref)
 
 
     # Ok one of our modules send us a command? just run it!
@@ -358,7 +405,6 @@ class Scheduler(object):
     def add(self, elt):
         f = self.__add_actions.get(elt.__class__, None)
         if f:
-            # print("found action for %s: %s" % (elt.__class__.__name__, f.__name__))
             f(self, elt)
 
     __add_actions = {
@@ -390,11 +436,27 @@ class Scheduler(object):
                     logger.error("The instance %s raise an exception %s."
                                  "I disable it and set it to restart it later",
                                  inst.get_name(), str(exp))
-                    output = cStringIO.StringIO()
-                    traceback.print_exc(file=output)
-                    logger.error("Exception trace follows: %s", output.getvalue())
-                    output.close()
+                    logger.error("Exception trace follows: %s", traceback.format_exc())
                     self.sched_daemon.modules_manager.set_to_restart(inst)
+
+
+    # Remove the oldest broks of a queue that is too long: the last states are the good ones. The
+    # lines of log have their own limit, see only_logs(). Return the number of broks that are lost
+    def limit_broks(self, broks):
+        max_states = 5 * (len(self.hosts) + len(self.services))
+        limits = {True: max(max_states, self.MAX_WAITING_LOGS), False: max_states}
+        kinds = Counter(b.type == 'log' for b in broks)
+        to_drop = {is_log: kinds[is_log] - limit for is_log, limit in limits.items()}
+        kept = []
+        for b in broks:
+            is_log = b.type == 'log'
+            if to_drop[is_log] > 0:
+                to_drop[is_log] -= 1
+            else:
+                kept.append(b)
+        count = len(broks) - len(kept)
+        broks[:] = kept
+        return count
 
 
     # Ours queues may explode if no one ask us for elements
@@ -406,8 +468,8 @@ class Scheduler(object):
             return
 
         max_checks = 5 * (len(self.hosts) + len(self.services))
-        max_broks = 5 * (len(self.hosts) + len(self.services))
-        max_actions = 5 * len(self.contacts) * (len(self.hosts) + len(self.services))
+        # NB: without any contact there are still the event handlers
+        max_actions = 5 * max(1, len(self.contacts)) * (len(self.hosts) + len(self.services))
 
         # For checks, it's not very simple:
         # For checks, they may be referred to their host/service
@@ -427,25 +489,27 @@ class Scheduler(object):
                 elt.remove_in_progress_check(c)
                 # Then in dependent checks (I depend on, or check
                 # depend on me)
-                for dependent_checks in c.depend_on_me:
-                    dependent_checks.depend_on.remove(c.id)
-                for c_temp in c.depend_on:
-                    c_temp.depen_on_me.remove(c)
+                # NB: depend_on has the ids of the checks, depend_on_me has the checks
+                for dependent_check in c.depend_on_me:
+                    if i in dependent_check.depend_on:
+                        dependent_check.depend_on.remove(i)
+                for c_id in c.depend_on:
+                    c_temp = self.checks.get(c_id)
+                    if c_temp is not None and c in c_temp.depend_on_me:
+                        c_temp.depend_on_me.remove(c)
                 del self.checks[i]  # Final Bye bye ...
         else:
             nb_checks_drops = 0
 
         # For broks and actions, it's more simple
         # or brosk, manage global but also all brokers queue
-        b_lists = [self.broks]
-        for (bname, e) in self.brokers.items():
-            b_lists.append(e['broks'])
-        nb_broks_drops = 0
-        for broks in b_lists:
-            if len(broks) > max_broks:
-                count = len(broks) - max_broks
-                del broks[-count:]
+        nb_broks_drops = self.limit_broks(self.broks)
+        for e in self.brokers.values():
+            count = self.limit_broks(e['broks'])
+            if count > 0:
                 nb_broks_drops += count
+                # See get_broks()
+                e['lost_broks'] = True
 
         if len(self.actions) > max_actions:
             id_max = max(self.actions.keys())
@@ -477,9 +541,21 @@ class Scheduler(object):
             tp.clean_cache()
 
 
-    # Ask item (host or service) an update_status
+    # Take the broks that wait in a host or in a service. Each one is a copy of the state at
+    # its date: they must go to the queue before a newer one, or the brokers would come back to
+    # the older state. Nothing waits in a contact.
+    def add_waiting_broks(self, item):
+        broks = getattr(item, 'broks', None)
+        if broks:
+            item.broks = []
+            for b in broks:
+                self.add(b)
+
+
+    # Ask item (host, service or contact) an update_status
     # and add it to our broks queue
     def get_and_register_status_brok(self, item):
+        self.add_waiting_broks(item)
         b = item.get_update_status_brok()
         self.add(b)
 
@@ -487,6 +563,7 @@ class Scheduler(object):
     # Ask item (host or service) a check_result_brok
     # and add it to our broks queue
     def get_and_register_check_result_brok(self, item):
+        self.add_waiting_broks(item)
         b = item.get_check_result_brok()
         self.add(b)
 
@@ -529,24 +606,41 @@ class Scheduler(object):
                 new = elt.business_impact
                 # Ok, the business_impact change, we can update the broks
                 if new != was:
-                    # print "The elements", i.get_name(), "change it's business_impact value"
                     self.get_and_register_status_brok(elt)
 
         # When all impacts and classic elements are updated,
         # we can update problems (their value depend on impacts, so
         # they must be done after)
-        for elt in self.iter_hosts_and_services():
-            # We first update impacts and classic elements
-            if elt.is_problem:
-                was = elt.business_impact
+        problems = [(elt, elt.business_impact) for elt in self.iter_hosts_and_services()
+                    if elt.is_problem]
+        # A problem can be the impact of another one, which is maybe before it in the
+        # list: again, until nothing changes
+        for _ in range(10):
+            changed = False
+            for elt, _was in problems:
+                last = elt.business_impact
                 elt.update_business_impact_value()
-                new = elt.business_impact
-                # Maybe one of the impacts change it's business_impact to a high value
-                # and so ask for the problem to raise too
-                if new != was:
-                    # print "The elements", i.get_name(),
-                    # print "change it's business_impact value from", was, "to", new
-                    self.get_and_register_status_brok(elt)
+                changed = changed or elt.business_impact != last
+            if not changed:
+                break
+        for elt, was in problems:
+            # Maybe one of the impacts change it's business_impact to a high value
+            # and so ask for the problem to raise too
+            if elt.business_impact != was:
+                self.get_and_register_status_brok(elt)
+
+
+    # The author of a custom notification, an acknowledgement or a downtime is a free text.
+    # If it is a contact, fill the macros with its name and its alias.
+    def set_author_contact(self, n):
+        if not n.author:
+            return
+        contact = self.contacts.find_by_name(n.author)
+        if contact is None:
+            contact = next((c for c in self.contacts if c.alias == n.author), None)
+        if contact is not None:
+            n.author_name = contact.get_name()
+            n.author_alias = contact.alias
 
 
     # Each second we search for master notification that are scatterisable and we do the job
@@ -564,8 +658,18 @@ class Scheduler(object):
                     # We use it to create "child" notifications (for the contacts and
                     # notification_commands) which are executed in the reactionner.
                     item = a.ref
+                    if a.type == 'RECOVERY' and item.state != item.ok_up:
+                        # It waited for the notification period and the item fails again: it is
+                        # told when it comes back, or removed if this problem becomes HARD
+                        continue
                     childnotifications = []
-                    if not item.notification_is_blocked_by_item(a.type, now):
+                    self.set_author_contact(a)
+                    if a.type == 'RECOVERY':
+                        # A contact who left the configuration only gets the message that waited
+                        # for him in the retention
+                        item.notified_contacts = {c for c in item.notified_contacts
+                                                  if self.contacts.find_by_name(c.get_name())}
+                    if a.options & Notification.FORCED or item.can_notify_now(a, now):
                         # If it is possible to send notifications
                         # of this type at the current time, then create
                         # a single notification for each contact of this item.
@@ -574,39 +678,37 @@ class Scheduler(object):
                             c.status = 'scheduled'
                             self.add(c)  # this will send a brok
 
-                    # If we have notification_interval then schedule
-                    # the next notification (problems only)
-                    if a.type == 'PROBLEM':
-                        # Update the ref notif number after raise the one of the notification
-                        if len(childnotifications) != 0:
-                            # notif_nb of the master notification
-                            # was already current_notification_number+1.
-                            # If notifications were sent,
-                            # then host/service-counter will also be incremented
-                            item.current_notification_number = a.notif_nb
+                    if a.type == 'CUSTOM':
+                        if not childnotifications:
+                            logger.warning("The custom notification of '%s' for '%s' is not sent: "
+                                           "no contact can receive it now",
+                                           a.author, item.get_full_name())
+                        elif a.options & Notification.INCREMENT:
+                            item.set_notification_number(a.notif_nb)
 
-                        if item.notification_interval != 0 and a.t_to_go is not None:
-                            # We must continue to send notifications.
-                            # Just leave it in the actions list and set it to "scheduled"
-                            # and it will be found again later
-                            # Ask the service/host to compute the next notif time. It can be just
-                            # a.t_to_go + item.notification_interval*item.__class__.interval_length
-                            # or maybe before because we have an
-                            # escalation that need to raise up before
-                            a.t_to_go = item.get_next_notification_time(a)
+                    # The problem is over, sent or not: the next one is for everybody
+                    if a.type == 'RECOVERY':
+                        item.notified_contacts.clear()
 
-                            a.notif_nb = item.current_notification_number + 1
-                            a.status = 'scheduled'
-                        else:
-                            # Wipe out this master notification. One problem notification is enough.
-                            item.remove_in_progress_notification(a)
-                            self.actions[a.id].status = 'zombie'
-
+                    # A problem that nobody got is tried again, and with a notification_interval
+                    # the others are repeated. Leave the master in the actions list, it will be
+                    # found again later.
+                    if a.type == 'PROBLEM' and \
+                            item.plan_next_notification(a, now, childnotifications):
+                        a.status = 'scheduled'
                     else:
-                        # Wipe out this master notification.
-                        # We don't repeat recover/downtime/flap/etc...
+                        # Wipe out this master notification: one problem notification is enough,
+                        # and we don't repeat recover/downtime/flap/etc...
                         item.remove_in_progress_notification(a)
                         self.actions[a.id].status = 'zombie'
+
+
+    def look_for_blocked_problems(self):
+        """Remember what blocks the problems, even those that must be notified later."""
+        now = time.time()
+        for a in self.actions.values():
+            if a.is_a == 'notification' and a.type == 'PROBLEM' and not a.contact:
+                a.ref.watch_block(a, now)
 
 
     # Called by poller to get checks
@@ -614,8 +716,12 @@ class Scheduler(object):
     def get_to_run_checks(self, do_checks=False, do_actions=False,
                           poller_tags=['None'], reactionner_tags=['None'],
                           worker_name='none', module_types=['fork'],
-                          max_actions=None
+                          max_actions=None, sent=True
                           ):
+        """Return copies of the checks and the actions to run now, and keep them for this worker.
+
+        :param bool sent: False if they may be refused: remember_told_contacts() is for the caller
+        """
         res = []
         now = time.time()
 
@@ -639,6 +745,7 @@ class Scheduler(object):
                     if c.status == 'scheduled' and c.is_launchable(now) and not c.internal:
                         c.status = 'inpoller'
                         c.worker = worker_name
+                        c.polled_at = now
                         # We do not send c, because it is a link (c.ref) to
                         # host/service and poller do not need it. It only
                         # need a shell with id, command and defaults
@@ -670,9 +777,21 @@ class Scheduler(object):
                         # This is for child notifications and eventhandlers
                         a.status = 'inpoller'
                         a.worker = worker_name
+                        a.polled_at = now
+                        if sent:
+                            self.remember_told_contacts(a)
                         new_a = a.copy_shell()
                         res.append(new_a)
         return res
+
+
+    def remember_told_contacts(self, action):
+        """The recovery is for the contacts who are told of the problem.
+
+        If it comes before the reactionner takes the message, it cancels this message.
+        """
+        if action.is_a == 'notification' and action.type == 'PROBLEM':
+            action.ref.notified_contacts.add(action.contact)
 
 
     # Called by poller and reactionner to send result
@@ -695,22 +814,22 @@ class Scheduler(object):
                 item = self.actions[c.id].ref
                 item.remove_in_progress_notification(c)
                 self.actions[c.id].status = 'zombie'
-                item.last_notification = c.check_time
+                # c.check_time comes from the clock of the reactionner, that can be wrong: use
+                # the date when it took the notification
+                notification = self.actions[c.id]
+                item.last_notification = getattr(notification, 'polled_at', notification.t_to_go)
 
                 # And we ask the item to update it's state
                 self.get_and_register_status_brok(item)
 
                 # If we' ve got a problem with the notification, raise a Warning log
                 if timeout:
-                    logger.warning("Contact %s %s notification command '%s ' "
-                                   "timed out after %d seconds",
-                                   self.actions[c.id].contact.contact_name,
-                                   self.actions[c.id].ref.__class__.my_type,
-                                   self.actions[c.id].command,
-                                   int(execution_time))
+                    self.log_failure_of_notification(
+                        self.actions[c.id], "timed out after %d seconds" % int(execution_time))
                 elif c.exit_status != 0:
-                    logger.warning("The notification command '%s' raised an error "
-                                   "(exit code=%d): '%s'", c.command, c.exit_status, c.output)
+                    self.log_failure_of_notification(
+                        self.actions[c.id],
+                        "raised an error (exit code=%d): '%s'" % (c.exit_status, c.output))
 
             except KeyError as exp:  # bad number for notif, not that bad
                 logger.warning('put_results:: get unknown notification : %s ', str(exp))
@@ -719,14 +838,19 @@ class Scheduler(object):
                 logger.warning('put_results:: get bad notification : %s ', str(exp))
         elif c.is_a == 'check':
             try:
+                check = self.checks[c.id]
+                # A passive result, or a command, ended this check while the poller ran it. One
+                # turn later, it is not even in our list
+                if check.status in ('waitconsume', 'havetoresolvedep', 'zombie'):
+                    return
                 if c.status == 'timeout':
                     c.output = "(%s Check Timed Out)" %\
-                               self.checks[c.id].ref.__class__.my_type.capitalize()
+                               check.ref.__class__.my_type.capitalize()
                     c.long_output = c.output
                     c.exit_status = self.conf.timeout_exit_status
-                self.checks[c.id].get_return_from(c)
-                self.checks[c.id].status = 'waitconsume'
-            except KeyError as exp:
+                check.get_return_from(c)
+                check.status = 'waitconsume'
+            except KeyError:
                 pass
 
 
@@ -736,15 +860,7 @@ class Scheduler(object):
                 old_action.status = 'zombie'
             except KeyError:  # cannot find old action
                 return
-            if c.status == 'timeout':
-                _type = 'event handler'
-                if c.is_snapshot:
-                    _type = 'snapshot'
-                logger.warning("%s %s command '%s ' timed out after %d seconds" %
-                               (self.actions[c.id].ref.__class__.my_type.capitalize(),
-                                _type,
-                                self.actions[c.id].command,
-                                int(c.execution_time)))
+            self.log_failure_of_event_handler(old_action, c)
 
             # If it's a snapshot we should get the output an export it
             if c.is_snapshot:
@@ -753,6 +869,42 @@ class Scheduler(object):
                 self.add(b)
         else:
             logger.error("The received result type in unknown! %s", str(c.is_a))
+
+
+    def log_failure_of_notification(self, notification, failure):
+        """Say which message was not sent.
+
+        :param Notification notification: the one of a contact
+        :param str failure: what happened to its command
+        """
+        item = notification.ref
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("The notification command '%s' for contact '%s' and %s '%s' %s",
+                       notification.command_call.get_command_name(),
+                       notification.contact.get_name(), item.my_type, item.get_full_name(),
+                       failure)
+        logger.debug("The command that failed is: %s", notification.command)
+
+
+    def log_failure_of_event_handler(self, action, result):
+        """The reactionner only runs the commands: nobody else can tell that one failed."""
+        kind = action.type or 'event handler'
+        if action.is_snapshot:
+            kind = 'snapshot'
+        item = action.ref
+        if result.status == 'timeout':
+            failure = "timed out after %d seconds" % int(result.execution_time)
+        elif result.exit_status != 0:
+            failure = "raised an error (exit code=%d): '%s'" % (result.exit_status, result.output)
+        else:
+            return
+        # These ones run after each check
+        if action.type and not self.repeated_failures.allows((item.my_type, action.type)):
+            return
+        # The command can hold passwords: not for everybody who reads the logs
+        logger.warning("%s %s of '%s' %s", item.my_type.capitalize(), kind,
+                       item.get_full_name(), failure)
+        logger.debug("The command that failed is: %s", action.command)
 
 
     # Get the good tabs for links regarding to the kind. If unknown, return None
@@ -765,7 +917,7 @@ class Scheduler(object):
 
     # Check if we do not connect to often to this
     def is_connection_try_too_close(self, elt):
-        now = time.time()
+        now = time.monotonic()
         last_connection = elt['last_connection']
         if now - last_connection < 5:
             return True
@@ -792,7 +944,7 @@ class Scheduler(object):
             return
 
         # Ok, we can now update it
-        links[id]['last_connection'] = time.time()
+        links[id]['last_connection'] = time.monotonic()
 
         logger.debug("Init connection with %s", links[id]['uri'])
 
@@ -820,58 +972,72 @@ class Scheduler(object):
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
 
-    # We should push actions to our passives satellites
-    def push_actions_to_passives_satellites(self):
-        # We loop for our passive pollers or reactionners
-        for p in filter(lambda p: p['passive'], self.pollers.values()):
-            logger.debug("I will send actions to the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(True, False, poller_tags, worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %s actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='poller')
+    # Give the links of the passive satellites we can call. For the other ones, only try to
+    # connect again.
+    def get_connected_passives(self, kind):
+        res = []
+        for p in self.get_links_from_type(kind).values():
+            if not p['passive']:
+                continue
+            if p.get('con') is None:
+                self.pynag_con_init(p['instance_id'], type=kind)
+            else:
+                res.append(p)
+        return res
 
-        # TODO:factorize
-        # We loop for our passive reactionners
-        for p in filter(lambda p: p['passive'], self.reactionners.values()):
-            logger.debug("I will send actions to the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                # get actions
-                lst = self.get_to_run_checks(False, True,
-                                             reactionner_tags=reactionner_tags,
-                                             worker_name=p['name'])
-                try:
-                    # initial ping must be quick
-                    logger.debug("Sending %d actions", len(lst))
-                    con.post('push_actions', {'actions': lst, 'sched_id': self.instance_id})
-                    self.nb_checks_send += len(lst)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection? try to reconnect
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+
+    # We should push actions to our passives satellites. Not at each turn to the ones that do
+    # not take them for now
+    def push_actions_to_passives_satellites(self):
+        for p in self.get_connected_passives('poller'):
+            if time.monotonic() < p.get('refuses_until', 0):
+                continue
+            lst = self.get_to_run_checks(True, False, p['poller_tags'], worker_name=p['name'])
+            self.push_actions(p, 'poller', lst, self.checks)
+
+        for p in self.get_connected_passives('reactionner'):
+            if time.monotonic() < p.get('refuses_until', 0):
+                continue
+            lst = self.get_to_run_checks(False, True, reactionner_tags=p['reactionner_tags'],
+                                         worker_name=p['name'], sent=False)
+            self.push_actions(p, 'reactionner', lst, self.actions)
+
+
+    # Send the actions lst, that are copies of the ones in the queue, to the passive satellite p
+    def push_actions(self, p, kind, lst, queue):
+        if not lst:
+            return
+        logger.debug("Sending %d actions to the %s %s", len(lst), kind, p['name'])
+        refused = False
+        try:
+            p['con'].post('push_actions', {'actions': lst, 'sched_id': self.instance_id,
+                                           'push_flavor': self.push_flavor})
+        except (HTTPExceptions, KeyError) as exp:
+            if isinstance(exp, HTTPNotReady):
+                refused = True
+                # Said once: a spare one that waits for the death of the others is not a problem
+                if 'refuses_until' not in p:
+                    logger.info("The %s %s takes no action for now: it is a spare, it has just "
+                                "started, or it stops", kind, p['name'])
+                p['refuses_until'] = time.monotonic() + self.PASSIVE_REFUSAL_DELAY
+            else:
+                logger.warning("Cannot send %d actions to the %s %s: %s", len(lst), kind,
+                               p['name'], exp)
+                p['con'] = None
+            # Nobody has them: without this they would wait for the check of the orphans
+            for a in lst:
+                if a.id in queue:
+                    queue[a.id].status = 'scheduled'
+                    queue[a.id].worker = 'none'
+        else:
+            self.nb_checks_send += len(lst)
+            if p.pop('refuses_until', None) is not None:
+                logger.info("The %s %s takes our actions now", kind, p['name'])
+        # After another failure, nobody knows: it can have the messages
+        if not refused:
+            for a in lst:
+                if a.id in queue:
+                    self.remember_told_contacts(queue[a.id])
 
 
     def get_actions_from_passives_satellites(self):
@@ -880,76 +1046,44 @@ class Scheduler(object):
         Passive pollers and reactionners do not push their results: the
         scheduler pulls them with ``get_returns``, which answers with a raw
         pickle of the finished actions. They are unpickled with the
-        restricted unpickler and queued in ``waiting_results``.
+        restricted unpickler and queued in ``waiting_results``. A satellite
+        that fails does not prevent to look at the other ones.
         """
-        # We loop for our passive pollers
-        for p in [p for p in self.pollers.values() if p['passive']]:
-            logger.debug("I will get actions from the poller %s", str(p))
-            con = p['con']
-            poller_tags = p['poller_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    # The poller answers with the raw pickle bytes: give them
-                    # untouched to the restricted unpickler (converting them
-                    # to str would corrupt the payload)
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    try:
-                        results = SafeUnpickler.loads(results)
-                    except Exception as exp:
-                        logger.error('Cannot load passive results from satellite %s : %s',
-                                     p['name'], str(exp))
-                        continue
+        for kind in ('poller', 'reactionner'):
+            for p in self.get_connected_passives(kind):
+                self.get_results_from_passive(p, kind)
 
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    continue
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='poller')
 
-        # We loop for our passive reactionners
-        for p in [p for p in self.reactionners.values() if p['passive']]:
-            logger.debug("I will get actions from the reactionner %s", str(p))
-            con = p['con']
-            reactionner_tags = p['reactionner_tags']
-            if con is not None:
-                try:
-                    # initial ping must be quick
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    results = con.get('get_returns', {'sched_id': self.instance_id}, wait='long')
-                    results = SafeUnpickler.loads(results)
-                    nb_received = len(results)
-                    self.nb_check_received += nb_received
-                    logger.debug("Received %d passive results", nb_received)
-                    for result in results:
-                        result.set_type_passive()
-                    with self.waiting_results_lock:
-                        self.waiting_results.extend(results)
-                except HTTPExceptions as exp:
-                    logger.warning("Connection problem to the %s %s: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-                except KeyError as exp:
-                    logger.warning("The %s '%s' is not initialized: %s", type, p['name'], str(exp))
-                    p['con'] = None
-                    return
-            else:  # no connection, try reinit
-                self.pynag_con_init(p['instance_id'], type='reactionner')
+    def get_results_from_passive(self, p, kind):
+        con = p['con']
+        try:
+            # Before ask a call that can be long, do a simple ping to be sure it is alive
+            con.get('ping')
+            # The satellite answers with the raw pickle bytes: give them
+            # untouched to the restricted unpickler (converting them
+            # to str would corrupt the payload)
+            payload = con.get('get_returns', {'sched_id': self.instance_id,
+                                              'push_flavor': self.push_flavor}, wait='long')
+        except (HTTPExceptions, KeyError) as exp:
+            logger.warning("Connection problem to the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        try:
+            results = SafeUnpickler.loads(payload)
+            if not isinstance(results, list) or not all(isinstance(r, Action) for r in results):
+                raise ValueError("it is not a list of actions")
+        except Exception as exp:
+            logger.error("Cannot load the passive results of the %s %s: %s", kind, p['name'], exp)
+            p['con'] = None
+            return
+
+        logger.debug("Received %d passive results from the %s %s", len(results), kind, p['name'])
+        self.nb_check_received += len(results)
+        for result in results:
+            result.set_type_passive()
+        with self.waiting_results_lock:
+            self.waiting_results.extend(results)
 
 
     # Some checks are purely internal, like business based one
@@ -968,6 +1102,10 @@ class Scheduler(object):
     # Call by brokers to have broks
     # We give them, and clean them!
     def get_broks(self, bname, broks_batch=0):
+        # The queue was too long and some broks were dropped: the last states of some objects
+        # may be in them, so send all the states again
+        if self.brokers[bname].get('lost_broks', False):
+            self.fill_initial_broks(bname)
         res = []
         count = len(self.broks)
         if broks_batch > 0:
@@ -1012,77 +1150,105 @@ class Scheduler(object):
         self.hook_point('load_retention')
 
 
-    # Helper function for module, will give the host and service
+    # Helper function for module, will give the host, service and contact
     # data
     def get_retention_data(self):
         # We create an all_data dict with list of useful retention data dicts
-        # of our hosts and services
-        all_data = {'hosts': {}, 'services': {}}
+        # of our hosts, services and contacts. The older versions ignore the contacts and the
+        # program.
+        all_data = {'hosts': {}, 'services': {}, 'contacts': {}, 'program': {
+            prop: value for prop, value in self.get_program_state().items()
+            if value != self.configured_program_state[prop]}}
         for h in self.hosts:
-            d = {}
-            running_properties = h.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            # and some properties are also like this, like
-            # active checks enabled or not
-            properties = h.__class__.properties
-            for prop, entry in properties.items():
-                if entry.retention:
-                    v = getattr(h, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(h, v)
-                    d[prop] = v
-            all_data['hosts'][h.host_name] = d
-
-        # Same for services
+            all_data['hosts'][h.host_name] = self.get_object_retention_data(h)
         for s in self.services:
-            d = {}
-            running_properties = s.__class__.running_properties
-            for prop, entry in running_properties.items():
-                if entry.retention:
-                    v = getattr(s, prop)
-                    # Maybe we should "prepare" the data before saving it
-                    # like get only names instead of the whole objects
-                    f = entry.retention_preparation
-                    if f:
-                        v = f(s, v)
-                    d[prop] = v
-
-            # We consider the service ONLY if it has modified attributes.
-            # If not, then no non-running attributes will be saved for this service.
-            if s.modified_attributes > 0:
-                # Same for properties, like active checks enabled or not
-                properties = s.__class__.properties
-
-                for prop, entry in properties.items():
-                    # We save the value only if the attribute
-                    # is selected for retention AND has been modified.
-                    if entry.retention and \
-                            not (prop in DICT_MODATTR and
-                                 not DICT_MODATTR[prop].value & s.modified_attributes):
-                        v = getattr(s, prop)
-                        # Maybe we should "prepare" the data before saving it
-                        # like get only names instead of the whole objects
-                        f = entry.retention_preparation
-                        if f:
-                            v = f(s, v)
-                        d[prop] = v
-            all_data['services'][(s.host.host_name, s.service_description)] = d
+            all_data['services'][(s.host.host_name, s.service_description)] = \
+                self.get_object_retention_data(s)
+        for c in self.contacts:
+            all_data['contacts'][c.contact_name] = self.get_object_retention_data(c)
         return all_data
 
 
+    # What the external commands can change in the whole program
+    program_switches = (
+        'enable_notifications', 'execute_host_checks', 'execute_service_checks',
+        'accept_passive_host_checks', 'accept_passive_service_checks', 'enable_event_handlers',
+        'enable_flap_detection', 'process_performance_data', 'obsess_over_hosts',
+        'obsess_over_services', 'check_host_freshness', 'check_service_freshness')
+    program_commands = ('global_host_event_handler', 'global_service_event_handler')
+
+    def get_program_state(self):
+        state = {prop: getattr(self.conf, prop) for prop in self.program_switches}
+        for prop in self.program_commands:
+            command = getattr(self.conf, prop, None)
+            state[prop] = command.call if command else ''
+        return state
+
+    def restore_program_state(self, data):
+        """Restore what the external commands changed in the whole program.
+
+        :param dict data: the changed values, by name of the option in ``shinken.cfg``
+        """
+        # An arbiter of an older version does not send this option
+        if not data or not getattr(self.conf, 'use_retained_program_state', True):
+            return
+        restored = []
+        for prop, value in sorted(data.items()):
+            if prop in self.program_commands:
+                command = CommandCall(self.commands, value) if value else None
+                if command and not command.is_valid():
+                    logger.warning("The %s '%s' that an external command gave does not exist any "
+                                   "more: using the one of the configuration", prop, value)
+                    continue
+                setattr(self.conf, prop, command)
+            elif prop in self.program_switches:
+                setattr(self.conf, prop, value)
+                value = int(value)
+            else:
+                continue
+            restored.append('%s=%s' % (prop, value))
+        if restored:
+            logger.warning("The retention keeps what the external commands changed for all the "
+                           "hosts and services: %s", ', '.join(restored))
+            self.conf.explode_global_conf()
+            self.get_and_register_update_program_status_brok()
+
+
+    # The retention has a property of the configuration, like active_checks_enabled, only if an
+    # external command changed it. If not, a change in the configuration would have no effect.
+    @staticmethod
+    def is_modified_property(o, prop):
+        modified_attributes = o.modified_attributes
+        if o.my_type == 'contact':
+            # host_notifications_enabled is notifications_enabled in modified_host_attributes
+            (kind, prop) = prop.split('_', 1)
+            modified_attributes = getattr(o, 'modified_%s_attributes' % kind)
+        return prop in DICT_MODATTR and DICT_MODATTR[prop].value & modified_attributes != 0
+
+
+    def get_object_retention_data(self, o):
+        """Return the retention data of a host, a service or a contact, by property name."""
+        d = {}
+        for props in (o.__class__.running_properties, o.__class__.properties):
+            for prop, entry in props.items():
+                if not entry.retention:
+                    continue
+                if props is o.__class__.properties and not self.is_modified_property(o, prop):
+                    continue
+                v = getattr(o, prop)
+                # Maybe we should "prepare" the data before saving it
+                # like get only names instead of the whole objects
+                f = entry.retention_preparation
+                if f:
+                    v = f(o, v)
+                d[prop] = v
+        if o.modified_attributes & DICT_MODATTR['custom_variable'].value:
+            d['modified_customs'] = o.modified_customs
+        return d
+
+
     def restore_retention_data(self, data):
-        """Restore hosts and services state from retention data.
+        """Restore hosts, services and contacts state from retention data.
 
         Only the properties flagged ``retention=True`` are restored. Objects
         are not put back "in checking": a new check is scheduled like at a
@@ -1111,6 +1277,20 @@ class Scheduler(object):
                     s, ret_services[(ret_s_h_name, ret_s_desc)])
                 objects.append(s)
 
+        # The files of the older versions do not have them
+        for (name, contact_data) in data.get('contacts', {}).items():
+            c = self.contacts.find_by_name(name)
+            if c is not None:
+                self.restore_contact_retention_data(c, contact_data)
+
+        self.restore_program_state(data.get('program'))
+
+        # Link again the downtimes with the ones they trigger. The host or service of a
+        # triggered downtime may be gone from the configuration.
+        for dt in self.downtimes.values():
+            dt.activate_me = [self.downtimes[other.id] for other in dt.activate_me
+                              if other.id in self.downtimes]
+
         # Recompute status attributes once all states have been restored
         for o in objects:
             o.reprocess_state()
@@ -1118,9 +1298,9 @@ class Scheduler(object):
     def restore_object_retention_data(self, o, data):
         """Restore the retention data of a single host or service.
 
-        Running properties and configuration properties flagged for
-        retention are set back on the object (the latter override the
-        configuration value), then linked objects (notifications in
+        Running properties flagged for retention are set back on the
+        object, and also the configuration properties if an external
+        command had modified them, then linked objects (notifications in
         progress, downtimes, comments, acknowledgement) are re-attached to
         the object and registered in the scheduler. Object id counters are
         raised so that new objects never reuse a restored id.
@@ -1128,30 +1308,53 @@ class Scheduler(object):
         :param o: the host or service to restore
         :param dict data: the retention data of this object
         """
-        for props in (o.__class__.running_properties, o.__class__.properties):
-            for prop, entry in props.items():
-                # The saved data may not contain this property: skip it
-                if entry.retention and prop in data:
-                    setattr(o, prop, data[prop])
+        self.restore_retention_properties(o, self.relink_modified_properties(o, data))
+        # The comments below make broks with the whole state: a broker gets them before the
+        # initial ones, and Livestatus would forget the acknowledgement for a while
+        o.reprocess_ack_and_downtimes_state()
+        o.forget_checks_too_far()
 
         # Re-link the objects loaded from the previous run
-        for a in o.notifications_in_progress.values():
+        for a in list(o.notifications_in_progress.values()):
             a.ref = o
+            if a.contact:
+                # This one is a copy. If he left the configuration, his message leaves all the
+                # same: with notification_interval 0, nobody else would be told
+                a.contact = self.contacts.find_by_name(a.contact.get_name()) or a.contact
+            if self.is_id_of_another(self.actions, a):
+                del o.notifications_in_progress[a.id]
+                a.id = Action.id
+                o.notifications_in_progress[a.id] = a
             self.add(a)
             # Also raise the action id, so ids do not overlap
-            a.assume_at_least_id(a.id)
-        for dt in o.downtimes:
-            dt.ref = o
-            if getattr(dt, 'extra_comment', None) is not None:
-                dt.extra_comment.ref = o
-            else:
-                dt.extra_comment = None
-            Downtime.id = max(Downtime.id, dt.id + 1)
-            self.add(dt)
+            a.assume_at_least_id(a.id + 1)
+        o.plan_waiting_notifications()
+        comments = {c.id: c for c in o.comments}
         for c in o.comments:
             c.ref = o
+            if self.is_id_of_another(self.comments, c):
+                c.id = new_id(Comment, o)
             self.add(c)
             Comment.id = max(Comment.id, c.id + 1)
+        for dt in o.downtimes:
+            dt.ref = o
+            if self.is_id_of_another(self.downtimes, dt):
+                old_id, dt.id = dt.id, new_id(Downtime, o)
+                if o.in_maintenance == old_id:
+                    o.in_maintenance = dt.id
+            # It will be deleted with the downtime
+            dt.extra_comment = comments.get(getattr(dt, 'comment_id', None))
+            if dt.extra_comment:
+                dt.comment_id = dt.extra_comment.id
+            Downtime.id = max(Downtime.id, dt.id + 1)
+            self.add(dt)
+        # The older versions did not save comment_id, and so left the comments of the downtimes
+        # that were over
+        if all(hasattr(dt, 'comment_id') for dt in o.downtimes):
+            used = [dt.extra_comment for dt in o.downtimes]
+            for c in o.comments:
+                if c.entry_type == 2 and c not in used:
+                    c.can_be_deleted = True
         if o.acknowledgement is not None:
             o.acknowledgement.ref = o
             Acknowledge.id = max(Acknowledge.id, o.acknowledgement.id + 1)
@@ -1167,9 +1370,112 @@ class Scheduler(object):
             o.notified_contacts = new_notified_contacts
 
 
+    # Some hosts come from another scheduler, with its numbers. It can have the same ones as this
+    # one for its notifications, and for the comments and downtimes of an older version. Two
+    # elements with the same number would hide each other
+    @staticmethod
+    def is_id_of_another(elements, elt):
+        other = elements.get(elt.id)
+        return other is not None and other.ref is not elt.ref
+
+
+    def restore_retention_properties(self, o, data):
+        for prop, entry in o.__class__.running_properties.items():
+            # The saved data may not contain this property: skip it
+            if entry.retention and prop in data:
+                setattr(o, prop, data[prop])
+        # The older versions saved these ones for each host, even if they were not modified
+        for prop, entry in o.__class__.properties.items():
+            if entry.retention and prop in data and self.is_modified_property(o, prop):
+                if o.my_type != 'contact':
+                    o.set_modified(prop)
+                setattr(o, prop, data[prop])
+        if 'modified_customs' in data and o.my_type != 'contact':
+            o.set_modified('custom_variable')
+        for (name, value) in data.get('modified_customs', {}).items():
+            o.set_custom(name, value)
+
+
+    def relink_modified_properties(self, o, data):
+        """Prepare what the external commands changed in a host or a service.
+
+        Only the names of the periods and of the commands are saved. If a name does not exist
+        any more, or if an older version did not save the value, the configuration is used:
+        the bit of this property is removed from ``modified_attributes``.
+
+        :param o: the host or service to restore
+        :param dict data: the retention data of this object
+        :return: a copy of the data, with periods and commands instead of names
+        """
+        data = dict(data)
+        missing = []
+        for prop in ('check_period', 'notification_period', 'check_command', 'event_handler',
+                     'check_interval', 'retry_interval', 'max_check_attempts',
+                     'check_freshness', 'modified_customs'):
+            bit = DICT_MODATTR['custom_variable' if prop == 'modified_customs' else prop].value
+            if not data.get('modified_attributes', 0) & bit:
+                continue
+            if prop not in data:
+                missing.append(prop)
+                data['modified_attributes'] &= ~bit
+            elif prop in ('check_period', 'notification_period', 'check_command',
+                          'event_handler'):
+                name = data[prop]
+                data[prop] = self.find_period_or_command(o, prop, name)
+                if name and data[prop] is None:
+                    logger.warning("The %s '%s' that an external command gave to the %s '%s' "
+                                   "does not exist any more: using the one of the configuration",
+                                   prop, name, o.my_type, o.get_full_name())
+                    del data[prop]
+                    data['modified_attributes'] &= ~bit
+        if missing:
+            logger.warning("What the external commands changed in the %s '%s' is not in the "
+                           "retention, written by an older version: using the configuration "
+                           "for %s", o.my_type, o.get_full_name(), ', '.join(missing))
+        return data
+
+
+    def find_period_or_command(self, o, prop, name):
+        """Return the period or the command of a host or a service, None if it is unknown."""
+        if not name:
+            return None
+        if prop.endswith('_period'):
+            return self.timeperiods.find_by_name(name)
+        items = self.hosts if o.my_type == 'host' else self.services
+        command = items.create_commandcall(o, self.commands, name)
+        return command if command.is_valid() else None
+
+
+    def restore_contact_retention_data(self, c, data):
+        """Restore the downtimes of a contact and what the external commands changed.
+
+        :param c: the contact to restore
+        :param dict data: the retention data of this contact
+        """
+        data = dict(data)
+        period_props = ('host_notification_period', 'service_notification_period')
+        for prop in period_props:
+            # Only the name of the period is saved
+            if prop in data and self.timeperiods.find_by_name(data[prop]) is None:
+                logger.warning("The %s '%s' that an external command gave to the contact '%s' does "
+                               "not exist any more: using the one of the configuration",
+                               prop, data[prop], c.get_name())
+                del data[prop]
+                modified = 'modified_%s_attributes' % prop.split('_')[0]
+                data[modified] &= ~DICT_MODATTR['notification_period'].value
+        self.restore_retention_properties(c, data)
+        for prop in period_props:
+            if prop in data:
+                c.set_notification_period(prop, self.timeperiods.find_by_name(data[prop]))
+        for dt in c.downtimes:
+            dt.ref = c
+            self.add(dt)
+
+
     # Fill the self.broks with broks of self (process id, and co)
     # broks of service and hosts (initial status)
     def fill_initial_broks(self, bname, with_logs=False):
+        self.brokers[bname]['lost_broks'] = False
         # First a Brok for delete all from my instance_id
         b = Brok('clean_all_my_instance_id', {'instance_id': self.instance_id})
         self.add_Brok(b, bname)
@@ -1205,9 +1511,6 @@ class Scheduler(object):
         b = Brok('initial_broks_done', {'instance_id': self.instance_id})
         self.add_Brok(b, bname)
 
-        # We now have all full broks
-        self.has_full_broks = True
-
         logger.info("[%s] Created %d initial Broks for broker %s",
                     self.instance_name, len(self.brokers[bname]['broks']), bname)
 
@@ -1232,6 +1535,8 @@ class Scheduler(object):
         data = {"is_running": 1,
                 "instance_id": self.instance_id,
                 "instance_name": self.instance_name,
+                # 0: an old arbiter did not say it
+                "nb_instances": getattr(self.conf, 'nb_instances', 0),
                 "last_alive": now,
                 "interval_length": self.conf.interval_length,
                 "program_start": self.program_start,
@@ -1263,6 +1568,12 @@ class Scheduler(object):
         return b
 
 
+    # They are for a configuration that we do not have any more
+    def forget_results(self):
+        with self.waiting_results_lock:
+            self.waiting_results = []
+
+
     # Called every 1sec to consume every result in services or hosts
     # with these results, they are OK, CRITICAL, UP/DOWN, etc...
     def consume_results(self):
@@ -1276,12 +1587,12 @@ class Scheduler(object):
             self.put_results(c)
 
         # Then we consume them
-        # print "**********Consume*********"
-        for c in self.checks.values():
+        # A service needs the last state of its host
+        for c in sorted(self.checks.values(), key=lambda c: c.ref.my_type != 'host'):
             if c.status == 'waitconsume':
                 item = c.ref
                 item.consume_result(c)
-
+                self.consume_next_passive_results(item)
 
         # All 'finished' checks (no more dep) raise checks they depends on
         for c in self.checks.values():
@@ -1299,10 +1610,20 @@ class Scheduler(object):
                 item.consume_result(c)
 
 
+    def consume_next_passive_results(self, item):
+        """Read the other results of an object that received several ones since the last turn."""
+        if item.has_unread_passive_result():
+            return
+        for result in self.next_passive_results.pop(item, []):
+            # A planned check was for the first result: if there is one now, it is a forced one
+            c = self.external_command.set_passive_result(item, *result, reuse=False)
+            if c is not None:
+                item.consume_result(c)
+
+
     # Called every 1sec to delete all checks in a zombie state
     # zombie = not useful anymore
     def delete_zombie_checks(self):
-        # print "**********Delete zombies checks****"
         id_to_del = []
         for c in self.checks.values():
             if c.status == 'zombie':
@@ -1316,7 +1637,6 @@ class Scheduler(object):
     # Called every 1sec to delete all actions in a zombie state
     # zombie = not useful anymore
     def delete_zombie_actions(self):
-        # print "**********Delete zombies actions****"
         id_to_del = []
         for a in self.actions.values():
             if a.status == 'zombie':
@@ -1335,14 +1655,15 @@ class Scheduler(object):
             end_time = period.get_next_invalid_time_from_t(start_time + 1) - 1
         elif elt.maintenance_state_id == 1:
             start_time = now
-            duration = elt.maintenance_check_interval * elt.interval_length
-            end_time = now + duration * 3
+            end_time = elt.get_maintenance_deadline(self.program_start)
         return start_time, end_time
 
     def update_maintenance_downtimes(self, now):
         # Check maintenance periods
         for elt in self.iter_hosts_and_services():
-            if elt.maintenance_period is None and elt.maintenance_check_period is None:
+            elt.check_maintenance_deadline(now, self.program_start)
+            if elt.maintenance_period is None and elt.maintenance_state_id == 0 and \
+                    elt.in_maintenance is None:
                 continue
 
             if elt.in_maintenance is None:
@@ -1370,8 +1691,8 @@ class Scheduler(object):
                     )
                     elt.in_maintenance = None
                     continue
-                # If detected as under maintenance by check command, extend
-                # the current downtime length, otehwise invalidate it.
+                # If detected as under maintenance by check command, the downtime goes
+                # on until its deadline, otherwise invalidate it.
                 if elt.maintenance_state_id == 1 or \
                         (elt.maintenance_period is not None and
                          elt.maintenance_period.is_time_valid(now)):
@@ -1392,7 +1713,6 @@ class Scheduler(object):
     # Check for downtimes start and stop, and register
     # them if needed
     def update_downtimes_and_comments(self):
-        broks = []
         # Necessary to floor time value because miliseconds may result in
         # too early downtimes expiration.
         now = int(time.time())
@@ -1414,12 +1734,14 @@ class Scheduler(object):
         for dt in self.downtimes.values():
             if dt.real_end_time < now:
                 # this one has expired
-                broks.extend(dt.exit())  # returns downtimestop notifications
-            elif now >= dt.start_time and dt.fixed is True and \
-                    dt.is_in_effect is False and dt.can_be_deleted is False:
-                # this one has to start now
-                broks.extend(dt.enter())  # returns downtimestart notifications
-                broks.append(dt.ref.get_update_status_brok())
+                dt.exit()
+            elif now >= dt.start_time and not dt.is_in_effect and not dt.can_be_deleted:
+                # A flexible one starts with the problem. For a problem that is already here
+                # when its period begins, or when the user adds it, it is now. Not for the
+                # state that an impact has from the problem of another object
+                if dt.fixed or (dt.trigger_id == 0 and dt.ref.state_type == 'HARD' and
+                                dt.ref.get_current_exit_status() != 0):
+                    dt.enter()
 
         # A loop where those downtimes are removed
         # which were marked for deletion (mostly by dt.exit())
@@ -1427,14 +1749,14 @@ class Scheduler(object):
             if dt.can_be_deleted is True:
                 ref = dt.ref
                 self.del_downtime(dt.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # Same for contact downtimes:
         for dt in list(self.contact_downtimes.values()):
             if dt.can_be_deleted is True:
                 ref = dt.ref
                 self.del_contact_downtime(dt.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # Downtimes are usually accompanied by a comment.
         # An exiting downtime also invalidates it's comment.
@@ -1442,13 +1764,10 @@ class Scheduler(object):
             if c.can_be_deleted is True:
                 ref = c.ref
                 self.del_comment(c.id)
-                broks.append(ref.get_update_status_brok())
+                self.get_and_register_status_brok(ref)
 
         # If downtimes were previously deleted, cleanup in_maintenance
         self.cleanup_maintenance_downtimes()
-
-        for b in broks:
-            self.add(b)
 
 
     # Main schedule function to make the regular scheduling
@@ -1474,16 +1793,18 @@ class Scheduler(object):
         # ask for service and hosts their broks waiting
         # be eaten
         for elt in self.iter_hosts_and_services():
-            for b in elt.broks:
-                self.add(b)
-            # We take all, we can clear it
-            elt.broks = []
+            self.add_waiting_broks(elt)
 
 
     # Raises checks for no fresh states for services and hosts
     def check_freshness(self):
-        # print "********** Check freshness******"
+        now = time.time()
         for elt in self.iter_hosts_and_services():
+            # Nothing was ever received: it is not late now, but freshness_threshold after the
+            # first time that we saw it, like in Nagios. The retention keeps this date.
+            if elt.check_freshness and not elt.active_checks_enabled and \
+                    not elt.last_state_update:
+                elt.last_state_update = now
             c = elt.do_check_freshness()
             if c is not None:
                 self.add(c)
@@ -1496,12 +1817,15 @@ class Scheduler(object):
     #     each action type, each for notification, event_handler & check
     #     I think it will be a little more useful that way, not sure tho
     def check_orphaned(self):
+        # NB: look at the time they were taken, not at the time they were planned: after an
+        # outage of the satellites they can be taken very late
         worker_names = {}
         now = int(time.time())
         for c in self.checks.values():
             time_to_orphanage = c.ref.get_time_to_orphanage()
             if time_to_orphanage:
-                if c.status == 'inpoller' and c.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(c, 'polled_at', c.t_to_go)
+                if c.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     c.status = 'scheduled'
                     if c.worker not in worker_names:
                         worker_names[c.worker] = {"checks": 1}
@@ -1512,8 +1836,12 @@ class Scheduler(object):
                     worker_names[c.worker]["checks"] += 1
         for a in self.actions.values():
             time_to_orphanage = a.ref.get_time_to_orphanage()
+            # With 0, a lost check is only replaced by the next one. Nothing replaces an alert
+            if a.is_a == 'notification':
+                time_to_orphanage = time_to_orphanage or LOST_NOTIFICATION_DELAY
             if time_to_orphanage:
-                if a.status == 'inpoller' and a.t_to_go < now - time_to_orphanage:
+                polled_at = getattr(a, 'polled_at', a.t_to_go)
+                if a.status == 'inpoller' and polled_at < now - time_to_orphanage:
                     a.status = 'scheduled'
                     if a.worker not in worker_names:
                         worker_names[a.worker] = {"actions": 1}
@@ -1572,16 +1900,17 @@ class Scheduler(object):
             ('core.scheduler.comments.queue', len(self.comments), 'queue'),
         ]
 
-        # Queues
+        # Queues. The statsd thread is here while the main one changes the checks:
+        # only the copy is done in one go
+        states = Counter([c.status for c in list(self.checks.values())])
         for s in ("scheduled", "inpoller", "zombie", "timeout",
                   "waitconsume", "waitdep", "havetoresolvedep"):
-            count = len([c for c in self.checks.values() if c.status == s])
-            metrics.append(('core.scheduler.checks.%s' % s, count, 'queue'))
+            metrics.append(('core.scheduler.checks.%s' % s, states[s], 'queue'))
 
         # Latency
         latencies = [s.latency for s in self.services]
         lat_avg, lat_min, lat_max = nighty_five_percent(latencies)
-        if lat_min:
+        if lat_min is not None:
             metrics.append(('core.scheduler.latency.min', lat_min, 'queue'))
             metrics.append(('core.scheduler.latency.avg', lat_avg, 'queue'))
             metrics.append(('core.scheduler.latency.max', lat_max, 'queue'))
@@ -1595,21 +1924,22 @@ class Scheduler(object):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
 
         res = self.sched_daemon.get_stats_struct()
         instance_name = getattr(self, "instance_name", "")
         res.update({'name': instance_name, 'type': 'scheduler'})
+        # Without a configuration (spare scheduler) there is nothing else to say
+        if not hasattr(self, 'services'):
+            return res
 
         # Get a overview of the latencies with just
         # a 95 percentile view, but lso min/max values
         latencies = [s.latency for s in self.services]
         lat_avg, lat_min, lat_max = nighty_five_percent(latencies)
-        res['latency'] = (0.0, 0.0, 0.0)
-        if lat_avg:
-            res['latency'] = {'avg': lat_avg, 'min': lat_min, 'max': lat_max}
+        res['latency'] = {'avg': lat_avg or 0.0, 'min': lat_min or 0.0, 'max': lat_max or 0.0}
 
         # Managed objects
         res["objects"] = {}
@@ -1621,7 +1951,7 @@ class Scheduler(object):
         metrics = res['metrics']
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
 
         all_commands = {}
         # compute some stats
@@ -1644,14 +1974,8 @@ class Scheduler(object):
         for (c, e) in all_commands.items():
             u_time, s_time = e
             p.append({'cmd': c, 'u_time': u_time, 's_time': s_time})
-        def p_sort(e1, e2):
-            if e1['u_time'] > e2['u_time']:
-                return 1
-            if e1['u_time'] < e2['u_time']:
-                return -1
-            return 0
-        p.sort(p_sort)
-        # takethe first 10 ones for the put
+        p.sort(key=lambda e: e['u_time'], reverse=True)
+        # Only the 10 that take the most CPU time
         res['commands'] = p[:10]
         return res
 
@@ -1681,8 +2005,12 @@ class Scheduler(object):
         # del zombies etc
         ticks = 0
         timeout = 1.0  # For the select
+        # The schedulers start together, but they may have the same retention file, where each
+        # one waits for the others: share the time between their saves
+        shifts = {'update_retention_file': self.conf.retention_update_interval * 60 *
+                  self.instance_id // getattr(self.conf, 'nb_instances', 1)}
 
-        gogogo = time.time()
+        gogogo = time.monotonic()
 
         # We must reset it if we received a new conf from the Arbiter.
         # Otherwise, the stat check average won't be correct
@@ -1691,11 +2019,6 @@ class Scheduler(object):
         self.load_one_min = Load(initial_value=1)
         logger.debug("First loop at %d", time.time())
         while self.must_run:
-            # print "Loop"
-            # Before answer to brokers, we send our broks to modules
-            # Ok, go to send our broks to our external modules
-            # self.send_broks_to_modules()
-
             elapsed, _, _ = self.sched_daemon.handleRequests(timeout)
             if elapsed:
                 timeout -= elapsed
@@ -1721,7 +2044,7 @@ class Scheduler(object):
                 (name, f, nb_ticks) = self.recurrent_works[i]
                 # A 0 in the tick will just disable it
                 if nb_ticks != 0:
-                    if ticks % nb_ticks == 0:
+                    if (ticks + shifts.get(name, 0)) % nb_ticks == 0:
                         # Call it and save the time spend in it
                         _t = time.time()
                         f()
@@ -1749,8 +2072,7 @@ class Scheduler(object):
             if lat_avg is not None:
                 logger.debug("Latency (avg/min/max): %.2f/%.2f/%.2f", lat_avg, lat_min, lat_max)
 
-            # print "Notifications:", nb_notifications
-            now = time.time()
+            now = time.monotonic()
 
             if self.nb_checks_send != 0:
                 logger.debug("Nb checks/notifications/event send: %s", self.nb_checks_send)
@@ -1774,6 +2096,11 @@ class Scheduler(object):
 
             # Checks if memory consumption did not exceed allowed thresold
             self.sched_daemon.check_memory_usage()
+
+        # What we save must hold the results of the last second: nobody sends a passive one
+        # again, and without its result a notification is sent a second time
+        self.get_new_actions()
+        self.consume_results()
 
         # WE must save the retention at the quit BY OURSELF
         # because our daemon will not be able to do it for us

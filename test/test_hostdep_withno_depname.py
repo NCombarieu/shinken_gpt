@@ -38,7 +38,6 @@ class TestHostDepWithNodepname(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         h2 = self.sched.hosts.find_by_name("test_host_1")
         self.assertIsNot(h2, None)

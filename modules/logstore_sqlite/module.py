@@ -48,6 +48,7 @@ given to SQLite, which is enough for the time-bounded queries sent by Thruk.
 """
 
 import datetime
+import functools
 import os
 import re
 import sqlite3
@@ -76,7 +77,6 @@ COLUMNS = ('logobject', 'attempt', 'class', 'command_name', 'comment',
            'plugin_output', 'service_description', 'state', 'state_type',
            'time', 'type')
 INT_COLUMNS = frozenset(('logobject', 'attempt', 'class', 'lineno', 'state', 'time'))
-TEXT_COLUMNS = frozenset(COLUMNS) - INT_COLUMNS
 
 _REGEX_META = re.compile(r'[.^$*+?{}\[\]\\|()]')
 _ARCHIVE_DATE = re.compile(r'-(\d{4})-(\d{2})-(\d{2})\.db$')
@@ -116,6 +116,14 @@ def _decode_text(raw):
         return raw.decode('latin-1')
 
 
+def _is_damaged(err):
+    """Tell whether an error comes from the content of the database file, not
+    from a lock, a full disk or missing access rights."""
+    # The low byte is the error, the others only give details
+    code = getattr(err, 'sqlite_errorcode', 0) & 0xff
+    return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
 def _escape_like(text):
     return text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
@@ -124,6 +132,15 @@ def _local_midnight(timestamp):
     """Unix timestamp of the local midnight starting the day of ``timestamp``."""
     day = datetime.date.fromtimestamp(timestamp)
     return int(time.mktime(datetime.datetime(day.year, day.month, day.day).timetuple()))
+
+
+def _day_of(timestamp):
+    """The local date of a bound of a query. None, which is no bound, if a date
+    cannot say it: some clients send 99999999999999 for no end."""
+    try:
+        return None if timestamp is None else datetime.date.fromtimestamp(timestamp)
+    except (OverflowError, ValueError, OSError):
+        return None
 
 
 def _next_midnight(midnight):
@@ -197,6 +214,8 @@ def make_sql_filter(operator, attribute, reference):
         except (TypeError, ValueError):
             return SqlFilter.always_true()
         if operator not in ('=', '!=', '<', '>', '<=', '>='):
+            return SqlFilter.always_true()
+        if not -2 ** 63 < value < 2 ** 63 - 1:  # SQLite has no such integer
             return SqlFilter.always_true()
         node = SqlFilter('%s %s ?' % (column, operator), (value,))
         if column == 'time':
@@ -299,7 +318,6 @@ class LiveStatusLogStoreSqlite(BaseModule):
 
     def __init__(self, modconf):
         BaseModule.__init__(self, modconf)
-        self.plugins = []
         self.app = None
         self.database_file = getattr(modconf, 'database_file', DEFAULT_DATABASE_FILE)
         self.archive_path = getattr(modconf, 'archive_path', '') or os.path.join(
@@ -379,9 +397,8 @@ class LiveStatusLogStoreSqlite(BaseModule):
         except sqlite3.Error as err:
             raise LiveStatusLogStoreError('cannot open %s: %s' % (self.database_file, err))
         self.sql_filter_stack = SqlFilterStack()
-        now = time.time()
-        self.next_log_db_commit = now
-        self.next_log_db_rotate = now
+        self.next_log_db_commit = time.monotonic()
+        self.next_log_db_rotate = time.time()
         logger.debug("[Logstore SQLite] Opened %s", self.database_file)
 
     def close(self):
@@ -403,15 +420,18 @@ class LiveStatusLogStoreSqlite(BaseModule):
             logger.error("[Logstore SQLite] SQL error on %s: %s", cmd, err)
             raise LiveStatusLogStoreError(err)
 
-    def commit(self):
+    def commit(self, conn=None):
         """Commit, retrying for up to 60s while the database is locked."""
-        start = time.time()
+        conn = conn or self.dbconn
+        start = time.monotonic()
         while True:
             try:
-                self.dbconn.commit()
+                conn.commit()
                 return
             except sqlite3.OperationalError:
-                if time.time() - start > 60:
+                # Full disk: SQLite has already given up the transaction, and a second commit
+                # would succeed without its lines
+                if not conn.in_transaction or time.monotonic() - start > 60:
                     raise
                 time.sleep(.01)
 
@@ -443,11 +463,36 @@ class LiveStatusLogStoreSqlite(BaseModule):
         if self.read_only:
             return
         try:
-            self._create_table(self.dbconn)
-            self.dbconn.execute("PRAGMA journal_mode=%s" % self.journal_mode)
-            self.commit()
-        except sqlite3.Error as err:
+            try:
+                self._prepare_database()
+            except sqlite3.DatabaseError as err:
+                if not _is_damaged(err):
+                    raise
+                self._set_aside(err)
+                self.open()
+                self._prepare_database()
+        except (sqlite3.Error, OSError) as err:
             raise LiveStatusLogStoreError('cannot prepare %s: %s' % (self.database_file, err))
+
+    def _prepare_database(self):
+        self._create_table(self.dbconn)
+        self.dbconn.execute("PRAGMA journal_mode=%s" % self.journal_mode)
+        self.commit()
+
+    def _set_aside(self, err):
+        """Rename a damaged database, so that a new one can be created.
+
+        Nothing is deleted: most of the lines can often be recovered.
+        """
+        aside = '%s.corrupt-%s' % (self.database_file, time.strftime('%Y%m%d-%H%M%S'))
+        for suffix in ('-wal', '-shm', ''):
+            if os.path.exists(self.database_file + suffix):
+                os.rename(self.database_file + suffix, aside + suffix)
+        # Not before: SQLite removes the -wal file when it closes the database
+        self.close()
+        logger.error("[Logstore SQLite] %s is damaged (%s). It is now %s and a new database is "
+                     "created. To recover its lines: sqlite3 %s .recover",
+                     self.database_file, err, aside, aside)
 
     def commit_and_rotate_log_db(self):
         """Periodic housekeeping, called by the Livestatus main loop.
@@ -459,11 +504,18 @@ class LiveStatusLogStoreSqlite(BaseModule):
         """
         if self.read_only or self.dbconn is None:
             return
+        if self.next_log_db_commit <= time.monotonic():
+            try:
+                self.commit()
+            except sqlite3.OperationalError as err:
+                if self.dbconn.in_transaction:
+                    raise
+                logger.error("[Logstore SQLite] The last lines of the history are lost, %s "
+                             "cannot be written: %s", self.database_file, err)
+            self.next_log_db_commit = time.monotonic() + 1
         now = time.time()
-        if self.next_log_db_commit <= now:
-            self.commit()
-            self.next_log_db_commit = now + 1
-        if self.next_log_db_rotate <= now:
+        # More than one day later, it was computed while the clock was wrong
+        if self.next_log_db_rotate <= now or self.next_log_db_rotate > now + 2 * 86400:
             logger.info("[Logstore SQLite] Archiving the log database")
             self.log_db_do_archive()
             today0005 = _local_midnight(now) + 5 * 60
@@ -501,6 +553,29 @@ class LiveStatusLogStoreSqlite(BaseModule):
         result.sort()
         return result
 
+    def _move_to_archive(self, archive, start, stop):
+        """Move the lines of a day to its archive; return their number.
+
+        SQLite is atomic for each file only. So the lines leave the current database after the
+        commit of the archive: neither a full disk nor a crash loses them. If this second
+        part failed the last time, the archive already has them.
+        """
+        conn = self._connect(archive)
+        try:
+            conn.execute("ATTACH DATABASE ? AS live", (self.database_file,))
+            self._create_table(conn)
+            conn.execute("INSERT INTO main.logs SELECT * FROM live.logs AS line "
+                         "WHERE time >= ? AND time < ? AND NOT EXISTS (SELECT 1 FROM main.logs "
+                         "WHERE time = line.time AND lineno IS line.lineno "
+                         "AND message = line.message)", (start, stop))
+            self.commit(conn)
+            moved = conn.execute("DELETE FROM live.logs WHERE time >= ? AND time < ?",
+                                 (start, stop)).rowcount
+            self.commit(conn)
+            return moved
+        finally:
+            conn.close()
+
     def log_db_do_archive(self, now=None):
         """Move the lines of the previous days to daily archives and purge.
 
@@ -519,13 +594,15 @@ class LiveStatusLogStoreSqlite(BaseModule):
             cutoff = int(time.mktime(datetime.datetime(
                 cutoff_day.year, cutoff_day.month, cutoff_day.day).timetuple()))
         moved = 0
+        start = 0
         try:
             self.commit()
             if cutoff is not None:
                 moved += self.execute("DELETE FROM logs WHERE time < ?", (cutoff,))
                 self.commit()
             while True:
-                row = self.execute("SELECT MIN(time) FROM logs WHERE time < ?", (today,))
+                row = self.execute("SELECT MIN(time) FROM logs WHERE time >= ? AND time < ?",
+                                   (start, today))
                 mintime = row[0][0] if row else None
                 if mintime is None:
                     break
@@ -535,19 +612,14 @@ class LiveStatusLogStoreSqlite(BaseModule):
                 os.makedirs(self.archive_path, exist_ok=True)
                 logger.info("[Logstore SQLite] Moving logs from %s to %s",
                             time.strftime('%Y-%m-%d', time.localtime(start)), archive)
-                self.dbconn.execute("ATTACH DATABASE ? AS archive", (archive,))
                 try:
-                    self._create_table(self.dbconn, 'archive')
-                    self.dbconn.execute("INSERT INTO archive.logs SELECT * FROM logs "
-                                        "WHERE time >= ? AND time < ?", (start, stop))
-                    moved += self.dbconn.execute("DELETE FROM logs WHERE time >= ? AND time < ?",
-                                                 (start, stop)).rowcount
-                    self.commit()
-                except Exception:
-                    self.dbconn.rollback()
+                    moved += self._move_to_archive(archive, start, stop)
+                except sqlite3.OperationalError:  # locked, disk full...
                     raise
-                finally:
-                    self.dbconn.execute("DETACH DATABASE archive")
+                except sqlite3.DatabaseError as err:
+                    logger.error("[Logstore SQLite] The archive %s is damaged, the logs of its "
+                                 "day stay in the current database: %s", archive, err)
+                start = stop
             if moved:
                 self.dbconn.execute('VACUUM')
         except (sqlite3.Error, OSError, LiveStatusLogStoreError) as err:
@@ -582,10 +654,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
             return
         if logline.logclass == self._logclass_invalid:
             return
+        # SQLite only takes text which can be encoded: replace the characters
+        # which cannot (surrogates) instead of losing the line.
+        values = [value.encode('utf-8', 'replace').decode('utf-8') for value in logline.as_tuple()]
         try:
             self.dbconn.execute('INSERT INTO logs VALUES (%s)' % ', '.join('?' * len(COLUMNS)),
-                                logline.as_tuple())
-        except sqlite3.Error as err:
+                                values)
+        except (sqlite3.Error, ValueError) as err:
             logger.error("[Logstore SQLite] Cannot store a log line: %s", err)
 
     # ------------------------------------------------------------------
@@ -594,6 +669,13 @@ class LiveStatusLogStoreSqlite(BaseModule):
     def reset_filters(self):
         """Forget the filters of a previous query."""
         self.sql_filter_stack.clear()
+
+    def swap_filters(self, stack=None):
+        """Use another set of pending filters, empty by default; return the
+        previous one."""
+        previous = self.sql_filter_stack
+        self.sql_filter_stack = SqlFilterStack() if stack is None else stack
+        return previous
 
     def add_filter(self, operator, attribute, reference):
         self.sql_filter_stack.put(make_sql_filter(operator, attribute, reference))
@@ -625,44 +707,95 @@ class LiveStatusLogStoreSqlite(BaseModule):
         return clause, tuple(values), node.low, node.high
 
     def relevant_archives(self, low, high):
-        """Archives which may hold lines between ``low`` and ``high``."""
-        first = datetime.date.fromtimestamp(low) if low is not None else None
-        last = datetime.date.fromtimestamp(high) if high is not None else None
-        return [path for day, path in self.list_archives()
+        """``[(date, path)]`` of the archives which may hold lines between
+        ``low`` and ``high``."""
+        first, last = _day_of(low), _day_of(high)
+        return [(day, path) for day, path in self.list_archives()
                 if (first is None or day >= first) and (last is None or day <= last)]
 
-    def _select(self, conn, clause, values):
+    def _select(self, conn, clause, values, known=None):
+        """Yield the lines of a database, except the ones that ``known`` has:
+        a function which gives the messages of a second."""
         logline_cls = self._livestatus()
         cursor = conn.execute('SELECT * FROM logs WHERE %s ORDER BY time, lineno' % clause, values)
         cursor.arraysize = self.CURSOR_ARRAYSIZE
         description = cursor.description
+        names = [column[0] for column in description]
+        time_index, message_index = names.index('time'), names.index('message')
         while True:
             rows = cursor.fetchmany()
             if not rows:
                 break
             for row in rows:
-                yield logline_cls(sqlite_cursor=description, sqlite_row=row)
+                if known is None or row[message_index] not in known(row[time_index]):
+                    yield logline_cls(sqlite_cursor=description, sqlite_row=row)
+
+    def _days_to_archive(self):
+        """The previous days of which the current database has lines: the
+        archiving can move them while we read. A transaction is then open, in
+        which we go on seeing them.
+
+        Not with another journal mode than wal: a reader would block the writer.
+        """
+        days = set()
+        if (self.dbconn is None or self.journal_mode != 'wal'
+                or self.dbconn.in_transaction):  # it is the connection which archives
+            return days
+        today = _local_midnight(time.time())
+        start = 0
+        try:
+            self.dbconn.execute('BEGIN')
+            while True:
+                oldest, = self.dbconn.execute('SELECT MIN(time) FROM logs WHERE time >= ? '
+                                              'AND time < ?', (start, today)).fetchone()
+                if oldest is None:
+                    break
+                days.add(datetime.date.fromtimestamp(oldest))
+                start = _next_midnight(_local_midnight(oldest))
+        except sqlite3.Error:
+            days.clear()  # the next request will say it
+        if not days:
+            self.dbconn.rollback()
+        return days
 
     def get_live_data_log(self):
         """Yield the log lines matching the pending filters (a superset of
         them: Livestatus applies the exact filters afterwards), oldest first."""
         clause, values, low, high = self.build_where()
-        for archive in self.relevant_archives(low, high):
-            try:
-                conn = self._connect(archive, read_only=True)
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot open archive %s: %s", archive, err)
-                continue
-            try:
-                for line in self._select(conn, clause, values):
+        # Before the list of the archives: the lines which are moved meanwhile are
+        # then in both places, instead of in neither
+        days = self._days_to_archive()
+        try:
+            for day, archive in self.relevant_archives(low, high):
+                for line in self._read_archive(archive, clause, values, day in days):
                     yield line
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot read archive %s: %s", archive, err)
-            finally:
-                conn.close()
-        if self.dbconn is not None:
-            try:
-                for line in self._select(self.dbconn, clause, values):
-                    yield line
-            except sqlite3.Error as err:
-                logger.error("[Logstore SQLite] Cannot read %s: %s", self.database_file, err)
+            if self.dbconn is not None:
+                try:
+                    for line in self._select(self.dbconn, clause, values):
+                        yield line
+                except sqlite3.Error as err:
+                    logger.error("[Logstore SQLite] Cannot read %s: %s", self.database_file, err)
+        finally:
+            if days:
+                self.dbconn.rollback()
+
+    def _read_archive(self, archive, clause, values, maybe_moved):
+        """Yield the lines of an archive, except the ones of the current database."""
+        @functools.lru_cache(maxsize=1)  # they are sorted by time
+        def current_messages(timestamp):
+            return {row[0] for row in self.dbconn.execute(
+                'SELECT message FROM logs WHERE time = ?', (timestamp,))}
+
+        try:
+            conn = self._connect(archive, read_only=True)
+        except sqlite3.Error as err:
+            logger.error("[Logstore SQLite] Cannot open archive %s: %s", archive, err)
+            return
+        try:
+            for line in self._select(conn, clause, values,
+                                     current_messages if maybe_moved else None):
+                yield line
+        except sqlite3.Error as err:
+            logger.error("[Logstore SQLite] Cannot read archive %s: %s", archive, err)
+        finally:
+            conn.close()

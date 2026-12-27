@@ -26,23 +26,43 @@ import os
 import sys
 import time
 import traceback
-import base64
-import zlib
 import threading
 import copy
 from multiprocessing import active_children
 from collections import deque
 
-import pickle
-from shinken.safepickle import SafeUnpickler
-from shinken.satellite import BaseSatellite
+from shinken.brok import Brok
+from shinken.satellite import (
+    BaseSatellite, IForArbiter as SatelliteIForArbiter, describe_conf, describe_links, load_objects)
 from shinken.property import PathProp, IntegerProp
-from shinken.util import sort_by_ids, get_memory, parse_memory_expr, free_memory
+from shinken.util import get_memory, parse_memory_expr, free_memory
 from shinken.log import logger
 from shinken.stats import statsmgr
-from shinken.external_command import ExternalCommand
-from shinken.http_client import HTTPClient, HTTPExceptions
-from shinken.daemon import Daemon, Interface
+from shinken.http_client import HTTPClient, HTTPExceptions, abandon_requests_if
+from shinken.daemon import Interface
+
+
+class IForArbiter(SatelliteIForArbiter):
+    """What the arbiter asks to all the satellites, and to the brokers only"""
+
+    doc = 'Keep the objects of a scheduler that is down, but do not ask it anything (internal)'
+    # remove_from_conf is for a configuration that does not exist any more, or that
+    # another broker has now: our modules forget its objects. But if no scheduler can
+    # run it, nobody else shows them: we do, with their last state, and we do not
+    # wait for a dead scheduler at each turn. We will get a new configuration.
+    def scheduler_is_down(self, sched_id):
+        try:
+            link = self.app.schedulers[int(sched_id)]
+        except (KeyError, ValueError):
+            logger.warning("The arbiter told me that the unknown scheduler %r is down", sched_id)
+            return
+        logger.warning("The scheduler %s is down and no other one replaces it: the modules keep "
+                       "the last state of its objects", link['name'])
+        link['active'] = False
+        link['con'] = None
+        # The arbiter sees with it that we know
+        link['push_flavor'] = 0
+    scheduler_is_down.doc = doc
 
 
 class IStats(Interface):
@@ -61,7 +81,7 @@ class IStats(Interface):
         for inst in insts:
             try:
                 res.append({'module_name': inst.get_name(), 'queue_size': inst.to_q.qsize()})
-            except Exception as exp:
+            except Exception:
                 res.append({'module_name': inst.get_name(), 'queue_size': 0})
 
         return res
@@ -72,6 +92,14 @@ class IStats(Interface):
 
 # Our main APP class
 class Broker(BaseSatellite):
+    # Seconds in a turn to ask the pollers, the reactionners and the receivers: the broks of the
+    # schedulers wait meanwhile, and Livestatus shows them later
+    SATELLITES_TIME = 1
+    # Seconds between two connections to a daemon. It doubles, up to the maximum, each time that
+    # a poller, a reactionner or a receiver makes us wait for nothing
+    RETRY_DELAY = 5
+    MAX_RETRY_DELAY = 60
+
     properties = BaseSatellite.properties.copy()
     properties.update({
         'pidfile':   PathProp(default='brokerd.pid'),
@@ -93,6 +121,12 @@ class Broker(BaseSatellite):
         self.reactionners = {}
         self.receivers = {}
 
+        # Rank of the next poller, reactionner or receiver that is asked for its broks
+        self.next_satellite_asked = 0
+
+        # Ids of the schedulers whose objects are in our modules
+        self.followed_schedulers = set()
+
         # Modules are load one time
         self.have_modules = False
 
@@ -113,6 +147,7 @@ class Broker(BaseSatellite):
 
         self.timeout = 1.0
 
+        self.interface = IForArbiter(self)
         self.istats = IStats(self)
 
 
@@ -129,8 +164,10 @@ class Broker(BaseSatellite):
             self.broks_internal_raised.append(elt)
             return
         elif cls_type == 'externalcommand':
-            logger.debug("Enqueuing an external command '%s'", str(ExternalCommand.__dict__))
-            self.external_commands.append(elt)
+            logger.debug("Enqueuing an external command '%s'", getattr(elt, 'cmd_line', elt))
+            # The arbiter takes them without the global lock
+            with self.external_commands_lock:
+                self.external_commands.append(elt)
         # Maybe we got a Message from the modules, it's way to ask something
         # like from now a full data from a scheduler for example.
         elif cls_type == 'message':
@@ -164,18 +201,6 @@ class Broker(BaseSatellite):
                 # The module death will be looked for elsewhere and restarted.
 
 
-    # Called by the arbiter to collect external commands raised by our
-    # modules (livestatus COMMAND queries, for example). Poller/Reactionner
-    # get this for free from Satellite/BaseSatellite; the broker has its own
-    # class hierarchy and never had it, so those commands (force check,
-    # acknowledge, downtime...) were accepted by modules but silently went
-    # nowhere.
-    def get_external_commands(self):
-        res = self.external_commands
-        self.external_commands = []
-        return res
-
-
     # Get the good tabs for links by the kind. If unknown, return None
     def get_links_from_type(self, d_type):
         t = {'scheduler':   self.schedulers,
@@ -191,11 +216,8 @@ class Broker(BaseSatellite):
 
     # Check if we do not connect to often to this
     def is_connection_try_too_close(self, elt):
-        now = time.time()
-        last_connection = elt['last_connection']
-        if now - last_connection < 5:
-            return True
-        return False
+        elapsed = time.monotonic() - elt['last_connection']
+        return elapsed < elt.get('retry_delay', self.RETRY_DELAY)
 
 
     # wrapper function for the real function do_
@@ -235,11 +257,9 @@ class Broker(BaseSatellite):
             return
 
         # Ok, we can now update it
-        links[id]['last_connection'] = time.time()
+        links[id]['last_connection'] = time.monotonic()
 
-        # DBG: print "Init connection with", links[id]['uri']
         running_id = links[id]['running_id']
-        # DBG: print "Running id before connection", running_id
         uri = links[id]['uri']
         try:
             con = links[id]['con'] = HTTPClient(uri=uri,
@@ -282,13 +302,17 @@ class Broker(BaseSatellite):
             links[id]['con'] = None
             traceback.print_stack()
             return
+        except (TypeError, ValueError) as exp:
+            logger.warning("The %s %s gave a malformed running id, I drop the connection: %s",
+                           type, links[id]['name'], exp)
+            links[id]['con'] = None
+            return
 
         logger.info("Connection OK to the %s %s", type, links[id]['name'])
 
 
     # Get a brok. Our role is to put it in the modules
     # DO NOT CHANGE data of b!!!
-    # REF: doc/broker-modules.png (4-5)
     def manage_brok(self, b):
         # Call all modules if they catch the call
         for mod in self.modules_manager.get_internal_instances():
@@ -331,8 +355,49 @@ class Broker(BaseSatellite):
             self.arbiter_broks = []
 
 
+    # The arbiter can take a scheduler away from us (see remove_from_conf), for
+    # example because it was removed from the configuration. Nobody will send
+    # broks for its objects any more, so tell the modules to forget them
+    def forget_removed_schedulers(self):
+        removed = self.followed_schedulers.difference(self.schedulers)
+        self.followed_schedulers = set(self.schedulers)
+        for sched_id in sorted(removed):
+            logger.info("The scheduler %d was removed, the modules must forget it", sched_id)
+            self.add_broks_to_queue([Brok('clean_all_my_instance_id',
+                                          {'instance_id': sched_id, 'removed': True})])
+
+
+    # The logs of the pollers, of the reactionners and of the receivers. One that does not answer
+    # makes us wait for its timeout: only one of them can do it in a turn, and less and less
+    # often. The ones that have no time left are the first ones of the next turn
+    def get_new_broks_of_satellites(self):
+        kinds = ('poller', 'reactionner', 'receiver')
+        satellites = [(kind, link_id) for kind in kinds
+                      for link_id in self.get_links_from_type(kind)]
+        spent = dict.fromkeys(kinds, 0)
+        start = now = time.monotonic()
+        for _ in satellites:
+            if now - start >= self.SATELLITES_TIME:
+                break
+            kind, link_id = satellites[self.next_satellite_asked % len(satellites)]
+            self.next_satellite_asked += 1
+            before = now
+            self.get_new_broks_of(kind, link_id)
+            now = time.monotonic()
+            spent[kind] += now - before
+            link = self.get_links_from_type(kind)[link_id]
+            if link.get('con') is None and now - before >= self.SATELLITES_TIME:
+                link['last_connection'] = now
+                link['retry_delay'] = min(2 * link.get('retry_delay', self.RETRY_DELAY),
+                                          self.MAX_RETRY_DELAY)
+            elif link.get('con') is not None or link['last_connection'] >= before:
+                # It answered, or refused the connection at once: it can start at any moment
+                link['retry_delay'] = self.RETRY_DELAY
+        for kind in kinds:
+            statsmgr.timing('core.broker.get-new-broks.%s' % kind, spent[kind], 'perf')
+
+
     # We get new broks from schedulers
-    # REF: doc/broker-modules.png (2)
     def get_new_broks(self, type='scheduler'):
         # Get the good links tab for looping..
         links = self.get_links_from_type(type)
@@ -343,51 +408,74 @@ class Broker(BaseSatellite):
         # We check for new check in each schedulers and put
         # the result in new_checks
         for sched_id in links:
-            try:
-                con = links[sched_id]['con']
-                if con is not None:  # None = not initialized
-                    t0 = time.time()
-                    # Before ask a call that can be long, do a simple ping to be sure it is alive
-                    con.get('ping')
-                    tmp_broks = con.get(
-                        'get_broks',
-                        {'bname': self.name, 'broks_batch': self.broks_batch},
-                        wait='long')
-                    try:
-                        _t = base64.b64decode(tmp_broks)
-                        _t = zlib.decompress(_t)
-                        tmp_broks = SafeUnpickler.loads(_t)
-                    except (TypeError, ValueError, zlib.error, pickle.PickleError) as exp:
-                        logger.error('Cannot load broks data from %s : %s',
-                                     links[sched_id]['name'], exp)
-                        links[sched_id]['con'] = None
-                        continue
-                    logger.debug("%s Broks get in %s", len(tmp_broks), time.time() - t0)
+            self.get_new_broks_of(type, sched_id)
+
+
+    def get_new_broks_of(self, type, sched_id):
+        link = self.get_links_from_type(type)[sched_id]
+        try:
+            con = link['con']
+            if con is not None:  # None = not initialized
+                t0 = time.time()
+                # Before ask a call that can be long, do a simple ping to be sure it is alive
+                con.get('ping')
+                tmp_broks = con.get(
+                    'get_broks',
+                    {'bname': self.name, 'broks_batch': self.broks_batch},
+                    wait='long')
+                try:
+                    tmp_broks = load_objects(tmp_broks)
+                except ValueError as exp:
+                    logger.error('Cannot load broks data from %s : %s',
+                                 link['name'], exp)
+                    link['con'] = None
+                    return
+                logger.debug("%s Broks get in %s", len(tmp_broks), time.time() - t0)
+                if type == 'scheduler':
+                    tmp_broks = self.drop_old_objects(sched_id, tmp_broks)
+                else:
                     for b in tmp_broks:
-                        b.instance_id = links[sched_id]['instance_id']
-                    # Ok, we can add theses broks to our queues
-                    self.add_broks_to_queue(tmp_broks)
-                else:  # no con? make the connection
-                    self.pynag_con_init(sched_id, type=type)
-            # Ok, con is not known, so we create it
-            except KeyError as exp:
-                logger.debug("Key error for get_broks : %s", str(exp))
+                        b.instance_id = link['instance_id']
+                # Ok, we can add theses broks to our queues
+                self.add_broks_to_queue(tmp_broks)
+            else:  # no con? make the connection
                 self.pynag_con_init(sched_id, type=type)
-            except HTTPExceptions as exp:
-                logger.warning("Connection problem to the %s %s: %s",
-                               type, links[sched_id]['name'], str(exp))
-                links[sched_id]['con'] = None
-            # scheduler must not #be initialized
-            except AttributeError as exp:
-                logger.warning("The %s %s should not be initialized: %s",
-                               type, links[sched_id]['name'], str(exp))
-            # scheduler must not have checks
-            #  What the F**k? We do not know what happened,
-            # so.. bye bye :)
-            except Exception as x:
-                logger.error(str(x))
-                logger.error(traceback.format_exc())
-                sys.exit(1)
+        # Ok, con is not known, so we create it
+        except KeyError as exp:
+            logger.debug("Key error for get_broks : %s", str(exp))
+            self.pynag_con_init(sched_id, type=type)
+        except HTTPExceptions as exp:
+            logger.warning("Connection problem to the %s %s: %s",
+                           type, link['name'], str(exp))
+            link['con'] = None
+        # scheduler must not #be initialized
+        except AttributeError as exp:
+            logger.warning("The %s %s should not be initialized: %s",
+                           type, link['name'], str(exp))
+        # scheduler must not have checks
+        #  What the F**k? We do not know what happened,
+        # so.. bye bye :)
+        except Exception as x:
+            logger.error(str(x))
+            logger.error(traceback.format_exc())
+            sys.exit(1)
+
+
+    # There is only one instance id for the arbiter, the schedulers, us and our
+    # modules: the id of the configuration that a scheduler runs, whatever this
+    # scheduler is, a spare for example. The scheduler wrote it in its broks.
+    # But it can still run the previous configuration, when the arbiter has just
+    # given it another one: the objects of the previous one would replace the ones
+    # that another scheduler sends now. It will send its new ones by itself.
+    # The logs and the results are always useful.
+    def drop_old_objects(self, sched_id, broks):
+        uri = self.schedulers[sched_id]['uri']
+        # The arbiter may not have taken the previous configuration away from us yet
+        conf_ids = [i for i, link in self.schedulers.items() if link['uri'] == uri]
+        return [b for b in broks
+                if getattr(b, 'instance_id', None) in conf_ids
+                or not (b.type.startswith('initial_') or b.type in (
+                    'clean_all_my_instance_id', 'program_status', 'update_program_status'))]
 
 
     # Helper function for module, will give our broks
@@ -401,6 +489,8 @@ class Broker(BaseSatellite):
 
 
     def do_stop(self):
+        # The ones of Livestatus
+        self.give_last_commands()
         act = active_children()
         for a in act:
             a.terminate()
@@ -418,7 +508,7 @@ class Broker(BaseSatellite):
         else:
             name = 'Unnamed broker'
         self.name = name
-        props_to_get = ['broks_batch', 'api_key', 'secret', 'http_proxy',
+        props_to_get = ['broks_batch',
                         'statsd_host', 'statsd_port', 'statsd_prefix',
                         'statsd_enabled', 'statsd_interval', 'statsd_types',
                         'statsd_pattern']
@@ -437,9 +527,6 @@ class Broker(BaseSatellite):
         # We got a name so we can update the logger and the stats global objects
         logger.load_obj(self, name)
         statsmgr.register(self, name, 'broker',
-                          api_key=self.api_key,
-                          secret=self.secret,
-                          http_proxy=self.http_proxy,
                           statsd_host=self.statsd_host,
                           statsd_port=self.statsd_port,
                           statsd_prefix=self.statsd_prefix,
@@ -448,10 +535,7 @@ class Broker(BaseSatellite):
                           statsd_types=self.statsd_types,
                           statsd_pattern=self.statsd_pattern)
 
-        logger.debug("[%s] Sending us configuration %s", self.name, conf)
-        # If we've got something in the schedulers, we do not
-        # want it anymore
-        # self.schedulers.clear()
+        logger.debug("[%s] Sending us a configuration: %s", self.name, describe_conf(conf))
         for sched_id in conf['schedulers']:
             # Must look if we already have it to do not overdie our broks
             already_got = False
@@ -486,139 +570,26 @@ class Broker(BaseSatellite):
             self.schedulers[sched_id]['uri'] = uri
 
             self.schedulers[sched_id]['broks'] = broks
-            self.schedulers[sched_id]['instance_id'] = s['instance_id']
             self.schedulers[sched_id]['running_id'] = running_id
             self.schedulers[sched_id]['active'] = s['active']
             self.schedulers[sched_id]['last_connection'] = 0
             self.schedulers[sched_id]['timeout'] = s['timeout']
             self.schedulers[sched_id]['data_timeout'] = s['data_timeout']
 
-        logger.info("We have our schedulers: %s ", self.schedulers)
+        logger.info("We have our schedulers: %s", describe_links(self.schedulers))
 
-        # Now get arbiter
-        for arb_id in conf['arbiters']:
-            # Must look if we already have it
-            already_got = arb_id in self.arbiters
-            if already_got:
-                broks = self.arbiters[arb_id]['broks']
-            else:
-                broks = []
-            a = conf['arbiters'][arb_id]
-            self.arbiters[arb_id] = a
+        # Now the arbiters. We do not connect to them: connection hangs
+        self.setup_links(self.arbiters, conf['arbiters'], g_conf['satellitemap'])
+        logger.info("We have our arbiters: %s", describe_links(self.arbiters))
 
-            # replacing arbiter address and port by those defined in satellitemap
-            if a['name'] in g_conf['satellitemap']:
-                a = dict(a)  # make a copy
-                a.update(g_conf['satellitemap'][a['name']])
+        self.setup_links(self.pollers, conf['pollers'], g_conf['satellitemap'])
+        logger.info("We have our pollers: %s", describe_links(self.pollers))
 
-            proto = 'http'
-            if a['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, a['address'], a['port'])
-            self.arbiters[arb_id]['uri'] = uri
+        self.setup_links(self.reactionners, conf['reactionners'], g_conf['satellitemap'])
+        logger.info("We have our reactionners: %s", describe_links(self.reactionners))
 
-            self.arbiters[arb_id]['broks'] = broks
-            self.arbiters[arb_id]['instance_id'] = 0  # No use so all to 0
-            self.arbiters[arb_id]['running_id'] = 0
-            self.arbiters[arb_id]['last_connection'] = 0
-
-            # We do not connect to the arbiter. Connection hangs
-
-        logger.info("We have our arbiters: %s ", self.arbiters)
-
-        # Now for pollers
-        for pol_id in conf['pollers']:
-            # Must look if we already have it
-            already_got = pol_id in self.pollers
-            if already_got:
-                broks = self.pollers[pol_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-            p = conf['pollers'][pol_id]
-            self.pollers[pol_id] = p
-
-            # replacing poller address and port by those defined in satellitemap
-            if p['name'] in g_conf['satellitemap']:
-                p = dict(p)  # make a copy
-                p.update(g_conf['satellitemap'][p['name']])
-
-            proto = 'http'
-            if p['use_ssl']:
-                proto = 'https'
-
-            uri = '%s://%s:%s/' % (proto, p['address'], p['port'])
-            self.pollers[pol_id]['uri'] = uri
-
-            self.pollers[pol_id]['broks'] = broks
-            self.pollers[pol_id]['instance_id'] = 0  # No use so all to 0
-            self.pollers[pol_id]['running_id'] = running_id
-            self.pollers[pol_id]['last_connection'] = 0
-
-        logger.info("We have our pollers: %s", self.pollers)
-
-        # Now reactionners
-        for rea_id in conf['reactionners']:
-            # Must look if we already have it
-            already_got = rea_id in self.reactionners
-            if already_got:
-                broks = self.reactionners[rea_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-
-            r = conf['reactionners'][rea_id]
-            self.reactionners[rea_id] = r
-
-            # replacing reactionner address and port by those defined in satellitemap
-            if r['name'] in g_conf['satellitemap']:
-                r = dict(r)  # make a copy
-                r.update(g_conf['satellitemap'][r['name']])
-
-            proto = 'http'
-            if r['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, r['address'], r['port'])
-            self.reactionners[rea_id]['uri'] = uri
-
-            self.reactionners[rea_id]['broks'] = broks
-            self.reactionners[rea_id]['instance_id'] = 0  # No use so all to 0
-            self.reactionners[rea_id]['running_id'] = running_id
-            self.reactionners[rea_id]['last_connection'] = 0
-
-        logger.info("We have our reactionners: %s", self.reactionners)
-
-        # Now receivers
-        for rec_id in conf['receivers']:
-            # Must look if we already have it
-            already_got = rec_id in self.receivers
-            if already_got:
-                broks = self.receivers[rec_id]['broks']
-                running_id = self.schedulers[sched_id]['running_id']
-            else:
-                broks = []
-                running_id = 0
-
-            r = conf['receivers'][rec_id]
-            self.receivers[rec_id] = r
-
-            # replacing reactionner address and port by those defined in satellitemap
-            if r['name'] in g_conf['satellitemap']:
-                r = dict(r)  # make a copy
-                r.update(g_conf['satellitemap'][r['name']])
-
-            proto = 'http'
-            if r['use_ssl']:
-                proto = 'https'
-            uri = '%s://%s:%s/' % (proto, r['address'], r['port'])
-            self.receivers[rec_id]['uri'] = uri
-
-            self.receivers[rec_id]['broks'] = broks
-            self.receivers[rec_id]['instance_id'] = 0  # No use so all to 0
-            self.receivers[rec_id]['running_id'] = running_id
-            self.receivers[rec_id]['last_connection'] = 0
+        self.setup_links(self.receivers, conf['receivers'], g_conf['satellitemap'])
+        logger.info("We have our receivers: %s", describe_links(self.receivers))
 
         if not self.have_modules:
             self.modules = mods = conf['global']['modules']
@@ -642,11 +613,28 @@ class Broker(BaseSatellite):
         for sched_id in self.schedulers:
             self.pynag_con_init(sched_id, type='scheduler')
 
-        for pol_id in self.pollers:
-            self.pynag_con_init(pol_id, type='poller')
+        # The main loop connects to the others: one that does not answer must not delay the
+        # objects that the schedulers have for us
 
-        for rea_id in self.reactionners:
-            self.pynag_con_init(rea_id, type='reactionner')
+
+    # Take the links to the arbiters, pollers, reactionners or receivers from a
+    # new configuration. What we know of a link that we already have is kept:
+    # its broks, and the running id that tells if the daemon was restarted
+    def setup_links(self, links, new_links, satellitemap):
+        for link_id, link in new_links.items():
+            known = links.get(link_id, {'broks': [], 'running_id': 0})
+            links[link_id] = link
+
+            # replacing the address and port by those defined in satellitemap
+            location = dict(link)
+            location.update(satellitemap.get(link['name'], {}))
+            proto = 'https' if location['use_ssl'] else 'http'
+            link['uri'] = '%s://%s:%s/' % (proto, location['address'], location['port'])
+
+            link['broks'] = known['broks']
+            link['running_id'] = known['running_id']
+            link['instance_id'] = 0  # No use so all to 0
+            link['last_connection'] = 0
 
 
     # An arbiter ask us to wait for a new conf, so we must clean
@@ -656,11 +644,9 @@ class Broker(BaseSatellite):
         self.schedulers.clear()
         self.pollers.clear()
         self.reactionners.clear()
-        self.broks = self.broks[:]
-        self.broks_internal_raised = self.broks_internal_raised[:]
-        with self.arbiter_broks_lock:
-            self.arbiter_broks = self.arbiter_broks[:]
-        self.external_commands = self.external_commands[:]
+        self.receivers.clear()
+        self.followed_schedulers.clear()
+        # The broks and external commands already received are kept
 
         # And now modules
         self.have_modules = False
@@ -679,7 +665,7 @@ class Broker(BaseSatellite):
         return metrics
 
 
-    # stats threads is asking us a main structure for stats
+    # Main structure for stats, given over HTTP
     def get_stats_struct(self):
         now = int(time.time())
         # call the daemon one
@@ -689,21 +675,15 @@ class Broker(BaseSatellite):
         metrics = res["metrics"]
         for metric in self.get_internal_metrics():
             name, value, mtype = metric
-            metrics.append(name, value, now, mtype)
+            metrics.append((name, value, now, mtype))
         return res
 
 
     def do_loop_turn(self):
-        loop_time = time.time()
+        loop_time = time.monotonic()
         with self.broks_lock:
             nb_broks = len(self.broks)
-            nb_external_broks = len(self.external_module_broks)
         logger.debug("[Broks] Begin Loop: managing queue broks [%d]" % nb_broks)
-
-        self.broks_done = 0
-        # FIXME: Does it come from a structure only known from enterprise ?
-        # for mod in self.modules_manager.get_internal_instances():
-        #     self.local_module_stats[mod.get_name()] = 0
 
         # Dump modules Queues size
         external_modules = [
@@ -734,7 +714,7 @@ class Broker(BaseSatellite):
                 return
             self.setup_new_conf()
 
-        # Now we check if arbiter speak to us in the pyro_daemon.
+        # Now we check if arbiter speak to us in the HTTP server.
         # If so, we listen for it
         # When it pushes conf to us, we reinit connections
         self.watch_for_new_conf(0.0)
@@ -751,13 +731,13 @@ class Broker(BaseSatellite):
         self.interger_arbiter_broks()
 
         # Main job, go get broks in our distants daemons
-        types = ['scheduler', 'poller', 'reactionner', 'receiver']
-        for _type in types:
-            _t = time.time()
-            # And from schedulers
-            self.get_new_broks(type=_type)
-            statsmgr.timing('core.broker.get-new-broks.%s' % _type, time.time() - _t,
-                            'perf')
+        _t = time.time()
+        self.get_new_broks(type='scheduler')
+        statsmgr.timing('core.broker.get-new-broks.scheduler', time.time() - _t, 'perf')
+        self.get_new_broks_of_satellites()
+
+        # After the broks of the others, because they can have its hosts now
+        self.forget_removed_schedulers()
 
         # We will works this turn with a copy of the broks, so we won't be
         # impacted by possible other threads (modules or so)
@@ -768,7 +748,6 @@ class Broker(BaseSatellite):
             self.external_module_broks = deque()
 
         # and for external queues
-        # REF: doc/broker-modules.png (3)
         # We put to external queues broks that was not already send
         t0 = time.time()
         # We are sending broks as a big list, more efficient than one by one
@@ -788,9 +767,9 @@ class Broker(BaseSatellite):
         statsmgr.timing('core.broker.put-to-external-queue', time.time() - t0, 'perf')
         logger.debug("[Broks] Time to send [%s] broks to module ([%.3f] secs)" % (len(to_send), time.time() - t0))
 
-        start = time.time()
+        start = time.monotonic()
         while len(broks) != 0:
-            now = time.time()
+            now = time.monotonic()
 
             # Do not 'manage' more than 1s, we must get new broks
             # every 1s
@@ -802,16 +781,16 @@ class Broker(BaseSatellite):
                         'Cannot manage all remaining broks [%d] in a loop '
                         'turn, push bask this broks in the queue.' % len(broks)
                     )
-                    self.broks.extendleft(broks)
+                    # extendleft() adds them one by one, so in reverse order
+                    self.broks.extendleft(reversed(broks))
                 break
 
             try:
-                b = broks.pop()
+                b = broks.popleft()
             except IndexError:  # no more broks, maybe a daemon stop, not a problem, catch it
                 break
 
             # Ok, we can get the brok, and doing something with it
-            # REF: doc/broker-modules.png (4-5)
             # We un serialize the brok before consume it
             b.prepare()
             _t = time.time()
@@ -828,9 +807,7 @@ class Broker(BaseSatellite):
         # Say to modules it's a new tick :)
         self.hook_point('tick')
 
-        logger.debug('[stats] broks done this loop %d/%d' % (self.broks_done, nb_broks))
-
-        time.sleep(max(0.01, min(1.0, 1.0 - (time.time() - loop_time))))
+        time.sleep(max(0.01, min(1.0, 1.0 - (time.monotonic() - loop_time))))
         # Checks if memory consumption did not exceed allowed thresold
         self.check_memory_usage()
 
@@ -840,11 +817,7 @@ class Broker(BaseSatellite):
         try:
             self.load_config_file()
 
-            # Setting log level
-            logger.setLevel(self.log_level)
-            # Force the debug level if the daemon is said to start with such level
-            if self.debug:
-                logger.setLevel('DEBUG')
+            self.init_log_level(self.log_level)
 
             for line in self.get_header():
                 logger.info(line)
@@ -855,22 +828,20 @@ class Broker(BaseSatellite):
             self.look_for_early_exit()
             self.load_parent_config()
             self.do_daemon_init_and_start()
+            abandon_requests_if(self.must_abandon_requests)
             self.load_modules_manager()
 
-            self.uri2 = self.http_daemon.register(self.interface)
-            logger.debug("The Arbiter uri it at %s", self.uri2)
-
-            self.uri3 = self.http_daemon.register(self.istats)
+            self.http_daemon.register(self.interface)
+            self.http_daemon.register(self.istats)
 
             #  We wait for initial conf
             self.wait_for_initial_conf()
             if not self.new_conf:
-                return
+                self.request_stop()
 
             self.setup_new_conf()
 
             # Do the modules part, we have our modules in self.modules
-            # REF: doc/broker-modules.png (1)
             self.hook_point('load_retention')
 
             # Now the main loop

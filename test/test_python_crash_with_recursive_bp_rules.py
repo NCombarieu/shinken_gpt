@@ -32,16 +32,26 @@ class TestConfig(ShinkenTest):
     def setUp(self):
         self.setup_with_file('etc/shinken_python_crash_with_recursive_bp_rules.cfg')
 
+    # A host with a rule on two hosts that have it as parent
     def test_dummy(self):
-        #
-        # Config is not correct because of a wrong relative path
-        # in the main config file
-        #
-        print("Get the hosts and services")
-        now = time.time()
         host1 = self.sched.hosts.find_by_name("ht34-peret-2-dif0")
         host2 = self.sched.hosts.find_by_name("ht34-peret-2-dif1")
-        self.scheduler_loop(5, [[host1, 2, 'DOWN | value1=1 value2=2'], [host2, 2, 'DOWN | rtt=10']])
+        bp_host = self.sched.hosts.find_by_name("ht34-peret-2")
+        self.assertTrue(bp_host.got_business_rule)
+        self.assertEqual([[bp_host], [bp_host]], [host1.parents, host2.parents])
+
+        def states_after(count, exit_status, output):
+            self.scheduler_loop(count, [[host1, exit_status, output], [host2, exit_status, output]])
+            # Its three attempts, and one more loop to read the last one
+            self.scheduler_loop(4, [[bp_host, None, None]], do_sleep=True)
+            self.assertEqual({'HARD'}, {host.state_type for host in (host1, host2, bp_host)})
+            return [host.state for host in (host1, host2, bp_host)]
+
+        self.assertEqual(['UP', 'UP', 'UP'], states_after(1, 0, 'UP'))
+        # The two hosts are down first, then unreachable because of their parent
+        self.assertEqual(['UNREACHABLE', 'UNREACHABLE', 'DOWN'],
+                         states_after(5, 2, 'DOWN | value1=1 value2=2'))
+        self.assertEqual(['UP', 'UP', 'UP'], states_after(1, 0, 'UP | rtt=10'))
 
 
 if __name__ == '__main__':

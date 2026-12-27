@@ -39,13 +39,23 @@ logger.info('hello-info %(accent)s')
 logging.getLogger('thirdparty').warning('third-party-warning')
 '''
 
+# A broker or a receiver takes its own name when it gets its configuration
+RENAMED = r'''
+logger.load_obj(set(), 'broker-1')
+logger.info('renamed-info')
+logger.setLevel('WARNING')
+logger.info('hidden-info')
+logger.warning('renamed-warning')
+logging.getLogger('thirdparty').warning('third-party-warning')
+'''
 
-def run(json_format):
+
+def run(json_format, more=''):
     env = dict(os.environ)
     env['PYTHONPATH'] = ROOT + os.pathsep + env.get('PYTHONPATH', '')
     env['PYTHONIOENCODING'] = 'utf-8'
     env.pop('ANSI_COLORS_DISABLED', None)
-    code = SCRIPT % {'json': json_format, 'accent': 'été'}
+    code = SCRIPT % {'json': json_format, 'accent': 'été'} + more
     p = subprocess.run([sys.executable, '-c', code], capture_output=True,
                        env=env, cwd=ROOT, timeout=60)
     return p.stdout.decode('utf-8'), p.stderr.decode('utf-8')
@@ -73,6 +83,23 @@ class TestConsoleLogOutput(unittest.TestCase):
         entry = json.loads(lines[0])
         self.assertEqual('hello-info été', entry['message'])
         self.assertEqual('Shinken', entry['logger'])
+
+    def test_broker_and_receiver_with_their_own_name(self):
+        out, err = run(False, RENAMED)
+        self.assertEqual(['INFO: [Shinken] hello-info été', 'INFO: [broker-1] renamed-info',
+                          'WARNING: [broker-1] renamed-warning'],
+                         [line.split(' ', 1)[1] for line in out.splitlines()])
+        self.assertEqual(2, len(err.splitlines()), err)
+        self.assertEqual(2, err.count('third-party-warning'), err)
+
+    def test_broker_and_receiver_in_json(self):
+        out, err = run(True, RENAMED)
+        self.assertEqual('', out)
+        self.assertEqual([('Shinken', 'hello-info été'), ('thirdparty', 'third-party-warning'),
+                          ('broker-1', 'renamed-info'), ('broker-1', 'renamed-warning'),
+                          ('thirdparty', 'third-party-warning')],
+                         [(entry['logger'], entry['message'])
+                          for entry in map(json.loads, err.splitlines())])
 
 
 if __name__ == '__main__':

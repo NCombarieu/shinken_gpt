@@ -131,5 +131,10 @@ class TestParseLogEvent(ShinkenTest):
         event = LogEvent(log)
         self.assertEqual(event.data, expected)
 
+    def test_iteration(self):
+        event = LogEvent('[1375301662] HOST FLAPPING ALERT: hostbw;STARTED; Host is flapping')
+        self.assertEqual(event.data, dict(event))
+        self.assertEqual({}, dict(LogEvent('[1375301662] INFO: nothing')))
+
 if __name__ == '__main__':
     unittest.main()

@@ -96,10 +96,9 @@ if not opts.output_dir and not opts.dbmod and not opts.backend:
     parser.error("Requires one output directory (option -o/--dir-output) or "
                  "database output (option --db)")
 
-if not opts.overwrite:
-    overwrite = False
-else:
-    overwrite = opts.overwrite
+# Not after a scan of one hour
+if opts.output_dir and not os.path.isdir(opts.output_dir):
+    parser.error("The output directory %s does not exist" % opts.output_dir)
 
 if not opts.merge:
     merge = False
@@ -129,22 +128,6 @@ for m in raw_macros:
     macros.append((elts[0], '='.join(elts[1:])))
 
 print("Got macros", macros)
-
-#    # We search if our potential parent is present in the
-#    # other detected hosts. If so, set it as my parent
-#    def look_for_parent(self, all_hosts):
-#        parent = self.h.parent
-#        print "Look for my parent", self.h.get_name(), "->", parent
-#        # Ok, we didn't find any parent
-#        # we bail out
-#        if parent == '':
-#            return
-#        for h in all_hosts:
-#            print "Is it you?", h.get_name()
-#            if h.get_name() == parent:
-#                print "Houray, we find our parent", self.h.get_name(), "->", h.get_name()
-#                self.parents.append(h.get_name())
-
 
 cfg_input = opts.cfg_input
 output_dir = opts.output_dir

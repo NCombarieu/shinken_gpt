@@ -106,11 +106,12 @@ résultats : [recette passif SSH](passif-ssh.md#5-client-windows)
 
 ## 2. SNMP
 
-Windows Server fournit un service SNMP (fonctionnalité « SNMP Service ») qui
-expose processeur, mémoire et disques. Voir la [recette SNMP](snmp.md) et
-les scripts `check_snmp_load.pl`, `check_snmp_mem.pl`,
-`check_snmp_storage.pl` du paquet `nagios-snmp-plugins`. Moins riche que
-NSClient++ (pas d'état des services Windows ni du journal d'événements).
+Windows Server fournit un service SNMP (fonctionnalité « SNMP Service », que
+Microsoft déconseille désormais) qui expose processeur, mémoire, disques et
+services. Voir la [recette SNMP](snmp.md) et ces scripts, présents dans l'image :
+`check_snmp_load.pl`, `check_snmp_mem.pl`, `check_snmp_storage.pl` et
+`check_snmp_win.pl` (services Windows). Moins riche que NSClient++ : pas de
+journal d'événements, et pas de chiffrement en v2c.
 
 ## 3. WinRM (sans agent)
 

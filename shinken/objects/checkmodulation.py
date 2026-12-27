@@ -75,22 +75,24 @@ class CheckModulation(Item):
         for prop, entry in cls.properties.items():
             if prop not in cls._special_properties:
                 if not hasattr(self, prop) and entry.required:
-                    logger.warning("[checkmodulation::%s] %s property not set",
-                                   self.get_name(), prop)
+                    logger.error("[checkmodulation::%s] %s property not set",
+                                 self.get_name(), prop)
                     state = False  # Bad boy...
 
         # Ok now we manage special cases...
         # Service part
         if not hasattr(self, 'check_command'):
-            logger.warning("[checkmodulation::%s] do not have any check_command defined",
-                           self.get_name())
+            logger.error("[checkmodulation::%s] do not have any check_command defined",
+                         self.get_name())
             state = False
         else:
             if self.check_command is None:
-                logger.warning("[checkmodulation::%s] a check_command is missing", self.get_name())
+                logger.error("[checkmodulation::%s] a check_command is missing", self.get_name())
                 state = False
-            if not self.check_command.is_valid():
-                logger.warning("[checkmodulation::%s] a check_command is invalid", self.get_name())
+            elif not self.check_command.is_valid():
+                logger.error("[checkmodulation::%s] the check_command '%s' is invalid, it is not "
+                             "a defined command", self.get_name(),
+                             self.check_command.get_command_name())
                 state = False
 
         # Ok just put None as check_period, means 24x7
@@ -116,11 +118,16 @@ class CheckModulations(Items):
         self.linkify_with_timeperiods(timeperiods, 'check_period')
         self.linkify_one_command_with_commands(commands, 'check_command')
 
+    # In the scheduler we need to relink the commandCall with
+    # the real commands
+    def late_linkify_cw_by_commands(self, commands):
+        for cw in self:
+            cw.late_linkify_cw_by_commands(commands)
+
 
     def new_inner_member(self, name=None, params={}):
         if name is None:
             name = CheckModulation.id
         params['checkmodulation_name'] = name
-        # print "Asking a new inner checkmodulation from name %s with params %s" % (name, params)
         cw = CheckModulation(params)
         self.add_item(cw)

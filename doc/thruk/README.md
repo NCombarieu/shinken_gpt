@@ -7,7 +7,8 @@ Shinken n'a pas d'interface web complète. On lui adjoint
 l'état et envoie les commandes par le protocole **Livestatus**, servi par
 le module `livestatus` du broker. Cette partie décrit une installation de
 Thruk **en conteneur**, à côté des conteneurs Shinken, telle qu'elle est
-utilisée en production avec ce fork.
+utilisée en production avec ce fork. Elle est essayée avec Thruk 3.30 (OMD 5.80) à chaque
+modification de Shinken : `integration/thruk-lab.sh`.
 
 ```
  navigateur ──HTTPS──► reverse proxy (Caddy, nginx…)
@@ -43,7 +44,10 @@ utilisée en production avec ce fork.
    même nom, sinon l'interface est vide.
 4. Les droits d'administration Thruk (`authorized_for_admin`…) sont
    distincts des contacts Shinken.
-5. Derrière un reverse proxy : **une seule** authentification (celle de
+5. Livestatus n'a **pas d'authentification** : qui joint le port 50000 lit tout et peut
+   envoyer des commandes. Gardez-le sur le réseau des conteneurs
+   ([limiter l'accès](02-connexion-livestatus.md#limiter-laccès-à-livestatus)).
+6. Derrière un reverse proxy : **une seule** authentification (celle de
    Thruk), et les en-têtes `X-Forwarded-Port` / `X-Forwarded-Proto`.
 
 Pour la lecture des pages de Thruk au quotidien (vues, détail d'un service,

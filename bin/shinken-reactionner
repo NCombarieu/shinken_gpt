@@ -37,18 +37,6 @@
 import sys
 import os
 
-# Try to see if we are in an android device or not
-is_android = True
-try:
-    import android
-    # Add our main script dir
-    if os.path.exists('/sdcard/sl4a/scripts/'):
-        sys.path.append('/sdcard/sl4a/scripts/')
-        os.chdir('/sdcard/sl4a/scripts/')
-except ImportError:
-    is_android = False
-
-
 # Allow running the daemon from a source checkout without "pip install":
 # when shinken is not importable, put the checkout root (the parent of this
 # bin/ directory) in sys.path BEFORE any other shinken import.
@@ -67,11 +55,11 @@ from shinken.cli_compat import optparse
 
 
 from shinken.daemons.reactionnerdaemon import Reactionner
-from shinken.bin_utils import add_logging_options, daemon_kwargs, setup_logging_from_options
+from shinken.bin_utils import (add_logging_options, daemon_kwargs, run_daemon,
+                               setup_logging_from_options)
 from shinken.bin import VERSION
 
 
-# Protect for windows multiprocessing that will RELAUNCH all
 def main():
     parser = optparse.OptionParser(
         "%prog [options]", version="%prog " + VERSION)
@@ -85,11 +73,10 @@ def main():
                       dest="do_replace",
                       help="Replace previous running reactionner")
     parser.add_option('--debugfile', dest='debug_file',
-                      help=("Debug file. Default: not used "
-                            "(why debug a bug free program? :) )"))
+                      help="Log at DEBUG level, and write the logs in this file too")
     parser.add_option("-p", "--profile",
                       dest="profile",
-                      help="Dump a profile file. Need the python cProfile librairy")
+                      help="Write where the time was spent in this file, at the end (cProfile)")
 
     add_logging_options(parser)
     opts, args = parser.parse_args()
@@ -98,7 +85,7 @@ def main():
         parser.error("Does not accept any argument.")
 
     daemon = Reactionner(debug=opts.debug_file is not None, **daemon_kwargs(opts))
-    daemon.main()
+    run_daemon(daemon, opts.profile)
 
 
 if __name__ == '__main__':

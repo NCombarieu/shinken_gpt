@@ -38,7 +38,6 @@ class TestRealms(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         realm1 = self.conf.realms.find_by_name('realm1')
         self.assertIsNot(realm1, None)
         realm2 = self.conf.realms.find_by_name('realm2')
@@ -58,7 +57,6 @@ class TestRealms(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         in_realm2 = self.sched.hostgroups.find_by_name('in_realm2')
         realm1 = self.conf.realms.find_by_name('realm1')
         self.assertIsNot(realm1, None)
@@ -93,6 +91,43 @@ class TestRealms(ShinkenTest):
         self.assertIsNot(in_realm2, None)
         print(type(in_realm2.realm))
         self.assertTrue(isinstance(in_realm2.realm, str))
+
+
+    # The modules of the broker wait for the objects of all the schedulers, those of
+    # the other realms too
+    def test_number_of_instances(self):
+        confs = {i: SafeUnpickler.loads(conf) for realm in self.conf.realms
+                 for i, conf in realm.serialized_confs.items()}
+        self.assertGreater(len(confs), 1)
+        self.assertEqual(set(range(len(confs))), set(confs))
+        self.assertEqual({len(confs)}, {conf.nb_instances for conf in confs.values()})
+        # The spare ones too have the retention file of the others
+        self.assertEqual({len(self.conf.schedulers)},
+                         {conf.nb_schedulers for conf in confs.values()})
+        # They forget a host only if no other scheduler has it
+        names = {i: {host.get_name() for host in conf.hosts} for i, conf in confs.items()}
+        for i, conf in confs.items():
+            self.assertEqual({name: j for j in names if j != i for name in names[j]},
+                             conf.other_elements)
+        # The names do not change when a scheduler is added
+        self.assertEqual({i: sched.get_name() for i, sched
+                          in self.dispatcher.nominal_schedulers.items()},
+                         {i: conf.made_for for i, conf in confs.items()})
+        names = [sched.get_name() for sched in self.conf.schedulers if not sched.spare]
+        for conf in confs.values():
+            self.assertEqual(names, conf.scheduler_names)
+            self.assertIn(conf.made_for, names)
+
+        def sent_by_the_scheduler():
+            brok = self.sched.get_program_status_brok()
+            brok.prepare()
+            return brok.data['nb_instances']
+
+        self.sched.conf.nb_instances = 3
+        self.assertEqual(3, sent_by_the_scheduler())
+        # The arbiter has the previous version
+        del self.sched.conf.nb_instances
+        self.assertEqual(0, sent_by_the_scheduler())
 
 
     def test_sub_realms_assignations(self):

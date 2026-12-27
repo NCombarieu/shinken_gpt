@@ -1,0 +1,157 @@
+.\" Man page generated from reStructuredText
+.\" by the Docutils 0.23 manpage writer.
+.
+.
+.nr rst2man-indent-level 0
+.
+.de1 rstReportMargin
+\\$1 \\n[an-margin]
+level \\n[rst2man-indent-level]
+level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
+-
+\\n[rst2man-indent0]
+\\n[rst2man-indent1]
+\\n[rst2man-indent2]
+..
+.de1 INDENT
+.\" .rstReportMargin pre:
+. RS \\$1
+. nr rst2man-indent\\n[rst2man-indent-level] \\n[an-margin]
+. nr rst2man-indent-level +1
+.\" .rstReportMargin post:
+..
+.de UNINDENT
+. RE
+.\" indent \\n[an-margin]
+.\" old: \\n[rst2man-indent\\n[rst2man-indent-level]]
+.nr rst2man-indent-level -1
+.\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
+.in \\n[rst2man-indent\\n[rst2man-indent-level]]u
+..
+.TH "shinken-healthcheck" "8" "2026-12-25" "2.4.3" "Shinken commands"
+.SH Name
+shinken-healthcheck \- Show the state of the monitoring, or check a daemon of it
+.SH SYNOPSIS
+.INDENT 0.0
+.INDENT 3.5
+\fBshinken\-healthcheck\fP [\-\-host \fIHOST\fP] [\-\-port \fIPORT\fP] [\-\-auth\-user \fICONTACT\fP] [\-\-stale\-after \fISECONDS\fP] [\-\-quiet] [\-\-exit\-nonzero\-on\-problem]
+.sp
+\fBshinken\-healthcheck\fP \-\-daemon \fIROLE\fP [\-\-livestatus] [\-\-daemon\-host \fIHOST\fP] [\-\-daemon\-port \fIPORT\fP] [\-\-ssl] [\-\-max\-loop\-age \fISECONDS\fP]
+.UNINDENT
+.UNINDENT
+.SH DESCRIPTION
+.sp
+Without \fB\-\-daemon\fP, the command asks Livestatus for the state of each host and of each service, and
+prints them. A host or a service that was never checked is PENDING, and counts as a problem: this is
+usual for a few minutes after the first start.
+.sp
+With \fB\-\-daemon\fP, it checks one daemon, and prints one line. The daemon must answer, its main loop
+must run, and it must have loaded the shared secret. The containers use it as their health check.
+.sp
+The command needs Python and nothing else: it also works on a machine without Shinken that can
+connect to these ports.
+.SH OPTIONS
+.INDENT 0.0
+.INDENT 3.5
+.INDENT 0.0
+.TP
+.B  \-h\fP,\fB  \-\-help
+Show this help message
+.TP
+.BI \-\-host\fB= HOST
+Address of Livestatus. Default: 127.0.0.1
+.TP
+.BI \-\-port\fB= PORT
+Port of Livestatus. Default: 50000
+.TP
+.BI \-\-timeout\fB= TIMEOUT
+Seconds to wait for an answer. Default: 5
+.TP
+.BI \-\-auth\-user\fB= CONTACT
+Only show what this contact may see. Needed when the livestatus
+module has require_authuser 1
+.TP
+.BI \-\-stale\-after\fB= STALE_AFTER
+Report the last check of an item when it is older than this number
+of seconds. Default: 0, no report
+.TP
+.B  \-\-no\-color
+No colors, even on a terminal
+.TP
+.B  \-\-quiet
+Only print the problems
+.TP
+.B  \-\-exit\-nonzero\-on\-problem
+Exit with 1 if an item is not OK or UP, is PENDING, or has an old
+check (see \-\-stale\-after)
+.TP
+.BI \-\-daemon\fB= ROLE
+Check this daemon: arbiter, broker, poller, reactionner, receiver or
+scheduler. With auto, the one of this container
+.TP
+.BI \-\-daemon\-host\fB= DAEMON_HOST
+Address of the daemon. Default: the one that its configuration gives
+on this machine, else localhost
+.TP
+.BI \-\-daemon\-port\fB= DAEMON_PORT
+Port of the daemon. Default: the one that its configuration gives on
+this machine, else the usual port of its role
+.TP
+.B  \-\-ssl
+The daemon uses TLS (use_ssl=1). Its certificate is not verified
+.TP
+.BI \-\-max\-loop\-age\fB= SECONDS
+Report a daemon whose main loop has been stuck for longer, with 15
+minutes more while it loads a configuration. 0: no check. Default:
+$SHINKEN_MAX_LOOP_AGE, or 180
+.TP
+.B  \-\-livestatus
+With \-\-daemon: Livestatus must answer too (\-\-host and \-\-port)
+.UNINDENT
+.UNINDENT
+.UNINDENT
+.SH EXIT STATUS
+.INDENT 0.0
+.INDENT 3.5
+Without \-\-daemon: 0, or 1 if there is a problem and \-\-exit\-nonzero\-on\-problem is given, or 2 if
+Livestatus does not answer.
+.sp
+With \-\-daemon: 0 if everything answers, and 1 otherwise.
+.sp
+2 for a bad option.
+.UNINDENT
+.UNINDENT
+.SH ENVIRONMENT
+.INDENT 0.0
+.TP
+.B SHINKEN_MAX_LOOP_AGE
+Default value of \-\-max\-loop\-age.
+.TP
+.B SHINKEN_CONFIG
+Directory of the configuration, instead of /etc/shinken.
+.UNINDENT
+.SH EXAMPLES
+.sp
+Only the problems, with a check of more than 15 minutes among them:
+.INDENT 0.0
+.INDENT 3.5
+.sp
+.EX
+shinken\-healthcheck \-\-quiet \-\-stale\-after 900
+.EE
+.UNINDENT
+.UNINDENT
+.sp
+The broker of this machine and its Livestatus:
+.INDENT 0.0
+.INDENT 3.5
+.sp
+.EX
+shinken\-healthcheck \-\-daemon broker \-\-livestatus
+.EE
+.UNINDENT
+.UNINDENT
+.SH SEE ALSO
+.sp
+\fBshinken\-broker\fP(8), \fBshinken\-secret\fP(8)
+.\" End of generated man page.

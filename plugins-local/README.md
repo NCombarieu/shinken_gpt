@@ -26,7 +26,8 @@ restent locaux (voir `.gitignore`) et ne sont pas copiés dans l'image.
 
 4. Testez-le dans le conteneur, avec l'utilisateur des daemons :
    `podman exec shinken_poller_1 /usr/local/lib/shinken/plugins-local/check_example.sh -w 80 -c 90`
-5. Rechargez la configuration (redémarrage de l'arbiter).
+5. Rechargez la configuration : `podman-compose exec arbiter shinken-reload`. En cas
+   d'erreur, rien n'est arrêté.
 
 Le script s'exécute dans le conteneur poller (Debian, utilisateur non root
 `shinken`, uid 10001) : il ne voit ni les fichiers ni les processus de

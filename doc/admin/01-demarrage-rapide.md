@@ -68,7 +68,8 @@ define service {
 
 > **Attention** — Certains caractères sont interdits dans les noms
 > (`` ` ~ ! $ % ^ & * " | ' < > ? , ( ) = ``). Un nom comme `CPU (SSH)` fait
-> refuser **toute** la configuration : écrivez `CPU via SSH`.
+> refuser **toute** la configuration : écrivez `CPU via SSH`. L'apostrophe en fait partie :
+> `Chaîne d'emballage` est refusé. Les accents sont acceptés.
 
 Les commandes déjà disponibles sont listées dans `etc/commands/` ; chaque
 fichier commence par un commentaire qui explique ses arguments. Pour en créer
@@ -104,8 +105,18 @@ podman-compose run --rm --no-deps arbiter check
 
 Le rôle `check` du conteneur lance `shinken-arbiter -v` sur la configuration
 montée. La commande se termine par `Things look okay - No serious problems
-were detected during the pre-flight check` si tout va bien. Sinon, les
-lignes `[ERROR]` indiquent le fichier et la directive en cause.
+were detected during the pre-flight check` si tout va bien. Sinon, elle se
+termine par `Configuration is incorrect` et les lignes `ERROR` indiquent le
+fichier et la directive en cause :
+
+```
+ERROR: [Shinken] [host::srv-web-01] The check_period of the host 'srv-web-01' named '24x8' is unknown!
+ERROR: [Shinken] [items] In srv-web-01 is incorrect ; from /tmp/shinken-config/hosts/srv-web-01.cfg:1
+```
+
+`/tmp/shinken-config` est la copie de `etc/` que lit le conteneur : corrigez le
+fichier de même nom dans `etc/`. Lisez aussi les lignes `WARNING` : elles
+signalent ce que Shinken ignore (directive inconnue, période mal écrite…).
 
 > **Note** — Avec les quadlets, ou hors conteneur, voir
 > [opérations courantes](../exploitation/03-operations-courantes.md#vérifier-la-configuration).
@@ -116,20 +127,28 @@ Shinken n'a pas de rechargement à chaud : on redémarre l'arbiter, qui relit
 `etc/` et renvoie la configuration aux autres daemons.
 
 ```bash
-podman-compose restart arbiter
+podman-compose exec arbiter shinken-reload
 ```
 
-Ou depuis Thruk : *System → Process Info → Restart the monitoring process*.
+`shinken-reload` vérifie la configuration, puis arrête l'arbiter, que Podman
+relance. Si la configuration contient une erreur, il l'affiche et ne redémarre
+rien : la supervision continue avec l'ancienne. Le bouton de Thruk (*System →
+Process Info → Restart the monitoring process*) fait la même chose.
+
+> **Attention** — `podman-compose restart arbiter` recharge aussi, mais sans
+> vérifier. Avec une erreur dans la configuration, l'arbiter ne redémarre pas :
+> les autres daemons continuent, mais plus aucune commande externe ne passe.
 
 Les acquittements, downtimes et états en cours sont conservés par le module de
 rétention (voir [rétention](25-retention.md)).
 
 ## 7. Constater le résultat
 
-Après un rechargement, les premiers checks sont **étalés sur 5 minutes**
-(`max_service_check_spread` dans `shinken.cfg`) : un nouvel hôte reste
-*PENDING* quelques minutes, c'est normal. Pour ne pas attendre, forcez un
-check depuis Thruk (*Re-schedule the next check*).
+Le premier check d'un **nouvel** objet est placé au hasard dans les 5 premières
+minutes (`max_service_check_spread` et `max_host_check_spread` dans `shinken.cfg`) :
+il reste *PENDING* quelques minutes, c'est normal. Les objets déjà connus gardent
+leur état et l'heure de leur prochain check. Pour ne pas attendre, forcez un check
+depuis Thruk (*Re-schedule the next check*).
 
 Dans Thruk, ou en ligne de commande :
 

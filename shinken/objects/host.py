@@ -28,10 +28,7 @@ to look at the schedulingitem class that manage all
 scheduling/consume check smart things :)
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import time
-import itertools
 
 from shinken.objects.item import Items
 from shinken.objects.schedulingitem import SchedulingItem
@@ -39,9 +36,9 @@ from shinken.objects.schedulingitem import SchedulingItem
 from shinken.autoslots import AutoSlots
 from shinken.util import (format_t_into_dhms_format, to_hostnames_list, get_obj_name,
                           to_svc_hst_distinct_lists, to_list_string_of_names, to_list_of_names,
-                          to_name_if_possible, strip_and_uniq, get_exclude_match_expr)
+                          to_name_if_possible, to_command_call, strip_and_uniq,
+                          get_exclude_match_expr)
 from shinken.property import BoolProp, IntegerProp, FloatProp, CharProp, StringProp, ListProp
-from shinken.graph import Graph
 from shinken.macroresolver import MacroResolver
 from shinken.eventhandler import EventHandler
 from shinken.log import logger, naglog_result
@@ -84,33 +81,36 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             ListProp(brok_transformation=to_list_string_of_names, default=[],
                      fill_brok=['full_status'], merging='join', split_on_coma=True),
         'check_command':
-            StringProp(default='_internal_host_up', fill_brok=['full_status']),
+            StringProp(default='_internal_host_up', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'initial_state':
             CharProp(default='', fill_brok=['full_status']),
         'initial_output':
             StringProp(default='', fill_brok=['full_status']),
         'max_check_attempts':
-            IntegerProp(default=1, fill_brok=['full_status']),
+            IntegerProp(default=1, fill_brok=['full_status'], retention=True),
         'check_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'retry_interval':
-            IntegerProp(default=0, fill_brok=['full_status', 'check_result']),
+            IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'active_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'passive_checks_enabled':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'check_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'obsess_over_host':
             BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'check_freshness':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'freshness_threshold':
             IntegerProp(default=0, fill_brok=['full_status']),
         'event_handler':
-            StringProp(default='', fill_brok=['full_status']),
+            StringProp(default='', fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_command_call),
         'event_handler_enabled':
-            BoolProp(default=False, fill_brok=['full_status']),
+            BoolProp(default=False, fill_brok=['full_status'], retention=True),
         'low_flap_threshold':
             IntegerProp(default=25, fill_brok=['full_status']),
         'high_flap_threshold':
@@ -123,9 +123,11 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'process_perf_data':
             BoolProp(default=True, fill_brok=['full_status'], retention=True),
         'retain_status_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the state'),
         'retain_nonstatus_information':
-            BoolProp(default=True, fill_brok=['full_status']),
+            BoolProp(default=True, fill_brok=['full_status'], managed=False,
+                     help='the retention always keeps the comments and the settings'),
         'contacts':
             ListProp(default=[], brok_transformation=to_list_of_names,
                      fill_brok=['full_status'], merging='join', split_on_coma=True),
@@ -137,7 +139,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'first_notification_delay':
             IntegerProp(default=0, fill_brok=['full_status']),
         'notification_period':
-            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status']),
+            StringProp(brok_transformation=to_name_if_possible, fill_brok=['full_status'],
+                       retention=True, retention_preparation=to_name_if_possible),
         'notification_options':
             ListProp(default=['d', 'u', 'r', 'f'], fill_brok=['full_status'],
                      merging='join', split_on_coma=True),
@@ -588,6 +591,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             IntegerProp(default=0, fill_brok=['full_status', 'check_result'], retention=True),
         'last_maintenance_state_change':
             FloatProp(default=0.0, fill_brok=['full_status', 'check_result'], retention=True),
+        # The date of the last maintenance check that said "in maintenance"
+        'maintenance_confirmed_at':
+            IntegerProp(default=0, retention=True),
     })
 
     # Hosts macros and prop that give the information
@@ -649,6 +655,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # Manage ADDRESSX macros by adding them dynamically
     for _i in range(32):
         macros['HOSTADDRESS%d' % _i] = 'address%d' % _i
+        # Only what is declared here is sent to the schedulers
+        properties['address%d' % _i] = StringProp(default='')
 
     # This tab is used to transform old parameters name into new ones
     # so from Nagios2 format, to Nagios3 ones.
@@ -658,7 +666,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         'retry_check_interval': 'retry_interval',
         'criticity': 'business_impact',
         'hostgroup': 'hostgroups',
-        # 'criticitymodulations': 'business_impact_modulations',
     }
 
 #######
@@ -746,8 +753,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                            self.get_name(), source)
 
         if getattr(self, 'event_handler', None) and not self.event_handler.is_valid():
-            logger.error("%s: my event_handler %s is invalid",
-                         self.get_name(), self.event_handler.command)
+            logger.error("%s: my event_handler '%s' is invalid, it is not a defined command",
+                         self.get_name(), self.event_handler.get_command_name())
             state = False
 
         if getattr(self, 'check_command', None) is None:
@@ -756,8 +763,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         # Ok got a command, but maybe it's invalid
         else:
             if not self.check_command.is_valid():
-                logger.error("%s: my check_command %s is invalid",
-                             self.get_name(), self.check_command.command)
+                logger.error("%s: my check_command '%s' is invalid, it is not a defined "
+                             "command", self.get_name(), self.check_command.get_command_name())
                 state = False
             if self.got_business_rule:
                 if not self.business_rule.is_valid():
@@ -771,6 +778,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             logger.error("%s: I've got no notification_interval but "
                          "I've got notifications enabled", self.get_name())
             state = False
+
+        self.warn_maintenance_check_problems()
 
         # if no check_period, means 24x7, like for services
         if not hasattr(self, 'check_period'):
@@ -813,19 +822,14 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                 return 'UNNAMEDHOSTTEMPLATE'
 
 
+    # The name of only one hostgroup, see get_groupnames() for all of them
     def get_groupname(self):
-        groupname = ''
-        for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupname : %s %s %s' % (hg.id, hg.alias, hg.get_name()))
-            # groupname = "%s [%s]" % (hg.alias, hg.get_name())
-            groupname = hg.alias
-        return groupname
+        return self.hostgroups[0].get_name() if self.hostgroups else ''
 
 
     def get_groupnames(self):
         groupnames = ''
         for hg in self.hostgroups:
-            # naglog_result('info', 'get_groupnames : %s' % (hg.get_name()))
             if groupnames == '':
                 groupnames = hg.get_name()
             else:
@@ -949,6 +953,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
         :type service: shinken.objects.service.Service
         '''
+        # A service without description is reported when it is checked
+        if not hasattr(service, 'service_description'):
+            return False
         return self.is_excluded_for_sdesc(service.service_description, service.is_tpl())
 
     def is_excluded_for_sdesc(self, sdesc, is_tpl=False):
@@ -1085,15 +1092,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         return False
 
 
-    # The last time when the state was not UP
-    def last_time_non_ok_or_up(self):
-        if self.last_time_down > self.last_time_up:
-            last_time_non_up = self.last_time_down
-        else:
-            last_time_non_up = 0
-        return last_time_non_up
-
-
     # Add a log entry with a HOST ALERT like:
     # HOST ALERT: server;DOWN;HARD;1;I don't know what to say...
     def raise_alert_log_entry(self, check_variant=None):
@@ -1123,7 +1121,13 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # Add a log entry with a Freshness alert like:
     # Warning: The results of host 'Server' are stale by 0d 0h 0m 58s (threshold=0d 1h 0m 0s).
     # I'm forcing an immediate check of the host.
+    # t_stale_by: seconds after the threshold, None if the host never had a result
     def raise_freshness_log_entry(self, t_stale_by, t_threshold):
+        if t_stale_by is None:
+            logger.warning("The host '%s' has no result yet (threshold=%s).  I'm forcing an "
+                           "immediate check of the host.",
+                           self.get_name(), format_t_into_dhms_format(t_threshold))
+            return
         logger.warning("The results of host '%s' are stale by %s "
                        "(threshold=%s).  I'm forcing an immediate check "
                        "of the host.",
@@ -1137,17 +1141,17 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_notification_log_entry(self, n):
         contact = n.contact
         command = n.command_call
-        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'CUSTOM',
-                      'ACKNOWLEDGEMENT', 'FLAPPINGSTART', 'FLAPPINGSTOP',
-                      'FLAPPINGDISABLED'):
+        if n.type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED',
+                      'CUSTOM', 'ACKNOWLEDGEMENT', 'FLAPPINGSTART',
+                      'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             state = '%s (%s)' % (n.type, self.state)
         else:
             state = self.state
         if self.__class__.log_notifications:
             naglog_result('critical',
-                          "HOST NOTIFICATION: %s;%s;%s;%s;%s" % (contact.get_name(),
-                                                                 self.get_name(), state,
-                                                                 command.get_name(), self.output))
+                          "HOST NOTIFICATION: %s;%s;%s;%s;%s" % (
+                              contact.get_name(), self.get_name(), state,
+                              command.get_command_name(), self.output))
 
 
     # Raise a log entry with a Eventhandler alert like
@@ -1155,9 +1159,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_event_handler_log_entry(self, command):
         if self.__class__.log_event_handlers:
             naglog_result('critical',
-                          "HOST EVENT HANDLER: %s;%s;%s;%s;%s" % (self.get_name(),
-                                                                  self.state, self.state_type,
-                                                                  self.attempt, command.get_name()))
+                          "HOST EVENT HANDLER: %s;%s;%s;%s;%s" % (
+                              self.get_name(), self.state, self.state_type, self.attempt,
+                              command.get_command_name()))
 
 
     # Raise a log entry with a Snapshot alert like
@@ -1165,9 +1169,9 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     def raise_snapshot_log_entry(self, command):
         if self.__class__.log_event_handlers:
             naglog_result('critical',
-                          "HOST SNAPSHOT: %s;%s;%s;%s;%s" % (self.get_name(),
-                                                             self.state, self.state_type,
-                                                             self.attempt, command.get_name()))
+                          "HOST SNAPSHOT: %s;%s;%s;%s;%s" % (
+                              self.get_name(), self.state, self.state_type, self.attempt,
+                              command.get_command_name()))
 
 
     # Raise a log entry with FLAPPING START alert like
@@ -1190,13 +1194,6 @@ class Host(SchedulingItem, metaclass=AutoSlots):
                       "Host appears to have stopped flapping "
                       "(%.1f%% change < %.1f%% threshold)"
                       % (self.get_name(), change_ratio, threshold))
-
-
-    # If there is no valid time for next check, raise a log entry
-    def raise_no_next_check_log_entry(self):
-        logger.warning("I cannot schedule the check for the host '%s' "
-                       "because there is not future valid time",
-                       self.get_name())
 
 
     # Raise a log entry when a downtime begins
@@ -1228,22 +1225,19 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
     # Is stalking?
     # Launch if check is waitconsume==first time
-    # and if c.status is in self.stalking_options
+    # and if the state that it gives is in self.stalking_options
     def manage_stalking(self, c):
         need_stalk = False
-        if c.status == 'waitconsume':
-            if c.exit_status == 0 and 'o' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 1 and 'd' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 2 and 'd' in self.stalking_options:
-                need_stalk = True
-            elif c.exit_status == 3 and 'u' in self.stalking_options:
-                need_stalk = True
-            if c.output != self.output:
-                need_stalk = False
+        if c.status == 'waitconsume' and c.output != self.output:
+            # consume_result will do the same after us
+            status = self.modulate_exit_status(c.exit_status)
+            if self.is_down_for_exit_status(status):
+                need_stalk = ('d' in self.stalking_options or
+                              status == 3 and 'u' in self.stalking_options)
+            else:
+                need_stalk = 'o' in self.stalking_options
         if need_stalk:
-            logger.info("Stalking %s: %s", self.get_name(), self.output)
+            logger.info("Stalking %s: %s", self.get_full_name(), c.output)
 
 
     # fill act_depend_of with my parents (so network dep)
@@ -1287,7 +1281,8 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
     # See if the notification is launchable (time is OK and contact is OK too)
     def notification_is_blocked_by_contact(self, n, contact):
-        return not contact.want_host_notification(self.last_chk, self.state, n.type,
+        # The period is about now: the last check can be old, or older than a reminder
+        return not contact.want_host_notification(time.time(), self.state, n.type,
                                                   self.business_impact, n.command_call)
 
 
@@ -1303,27 +1298,20 @@ class Host(SchedulingItem, metaclass=AutoSlots):
 
 
     # Check if a notification for this host is suppressed at this time
-    # This is a check at the host level. Do not look at contacts here
-    def notification_is_blocked_by_item(self, type, t_wished=None):
-        if t_wished is None:
-            t_wished = time.time()
-
-        # TODO
-        # forced notification -> false
-        # custom notification -> false
-
+    # This is a check at the host level. Do not look at contacts here, nor at the period: see
+    # notification_is_blocked_by_item()
+    def notification_is_blocked_now(self, type):
         # Block if notifications are program-wide disabled
         if not self.enable_notifications:
-            return True
-
-        # Does the notification period allow sending out this notification?
-        if (self.notification_period is not None and
-                not self.notification_period.is_time_valid(t_wished)):
             return True
 
         # Block if notifications are disabled for this host
         if not self.notifications_enabled:
             return True
+
+        # Like in Nagios, the state does not matter for a custom notification
+        if type == 'CUSTOM':
+            return False
 
         # Block if the current status is in the notification_options d,u,r,f,s
         if 'n' in self.notification_options:
@@ -1367,6 +1355,10 @@ class Host(SchedulingItem, metaclass=AutoSlots):
         if self.state_type == 'SOFT' and type == 'PROBLEM':
             return True
 
+        # Block if another object explains the problem
+        if type == 'PROBLEM' and self.is_no_action_dependent():
+            return True
+
         # Block if the problem has already been acknowledged
         if self.problem_has_been_acknowledged and type != 'ACKNOWLEDGEMENT':
             return True
@@ -1390,13 +1382,15 @@ class Host(SchedulingItem, metaclass=AutoSlots):
     # command. It must be enabled locally and globally
     def get_obsessive_compulsive_processor_command(self):
         cls = self.__class__
-        if not cls.obsess_over or not self.obsess_over_host:
+        if not cls.obsess_over or not self.obsess_over_host or cls.ochp_command is None:
             return
 
         m = MacroResolver()
         data = self.get_data_for_event_handler()
         cmd = m.resolve_command(cls.ochp_command, data)
-        e = EventHandler(cmd, timeout=cls.ochp_timeout)
+        e = EventHandler(cmd, timeout=cls.ochp_timeout, ref=self,
+                         reactionner_tag=cls.ochp_command.reactionner_tag)
+        e.type = 'ochp_command'
 
         # ok we can put it in our temp action queue
         self.actions.append(e)
@@ -1445,20 +1439,22 @@ class Host(SchedulingItem, metaclass=AutoSlots):
             2: "N",
         }
         if self.got_business_rule:
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            return "D" if self.is_down_for_exit_status(self.get_business_rule_status()) else "U"
         else:
             return mapping.get(self.state_id, "n/a")
 
     def get_status(self):
         if self.got_business_rule:
-            mapping = {
-                0: "UP",
-                1: "DOWN",
-                2: "UNREACHABLE",
-            }
-            return mapping.get(self.business_rule.get_state(), "n/a")
+            down = self.is_down_for_exit_status(self.get_business_rule_status())
+            return "DOWN" if down else "UP"
         else:
             return self.state
+
+    def is_down_for_exit_status(self, status):
+        """Whether a check that ends with this code puts us DOWN: see consume_result."""
+        if status == 1:
+            return bool(self.__class__.use_aggressive_host_checking)
+        return status != 0
 
     def get_downtime(self):
         return str(self.scheduled_downtime_depth)
@@ -1488,8 +1484,7 @@ class Hosts(Items):
         self.linkify_h_by_hg(hostgroups)
         self.linkify_one_command_with_commands(commands, 'check_command')
         self.linkify_one_command_with_commands(commands, 'event_handler')
-        self.linkify_one_command_with_commands(commands, 'snapshot_command')
-        self.linkify_one_command_with_commands(commands, 'maintenance_check_command')
+        self.linkify_optional_commands(commands)
 
         self.linkify_with_contacts(contacts)
         self.linkify_h_by_realms(realms)
@@ -1523,7 +1518,6 @@ class Hosts(Items):
                 else:
                     err = "the parent '%s' on host '%s' is unknown!" % (parent, h.get_name())
                     self.configuration_warnings.append(err)
-            # print("Me,", h.host_name, "define my parents", new_parents)
             # We find the id, we replace the names
             h.parents = new_parents
 
@@ -1534,8 +1528,6 @@ class Hosts(Items):
         for r in realms:
             if getattr(r, 'default', False):
                 default_realm = r
-        # if default_realm is None:
-        #    print("Error: there is no default realm defined!")
         for h in self:
             if h.realm is not None:
                 p = realms.find_by_name(h.realm.strip())
@@ -1544,8 +1536,6 @@ class Hosts(Items):
                     h.configuration_errors.append(err)
                 h.realm = p
             else:
-                # print("Notice: applying default realm %s to host %s"
-                #       % (default_realm.get_name(), h.get_name()))
                 h.realm = default_realm
                 h.got_default_realm = True
 
@@ -1588,8 +1578,8 @@ class Hosts(Items):
 
             if hasattr(h, 'host_name') and hasattr(h, 'hostgroups'):
                 hname = h.host_name
-                for hg in h.hostgroups:
-                    hostgroups.add_member(hname, hg.strip())
+                for hg in strip_and_uniq(h.hostgroups):
+                    hostgroups.add_member(hname, hg, self.get_source(h))
 
 
     # In the scheduler we need to relink the commandCall with
@@ -1602,11 +1592,6 @@ class Hosts(Items):
                 cc = getattr(h, prop, None)
                 if cc:
                     cc.late_linkify_with_command(commands)
-
-            # Ok also link checkmodulations
-            for cw in h.checkmodulations:
-                cw.late_linkify_cw_by_commands(commands)
-                print(cw)
 
 
     # Create dependencies:

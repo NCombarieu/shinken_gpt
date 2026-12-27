@@ -29,6 +29,7 @@ if MODULES_DIR not in sys.path:
 
 from shinken.brok import Brok
 from shinken.external_command import ExternalCommand
+from shinken.macroresolver import MacroResolver
 from shinken.modulesctx import modulesctx
 from shinken.modulesmanager import ModulesManager
 from shinken.objects.module import Module
@@ -105,6 +106,14 @@ class TestLogstoreSelection(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.tmpdir, 'livestatus.db')))
         store.close()
 
+    def test_init_keeps_the_filter_of_the_output_macros(self):
+        # The macro resolver is shared by all the process
+        broker = self.broker([sqlite_conf(self.tmpdir)])
+        broker.from_q = None
+        broker.init()
+        self.assertIs(MacroResolver.output_macros, MacroResolver().output_macros)
+        self.assertIn('LONGSERVICEOUTPUT', MacroResolver().output_macros)
+
     def test_missing_store_falls_back_to_null(self):
         broker = self.broker([missing_conf()])
         store = broker.setup_logstore()
@@ -139,6 +148,38 @@ class TestLogstoreSelection(unittest.TestCase):
         broker.setup_logstore()
         store = broker.open_logstore()
         self.assertIsInstance(store, livestatus_mod.BuiltinNullLogStore)
+
+
+class TestPnpPath(unittest.TestCase):
+    """The directory of the PNP graphs, in the parameter pnp_path."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+        self.path = os.path.join(self.tmpdir, 'pnp')
+
+    def warning(self, path):
+        conf = livestatus_conf([])
+        conf.pnp_path = path
+        broker = livestatus_mod.LiveStatus_broker(conf)
+        with self.assertLogs('Shinken', 'WARNING') as logs:
+            broker.prepare_pnp_path()
+        self.assertEqual(path + '/', broker.pnp_path)
+        (record,) = logs.records
+        return record.getMessage()
+
+    def test_missing(self):
+        self.assertIn(self.path + ' does not exist', self.warning(self.path))
+
+    @unittest.skipIf(os.getuid() == 0, 'needs an ordinary account: root reads all the files')
+    def test_not_readable(self):
+        child = os.path.join(self.path, 'perfdata')
+        os.makedirs(child)
+        os.chmod(self.path, 0)
+        self.addCleanup(os.chmod, self.path, 0o700)
+        self.assertIn(self.path + ' is not readable', self.warning(self.path))
+        # Nobody can tell if this one exists
+        self.assertIn(child + ' is not readable', self.warning(child))
 
 
 class TestClientThreadCommand(unittest.TestCase):

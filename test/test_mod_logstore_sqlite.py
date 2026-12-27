@@ -10,15 +10,18 @@
 
 """Tests of the logstore-sqlite Livestatus sub-module."""
 
+import contextlib
 import datetime
 import json
 import os
 import queue
+import resource
 import shutil
 import sqlite3
 import sys
 import tempfile
 import time
+from unittest import mock
 
 from shinken_test import ShinkenTest, unittest
 
@@ -33,6 +36,12 @@ if MODULES_DIR not in sys.path:
 
 import livestatus.module as livestatus_mod  # noqa: E402
 import logstore_sqlite.module as sqlite_mod  # noqa: E402
+
+
+def days_ago(now, days):
+    """The same hour, some days before. A day can have 23 or 25 hours."""
+    moment = time.localtime(now)
+    return int(time.mktime((*moment[:2], moment[2] - days, *moment[3:6], 0, 0, -1)))
 
 
 def make_store(directory, **params):
@@ -115,7 +124,7 @@ class TestLogstoreSqliteLivestatus(ShinkenTest):
         cache.disable()
         self.rg.register_cache(cache)
         datamgr.load(self.rg)
-        self.sched.brokers['Default-Broker'] = {'broks': [], 'has_full_broks': False}
+        self.sched.brokers['Default-Broker'] = {'broks': []}
         self.sched.fill_initial_broks('Default-Broker')
         for brok in self.sched.brokers.pop('Default-Broker')['broks']:
             brok.prepare()
@@ -217,7 +226,7 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
         store = make_store(self.tmpdir, max_logs_age='30d')
         now = time.time()
         for days in (40, 2, 1, 0):
-            stamp = int(now - days * 86400)
+            stamp = days_ago(now, days)
             store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (stamp, days)))
         store.commit()
         os.makedirs(store.archive_path)
@@ -242,6 +251,177 @@ class TestLogstoreSqliteFiles(unittest.TestCase):
                          [line.plugin_output for line in lines])
         store.add_filter('>=', 'time', int(now - 3600))
         self.assertEqual(['0 days ago'], [l.plugin_output for l in store.get_live_data_log()])
+        store.close()
+
+    def test_very_big_time(self):
+        """Some clients send a big number for no limit."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = int(time.time())
+        for days in (1, 0):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
+                days_ago(now, days), days)))
+        store.log_db_do_archive(now)
+        for operator, big in (('<=', 1), ('<', 1), ('>=', -1), ('>', -1)):
+            for value in (99999999999999, 2 ** 63 - 1, 2 ** 63, 10 ** 30):
+                with self.subTest(operator=operator, value=big * value):
+                    store.add_filter(operator, 'time', big * value)
+                    self.assertEqual(['1 days ago', '0 days ago'], [
+                        line.plugin_output for line in store.get_live_data_log()])
+        store.add_filter('>=', 'time', 99999999999999)
+        self.assertEqual([], list(store.get_live_data_log()))
+        store.close()
+
+    def test_query_during_the_archiving(self):
+        """Every line comes once, whenever the lines go to the archive."""
+        today = sqlite_mod._local_midnight(time.time())
+
+        def add(store, name, seconds):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%s' % (
+                today + seconds, name)))
+
+        for moment in ('before', 'during', 'after'):
+            with self.subTest(moment=moment):
+                directory = os.path.join(self.tmpdir, moment)
+                os.mkdir(directory)
+                writer = make_store(directory, max_logs_age='0')
+                add(writer, 'archived', -7200)
+                writer.log_db_do_archive()
+                # These ones came too late for the last archiving
+                for name, seconds in (('older', -100000), ('late', -7200), ('later', -60),
+                                      ('today', 0)):
+                    add(writer, name, seconds)
+                writer.commit()
+                reader = make_store(directory, max_logs_age='0')
+                list_archives = reader.list_archives
+
+                def archives():
+                    if moment == 'before':
+                        writer.log_db_do_archive()
+                    result = list_archives()
+                    if moment == 'during':
+                        writer.log_db_do_archive()
+                    return result
+
+                with mock.patch.object(reader, 'list_archives', archives):
+                    lines = [line.plugin_output for line in reader.get_live_data_log()]
+                self.assertEqual({'archived', 'older', 'late', 'later', 'today'}, set(lines))
+                self.assertEqual(5, len(lines))
+                self.assertFalse(reader.dbconn.in_transaction)
+                writer.log_db_do_archive()
+                self.assertEqual(['older', 'archived', 'late', 'later', 'today'], [
+                    line.plugin_output for line in reader.get_live_data_log()])
+                # No line can move any more: no transaction
+                lines = reader.get_live_data_log()
+                next(lines)
+                self.assertFalse(reader.dbconn.in_transaction)
+                lines.close()
+                for store in (writer, reader):
+                    store.close()
+
+    def test_damaged_archive(self):
+        """The other days are archived, and nothing is lost."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for days in (4, 3, 2, 1, 0):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d days ago' % (
+                days_ago(now, days), days)))
+        store.commit()
+        os.makedirs(store.archive_path)
+        archives = {days: store.archive_file(days_ago(now, days)) for days in (4, 3, 2, 1)}
+        shutil.copy(store.database_file, archives[2])
+        with open(archives[2], 'r+b') as damaged:  # a malformed database
+            damaged.seek(100)
+            damaged.write(b'\xff' * 4000)
+        with open(archives[4], 'wb') as damaged:  # not a database at all
+            damaged.write(b'x' * 5000)
+
+        for _ in range(2):  # it is tried again the next day
+            with mock.patch.object(sqlite_mod.logger, 'error') as error:
+                store.log_db_do_archive(now)
+            errors = [' '.join(map(str, call[0])) for call in error.call_args_list]
+            self.assertEqual(2, len(errors), errors)
+            for text, days in zip(errors, (4, 2)):
+                self.assertIn(archives[days], text)
+            self.assertEqual([1, 1], [self.count(archives[days]) for days in (3, 1)])
+            self.assertEqual([('4 days ago',), ('2 days ago',), ('0 days ago',)],
+                             store.execute('SELECT plugin_output FROM logs ORDER BY time'))
+
+        for path in (archives[2], archives[4]):
+            os.remove(path)
+        store.log_db_do_archive(now)
+        self.assertEqual([1, 1, 1, 1], [self.count(path) for path in archives.values()])
+        store.close()
+
+    @contextlib.contextmanager
+    def small_files(self, size):
+        """No file can grow above this size: SQLite sees an error as with a full disk."""
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (size, limits[1]))
+        try:
+            with mock.patch.object(sqlite_mod.logger, 'error') as error:
+                yield error
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+    def test_archiving_without_space(self):
+        """There was enough space to remove the lines, not to write the archive: all the day
+        was lost, without a word."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for n in range(1000):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%d %s' % (
+                days_ago(now, 1), n, 'x' * 300)))
+        store.commit()
+        store.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        for kbytes in (0, 100, 200, 300, 400, 500):
+            with self.subTest(kbytes=kbytes):
+                with self.small_files(kbytes * 1024) as error:
+                    store.log_db_do_archive(now)
+                self.assertIn('Archiving failed', error.call_args[0][0])
+                self.assertEqual([(1000,)], store.execute('SELECT COUNT(*) FROM logs'))
+        store.log_db_do_archive(now)
+        self.assertEqual([(0,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual([1000], [self.count(path) for _, path in store.list_archives()])
+        store.close()
+
+    def test_crash_during_the_archiving(self):
+        """The lines left the current database before they were for good in the archive: a
+        process killed between these two moments lost the day."""
+        store = make_store(self.tmpdir, max_logs_age='0')
+        now = time.time()
+        for _ in range(2):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;same' % days_ago(now, 1)))
+        commit = store.commit
+
+        def killed(conn=None):
+            if conn is not None and self.count(store.archive_file(days_ago(now, 1))):
+                raise sqlite3.OperationalError('killed')
+            commit(conn)
+        with mock.patch.object(store, 'commit', killed), \
+                mock.patch.object(sqlite_mod.logger, 'error') as error:
+            store.log_db_do_archive(now)
+        self.assertTrue(error.called)
+        archive, = [path for _, path in store.list_archives()]
+        self.assertEqual([(2,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual(2, self.count(archive))
+        # The next time, only what is missing is added
+        store.manage_brok(log_brok('[%d] HOST ALERT: h;UP;HARD;1;late' % days_ago(now, 1)))
+        store.log_db_do_archive(now)
+        self.assertEqual([(0,)], store.execute('SELECT COUNT(*) FROM logs'))
+        self.assertEqual(3, self.count(archive))
+        store.close()
+
+    def test_lines_without_space(self):
+        """SQLite gives up the lines: it is an error, and the next ones are stored."""
+        store = make_store(self.tmpdir)
+        store.commit_and_rotate_log_db()
+        for text in ('lost', 'stored'):
+            store.manage_brok(log_brok('[%d] HOST ALERT: h;DOWN;HARD;1;%s' % (time.time(), text)))
+            store.next_log_db_commit = 0
+            with self.small_files(0 if text == 'lost' else 10 ** 9) as error:
+                store.commit_and_rotate_log_db()
+            self.assertEqual(text == 'lost', error.called)
+        self.assertEqual([('stored',)], store.execute('SELECT plugin_output FROM logs'))
         store.close()
 
     def test_reads_python2_database_with_latin1_text(self):

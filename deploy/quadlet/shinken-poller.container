@@ -11,7 +11,8 @@ Pull=never
 Exec=poller
 Network=shinken.network
 # Nom DNS attendu par la configuration réécrite par l'entrypoint
-NetworkAlias=poller
+# (PodmanArgs : la clé NetworkAlias= n'existe que depuis Podman 5.2)
+PodmanArgs=--network-alias=poller
 Environment=TZ=Europe/Paris
 Environment=SHINKEN_CONTAINER_DNS=1
 Environment=SHINKEN_STATUS_WEBUI=1
@@ -20,18 +21,44 @@ Volume=%h/shinken/etc:/etc/shinken:ro,z
 Volume=shinken-data.volume:/var/lib/shinken:z
 Volume=shinken-logs.volume:/var/log/shinken:z
 NoNewPrivileges=true
+# Lancés par root sur une machine avec AppArmor (vu sur Debian 13), le profil de Podman et
+# NoNewPrivileges interdisent ensemble les signaux dans le conteneur : ni arrêt propre, ni
+# rétention, ni rechargement. Sans root, Podman n'applique pas ce profil.
+PodmanArgs=--security-opt=apparmor=unconfined
 DropCapability=ALL
+# SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les fichiers
+# créés par un autre dans les volumes communs, comme le secret partagé.
+SecurityLabelLevel=s0
+# Image en lecture seule ; ces répertoires sont en mémoire
+ReadOnly=true
+Tmpfs=/tmp:mode=1777
+Tmpfs=/run/shinken:mode=1777
+# Limites larges contre un emballement. Chaque worker
+# lance jusqu'à 256 commandes à la fois, de deux processus ou plus.
+PidsLimit=8192
+PodmanArgs=--memory=4g
+# Temps d'arrêt propre (rétention), inférieur à TimeoutStopSec
+PodmanArgs=--stop-timeout=60
+# Sortie du conteneur dans le journal systemd, avec sa rotation
+LogDriver=journald
 Volume=%h/shinken/plugins-local:/usr/local/lib/shinken/plugins-local:ro,z
 # check_icmp (socket brute) et ping (sockets ICMP non privilégiées)
 AddCapability=NET_RAW
-Sysctl=net.ipv4.ping_group_range=0 2147483647
+# 10001 est le groupe des daemons dans l'image. Sans root, le noyau refuse une plage
+# plus large que les numéros prêtés au compte, et le poller ne démarre pas.
+# Guillemets obligatoires : sans eux, la valeur est coupée à l'espace
+Sysctl="net.ipv4.ping_group_range=10001 10001"
 # HEALTHCHECK de l'image (le daemon répond sur son port) ; l'unité n'est
 # considérée démarrée qu'une fois le conteneur sain.
 Notify=healthy
 
 [Service]
 Restart=always
+# Sans ce délai, systemd abandonne après cinq échecs rapides, même une fois la
+# cause corrigée
+RestartSec=5
 TimeoutStartSec=300
+TimeoutStopSec=90
 
 [Install]
 WantedBy=default.target

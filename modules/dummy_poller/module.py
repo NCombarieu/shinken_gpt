@@ -29,10 +29,7 @@
 import sys
 import signal
 import time
-try:
-    from Queue import Empty
-except ImportError:
-    from queue import Empty
+from queue import Empty
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
@@ -67,21 +64,19 @@ class Dummy_poller(BaseModule):
     # Get new checks if less than nb_checks_max
     # If no new checks got and no check in queue,
     # sleep for 1 sec
-    # REF: doc/shinken-action-queues.png (3)
     def get_new_checks(self):
         try:
             while(True):
-                logger.debug("[Dummy Poller] I %d wait for a message", self.id)
+                logger.debug("[Dummy Poller] I wait for a message")
                 msg = self.s.get(block=False)
                 if msg is not None:
                     self.checks.append(msg.get_data())
-                logger.debug("[Dummy Poller] I, %d, got a message!", self.id)
-        except Empty as exp:
+                logger.debug("[Dummy Poller] I got a message!")
+        except Empty:
             if len(self.checks) == 0:
                 time.sleep(1)
 
     # Launch checks that are in status
-    # REF: doc/shinken-action-queues.png (4)
     def launch_new_checks(self):
         # queue
         for chk in self.checks:
@@ -94,7 +89,6 @@ class Dummy_poller(BaseModule):
 
     # Check the status of checks
     # if done, return message finished :)
-    # REF: doc/shinken-action-queues.png (5)
     def manage_finished_checks(self):
         to_del = []
         for action in self.checks:
@@ -102,12 +96,11 @@ class Dummy_poller(BaseModule):
             try:
                 self.returns_queue.put(action)
             except IOError as exp:
-                logger.info("[Dummy Poller] %d exiting: %s", self.id, exp)
+                logger.info("[Dummy Poller] exiting: %s", exp)
                 sys.exit(2)
         for chk in to_del:
             self.checks.remove(chk)
 
-    # id = id of the worker
     # s = Global Queue Master->Slave
     # m = Queue Slave->Master
     # return_queue = queue managed by manager
@@ -120,29 +113,24 @@ class Dummy_poller(BaseModule):
         self.checks = []
         self.returns_queue = returns_queue
         self.s = s
-        self.t_each_loop = time.time()
         while True:
             begin = time.time()
-            msg = None
             cmsg = None
 
             # If we are dying (big problem!) we do not
             # take new jobs, we just finished the current one
             if not self.i_am_dying:
-                # REF: doc/shinken-action-queues.png (3)
                 self.get_new_checks()
-                # REF: doc/shinken-action-queues.png (4)
                 self.launch_new_checks()
-            # REF: doc/shinken-action-queues.png (5)
             self.manage_finished_checks()
 
             # Now get order from master
             try:
                 cmsg = c.get(block=False)
                 if cmsg.get_type() == 'Die':
-                    logger.info("[Dummy Poller] %d : Dad say we are dying...", self.id)
+                    logger.info("[Dummy Poller] Dad say we are dying...")
                     break
-            except Exception:
+            except Empty:
                 pass
 
             timeout -= time.time() - begin

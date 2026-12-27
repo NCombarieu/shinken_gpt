@@ -56,7 +56,6 @@ class TestContactDowntime(ShinkenTest):
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
 
-        #time.sleep(20)
         # We loop, the downtime wil be check and activate
         self.scheduler_loop(1, [[svc, 0, 'OK'], [host, 0, 'UP']])
 
@@ -137,7 +136,6 @@ class TestContactDowntime(ShinkenTest):
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
 
-        #time.sleep(20)
         # We loop, the downtime wil be check and activate
         self.scheduler_loop(1, [[svc, 0, 'OK'], [host, 0, 'UP']])
 

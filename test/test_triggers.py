@@ -26,6 +26,7 @@ from __future__ import print_function
 from __future__ import absolute_import
 from shinken_test import *
 from shinken.objects.trigger import Trigger
+from shinken.trigger_functions import allperfs
 
 
 class TestTriggers(ShinkenTest):
@@ -51,7 +52,6 @@ class TestTriggers(ShinkenTest):
     def test_function_perfs(self):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "AVG-HTTP")
         
-        srvs = []
         for i in range(1, 4):
             s = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "HTTP-" + str(i))
             s.output = 'Http ok'
@@ -66,6 +66,14 @@ class TestTriggers(ShinkenTest):
         self.assertEqual("avgtime=2ms", svc.perf_data)
     
     
+    # All the metrics of an object
+    def test_function_allperfs(self):
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "AVG-HTTP")
+        svc.perf_data = "time=2ms size=40KB"
+        self.assertEqual({'time': 2, 'size': 40},
+                         {name: metric.value for name, metric in allperfs(svc).items()})
+
+
     # Try to catch the perf_datas of self
     def test_function_custom(self):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "sample_custom_function")
@@ -190,6 +198,43 @@ self.perf_data = "Moncul c'est du poulet3"
         print("Service perf_data", svc.perf_data)
         self.assertEqual("Moncul c'est du poulet2", svc.output)
         self.assertEqual("Moncul c'est du poulet3", svc.perf_data)
+
+    # The nested scopes must see "self", our functions and the variables of the trigger
+    def test_nested_scopes(self):
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.perf_data = 'cpu=95% mem=20%'
+        for code in (
+                "limit = 50\n"
+                "def is_high(name):\n"
+                "    return perf(self, name) > limit\n"
+                "def get_high():\n"
+                "    return [n for n in ('cpu', 'mem') if is_high(n)]\n"
+                "self.output = ','.join(get_high())",
+                "limit = 50\n"
+                "self.output = ','.join([n for n in ('cpu', 'mem') if perf(self, n) > limit])",
+                "limit = 50\n"
+                "self.output = ','.join(n for n in ('cpu', 'mem') if perf(self, n) > limit)",
+                "limit = 50\n"
+                "is_high = lambda n: perf(self, n) > limit\n"
+                "self.output = ','.join(filter(is_high, ('cpu', 'mem')))",
+                # From the namespace of our module
+                "self.output = re.sub('=.*', '', self.perf_data)"):
+            svc.output = ''
+            t = Trigger({'trigger_name': 'none', 'code_src': code})
+            t.compile()
+            with self.assertNoLogs(logger, 'ERROR'):
+                t.eval(svc)
+            self.assertEqual('cpu', svc.output, code)
+
+    # A trigger must not change the namespace of the next ones
+    def test_variables_are_not_shared(self):
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        for code in ("re = set_value = my_variable = None",
+                     "self.output = '%s %s' % (re is None, 'my_variable' in globals())"):
+            t = Trigger({'trigger_name': 'none', 'code_src': code})
+            t.compile()
+            t.eval(svc)
+        self.assertEqual('False False', svc.output)
 
 
 if __name__ == '__main__':

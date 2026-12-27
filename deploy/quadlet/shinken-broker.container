@@ -11,7 +11,8 @@ Pull=never
 Exec=broker
 Network=shinken.network
 # Nom DNS attendu par la configuration réécrite par l'entrypoint
-NetworkAlias=broker
+# (PodmanArgs : la clé NetworkAlias= n'existe que depuis Podman 5.2)
+PodmanArgs=--network-alias=broker
 Environment=TZ=Europe/Paris
 Environment=SHINKEN_CONTAINER_DNS=1
 Environment=SHINKEN_STATUS_WEBUI=1
@@ -20,9 +21,30 @@ Volume=%h/shinken/etc:/etc/shinken:ro,z
 Volume=shinken-data.volume:/var/lib/shinken:z
 Volume=shinken-logs.volume:/var/log/shinken:z
 NoNewPrivileges=true
+# Lancés par root sur une machine avec AppArmor (vu sur Debian 13), le profil de Podman et
+# NoNewPrivileges interdisent ensemble les signaux dans le conteneur : ni arrêt propre, ni
+# rétention, ni rechargement. Sans root, Podman n'applique pas ce profil.
+PodmanArgs=--security-opt=apparmor=unconfined
 DropCapability=ALL
+# SELinux : même niveau pour les six conteneurs. Sinon, aucun ne lit les fichiers
+# créés par un autre dans les volumes communs, comme le secret partagé.
+SecurityLabelLevel=s0
+# Image en lecture seule ; ces répertoires sont en mémoire
+ReadOnly=true
+Tmpfs=/tmp:mode=1777
+Tmpfs=/run/shinken:mode=1777
+# Limites larges contre un emballement
+PidsLimit=1024
+PodmanArgs=--memory=4g
+# Temps d'arrêt propre (rétention), inférieur à TimeoutStopSec
+PodmanArgs=--stop-timeout=60
+# Sortie du conteneur dans le journal systemd, avec sa rotation
+LogDriver=journald
 PublishPort=127.0.0.1:8081:8080
 PublishPort=127.0.0.1:50000:50000
+# Le port de Livestatus est dans la plage des connexions sortantes : sans cette ligne,
+# l'une d'elles peut le prendre, et Livestatus ne démarre pas tant qu'elle dure
+Sysctl=net.ipv4.ip_local_reserved_ports=50000
 # Sain seulement si le daemon ET Livestatus répondent
 HealthCmd=shinken-healthcheck --daemon broker --livestatus --timeout 5
 HealthStartPeriod=90s
@@ -31,7 +53,11 @@ HealthStartPeriod=90s
 
 [Service]
 Restart=always
+# Sans ce délai, systemd abandonne après cinq échecs rapides, même une fois la
+# cause corrigée
+RestartSec=5
 TimeoutStartSec=300
+TimeoutStopSec=90
 
 [Install]
 WantedBy=default.target

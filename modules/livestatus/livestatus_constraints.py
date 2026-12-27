@@ -26,7 +26,6 @@
 class LiveStatusConstraints:
     """ Represent the constraints applied on a livestatus request """
 
-    def __init__(self, filter_func, without_filter, authuser):
+    def __init__(self, filter_func, without_filter):
         self.filter_func = filter_func
         self.without_filter = without_filter
-        self.authuser = authuser

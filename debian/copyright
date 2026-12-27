@@ -1,0 +1,27 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Shinken
+Source: https://github.com/NCombarieu/shinken_gpt
+
+Files: *
+Copyright: 2009-2026 the Shinken team, see the file THANKS
+License: AGPL-3+
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU Affero General Public License as published by the Free
+ Software Foundation, either version 3 of the License, or (at your option) any
+ later version.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT ANY
+ WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+ .
+ You should have received a copy of the GNU Affero General Public License along
+ with this program. If not, see <https://www.gnu.org/licenses/>.
+
+Files: usr/lib/shinken/venv/lib/*
+Copyright: the authors of each Python library
+License: other
+ The Python libraries of requirements.lock are copied from the wheels of
+ https://pypi.org without change. The licence of each one is in its *.dist-info
+ directory: Bottle (MIT), cheroot (BSD-3-Clause), jaraco.functools (MIT),
+ more-itertools (MIT), PycURL (LGPL-2.1+ or MIT) with the libraries of
+ pycurl.libs, regex (Apache-2.0 and CNRI-Python).

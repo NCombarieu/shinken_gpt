@@ -22,167 +22,68 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
+import threading
+from collections import OrderedDict
 
-from heapq import nsmallest
-from operator import itemgetter
-from .livestatus_query_metainfo import (
-    CACHE_IMPOSSIBLE, CACHE_GLOBAL_STATS, CACHE_GLOBAL_STATS_WITH_STATETYPE, CACHE_SERVICE_STATS
-)
-from .counter import Counter
-from shinken.log import logger
-
-
-class LFUCacheMiss(Exception):
-    pass
-
-
-class LFU(object):
-    """
-    This class implements a dictionary which has a limited number of elements.
-    Whenever the maximum number of elements is reached during a write operation
-    the element which was read least times is deleted.
-    It was inspired by
-    http://code.activestate.com/recipes/498245-lru-and-lfu-cache-decorators/
-    but LFU is much more simpler.
-    """
-
-    def __init__(self, maxsize=100):
-        self.storage = {}
-        self.maxsize = maxsize
-        self.hits = self.misses = 0
-        self.use_count = Counter()           # times each key has been accessed
-
-    def clear(self):
-        self.storage = {}
-        self.use_count = Counter()
-        self.hits = self.misses = 0
-
-    def get(self, key):
-        self.use_count[key] += 1
-        try:
-            result = self.storage[key]
-            logger.info("[Livestatus Broker Query Cache] cache HIT")
-            self.hits += 1
-        except KeyError:
-            result = []
-            self.misses += 1
-            raise LFUCacheMiss
-        return result
-
-    def put(self, key, data):
-        self.storage[key] = data
-        if len(self.storage) > self.maxsize:
-            for key, _ in nsmallest(self.maxsize // 10,
-                                    iter(self.use_count.items()),
-                                    key=itemgetter(1)):
-                del self.storage[key], self.use_count[key]
-        pass
-
-    def __str__(self):
-        text = 'LFU-------------------\n'
-        try:
-            text += 'hit rate %.2f%%\n' % (100 * self.hits / (self.hits + self.misses))
-        except ZeroDivisionError:
-            text += 'hit rate 0%\n'
-        for k in self.storage:
-            text += 'key %10s (%d used)\n' % (str(k), self.use_count[k])
-        return text
+from .livestatus_query_metainfo import CACHE_IMPOSSIBLE, CACHE_HISTORY, CACHE_STATES
 
 
 class LiveStatusQueryCache(object):
     """
-    A class describing a collection of livestatus query caches.
-    As we have several categories of queries, we also have several caches.
-    The validity of each of it can be influenced by different changes through
-    update broks.
+    The answers to the last requests, by category: see the metainfo module
+    for what they contain and what makes them wrong.
     """
 
+    # Number of answers, the oldest one leaves when there are too many
+    max_answers = 100
+    # A longer answer is not worth the memory
+    max_rows = 10000
+
     def __init__(self):
-        self.categories = []
-        # cache_GLOBAL_STATS
-        self.categories.append(LFU())
-        # cache_GLOBAL_STATS_WITH_STATEtype
-        self.categories.append(LFU())
-        self.categories.append(LFU())
-        self.categories.append(LFU())
-        self.categories.append(LFU())
-        self.categories.append(LFU())
-        self.categories.append(LFU())
         self.enabled = True
+        self.lock = threading.Lock()
+        self.answers = OrderedDict()  # (category, key of the query) -> answer
+        # How many times each category was invalidated
+        self.generations = {CACHE_STATES: 0, CACHE_HISTORY: 0}
 
     def disable(self):
         self.enabled = False
 
     def invalidate_category(self, category):
         """
-        Throw away all cached results of a certain class.
-        For example, if there is a state change, we must recalculate
-        the data for the tactical overview.
+        Throw away the answers of a category. For example, if there is a state
+        change, we must recalculate the data for the tactical overview. To
+        call after the change: an answer which is not finished may come from
+        the old data, and will not be stored.
         """
-        try:
-            logger.debug("[Livestatus Broker Query Cache] I wipe sub-cache: %s" % str(category))
-            self.categories[category].clear()
-        except Exception:
-            pass
+        with self.lock:
+            self.generations[category] += 1
+            for key in [key for key in self.answers if key[0] == category]:
+                del self.answers[key]
 
     def wipeout(self):
-        if not self.enabled:
-            return
-        for cat in range(len(self.categories)):
-            self.categories[cat].clear()
+        for category in self.generations:
+            self.invalidate_category(category)
 
     def get_cached_query(self, query):
         """
-        query is only the metainfo part of the original query
+        query is only the metainfo part of the original query. Returns whether
+        the answer can be stored, whether it is there, and the answer.
         """
-        if not self.enabled:
+        if not self.enabled or query.cache_category == CACHE_IMPOSSIBLE:
             return (False, False, [])
-        logger.debug("[Livestatus Broker Query Cache] I search the cache "
-                     "for categories %s with key %s and data %s",
-                     str(query.cache_category), str(query.key), str(query.data))
-        try:
-            return (
-                query.cache_category != CACHE_IMPOSSIBLE,
-                True,
-                self.categories[query.cache_category].get(query.key)
-            )
-        except LFUCacheMiss:
-            return (
-                query.cache_category != CACHE_IMPOSSIBLE,
-                False,
-                []
-            )
+        key = (query.cache_category, query.key)
+        with self.lock:
+            query.cache_generation = self.generations[query.cache_category]
+            if key not in self.answers:
+                return (True, False, [])
+            self.answers.move_to_end(key)
+            return (True, True, self.answers[key])
 
     def cache_query(self, query, result):
-        """Puts the result of a livestatus query (metainfo) into the cache."""
-
-        if not self.enabled:
-            return
-        logger.info("[Livestatus Broker Query Cache] I put in the cache for %s with key %s",
-                    str(query.cache_category), str(query.key))
-        self.categories[query.cache_category].put(query.key, result)
-
-    def impact_assessment(self, brok, obj):
-        """
-        Find out if there are changes to the object which will affect
-        the validity of cached data.
-        """
-        if not self.enabled:
-            return
-        try:
-            if brok.data['state_id'] != obj.state_id:
-                logger.info("[Livestatus Broker Query Cache] Detected statechange: %s", str(obj))
-                self.invalidate_category(CACHE_GLOBAL_STATS)
-                self.invalidate_category(CACHE_SERVICE_STATS)
-            if brok.data['state_type_id'] != obj.state_type_id:
-                logger.info("[Livestatus Broker Query Cache] Detected statetypechange: %s",
-                            str(obj))
-                self.invalidate_category(CACHE_GLOBAL_STATS_WITH_STATETYPE)
-                self.invalidate_category(CACHE_SERVICE_STATS)
-            logger.debug("[Livestatus Broker Query Cache] Obj State id: %d and State type id: %d, "
-                         "Data state id: %d abd state type id: %d",
-                         obj.state_id, obj.state_type_id,
-                         brok.data['state_id'], brok.data['state_type_id'])
-        except Exception:
-            # TODO : Hey don't do that !
-            pass
+        """Put the answer in the cache, if it still is the right one."""
+        with self.lock:
+            if query.cache_generation == self.generations[query.cache_category]:
+                self.answers[(query.cache_category, query.key)] = result
+                if len(self.answers) > self.max_answers:
+                    self.answers.popitem(last=False)

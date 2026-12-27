@@ -54,8 +54,6 @@ class Dummy_arbiter(BaseModule):
     # Called by Arbiter to say 'let's prepare yourself guy'
     def init(self):
         logger.info("[Dummy Arbiter] Initialization of the dummy arbiter module")
-        #self.return_queue = self.properties['from_queue']
-
 
     # Ok, main function that is called in the CONFIGURATION phase
     def get_objects(self):

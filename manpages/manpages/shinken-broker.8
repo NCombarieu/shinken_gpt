@@ -28,7 +28,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "shinken-broker" "8" "2026-10-31" "2.4.3" "Shinken commands"
+.TH "shinken-broker" "8" "2026-12-23" "2.4.3" "Shinken commands"
 .SH Name
 shinken-broker \- Shinken broker daemon
 .SH SYNOPSIS
@@ -43,13 +43,17 @@ Shinken broker daemon.
 .sp
 The \fBshinken\-broker\fP\(aqs role is to export and manage data from schedulers (such as status). The management itself is done by modules.
 .sp
-The following management modules are included:
-export into an NDO (Nagios Data Out) database (MySQL or Oracle backend)
-export to MERLIN (Module for Effortless Redundancy and Loadbalancing In Nagios) database (MySQL backend)
-service\-perfdata export
-export to CouchDB
+The following modules are included:
+.INDENT 0.0
+.IP \(bu 2
+\fBlivestatus\fP: the Livestatus protocol, for Thruk and the other interfaces
+.IP \(bu 2
+\fBlogstore\-sqlite\fP and \fBlogstore\-null\fP: where the livestatus module keeps the logs, or not
+.IP \(bu 2
+\fBstatus\-webui\fP: a small page with the state of the hosts and of the services
+.UNINDENT
 .sp
-Multiple modules can be enabled simultaneously
+Several modules can be enabled at the same time.
 .SH OPTIONS
 .INDENT 0.0
 .INDENT 3.5
@@ -74,13 +78,13 @@ Show program\(aqs version number
 Enable debug logging to \fIDEBUGFILE\fP
 .TP
 .BI \-p \ PROFILE\fR,\fB \ \-\-profile\fB= PROFILE
-Dump a profile file. Need the python cProfile librairy
+Dump a profile file. Need the python cProfile library
 .TP
 .B  \-\-verbose
 Log at INFO level on the console
 .TP
 .B  \-\-debug
-Log at DEBUG level on the console
+Log at DEBUG level on the console and in the log files
 .TP
 .B  \-\-json\-logs
 Emit one JSON object per log line (for log aggregation)

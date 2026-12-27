@@ -48,6 +48,9 @@ class GoodScheduler(SchedulerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def have_conf(self, i):
         return True
 
@@ -71,6 +74,9 @@ class GoodPoller(PollerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def put_conf(self, conf):
         return True
 
@@ -88,6 +94,9 @@ class GoodReactionner(ReactionnerLink):
         print("Dummy OK for", self.get_name())
         self.set_alive()
 
+    def update_managed_list(self):
+        pass
+
     def put_conf(self, conf):
         return True
 
@@ -104,6 +113,9 @@ class GoodBroker(BrokerLink):
     def ping(self):
         print("Dummy OK for", self.get_name())
         self.set_alive()
+
+    def update_managed_list(self):
+        pass
 
     def put_conf(self, conf):
         return True
@@ -509,6 +521,33 @@ class TestDispatcherMultiBroker(ShinkenTest):
                 self.assertIn(cfg.assigned_to, [scheduler1, scheduler2])
 
 
+class TestRemovedScheduler(ShinkenTest):
+
+    def setUp(self):
+        self.setup_with_file('etc/shinken_dispatcher.cfg')
+
+    def test_satellites_forget_it(self):
+        """The satellites still have the configuration 7 of the previous arbiter."""
+        for sched in self.conf.schedulers:
+            sched.last_check = time.time()
+        asked = []
+        for kind in ('poller', 'reactionner', 'broker'):
+            link = getattr(self.conf, kind + 's').find_by_name(kind + '-all-1')
+            link.alive = link.reachable = True
+            link.managed_confs = {0: 1234, 7: 5678}
+            link.remove_from_conf = lambda cfg_id, kind=kind: asked.append((kind, cfg_id))
+            link.wait_new_conf = lambda kind=kind: asked.append((kind, 'wait'))
+            for realm in self.conf.realms:
+                realm.to_satellites_managed_by[kind] = {0: [link]}
+        self.dispatcher.check_bad_dispatch()
+        self.assertEqual([('broker', 7), ('poller', 7), ('reactionner', 7)], sorted(asked))
+
+        # The scheduler of this configuration is somewhere else, and the other is not there
+        asked.clear()
+        for realm in self.conf.realms:
+            realm.to_satellites_managed_by['poller'] = {0: []}
+        self.dispatcher.check_bad_dispatch()
+        self.assertEqual([('broker', 7), ('poller', 'wait'), ('reactionner', 7)], sorted(asked))
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
+# Copy of the dependencies of pyproject.toml, for "pip install -r requirements.txt"
 Bottle>=0.13.4,<0.14
-cheroot>=11.1.2,<12
+cheroot>=11.1.2,<11.2
 pycurl>=7.45.2
-Pyro5>=5.15

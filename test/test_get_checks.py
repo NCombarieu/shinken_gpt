@@ -48,7 +48,7 @@ class TestPollerTagGetchecks(ShinkenTest):
             do_actions=False,
             worker_name='test')
 
-        self.assertTrue(len(in_poller), 12)
+        self.assertEqual(len(in_poller), 12)
 
         for c in checks.values():
             self.assertEqual(c.status, "inpoller")
@@ -72,7 +72,7 @@ class TestPollerTagGetchecks(ShinkenTest):
             worker_name='test',
             max_actions=3)
 
-        self.assertTrue(len(in_poller), 3)
+        self.assertEqual(len(in_poller), 3)
 
         for c in checks.values():
             if c.priority == 10:

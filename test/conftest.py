@@ -1,10 +1,10 @@
 """Pytest compatibility helpers for the legacy Shinken test suite."""
 
+import logging
 import os
 import re
-import subprocess
+import signal
 import sys
-import types
 import unittest
 
 import pytest
@@ -29,24 +29,98 @@ def _assert_regexp_matches(self, text, expected_regexp, msg=None):
 
 unittest.TestCase.assertRegexpMatches = _assert_regexp_matches
 
-# Python 2 exposed sys.setcheckinterval(). Python 3 replaced it with
-# sys.setswitchinterval(); the old test only used a large value to reduce
-# thread switching noise. Preserve that intent without touching production
-# code or depending on a removed interpreter API.
-if not hasattr(sys, "setcheckinterval"):
-    def _setcheckinterval(_interval):
-        sys.setswitchinterval(0.05)
 
-    sys.setcheckinterval = _setcheckinterval
+# Its name looks like the one of a test file. Pytest would import it a second time
+# under another name, with a second fake clock on top of the first one.
+collect_ignore = ["shinken_test.py"]
 
-# Python 2's commands module was removed in Python 3. A small compatibility
-# module keeps the system-time legacy test importable while delegating to the
-# supported subprocess implementation.
-if "commands" not in sys.modules:
-    commands = types.ModuleType("commands")
-    commands.getstatusoutput = subprocess.getstatusoutput
-    commands.getoutput = subprocess.getoutput
-    sys.modules["commands"] = commands
+# What a machine may not have. A test skipped for another reason is a failure, so
+# that nobody forgets a test that was only disabled for some time.
+ACCEPTED_SKIPS = re.compile(
+    r"Skipped: (needs |no IPv6|localhost does not resolve to ::1|cannot bind ::1"
+    r"|(named pipes are )?POSIX only|this pycurl only has HTTPPOST"
+    r"|the quadlet generator is not installed|systemd is not installed)")
+
+
+def refuse_unexpected_skip(report):
+    if report.skipped and isinstance(report.longrepr, tuple):
+        path, line, reason = report.longrepr
+        if not ACCEPTED_SKIPS.match(reason):
+            report.outcome = "failed"
+            report.longrepr = "%s\n%s:%s: this reason is not in ACCEPTED_SKIPS of conftest.py" % (
+                reason, path, line)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report():
+    refuse_unexpected_skip((yield).get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport():
+    refuse_unexpected_skip((yield).get_result())
+
+
+def pytest_collection_modifyitems(items):
+    phantoms = [item.nodeid for item in items if item.name == "runTest"]
+    if phantoms:
+        raise pytest.UsageError(
+            "A runTest method counts as one more test in each file that imports its class, "
+            "remove it:\n" + "\n".join(phantoms))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item):
+    """Give each test the clock and the signals of a new process.
+
+    The clock of the ShinkenTest classes is a fake one, that each test moves:
+    without this, the result of a test depends on those that ran before it. The
+    daemons that the tests create catch the signals, Ctrl-C included.
+    """
+    shinken_test = sys.modules.get("shinken_test")
+    if shinken_test is not None:
+        shinken_test.time_hacker.my_offset = 0
+        if item.cls is not None and issubclass(item.cls, shinken_test.ShinkenTest):
+            shinken_test.time_hacker.set_my_time()
+        else:
+            shinken_test.time_hacker.set_real_time()
+    handlers = [(number, signal.getsignal(number)) for number in (signal.SIGINT, signal.SIGTERM)]
+    yield
+    for number, handler in handlers:
+        signal.signal(number, handler)
+
+
+@pytest.fixture(autouse=True, scope="class")
+def logger_state():
+    """Give back the logger as it was after each class, or function out of a class.
+
+    There is one logger for all the daemons that the tests create: they give it
+    their name, their level, their file and the object that takes the broks.
+    """
+    from shinken.log import logger
+    state = dict(vars(logger), handlers=logger.handlers[:])
+    handlers = [(handler, handler.level, handler.formatter) for handler in logger.handlers]
+    yield
+    vars(logger).update(state)
+    logger.pre_log_buffer.clear()
+    logging.Logger.setLevel(logger, logger.level)  # for the cache of isEnabledFor()
+    for handler, level, formatter in handlers:
+        handler.setLevel(level)
+        handler.setFormatter(formatter)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def shared_secret(tmp_path_factory):
+    """Give the daemons started by the tests, in any process, the same secret.
+
+    Without it they would refuse each other's requests, or use the real secret
+    of a Shinken installed on the machine.
+    """
+    path = tmp_path_factory.mktemp("secret") / "shared_secret"
+    path.write_text("secret-of-the-test-session\n")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("SHINKEN_SHARED_SECRET_FILE", str(path))
+        yield path
 
 
 @pytest.fixture(autouse=True)

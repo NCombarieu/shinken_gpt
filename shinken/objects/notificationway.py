@@ -80,6 +80,11 @@ class NotificationWay(Item):
         if not self.service_notifications_enabled:
             return False
 
+        # Nothing is wanted. Look at it first: such a notification way is allowed to have
+        # no period and no command
+        if 'n' in self.service_notification_options:
+            return False
+
         # Maybe the command we ask for are not for us, but for another notification ways
         # on the same contact. If so, bail out
         if cmd and cmd not in self.service_notification_commands:
@@ -90,8 +95,6 @@ class NotificationWay(Item):
             return False
 
         b = self.service_notification_period.is_time_valid(t)
-        if 'n' in self.service_notification_options:
-            return False
         t = {'WARNING': 'w', 'UNKNOWN': 'u', 'CRITICAL': 'c',
              'RECOVERY': 'r', 'FLAPPING': 'f', 'DOWNTIME': 's'}
         if type == 'PROBLEM':
@@ -100,14 +103,16 @@ class NotificationWay(Item):
         elif type == 'RECOVERY':
             if type in t:
                 return b and t[type] in self.service_notification_options
-        elif type == 'ACKNOWLEDGEMENT':
+        elif type in ('ACKNOWLEDGEMENT', 'CUSTOM'):
             return b
         elif type in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return b and 'f' in self.service_notification_options
         elif type in ('DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED'):
             # No notification when a downtime was cancelled. Is that true??
-            # According to the documentation we need to look at _host_ options
-            return b and 's' in self.host_notification_options
+            # The documentation of Nagios speaks of the _host_ options, its code reads the ones
+            # of the services: accept both, a contact that asks for it must get it
+            return b and ('s' in self.service_notification_options or
+                          's' in self.host_notification_options)
 
         return False
 
@@ -116,6 +121,11 @@ class NotificationWay(Item):
     # host_notification_period
     def want_host_notification(self, t, state, type, business_impact, cmd=None):
         if not self.host_notifications_enabled:
+            return False
+
+        # Nothing is wanted. Look at it first: such a notification way is allowed to have
+        # no period and no command
+        if 'n' in self.host_notification_options:
             return False
 
         # If the business_impact is not high enough, we bail out
@@ -128,8 +138,6 @@ class NotificationWay(Item):
             return False
 
         b = self.host_notification_period.is_time_valid(t)
-        if 'n' in self.host_notification_options:
-            return False
         t = {'DOWN': 'd', 'UNREACHABLE': 'u', 'RECOVERY': 'r',
              'FLAPPING': 'f', 'DOWNTIME': 's'}
         if type == 'PROBLEM':
@@ -138,7 +146,7 @@ class NotificationWay(Item):
         elif type == 'RECOVERY':
             if type in t:
                 return b and t[type] in self.host_notification_options
-        elif type == 'ACKNOWLEDGEMENT':
+        elif type in ('ACKNOWLEDGEMENT', 'CUSTOM'):
             return b
         elif type in ('FLAPPINGSTART', 'FLAPPINGSTOP', 'FLAPPINGDISABLED'):
             return b and 'f' in self.host_notification_options
@@ -152,7 +160,7 @@ class NotificationWay(Item):
     def get_notification_commands(self, type):
         # service_notification_commands for service
         notif_commands_prop = type + '_notification_commands'
-        notif_commands = getattr(self, notif_commands_prop)
+        notif_commands = getattr(self, notif_commands_prop, [])
         return notif_commands
 
 
@@ -170,62 +178,62 @@ class NotificationWay(Item):
 
 
         # A null notif way is a notif way that will do nothing (service = n, hot =n)
-        is_null_notifway = False
         if (hasattr(self, 'service_notification_options') and
                 self.service_notification_options == ['n']):
             if (hasattr(self, 'host_notification_options') and
                     self.host_notification_options == ['n']):
-                is_null_notifway = True
                 return True
 
         for prop, entry in cls.properties.items():
             if prop not in _special_properties:
                 if not hasattr(self, prop) and entry.required:
-                    logger.warning("[notificationway::%s] %s property not set",
-                                   self.get_name(), prop)
+                    logger.error("[notificationway::%s] %s property not set",
+                                 self.get_name(), prop)
                     state = False  # Bad boy...
 
         # Ok now we manage special cases...
         # Service part
         if not hasattr(self, 'service_notification_commands'):
-            logger.warning("[notificationway::%s] do not have any "
-                           "service_notification_commands defined", self.get_name())
+            logger.error("[notificationway::%s] do not have any "
+                         "service_notification_commands defined", self.get_name())
             state = False
         else:
             for cmd in self.service_notification_commands:
                 if cmd is None:
-                    logger.warning("[notificationway::%s] a "
-                                   "service_notification_command is missing", self.get_name())
+                    logger.error("[notificationway::%s] a "
+                                 "service_notification_command is missing", self.get_name())
                     state = False
-                if not cmd.is_valid():
-                    logger.warning("[notificationway::%s] a "
-                                   "service_notification_command is invalid", self.get_name())
+                elif not cmd.is_valid():
+                    logger.error("[notificationway::%s] the service_notification_command '%s' "
+                                 "is invalid, it is not a defined command",
+                                 self.get_name(), cmd.get_command_name())
                     state = False
 
         if getattr(self, 'service_notification_period', None) is None:
-            logger.warning("[notificationway::%s] the "
-                           "service_notification_period is invalid", self.get_name())
+            logger.error("[notificationway::%s] the "
+                         "service_notification_period is invalid", self.get_name())
             state = False
 
         # Now host part
         if not hasattr(self, 'host_notification_commands'):
-            logger.warning("[notificationway::%s] do not have any "
-                           "host_notification_commands defined", self.get_name())
+            logger.error("[notificationway::%s] do not have any "
+                         "host_notification_commands defined", self.get_name())
             state = False
         else:
             for cmd in self.host_notification_commands:
                 if cmd is None:
-                    logger.warning("[notificationway::%s] a "
-                                   "host_notification_command is missing", self.get_name())
+                    logger.error("[notificationway::%s] a "
+                                 "host_notification_command is missing", self.get_name())
                     state = False
-                if not cmd.is_valid():
-                    logger.warning("[notificationway::%s] a host_notification_command "
-                                   "is invalid (%s)", cmd.get_name(), str(cmd.__dict__))
+                elif not cmd.is_valid():
+                    logger.error("[notificationway::%s] the host_notification_command '%s' "
+                                 "is invalid, it is not a defined command",
+                                 self.get_name(), cmd.get_command_name())
                     state = False
 
         if getattr(self, 'host_notification_period', None) is None:
-            logger.warning("[notificationway::%s] the host_notification_period "
-                           "is invalid", self.get_name())
+            logger.error("[notificationway::%s] the host_notification_period "
+                         "is invalid", self.get_name())
             state = False
 
         return state
@@ -256,6 +264,5 @@ class NotificationWays(Items):
         if name is None:
             name = NotificationWay.id
         params['notificationway_name'] = name
-        # print "Asking a new inner notificationway from name %s with params %s" % (name, params)
         nw = NotificationWay(params)
         self.add_item(nw)

@@ -33,7 +33,6 @@ class TestNonStrippedList(ShinkenTest):
         self.setup_with_file('etc/shinken_non_stripped_list.cfg')
 
     def test_dummy(self):
-        now = time.time()
         #
         # Config is not correct because of a wrong relative path
         # in the main config file
