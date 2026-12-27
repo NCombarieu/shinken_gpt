@@ -22,8 +22,6 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 from shinken_test import *
 
 
@@ -34,7 +32,7 @@ class TestHostgroupAndContactGroupWithVoidMember(ShinkenTest):
         self.setup_with_file('etc/shinken_hostgroup_with_void_member.cfg')
 
     def test_me(self):
-        self.assertTrue(self.sched.conf.is_correct)
+        self.assertTrue(self.conf.conf_is_correct)
 
 
 if __name__ == '__main__':

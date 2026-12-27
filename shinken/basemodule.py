@@ -26,11 +26,8 @@
 that shinken modules will subclass
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import os
 import signal
-import time
 import traceback
 from re import compile
 from multiprocessing import Queue, Process
@@ -38,20 +35,7 @@ from multiprocessing import Queue, Process
 import shinken.http_daemon
 from shinken.log import logger
 from shinken.misc.common import setproctitle
-
-# TODO: use a class for defining the module "properties" instead of
-# plain dict??  Like:
-'''
-class ModuleProperties(object):
-    def __init__(self, type, phases, external=False)
-        self.type = type
-        self.phases = phases
-        self.external = external
-'''
-# and  have the new modules instanciate this like follow:
-'''
-properties = ModuleProperties('the_module_type', the_module_phases, is_mod_ext)
-'''
+from shinken.util import leave_parent_daemon
 
 # The `properties dict defines what the module can do and
 # if it's an external module or not.
@@ -67,7 +51,7 @@ properties = {
 }
 
 
-class ModulePhases(object):
+class ModulePhases:
     """TODO: Add some comment about this class for the doc"""
     # TODO: why not use simply integers instead of string
     # to represent the different phases??
@@ -112,6 +96,8 @@ class BaseModule(object):
         # the queue the module will put its result data
         self.from_q = None
         self.process = None
+        # pid of the daemon owning this module, set when its process is started
+        self._parent_pid = None
         self.illegal_char = compile(r'[^\w-]')
         self.init_try = 0
         # We want to know where we are load from? (broker, scheduler, etc)
@@ -131,7 +117,7 @@ class BaseModule(object):
 
 
     def create_queues(self, manager=None):
-        """The manager is None on android, but a true Manager() elsewhere
+        """The manager is None in the tests, but a true Manager() elsewhere
         Create the shared queues that will be used by shinken daemon
         process and this module process.
         But clear queues if they were already set before recreating new one.
@@ -155,14 +141,13 @@ class BaseModule(object):
             if not manager:
                 q.close()
                 q.join_thread()
-            # else:
-            #    q._callmethod('close')
-            #    q._callmethod('join_thread')
         self.to_q = self.from_q = None
 
 
     def start_module(self):
         try:
+            if self._parent_pid is not None:
+                leave_parent_daemon(self._parent_pid, shinken.http_daemon.daemon_inst)
             self._main()
         except Exception as e:
             logger.error('[%s] %s', self.name, traceback.format_exc())
@@ -176,6 +161,7 @@ class BaseModule(object):
             return
         self.stop_process()
         logger.info("Starting external process for instance %s", self.name)
+        self._parent_pid = os.getpid()
         p = Process(target=self.start_module, args=())
 
         # Under windows we should not call start() on an object that got
@@ -194,19 +180,15 @@ class BaseModule(object):
 
 
     def __kill(self):
-        """Sometime terminate() is not enough, we must "help"
-        external modules to die...
-        """
+        """Terminate an external module process and wait for it to be reaped."""
+        if self.process is None:
+            return
 
-        if os.name == 'nt':
-            self.process.terminate()
-        else:
-            # Ok, let him 1 second before really KILL IT
-            os.kill(self.process.pid, signal.SIGTERM)
-            time.sleep(1)
-            # You do not let me another choice guy...
-            if self.process.is_alive():
-                os.kill(self.process.pid, signal.SIGKILL)
+        self.process.terminate()
+        self.process.join(timeout=1)
+        if self.process.is_alive():
+            os.kill(self.process.pid, signal.SIGKILL)
+            self.process.join(timeout=1)
 
 
     def stop_process(self):
@@ -250,7 +232,7 @@ class BaseModule(object):
         manage = getattr(self, 'manage_' + brok.type + '_brok', None)
         if manage:
             # Be sure the brok is prepared before call it
-            #brok.prepare()
+            brok.prepare()
             return manage(brok)
 
 
@@ -288,9 +270,14 @@ class BaseModule(object):
         """module "main" method. Only used by external modules."""
         self.set_proctitle(self.name)
 
-        # TODO: fix this hack:
+        # The module is forked after the Cheroot server has started its
+        # thread pool. Stopping that copied server in the child can wait
+        # forever for threads which only exist in the parent process (same
+        # class of bug fixed for Worker in shinken/worker.py). The daemon
+        # keeps running the real server; the child just discards its inert
+        # copy of the Python object without touching the parent's server.
         if shinken.http_daemon.daemon_inst:
-            shinken.http_daemon.daemon_inst.shutdown()
+            shinken.http_daemon.daemon_inst = None
 
         self.set_signal_handler()
         logger.info("[%s[%d]]: Now running..", self.name, os.getpid())

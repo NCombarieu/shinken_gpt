@@ -22,8 +22,7 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import absolute_import
 from shinken_test import *
 import time
 
@@ -42,18 +41,18 @@ class TestPollerTagGetchecks(ShinkenTest):
 
         for c in checks.values():
             self.assertEqual(c.status, "scheduled")
-            self.assertEquals(c.worker, "none")
+            self.assertEqual(c.worker, "none")
 
         in_poller = self.sched.get_to_run_checks(
             do_checks=True,
             do_actions=False,
             worker_name='test')
 
-        self.assertTrue(len(in_poller), 12)
+        self.assertEqual(len(in_poller), 12)
 
         for c in checks.values():
             self.assertEqual(c.status, "inpoller")
-            self.assertEquals(c.worker, "test")
+            self.assertEqual(c.worker, "test")
 
     def test_get_most_urgent_checks(self):
         self.sched.schedule()
@@ -65,7 +64,7 @@ class TestPollerTagGetchecks(ShinkenTest):
 
         for c in checks.values():
             self.assertEqual(c.status, "scheduled")
-            self.assertEquals(c.worker, "none")
+            self.assertEqual(c.worker, "none")
 
         in_poller = self.sched.get_to_run_checks(
             do_checks=True,
@@ -73,15 +72,15 @@ class TestPollerTagGetchecks(ShinkenTest):
             worker_name='test',
             max_actions=3)
 
-        self.assertTrue(len(in_poller), 3)
+        self.assertEqual(len(in_poller), 3)
 
         for c in checks.values():
             if c.priority == 10:
                 self.assertEqual(c.status, "inpoller")
-                self.assertEquals(c.worker, "test")
+                self.assertEqual(c.worker, "test")
             else:
                 self.assertEqual(c.status, "scheduled")
-                self.assertEquals(c.worker, "none")
+                self.assertEqual(c.worker, "none")
 
 
 if __name__ == '__main__':

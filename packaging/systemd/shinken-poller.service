@@ -1,0 +1,41 @@
+[Unit]
+Description=Shinken poller (runs the checks)
+Documentation=man:shinken-poller(8)
+Wants=network-online.target
+After=network-online.target
+PartOf=shinken.target
+
+[Service]
+Type=exec
+User=shinken
+Group=shinken
+ExecStart=/usr/bin/shinken-poller -c /etc/shinken/daemons/pollerd.ini
+Restart=always
+RestartSec=5
+# The daemon stops its own processes. What is left after that is killed.
+KillMode=mixed
+TimeoutStopSec=60
+# Shared by the daemons: a daemon that stops must not remove it
+RuntimeDirectory=shinken
+RuntimeDirectoryPreserve=yes
+StateDirectory=shinken
+StateDirectoryMode=0750
+LogsDirectory=shinken
+LogsDirectoryMode=0750
+
+# The plugins are programs of the administrator or of the distribution, that
+# must work as in a shell of the user shinken: sudo, ping and check_icmp gain
+# privileges, and the checks of this machine read its real mount points,
+# processes and temporary files. Each sandbox option of systemd breaks one of them:
+# NoNewPrivileges= and the options that imply it (SystemCallFilter=,
+# Restrict*=, PrivateDevices=...) the first ones, the mount options (Protect*=,
+# PrivateTmp=) the others. See packaging/README.md for what to add when no
+# plugin needs that.
+NoNewPrivileges=no
+# Up to 256 commands at the same time for each worker, each one with several processes
+TasksMax=8192
+# A plugin killed for lack of memory does not stop the daemon
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target shinken.target

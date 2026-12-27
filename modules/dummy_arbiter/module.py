@@ -26,8 +26,6 @@
 # This Class is an example of an Arbiter module
 # Here for the configuration phase AND running one
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import time
 
 from shinken.basemodule import BaseModule
@@ -48,7 +46,7 @@ def get_instance(plugin):
     return instance
 
 
-# Just print(some stuff)
+# Just print some stuff
 class Dummy_arbiter(BaseModule):
     def __init__(self, mod_conf):
         BaseModule.__init__(self, mod_conf)
@@ -56,8 +54,6 @@ class Dummy_arbiter(BaseModule):
     # Called by Arbiter to say 'let's prepare yourself guy'
     def init(self):
         logger.info("[Dummy Arbiter] Initialization of the dummy arbiter module")
-        #self.return_queue = self.properties['from_queue']
-
 
     # Ok, main function that is called in the CONFIGURATION phase
     def get_objects(self):

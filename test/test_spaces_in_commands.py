@@ -22,28 +22,26 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
 class TestConfig(ShinkenTest):
     def setUp(self):
         self.setup_with_file('etc/shinken_spaces_in_commands.cfg')
-
+    
+    
     def test_dummy(self):
         #
         # Config is not correct because of a wrong relative path
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_port_2")
-        ## for a in host.actions:
-        ##     a.t_to_go = 0
         svc.schedule()
         for a in svc.actions:
             a.t_to_go = 0
@@ -53,6 +51,7 @@ class TestConfig(ShinkenTest):
         cc = untaggued_checks[0]
         # There must still be a sequence of 10 blanks
         self.assertNotEqual(cc.command.find("Port 2          "), -1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -22,8 +22,8 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -38,7 +38,6 @@ class TestModuleOnModule(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         mod1 = self.sched.conf.modules.find_by_name("Simple-log")
         self.assertIsNot(mod1, None)
         print("Got module", mod1.get_name())

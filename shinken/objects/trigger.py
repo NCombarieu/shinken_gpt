@@ -1,11 +1,11 @@
-#!/usr/bin/python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
 #    Gabes Jean, naparuba@gmail.com
 #    Gerhard Lausser, Gerhard.Lausser@consol.de
 #    Gregory Starck, g.starck@gmail.com
-#    Hartmut Goebel, h.goebel@goebel-consult.de
+#    Hartmut Goebel, h.goebel-consult.de
 #
 # This file is part of Shinken.
 #
@@ -22,18 +22,15 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
-import six
 import os
 import re
-import sys
 import traceback
 
 from shinken.objects.item import Item, Items
 from shinken.property import BoolProp, StringProp
 from shinken.log import logger
 from shinken.trigger_functions import objs, trigger_functions, set_value
+from shinken.util import read_text_file
 
 
 class Trigger(Item):
@@ -58,25 +55,25 @@ class Trigger(Item):
             return 'UnnamedTrigger'
 
     def compile(self):
-        self.code_bin = compile(self.code_src, "<irc>", "exec")
+        # The name is what a traceback shows
+        self.code_bin = compile(self.code_src, "<trigger %s>" % self.trigger_name, "exec")
 
     # ctx is the object we are evaluating the code. In the code
     # it will be "self".
     def eval(myself, ctx):
-        self = ctx
+        # Only one namespace: with separate locals, the functions, lambdas and
+        # generator expressions of the trigger do not see "self" nor its variables.
+        # The names of this module (re, logger...) are given for the old triggers.
+        namespace = dict(globals())
+        namespace['self'] = ctx
+        namespace.update(trigger_functions)
 
-        # Ok we can declare for this trigger call our functions
-        for (n, f) in trigger_functions.items():
-            locals()[n] = f
-
-        code = myself.code_bin  # Comment? => compile(myself.code_bin, "<irc>", "exec")
         try:
-            six.exec_(code)
+            exec(myself.code_bin, namespace)
         except Exception as err:
-            set_value(self, "UNKNOWN: Trigger error: %s" % err, "", 3)
+            set_value(ctx, "UNKNOWN: Trigger error: %s" % err, "", 3)
             logger.error('%s Trigger %s failed: %s ; '
-                         '%s' % (self.host_name, myself.trigger_name, err, traceback.format_exc()))
-
+                         '%s' % (ctx.host_name, myself.trigger_name, err, traceback.format_exc()))
 
     def __getstate__(self):
         return {'trigger_name': self.trigger_name,
@@ -93,28 +90,40 @@ class Triggers(Items):
     name_property = "trigger_name"
     inner_class = Trigger
 
-    # We will dig into the path and load all .trig files
-    def load_file(self, path):
+    # We will dig into the path and load all .trig files. onerror: see os.walk()
+    def load_file(self, path, onerror=None):
         # Now walk for it
-        for root, dirs, files in os.walk(path):
-            for file in files:
+        for root, dirs, files in os.walk(path, onerror=onerror):
+            dirs.sort()
+            for file in sorted(files):
                 if re.search(r"\.trig$", file):
                     p = os.path.join(root, file)
                     try:
-                        fd = open(p, 'r')
-                        buf = fd.read()
-                        fd.close()
-                    except IOError as exp:
+                        buf = read_text_file(p)
+                    except OSError as exp:
                         logger.error("Cannot open trigger file '%s' for reading: %s", p, exp)
                         # ok, skip this one
                         continue
-                    self.create_trigger(buf, file[:-5])
+                    self.create_trigger(buf, file[:-5], "in %s" % p)
 
-    # Create a trigger from the string src, and with the good name
-    def create_trigger(self, src, name):
+    def create_trigger(self, src, name, source=None):
+        """Create a trigger from its code, and report the code that is not valid.
+
+        :param src:    the code
+        :param name:   the name of the trigger
+        :param source: where the code comes from, for the administrator. The name
+                       of the trigger by default
+        """
         # Ok, go compile the code
         t = Trigger({'trigger_name': name, 'code_src': src})
-        t.compile()
+        try:
+            t.compile()
+        except (SyntaxError, ValueError) as exp:  # ValueError: a null character
+            err = "the code of the trigger %s is not valid Python 3, line %s: %s" % \
+                  (source or name, getattr(exp, 'lineno', None) or '?', getattr(exp, 'msg', exp))
+            # The services of one definition have the same trigger
+            if err not in self.configuration_errors:
+                self.configuration_errors.append(err)
         # Ok, add it
         self[t.id] = t
         return t

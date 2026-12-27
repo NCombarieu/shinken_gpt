@@ -25,8 +25,8 @@
 # $HOSTEVENTID$, $HOSTPROBLEMID$ etc.
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 from shinken.objects.schedulingitem import SchedulingItem
 
@@ -44,7 +44,6 @@ class TestConfig(ShinkenTest):
         # retry_interval 2
         # critical notification
         # run loop -> another notification
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router

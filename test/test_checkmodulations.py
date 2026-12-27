@@ -22,8 +22,10 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
+import contextlib
+import io
 from shinken_test import *
 
 
@@ -38,7 +40,6 @@ class TestCheckModulations(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("host_modulated")
         self.assertIsNot(host, None)
         print(host.checkmodulations)
@@ -49,9 +50,25 @@ class TestCheckModulations(ShinkenTest):
         self.assertIn(mod, host.checkmodulations)
 
         c = None
-        for c in host.get_checks_in_progress():
+        for c in host.checks_in_progress:
             print(c.command)
             self.assertEqual('plugins/nothing VALUE', c.command)
+
+    # In the configuration received by a scheduler the commands are only names,
+    # that it links again (see pickle_conf in shinken_test).
+    def test_modulated_commands_in_a_scheduler(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.conf.late_linkify()
+        self.assertEqual('', out.getvalue())
+        host = self.sched.hosts.find_by_name('host_modulated')
+        svc = self.sched.services.find_srv_by_name_and_hostname(
+            'host_modulated', 'service_modulated')
+        for (item, value) in ((host, 'VALUE'), (svc, 'SERVICE_VALUE')):
+            # Forget the check scheduled by setUp
+            item.checks_in_progress = []
+            item.launch_check(time.time(), force=True)
+            self.assertEqual('plugins/nothing ' + value, item.checks_in_progress[-1].command)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 # Copyright (C) 2009-2014:
 #    Gabes Jean, naparuba@gmail.com
@@ -21,78 +21,21 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
+import sys
 
-import os
 from shinken.log import logger
 
-# Will be populated by the shinken CLI command
-CONFIG = None
 
-
-############# ********************        SERVE           ****************###########
-def serve(port):
-    port = int(port)
-    logger.info("Serving documentation at port %s", port)
-    import SimpleHTTPServer
-    import SocketServer
-    doc_dir   = CONFIG['paths']['doc']
-    html_dir  = os.path.join(doc_dir, 'build', 'html')
-    os.chdir(html_dir)
-    try:
-        Handler = SimpleHTTPServer.SimpleHTTPRequestHandler
-        httpd = SocketServer.TCPServer(("", port), Handler)
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    except Exception as exp:
-        logger.error(exp)
-
-def do_serve(port='8080'):
-    if port is None:
-        port = '8080'
-    logger.debug("WILL CALL serve with %s", port)
-    serve(port)
-
-
-
-
-################" *********************** COMPILE *************** ##################
-def _compile():
-    try:
-        from sphinx import main
-    except ImportError:
-        logger.error('Cannot import the sphinx lib, please install it')
-        return
-    doc_dir     = CONFIG['paths']['doc']
-    html_dir = os.path.join(doc_dir, 'build', 'html')
-    doctrees_dir = os.path.join(doc_dir, 'build', 'doctrees')
-    source_dir = os.path.join(doc_dir, 'source')
-
-    try:
-        s = 'sphinx-build -b html -d %s %s %s' % (doctrees_dir, source_dir, html_dir)
-        args = s.split(' ')
-        main(args)
-    except Exception as exp:
-        logger.error(exp)
-    return
-
-def do_compile():
-    logger.debug("CALL compile")
-    _compile()
+def do_doc(*_, port=None):
+    logger.error("The documentation is now a set of Markdown files, in the doc directory of the "
+                 "project: there is nothing to compile, nor to serve")
+    sys.exit(2)
 
 
 exports = {
-    do_serve : {
-        'keywords': ['doc-serve'],
-        'args': [
-            {'name' : '--port', 'default':'8080', 'description':'Port to expose the http doc. Default to 8080'},
-
-            ],
-        'description': 'Publish the online doc on this server'
-        },
-
-    do_compile  : {'keywords': ['doc-compile'], 'args': [],
-                  'description': 'Compile the doc before enabling it online'
-                  },
-    }
+    do_doc: {
+        'keywords': ['doc-serve', 'doc-compile'],
+        'args': [{'name': '--port', 'description': 'Ignored'}],
+        'description': 'Removed: the documentation is in Markdown files'
+    },
+}

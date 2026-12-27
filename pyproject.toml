@@ -1,0 +1,123 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Shinken"
+version = "2.4.3"
+description = "Monitoring framework compatible with Nagios configuration and plugins"
+readme = "README.rst"
+license = "AGPL-3.0-or-later"
+license-files = ["COPYING"]
+authors = [{name = "Gabes Jean", email = "gabes.jean@gmail.com"}]
+requires-python = ">=3.11"
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: System Administrators",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: System :: Monitoring",
+  "Topic :: System :: Networking :: Monitoring",
+]
+dependencies = [
+  "Bottle>=0.13.4,<0.14",
+  "cheroot>=11.1.2,<11.2",
+  "pycurl>=7.45.2",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.0",
+  "pytest-timeout>=2.1",
+  "trustme>=1.1",
+]
+dev = [
+  "shinken[test]",
+  "pytest-cov>=4.1",
+  "ruff>=0.6",
+  "build>=1.0",
+  "twine>=4.0",
+  "wheel>=0.42",
+]
+# Bounds the time that the regular expressions of the Livestatus queries can take
+livestatus = ["regex>=2023.12.25"]
+setproctitle = ["setproctitle>=1.3"]
+
+[project.urls]
+Homepage = "https://github.com/shinken-monitoring/shinken"
+Repository = "https://github.com/NCombarieu/shinken_gpt"
+Documentation = "https://github.com/NCombarieu/shinken_gpt/tree/modernize/podman-python3/doc"
+
+[tool.setuptools]
+# Only the "shinken" package goes into the wheel. Broker/scheduler/arbiter
+# modules (modules/) are not an importable package: the container image copies
+# them to SHINKEN_MODULES_DIR (/usr/local/lib/shinken/modules) and the daemons
+# load them from modules_dir. libexec/, cli/ and etc/ ship in the sdist only.
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["shinken", "shinken.*"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["test"]
+pythonpath = ["test"]
+addopts = "-ra --strict-config --strict-markers --import-mode=importlib"
+filterwarnings = [
+  "default::DeprecationWarning",
+  # The modules named shinken* and livestatus* do not use what Python will remove
+  "error::DeprecationWarning:(shinken|livestatus)",
+  # Its successor needs a pycurl more recent than the one of the distributions
+  "ignore:HTTPPOST is deprecated:DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = ["doc"]
+# The programs of bin/ have no .py suffix
+extend-include = ["bin/shinken*"]
+
+[tool.ruff.lint]
+# Only the rules that find real errors, and that the whole tree follows: the CI
+# runs "ruff check" without any option. Add a rule once the tree follows it.
+select = [
+  "E9", "F401", "F5", "F6", "F7", "F811", "F82", "F841", "PLE", "W605",
+  "B005", "B012", "B015", "B018", "B020", "B025", "B029", "B030", "B031", "B035",
+]
+
+[tool.mypy]
+# The CI runs "mypy" to find calls that no longer exist in Python 3, as
+# list.sort(function): codes call-arg, call-overload and name-defined. The codes
+# below report too many false errors in code that sets its attributes at run time.
+files = ["shinken", "modules"]
+python_version = "3.11"
+ignore_missing_imports = true
+no_site_packages = true
+strict_optional = false
+check_untyped_defs = true
+disable_error_code = [
+  "arg-type", "assignment", "attr-defined", "dict-item", "has-type", "index", "misc",
+  "no-redef", "operator", "override", "union-attr", "var-annotated",
+]
+# Without this line, "misc" also turns call-arg off
+enable_error_code = ["call-arg"]
+
+[[tool.mypy.overrides]]
+module = "shinken.bin_utils"
+# optparse is an object there, not a module: see shinken/cli_compat.py
+disable_error_code = ["name-defined"]
+
+[tool.coverage.run]
+branch = true
+source = ["shinken"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

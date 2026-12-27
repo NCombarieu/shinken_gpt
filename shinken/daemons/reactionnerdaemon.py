@@ -30,13 +30,11 @@
 #    Event handlers
 #
 # When running the Reactionner will :
-#   Respond to Pyro pings from Arbiter
+#   Respond to the pings from Arbiter
 #   Listen for new configurations from Arbiter
 #
 # The configuration consists of a list of Schedulers for which
 # the Reactionner will launch actions for.
-
-from __future__ import absolute_import, division, print_function, unicode_literals
 
 from shinken.satellite import Satellite
 from shinken.property import PathProp, IntegerProp

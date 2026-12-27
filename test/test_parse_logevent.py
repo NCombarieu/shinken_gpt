@@ -19,8 +19,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import absolute_import
 from shinken_test import *
 from shinken.misc.logevent import LogEvent
 
@@ -131,6 +130,11 @@ class TestParseLogEvent(ShinkenTest):
         }
         event = LogEvent(log)
         self.assertEqual(event.data, expected)
+
+    def test_iteration(self):
+        event = LogEvent('[1375301662] HOST FLAPPING ALERT: hostbw;STARTED; Host is flapping')
+        self.assertEqual(event.data, dict(event))
+        self.assertEqual({}, dict(LogEvent('[1375301662] INFO: nothing')))
 
 if __name__ == '__main__':
     unittest.main()

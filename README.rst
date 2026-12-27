@@ -1,117 +1,98 @@
-===================================
-Presentation of the Shinken project
-===================================
+=======
+Shinken
+=======
 
-Welcome to the Shinken project.
+Moteur de supervision compatible Nagios, porté en **Python 3**. Il s'installe
+par **conteneurs Podman**, ou par **paquets deb et rpm**.
 
-.. image:: https://api.travis-ci.org/naparuba/shinken.svg?branch=master
-  :target: https://travis-ci.org/naparuba/shinken
+Cette version reprend `Shinken <https://github.com/naparuba/shinken>`_ 2.4,
+dont le développement s'est arrêté en Python 2. Elle conserve le format de
+configuration (``define host { ... }``, modèles, macros, ``$USER1$``,
+business rules, realms), les plugins Nagios, les commandes externes et
+l'interface Livestatus utilisée par Thruk.
 
+Fonctionnalités
+===============
 
-Shinken is a modern, Nagios compatible monitoring framework, written in
-Python. Its main goal is to give users a flexible architecture for
-their monitoring system that is designed to scale to large environments.
+- Six daemons spécialisés (arbiter, scheduler, poller, reactionner, broker,
+  receiver), distribuables sur plusieurs machines.
+- Plugins standard (monitoring-plugins, NRPE, SNMP) et scripts maison
+  déposés dans ``plugins-local/``.
+- Notifications par e-mail via un relais SMTP.
+- Livestatus avec historique SQLite, pour Thruk et les outils compatibles.
+- Rétention de l'état (acquittements, downtimes) entre les redémarrages,
+  y compris la reprise d'un fichier de Shinken 2.4.
+- Tube ``nagios.cmd`` pour les commandes externes.
+- Reprise par des daemons de secours (arbiter, scheduler, et les autres).
+- Échanges entre daemons protégés par un secret partagé, TLS en option.
+- Image conteneur versionnée, quadlets systemd, paquets, tests de santé.
 
-Shinken is backwards-compatible with the Nagios configuration standard
-and plugins. It works on any operating system and architecture that
-supports Python, which includes Windows, GNU/Linux and FreeBSD.
+Démarrage rapide
+================
 
-Requirements
-============
+Prérequis : Linux, Podman 4.7 ou plus, ``podman-compose``, ``git``.
 
-See the `Documentation`__ 
+.. code-block:: bash
 
-__ https://shinken.readthedocs.org/en/latest/02_gettingstarted/installations/shinken-installation.html#requirements
+  git clone <url-du-depot> shinken
+  cd shinken
+  cp .env.example .env                       # fuseau horaire, version, ports
+  # adapter etc/contacts/admin.cfg et etc/resource.d/notifications.cfg
+  BUILDAH_FORMAT=docker podman-compose build
+  podman run --rm -v ./etc:/etc/shinken:ro,z -e SHINKEN_CONTAINER_DNS=1 \
+      localhost/shinken:2.4.3 check
+  podman-compose up -d
+  podman-compose exec broker shinken-healthcheck
 
-There are mandatory and conditional requirements for the installation
-methods which are described below.
+La page d'état est servie sur ``http://127.0.0.1:8081/`` et Livestatus sur
+``127.0.0.1:50000``. Le secret partagé des daemons est créé tout seul au premier
+démarrage. Détails : `installation <doc/exploitation/01-installation.md>`_.
 
+Sans conteneur : construisez et installez les paquets avec
+`packaging/README.md <packaging/README.md>`_.
 
-Installing Shinken
-==================
+Documentation
+=============
 
-See the `Documentation`__ 
+Toute la documentation est en français dans `doc/ <doc/README.md>`_ :
 
-__ https://shinken.readthedocs.org/en/latest/02_gettingstarted/installations/shinken-installation.html
+- `administrateur de la supervision <doc/admin/README.md>`_ : configuration,
+  plugins, recettes, du niveau simple au niveau expert ;
+- `exploitant système <doc/exploitation/README.md>`_ : installation,
+  sauvegarde, mise à jour, sécurité, dépannage ;
+- `migration depuis Shinken 2.4 <doc/migration-depuis-shinken-master.md>`_ ;
+- `développeur <doc/dev/README.md>`_ et `DEVELOPMENT.md <DEVELOPMENT.md>`_ ;
+- `état des lieux <doc/revue/06-etat-des-lieux.md>`_ : ce qui a été corrigé,
+  comment c'est prouvé, ce qui reste.
 
+Statut du projet
+================
 
+- **Aucune version n'est encore publiée.** Le code annonce ``2.4.3``, qui est
+  aussi le numéro d'une version de 2016 du projet d'origine. Les étiquettes git
+  ``2.4*`` désignent ce projet, en Python 2 : ne les installez pas. Désignez
+  l'état installé par son commit.
+- Python 3.11 à 3.14. Avant une mise à jour, lisez le début du
+  `Changelog <Changelog>`_.
+- Le remplacement d'une installation Shinken 2.4 se fait en une seule
+  bascule (les daemons des deux versions ne communiquent pas) ; plusieurs
+  modules tiers de Shinken 2.4 (``webui``, ``graphite``, ``mongodb``…) ne
+  sont pas disponibles. Voir le `guide de migration
+  <doc/migration-depuis-shinken-master.md>`_.
+- Livestatus n'a pas d'authentification, et sans TLS les échanges entre
+  daemons passent en clair : gardez-les sur un réseau privé (voir `sécurité
+  <doc/exploitation/09-securite.md>`_).
+- Essayé avec un vrai Thruk et entre deux machines virtuelles, pas encore sur un vrai
+  parc. Voir l'`état des lieux <doc/revue/06-etat-des-lieux.md>`_.
 
-Update
-------
+Contribuer
+==========
 
-Launch:
+Voir `CONTRIBUTING.rst <CONTRIBUTING.rst>`_. Les anomalies propres à cette
+version (Python 3, conteneurs) sont à signaler sur ce dépôt et non sur le
+projet d'origine.
 
-  python setup.py install --update
+Licence
+=======
 
-It will only update the shinken lib and scripts, but won't touch your current configuration
-
-
-Running
--------
-
-Shinken is installed with `init.d` scripts, enables them at boot time and starts them right after the install process ends. Based on your linux distro you only need to do:
-
-  chkconfig --add shinken
-  chkconfig shinken on
-
-or :
-
-  update-rc.d shinken defaults 20
-
-
-
-Where is the configuration?
-===========================
-
-The configuration is on the directory, `/etc/shinken`.
-
-
-Where are the logs?
-===================
-
-Logs are in /var/log/shinken
-(what did you expect?)
-
-
-I got a bug, how to launch the daemons in debug mode?
-=====================================================
-
-You only need to launch:
-
-  /etc/init.d/shinken -d start
-
-Debug logs will be based on the log directory (/var/log/shinken)
-
-
-I switched from Nagios, do I need to change my existing Nagios configuration?
-=============================================================================
-
-No, there is no need to change the existing configuration - unless
-you want to add some new hosts and services. Once you are comfortable
-with Shinken you can start to use its unique and powerful features.
-
-
-Learn more about how to use and configure Shinken
-=================================================
-
-Jump to the Shinken documentation__.
-
-__ https://shinken.readthedocs.org/en/latest/
-
-
-If you find a bug
-================================
-
-Bugs are tracked in the `issue list on GitHub`__ . Always search for existing issues before filing a new one (use the search field at the top of the page).
-When filing a new bug, please remember to include:
-
-*	A helpful title - use descriptive keywords in the title and body so others can find your bug (avoiding duplicates).
-*	Steps to reproduce the problem, with actual vs. expected results
-*	Shinken version (or if you're pulling directly from the Git repo, your current commit SHA - use git rev-parse HEAD)
-*	OS version
-*	If the problem happens with specific code, link to test files (`gist.github.com`__  is a great place to upload code).
-*	Screenshots are very helpful if you're seeing an error message or a UI display problem. (Just drag an image into the issue description field to include it).
-
-__ https://github.com/naparuba/shinken/issues/
-__ https://gist.github.com/
-
+GNU Affero General Public License v3 ou ultérieure (voir ``COPYING``).

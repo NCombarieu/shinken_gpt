@@ -25,8 +25,6 @@
 
 # This Class is an example of a broker  module
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 from shinken.basemodule import BaseModule
 from shinken.log import logger
 
@@ -44,21 +42,18 @@ def get_instance(mod_conf):
     return instance
 
 
-# Just print(some stuff)
+# Just print some stuff
 class Dummy_broker(BaseModule):
 
-    def __init__(self, mod_conf, foo):
+    def __init__(self, mod_conf):
         BaseModule.__init__(self, mod_conf)
-
 
     # Called by Broker to say 'let's prepare yourself guy'
     def init(self):
         logger.info("[Dummy Broker] Initialization of the dummy broker module")
 
-
-
-    # An host check have just arrived, we UPDATE data info with this
-#    def manage_brok(self, b):
-#        #Do things
-#        pass
-
+    # A host check has just arrived. The base class calls manage_TYPE_brok for each brok
+    # of this type (host_check_result, service_check_result, log, ...)
+    def manage_host_check_result_brok(self, brok):
+        logger.info("[Dummy Broker] The host %s is %s",
+                    brok.data['host_name'], brok.data['state'])

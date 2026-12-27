@@ -22,10 +22,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
-from shinken.property import BoolProp, IntegerProp, StringProp, ListProp
+from shinken.property import IntegerProp, StringProp, ListProp
 
 
 class PollerLink(SatelliteLink):
@@ -41,7 +39,9 @@ class PollerLink(SatelliteLink):
     properties.update({
         'poller_name':  StringProp(fill_brok=['full_status'], to_send=True),
         'port':         IntegerProp(default=7771, fill_brok=['full_status']),
-        'min_workers':  IntegerProp(default=0, fill_brok=['full_status'], to_send=True),
+        'min_workers':  IntegerProp(
+            default=0, fill_brok=['full_status'], to_send=True, managed=False,
+            help='the daemon always starts max_workers processes'),
         'max_workers':  IntegerProp(default=30, fill_brok=['full_status'], to_send=True),
         'processes_by_worker': IntegerProp(default=256, fill_brok=['full_status'], to_send=True),
         'max_q_size':   IntegerProp(default=0, fill_brok=['full_status'], to_send=True),

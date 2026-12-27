@@ -26,21 +26,16 @@
 """ This class is a base class for nearly all configuration
  elements like service, hosts or contacts.
 """
-
-from __future__ import absolute_import, division, print_function, unicode_literals
-
-import six
 import time
 import itertools
-from shinken.util import safe_print
-
 from copy import copy
 
+from shinken.util import safe_print, basestring
 from shinken.commandcall import CommandCall
 from shinken.property import (StringProp, ListProp, BoolProp,
                               IntegerProp, ToGuessProp, PythonizeError)
 from shinken.brok import Brok
-from shinken.util import strip_and_uniq, is_complex_expr
+from shinken.util import strip_and_uniq, uniq, is_complex_expr
 from shinken.acknowledge import Acknowledge
 from shinken.comment import Comment
 from shinken.log import logger
@@ -58,7 +53,6 @@ class Item(object):
         'use':                      ListProp(default=None, split_on_coma=True),
         'name':                     StringProp(default=''),
         'definition_order':         IntegerProp(default=100),
-        # TODO: find why we can't uncomment this line below.
         'register':                 BoolProp(default=True),
     }
 
@@ -75,6 +69,9 @@ class Item(object):
     macros = {
     }
 
+    # The custom variables that an external command changed, for the retention. Never change this
+    # dict, give another one to the item: see set_custom()
+    modified_customs = {}
 
     def __init__(self, params={}):
         # We have our own id of My Class type :)
@@ -105,7 +102,7 @@ class Item(object):
                 elif key.startswith('_'):  # custom macro, not need to detect something here
                     _t = params[key]
                     # If it's a string, directly use this
-                    if isinstance(_t, six.string_types):
+                    if isinstance(_t, basestring):
                         val = _t
                     # aa list for a custom macro is not managed (conceptually invalid)
                     # so take the first defined
@@ -120,25 +117,31 @@ class Item(object):
                     self.configuration_warnings.append(warning)
                     val = ToGuessProp.pythonize(params[key])
             except (PythonizeError, ValueError) as expt:
-                err = "Error while pythonizing parameter '%s': %s" % (key, expt)
+                reason = str(expt)
+                if params[key] in ('null', ['null']):
+                    reason = ("null only cancels the inheritance of a name or of a list, write "
+                              "the value that you want")
+                err = "Error while pythonizing parameter '%s': %s" % (key, reason)
                 self.configuration_errors.append(err)
                 continue
 
             # checks for attribute value special syntax (+ or _)
-            # we can have '+param' or ['+template1' , 'template2']
-            if isinstance(val, six.string_types) and val.startswith('+'):
-                err = "A + value for a single string is not handled"
-                self.configuration_errors.append(err)
-            elif isinstance(val, list) and val and \
-               isinstance(val[0], six.string_types) and val[0].startswith('+'):
+            # we can have ['+template1' , 'template2']. In a single string, the +
+            # is a character like the others: +33123456789 is a phone number
+            if (isinstance(val, list) and
+                    len(val) >= 1 and
+                    isinstance(val[0], basestring) and
+                    len(val[0]) >= 1 and
+                    val[0][0] == '+'):
                 # Special case: a _MACRO can be a plus. so add to plus
                 # but upper the key for the macro name
-                val[0] = val[0].lstrip("+")
-                if key.startswith("_"):
+                val[0] = val[0][1:]
+                if key[0] == "_":
+
                     self.plus[key.upper()] = val  # we remove the +
                 else:
                     self.plus[key] = val   # we remove the +
-            elif key.startswith("_"):
+            elif key[0] == "_":
                 if isinstance(val, list):
                     err = "no support for _ syntax in multiple valued attributes"
                     self.configuration_errors.append(err)
@@ -190,6 +193,9 @@ class Item(object):
         for prop in cls.properties:
             if hasattr(self, prop):
                 val = getattr(self, prop)
+                # The copy has its own lists, changing them must not change us
+                if isinstance(val, list):
+                    val = list(val)
                 setattr(i, prop, val)
         # Also copy the customs tab
         i.customs = copy(self.customs)
@@ -211,7 +217,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
 
     def __str__(self):
-        return str(self.__dict__)
+        return str(self.__dict__) + '\n'
 
 
     def is_tpl(self):
@@ -231,6 +237,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
     # We load every useful parameter so no need to access global conf later
     # Must be called after a change in a global conf parameter
+    @classmethod
     def load_global_conf(cls, conf):
         """ Used to put global values in the sub Class like
         hosts or services """
@@ -251,9 +258,6 @@ Like temporary attributes such as "imported_from", etc.. """
                         else:
                             setattr(cls, change_name, value)
 
-    # Make this method a classmethod
-    load_global_conf = classmethod(load_global_conf)
-
 
     def get_templates(self):
         use = getattr(self, 'use', '')
@@ -263,7 +267,22 @@ Like temporary attributes such as "imported_from", etc.. """
             return [n.strip() for n in use.split(',') if n.strip()]
 
 
-    # We fillfull properties with template ones if need
+    def remove_inheritance_marks(self, prop):
+        """Remove the marks null and + from a property, once its inheritance is over.
+
+        null cancels the inheritance. A template keeps a + for the objects that use
+        it, but it can be turned into objects too: a service of a host template.
+        """
+        value = getattr(self, prop, None)
+        if value == 'null':
+            delattr(self, prop)
+        elif isinstance(value, list) and value:
+            marks = {'null', '+'} if value[0] == '+' else {'null'}
+            if not marks.isdisjoint(value):
+                # Keep the property, or a service would take the list of its host
+                setattr(self, prop, [elt for elt in value if elt not in marks])
+
+
     def get_property_by_inheritance(self, prop, deep_level):
         if prop == 'register':
             return None  # We do not inherit from register
@@ -293,13 +312,19 @@ Like temporary attributes such as "imported_from", etc.. """
         # the least defined template wins (if property is set).
         for i in self.templates:
             value = i.get_property_by_inheritance(prop, deep_level + 1)
+            # Take our own copy of a list: a change made on us later must not
+            # reach the template and the other objects that use it
+            if isinstance(value, list):
+                value = list(value)
 
-            if value:
+            # Not just "if value:", because 0 and False are values of the template
+            if value is not None and value != []:
                 # If our template give us a '+' value, we should continue to loop
                 still_loop = False
                 if isinstance(value, list) and value[0] == '+':
                     # Templates should keep their + inherited from their parents
                     if not self.is_tpl():
+                        value = list(value)
                         value = [x for x in value if x != '+']
                     still_loop = True
 
@@ -317,6 +342,7 @@ Like temporary attributes such as "imported_from", etc.. """
                         new_val.extend(value)
                         value = new_val
 
+
                 # Ok, we can set it
                 setattr(self, prop, value)
 
@@ -333,7 +359,6 @@ Like temporary attributes such as "imported_from", etc.. """
                             value.insert(0, '+')
                         setattr(self, prop, value)
                     return value
-
 
         # Maybe templates only give us + values, so we didn't quit, but we already got a
         # self.prop value after all
@@ -372,7 +397,7 @@ Like temporary attributes such as "imported_from", etc.. """
         # the least defined template wins (if property is set).
         for i in self.templates:
             tpl_cv = i.get_customs_properties_by_inheritance(deep_level + 1)
-            if tpl_cv is not {}:
+            if tpl_cv:
                 for prop in tpl_cv:
                     if prop not in self.customs:
                         value = tpl_cv[prop]
@@ -380,30 +405,33 @@ Like temporary attributes such as "imported_from", etc.. """
                         value = self.customs[prop]
                     if self.has_plus(prop):
                         value.insert(0, self.get_plus_and_delete(prop))
-                        # value = self.get_plus_and_delete(prop) + ',' + value
                     self.customs[prop] = value
         for prop in self.customs:
             value = self.customs[prop]
             if self.has_plus(prop):
                 value.insert(0, self.get_plus_and_delete(prop))
                 self.customs[prop] = value
-        # We can get custom properties in plus, we need to get all
-        # entires and put
-        # them into customs
-        cust_in_plus = self.get_all_plus_and_delete()
-        for prop in cust_in_plus:
-            self.customs[prop] = cust_in_plus[prop]
+        # Without a _, it is a directive that no inheritance read, because this class does not
+        # know it: not a custom variable, but an attribute as if it had no +
+        for (prop, value) in self.get_all_plus_and_delete().items():
+            if prop.startswith('_'):
+                self.customs[prop] = value
+            elif not hasattr(self, prop):
+                setattr(self, prop, value)
         return self.customs
 
 
     def has_plus(self, prop):
-        return prop in self.plus
+        try:
+            self.plus[prop]
+        except KeyError:
+            return False
+        return True
 
 
     def get_all_plus_and_delete(self):
         res = {}
-        props = self.plus.keys()  # we delete entries, so no for ... in ...
-        for prop in props:
+        for prop in list(self.plus):  # a copy: we delete entries
             res[prop] = self.get_plus_and_delete(prop)
         return res
 
@@ -428,7 +456,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
         for prop, entry in properties.items():
             if not hasattr(self, prop) and entry.required:
-                logger.warning("[item::%s] %s property is missing", self.get_name(), prop)
+                logger.error("[item::%s] %s property is missing", self.get_name(), prop)
                 state = False
 
         return state
@@ -448,22 +476,10 @@ Like temporary attributes such as "imported_from", etc.. """
                 value = getattr(self, old_name)
                 setattr(self, new_name, value)
                 delattr(self, old_name)
-
-
-    # The arbiter is asking us our raw value before all explode or linking
-    def get_raw_import_values(self):
-        r = {}
-        properties = self.__class__.properties.keys()
-        # Register is not by default in the properties
-        if 'register' not in properties:
-            properties.append('register')
-
-        for prop in properties:
-            if hasattr(self, prop):
-                v = getattr(self, prop)
-                # print(prop, ":", v)
-                r[prop] = v
-        return r
+            # The constructor puts a value with a + aside. The main configuration has none
+            elif (old_name in getattr(self, 'plus', ()) and new_name not in self.plus and
+                    not hasattr(self, new_name)):
+                self.plus[new_name] = self.get_plus_and_delete(old_name)
 
 
     def add_downtime(self, downtime):
@@ -497,7 +513,7 @@ Like temporary attributes such as "imported_from", etc.. """
     def acknowledge_problem(self, sticky, notify, persistent, author, comment, end_time=0):
         if self.state != self.ok_up:
             if notify:
-                self.create_notifications('ACKNOWLEDGEMENT')
+                self.create_notifications('ACKNOWLEDGEMENT', author=author, comment=comment)
             self.problem_has_been_acknowledged = True
             if sticky == 2:
                 sticky = True
@@ -505,6 +521,7 @@ Like temporary attributes such as "imported_from", etc.. """
                 sticky = False
             a = Acknowledge(self, sticky, notify, persistent, author, comment, end_time=end_time)
             self.acknowledgement = a
+            self.acknowledgement_type = 2 if sticky else 1  # for Livestatus
             if self.my_type == 'host':
                 comment_type = 1
             else:
@@ -536,7 +553,8 @@ Like temporary attributes such as "imported_from", etc.. """
             self.acknowledgement = None
             # del self.acknowledgement
             # find comments of non-persistent ack-comments and delete them too
-            for c in self.comments:
+            # NB: del_comment() changes self.comments
+            for c in list(self.comments):
                 if c.entry_type == 4 and not c.persistent:
                     self.del_comment(c.id)
             self.broks.append(self.get_update_status_brok())
@@ -558,14 +576,19 @@ Like temporary attributes such as "imported_from", etc.. """
         for prop, entry in cls.properties.items():
             # Is this property need preparation for sending?
             if entry.conf_send_preparation is not None:
-                val = entry.conf_send_preparation(getattr(self, prop))
-                setattr(self, prop, val)
-        running_properties = getattr(cls, 'running_properties', {})
-        for prop, entry in running_properties.items():
-            # Is this property need preparation for sending?
-            if entry.conf_send_preparation is not None:
-                val = entry.conf_send_preparation(getattr(self, prop))
-                setattr(self, prop, val)
+                f = entry.conf_send_preparation
+                if f is not None:
+                    val = f(getattr(self, prop))
+                    setattr(self, prop, val)
+
+        if hasattr(cls, 'running_properties'):
+            for prop, entry in cls.running_properties.items():
+                # Is this property need preparation for sending?
+                if entry.conf_send_preparation is not None:
+                    f = entry.conf_send_preparation
+                    if f is not None:
+                        val = f(getattr(self, prop))
+                        setattr(self, prop, val)
 
 
     # Get the property for an object, with good value
@@ -582,6 +605,12 @@ Like temporary attributes such as "imported_from", etc.. """
             value = pre_op(self, value)
 
         return value
+
+
+    def set_custom(self, name, value):
+        """Change a custom variable, for an external command."""
+        self.customs[name] = value
+        self.modified_customs = dict(self.modified_customs, **{name: value})
 
 
     # Fill data with info of item by looking at brok_type
@@ -645,17 +674,30 @@ Like temporary attributes such as "imported_from", etc.. """
 
     # Link one command property to a class (for globals like oc*p_command)
     def linkify_one_command_with_commands(self, commands, prop):
-        if not hasattr(self, prop):
-            return
-        command = getattr(self, prop).strip()
-        if command:
-            parms = {}
-            for parm in ('poller_tag', 'reactionner_tag', 'priority'):
-                if hasattr(self, parm):
-                    parms[parm] = getattr(self, parm)
-            cmdCall = CommandCall(commands, command, **parms)
-            setattr(self, prop, cmdCall)
-        else:
+        if hasattr(self, prop):
+            command = getattr(self, prop).strip()
+            if command != '':
+                parms = {}
+                for parm in ('poller_tag', 'reactionner_tag', 'priority'):
+                    if hasattr(self, parm):
+                        parms[parm] = getattr(self, parm)
+                cmdCall = CommandCall(commands, command, **parms)
+                setattr(self, prop, cmdCall)
+            else:
+                setattr(self, prop, None)
+
+
+    def ignore_unknown_command(self, prop):
+        """Forget the command of a directive when no command has this name.
+
+        The scheduler would die the first time that it uses it. It is only a
+        warning, as such a configuration has always been accepted.
+        """
+        command = getattr(self, prop, None)
+        if command and not command.is_valid():
+            self.configuration_warnings.append(
+                "the %s '%s' is ignored, it is not a defined command"
+                % (prop, command.get_command_name()))
             setattr(self, prop, None)
 
 
@@ -665,10 +707,11 @@ Like temporary attributes such as "imported_from", etc.. """
         if src:
             # Change on the fly the characters
             src = src.replace(r'\n', '\n').replace(r'\t', '\t')
-            t = triggers.create_trigger(
-                src,
-                'inner-trigger-%s%s' % (self.__class__.my_type,  self.id)
-            )
+            t = triggers.create_trigger(src,
+                                        'inner-trigger-' + self.__class__.my_type + str(self.id),
+                                        "of the %s '%s' in %s" % (
+                                            self.__class__.my_type, self.get_name(),
+                                            getattr(self, 'imported_from', 'unknown')))
             if t:
                 # Maybe the trigger factory give me a already existing trigger,
                 # so my name can be dropped
@@ -679,7 +722,6 @@ Like temporary attributes such as "imported_from", etc.. """
     def linkify_with_triggers(self, triggers):
         # Get our trigger string and trigger names in the same list
         self.triggers.extend([self.trigger_name])
-        # print("I am linking my triggers", self.get_full_name(), self.triggers)
         new_triggers = []
         for tname in self.triggers:
             if tname == '':
@@ -689,10 +731,10 @@ Like temporary attributes such as "imported_from", etc.. """
                 setattr(t, 'trigger_broker_raise_enabled', self.trigger_broker_raise_enabled)
                 new_triggers.append(t)
             else:
-                self.configuration_errors.append(
-                    'the %s %s does have a unknown trigger_name %s' %
-                    (self.__class__.my_type, self.get_full_name(), tname)
-                )
+                self.configuration_errors.append('the %s %s does have a unknown trigger_name '
+                                                 '"%s"' % (self.__class__.my_type,
+                                                           self.get_full_name(),
+                                                           tname))
         self.triggers = new_triggers
 
 
@@ -721,7 +763,7 @@ Like temporary attributes such as "imported_from", etc.. """
 
 
 class Items(object):
-    def __init__(self, items, index_items=True, conflict_policy="loose"):
+    def __init__(self, items, index_items=True, conflict_policy='loose'):
         self.conflict_policy = conflict_policy
         self.items = {}
         self.name_to_item = {}
@@ -729,6 +771,8 @@ class Items(object):
         self.name_to_template = {}
         self.configuration_warnings = []
         self.configuration_errors = []
+        # The wrong values of the templates not reported yet, by template id
+        self.templates_errors = {}
         self.add_items(items, index_items)
 
 
@@ -761,7 +805,8 @@ class Items(object):
         Cheks if an object holding the same name already exists in the index.
 
         If so, it compares their definition order: the lowest definition order
-        is kept. If definiton order equal, an error is risen.Item
+        is kept. If definiton order equal, the last one is kept with a warning.
+        When the conflict policy is strict, this is an error.
 
         The method returns the item that should be added after it has decided
         which one should be kept.
@@ -795,22 +840,17 @@ class Items(object):
         else:
             # Don't know which one to keep, lastly defined has precedence
             objcls = getattr(self.inner_class, "my_type", "[unknown]")
-            if objcls == "service":
-                objname = "%s/%s" % (item.host_name, item.service_description)
+            if isinstance(name, tuple):  # host and description of a service
+                name = '/'.join(name)
+            mesg = "duplicate %s name %s%s" % (objcls, name, self.get_source(item))
+            if self.conflict_policy == 'strict':
+                self.configuration_errors.append(
+                    mesg + ". You have to manually set the definition_order parameter "
+                    "to avoid this error.")
             else:
-                objname = item.get_name()
-            if self.conflict_policy == "strict":
-                mesg = "duplicate %s name %s%s. "\
-                        "You have to manually set the definition_order " \
-                        "parameter to avoid this error." % \
-                       (objcls, objname, self.get_source(item))
-                item.configuration_errors.append(mesg)
-            else:
-                mesg = "duplicate %s name %s%s, using lastly defined. "\
-                        "You may manually set the definition_order " \
-                        "parameter to avoid this message." % \
-                       (objcls, objname, self.get_source(item))
-                item.configuration_warnings.append(mesg)
+                item.configuration_warnings.append(
+                    mesg + ", using lastly defined. You may manually set the "
+                    "definition_order parameter to avoid this message.")
         if item.is_tpl():
             self.remove_template(existing)
         else:
@@ -837,9 +877,9 @@ class Items(object):
         objcls = self.inner_class.my_type
         name = getattr(tpl, 'name', '')
         if not name:
-            mesg = "a %s template has been defined without name%s%s" % \
-                   (objcls, tpl.imported_from, self.get_source(tpl))
-            tpl.configuration_errors.append(mesg)
+            # Not an error: this is how an object is disabled
+            mesg = "a %s template has been defined without name%s" % (objcls, self.get_source(tpl))
+            tpl.configuration_warnings.append(mesg)
         elif name in self.name_to_template:
             tpl = self.manage_conflict(tpl, name)
         self.name_to_template[name] = tpl
@@ -895,7 +935,6 @@ class Items(object):
             self.items.pop(item.id)
         except KeyError:
             safe_print("ERROR: Internal Issue, this case should not happen %s " % item)
-            pass
 
 
     def index_item(self, item):
@@ -922,6 +961,8 @@ class Items(object):
         name = getattr(item, name_property, '')
         if not name:
             objcls = self.inner_class.my_type
+            if name_property == 'unique_key':  # only a service, and its host is known here
+                name_property = 'service_description'
             mesg = "a %s item has been defined without %s%s" % \
                    (objcls, name_property, self.get_source(item))
             item.configuration_errors.append(mesg)
@@ -943,7 +984,8 @@ class Items(object):
 
 
     def __iter__(self):
-        return iter(self.items.values())
+        for item in self.items.values():
+            yield item
 
 
     def __len__(self):
@@ -1009,11 +1051,6 @@ class Items(object):
             i.old_properties_names_to_new()
 
 
-    def pythonize(self):
-        for id in self.items:
-            self.items[id].pythonize()
-
-
     def find_tpl_by_name(self, name):
         return self.name_to_template.get(name, None)
 
@@ -1024,7 +1061,7 @@ class Items(object):
         for t in item.templates:
             all_tags.append(t.name)
             all_tags.extend(self.get_all_tags(t))
-        return list(set(all_tags))
+        return uniq(all_tags)
 
 
     def linkify_item_templates(self, item):
@@ -1044,9 +1081,10 @@ class Items(object):
             else:
                 if t is item:
                     self.configuration_errors.append(
-                        '%s %r use/inherits from itself ! Imported from: %s' %
-                        (type(item).__name__, item._get_name(), item.imported_from)
-                    )
+                        '%s %r use/inherits from itself ! Imported from: '
+                        '%s' % (type(item).__name__,
+                                item._get_name(),
+                                item.imported_from))
                 else:
                     tpls.append(t)
         item.templates = tpls
@@ -1059,33 +1097,80 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             self.linkify_item_templates(i)
+        # Before any walk through the templates: it would never end in a loop
+        self.cut_loops_in_templates()
         for i in self:
             i.tags = self.get_all_tags(i)
 
-        # Look if there are loop in our parents definition
-        if not self.no_loop_in_parents("self", "templates", templates=True):
-            err = '[items] There are loops in the %s templates definition.' % i.__class__.my_type
-            self.configuration_errors.append(err)
+        self.templates_errors = {tpl.id: list(tpl.configuration_errors)
+                                 for tpl in self.templates.values() if tpl.configuration_errors}
+        self.report_templates_errors(tpl for i in self for tpl in i.templates)
+
+
+    def report_templates_errors(self, used):
+        """Report the wrong values of the templates that are really used.
+
+        A wrong value is not kept in the template, so the objects get another
+        one and they have nothing to report themselves.
+
+        :param used: templates used by the objects. The templates they use
+                     are looked at too
+        """
+        if not self.templates_errors:
+            return
+        seen = set()
+        to_see = list(used)
+        while to_see:
+            tpl = to_see.pop()
+            if tpl.id in seen:
+                continue
+            seen.add(tpl.id)
+            to_see.extend(tpl.templates)
+            for err in self.templates_errors.pop(tpl.id, []):
+                self.configuration_errors.append(self.template_error(tpl, err))
+
+
+    def report_errors_of(self, item):
+        """Report the errors of an item that other ones will replace.
+
+        :param item: a definition with several hosts, for example. It is removed
+                     once a copy of it exists for each host
+        """
+        for (messages, into) in ((item.configuration_errors, self.configuration_errors),
+                                 (item.configuration_warnings, self.configuration_warnings)):
+            into.extend("In the %s%s: %s" % (item.my_type, self.get_source(item), message)
+                        for message in messages)
+
+
+    def template_error(self, tpl, err):
+        name = getattr(tpl, 'name', '') or tpl.get_name()
+        return "In the %s template '%s'%s: %s" % (self.inner_class.my_type, name,
+                                                  self.get_source(tpl), err)
+
+
+    def cut_loops_in_templates(self):
+        """Report the templates that use themselves, directly or not.
+
+        Their links are removed, so the rest of the configuration can be
+        checked too.
+        """
+        graph = Graph()
+        graph.add_nodes(self.templates.values())
+        for tpl in self.templates.values():
+            for parent in tpl.templates:
+                graph.add_edge(tpl, parent)
+        for tpl in graph.loop_check():
+            self.configuration_errors.append(
+                "There is a loop in the templates used by the %s template '%s'%s" %
+                (self.inner_class.my_type, tpl.name, self.get_source(tpl)))
+            tpl.templates = []
 
 
     def is_correct(self):
         # we are ok at the beginning. Hope we still ok at the end...
         r = True
-        # Some class do not have twins, because they do not have names
-        # like servicedependencies
-        twins = getattr(self, 'twins', None)
-        if twins is not None:
-            # Ok, look at no twins (it's bad!)
-            for id in twins:
-                i = self.items[id]
-                logger.warning("[items] %s.%s is duplicated from %s",
-                               i.__class__.my_type,
-                               i.get_name(),
-                               getattr(i, 'imported_from', "unknown source"))
-
-
         # Then look if we have some errors in the conf
-        # Juts print(warnings, but raise errors)
+        # Juts print warnings, but raise errors
         for err in self.configuration_warnings:
             logger.warning("[items] %s", err)
 
@@ -1095,13 +1180,6 @@ class Items(object):
 
         # Then look for individual ok
         for i in self:
-            # Alias and display_name hook hook
-            prop_name = getattr(self.__class__, 'name_property', None)
-            if prop_name and not hasattr(i, 'alias') and hasattr(i, prop_name):
-                setattr(i, 'alias', getattr(i, prop_name))
-            if prop_name and getattr(i, 'display_name', '') == '' and hasattr(i, prop_name):
-                setattr(i, 'display_name', getattr(i, prop_name))
-
             # Now other checks
             if not i.is_correct():
                 n = getattr(i, 'imported_from', "unknown source")
@@ -1115,6 +1193,12 @@ class Items(object):
         """ Remove useless templates (& properties) of our items
             otherwise we could get errors on config.is_correct()
         """
+        # Nobody uses these ones: only a warning
+        for (tpl_id, errors) in self.templates_errors.items():
+            for err in errors:
+                self.configuration_warnings.append(
+                    self.template_error(self.templates[tpl_id], err))
+        self.templates_errors = {}
         del self.templates
 
 
@@ -1135,7 +1219,7 @@ class Items(object):
         s = ''
         cls = self.__class__
         for id in self.items:
-            s += "%s:%s%s\n" % (cls, id, self.items[id])
+            s = s + str(cls) + ':' + str(id) + str(self.items[id]) + '\n'
         return s
 
 
@@ -1144,12 +1228,10 @@ class Items(object):
         for i in itertools.chain(self.items.values(),
                                  self.templates.values()):
             i.get_property_by_inheritance(prop, 0)
-            # If a "null" attribute was inherited, delete it
-            try:
-                if getattr(i, prop) == 'null':
-                    delattr(i, prop)
-            except AttributeError:
-                pass
+        # Not before the others had the time to inherit these marks
+        for i in itertools.chain(self.items.values(),
+                                 self.templates.values()):
+            i.remove_inheritance_marks(prop)
 
 
     def apply_inheritance(self):
@@ -1185,7 +1267,7 @@ class Items(object):
                                                                                     i.get_name())
                             i.configuration_errors.append(err)
                 # Get the list, but first make elements uniq
-                i.contacts = list(set(new_contacts))
+                i.contacts = uniq(new_contacts)
 
 
     # Make link between an object and its escalations
@@ -1263,10 +1345,8 @@ class Items(object):
                 cnames = contactgroups.get_members_by_name(cgname)
                 # We add contacts into our contacts
                 if cnames != []:
-                    if hasattr(item, 'contacts'):
-                        item.contacts.extend(cnames)
-                    else:
-                        item.contacts = cnames
+                    # but never in place: the list may belong to other objects too
+                    item.contacts = list(getattr(item, 'contacts', [])) + list(cnames)
 
 
     # Link a timeperiod property (prop)
@@ -1303,33 +1383,44 @@ class Items(object):
     # Link one command property
     def linkify_one_command_with_commands(self, commands, prop):
         for i in self:
-            if not hasattr(i, prop):
-                continue
-            command = getattr(i, prop).strip()
-            if command:
-                cmdCall = self.create_commandcall(i, commands, command)
-                # TODO: catch None?
-                setattr(i, prop, cmdCall)
-            else:
-                setattr(i, prop, None)
+            if hasattr(i, prop):
+                command = getattr(i, prop).strip()
+                if command != '':
+                    cmdCall = self.create_commandcall(i, commands, command)
+                    # TODO: catch None?
+                    setattr(i, prop, cmdCall)
+                else:
+                    setattr(i, prop, None)
+
+
+    def linkify_optional_commands(self, commands):
+        """Link the commands that a host or a service can live without."""
+        for prop in ('snapshot_command', 'maintenance_check_command'):
+            self.linkify_one_command_with_commands(commands, prop)
+            for i in self:
+                i.ignore_unknown_command(prop)
+        for i in self:
+            if getattr(i, 'maintenance_checks_enabled', False) and \
+                    getattr(i, 'maintenance_check_command', None) is None:
+                i.configuration_warnings.append(
+                    'maintenance_checks_enabled is ignored without a maintenance_check_command')
+                i.maintenance_checks_enabled = False
 
 
     # Link a command list (commands with , between) in real CommandCalls
     def linkify_command_list_with_commands(self, commands, prop):
         for i in self:
-            if not hasattr(i, prop):
-                continue
-            coms = strip_and_uniq(getattr(i, prop))
-            com_list = []
-            for com in coms:
-                if com:
-                    #print("com: %s" % com)
-                    cmdCall = self.create_commandcall(i, commands, com)
-                    # TODO: catch None?
-                    com_list.append(cmdCall)
-                else:  # TODO: catch?
-                    pass
-            setattr(i, prop, com_list)
+            if hasattr(i, prop):
+                coms = strip_and_uniq(getattr(i, prop))
+                com_list = []
+                for com in coms:
+                    if com != '':
+                        cmdCall = self.create_commandcall(i, commands, com)
+                        # TODO: catch None?
+                        com_list.append(cmdCall)
+                    else:  # TODO: catch?
+                        pass
+                setattr(i, prop, com_list)
 
 
     # Link with triggers. Can be with a "in source" trigger, or a file name
@@ -1395,22 +1486,29 @@ class Items(object):
             s.modules = new_modules
 
 
-    def evaluate_hostgroup_expression(self, expr, hosts, hostgroups, look_in='hostgroups'):
-        # print("\n"*10, "looking for expression", expr)
+    # Return the names of the hosts. The errors are for the item that has this
+    # expression. The ones of a template are for us, as nobody looks at it later.
+    def evaluate_hostgroup_expression(self, item, expr, hosts, hostgroups,
+                                      look_in='hostgroups'):
         # Maybe exp is a list, like numerous hostgroups entries in a service, link them
         if isinstance(expr, list):
             expr = '|'.join(expr)
-        # print("\n"*10, "looking for expression", expr)
         if look_in == 'hostgroups':
             f = ComplexExpressionFactory(look_in, hostgroups, hosts)
         else:  # templates
             f = ComplexExpressionFactory(look_in, hosts, hosts)
         expr_tree = f.eval_cor_pattern(expr)
+        if not expr_tree.is_valid():
+            if item.is_tpl():
+                self.configuration_errors.extend(
+                    "In the %s template '%s'%s: %s" % (
+                        item.my_type, item.get_name(), self.get_source(item), err)
+                    for err in expr_tree.configuration_errors)
+            else:
+                item.configuration_errors.extend(expr_tree.configuration_errors)
+            return []
 
-        set_res = expr_tree.resolve_elements()
-
-        # HOOK DBG
-        return list(set_res)
+        return sorted(expr_tree.resolve_elements())
 
 
     def get_hosts_from_hostgroups(self, hgname, hostgroups):
@@ -1422,7 +1520,7 @@ class Items(object):
         for name in hgname:
             hg = hostgroups.find_by_name(name)
             if hg is None:
-                raise ValueError("the hostgroup '%s' is unknown" % hgname)
+                raise ValueError("the hostgroup '%s' is unknown" % name)
             mbrs = [h.strip() for h in hg.get_hosts() if h.strip()]
             host_names.extend(mbrs)
         return host_names
@@ -1439,7 +1537,7 @@ class Items(object):
         # Expands hostgroups
         if is_complex_expr(hgnames):
             hnames_list.extend(self.evaluate_hostgroup_expression(
-                item.hostgroup_name, hosts, hostgroups))
+                item, item.hostgroup_name, hosts, hostgroups))
         elif hgnames:
             try:
                 hnames_list.extend(
@@ -1450,23 +1548,19 @@ class Items(object):
         # Expands host names
         hname = getattr(item, "host_name", '')
         hnames_list.extend([n.strip() for n in hname.split(',') if n.strip()])
-        hnames = set()
+        hnames = {}  # used as a set that keeps the order
 
         for h in hnames_list:
             # If the host start with a !, it's to be removed from
             # the hostgroup get list
             if h.startswith('!'):
-                hst_to_remove = h[1:].strip()
-                try:
-                    hnames.remove(hst_to_remove)
-                except KeyError:
-                    pass
+                hnames.pop(h[1:].strip(), None)
             elif h == '*':
-                [hnames.add(h.host_name) for h in hosts.items.values()
-                 if getattr(h, 'host_name', '')]
+                hnames.update((h.host_name, None) for h in hosts.items.values()
+                              if getattr(h, 'host_name', ''))
             # Else it's a host to add, but maybe it's ALL
             else:
-                hnames.add(h)
+                hnames[h] = None
 
         item.host_name = ','.join(hnames)
 
@@ -1479,7 +1573,7 @@ class Items(object):
 
     # Parent graph: use to find quickly relations between all item, and loop
     # return True if there is a loop
-    def no_loop_in_parents(self, attr1, attr2, templates=False):
+    def no_loop_in_parents(self, attr1, attr2):
         """ Find loop in dependencies.
         For now, used with the following attributes :
         :(self, parents):
@@ -1495,12 +1589,8 @@ class Items(object):
         # Create parent graph
         parents = Graph()
 
-        elts_lst = self
-        if templates:
-            elts_lst = self.templates.values()
-
         # Start with all items as nodes
-        for item in elts_lst:
+        for item in self:
             # Hack to get self here. Used when looping on host and host parent's
             if attr1 == "self":
                 obj = item          # obj is a host/service [list]
@@ -1514,7 +1604,7 @@ class Items(object):
                     parents.add_node(obj)
 
         # And now fill edges
-        for item in elts_lst:
+        for item in self:
             if attr1 == "self":
                 obj1 = item
             else:

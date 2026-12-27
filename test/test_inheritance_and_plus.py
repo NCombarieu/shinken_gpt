@@ -18,8 +18,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -34,7 +34,6 @@ class TestInheritanceAndPlus(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         linux = self.sched.hostgroups.find_by_name('linux')
         self.assertIsNot(linux, None)
         dmz = self.sched.hostgroups.find_by_name('DMZ')

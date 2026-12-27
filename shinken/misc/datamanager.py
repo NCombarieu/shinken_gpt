@@ -23,11 +23,18 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
+from functools import cmp_to_key
 
 from shinken.util import safe_print
 from shinken.misc.sorter import hst_srv_sort, last_state_change_earlier
 from shinken.misc.filter import only_related_to
+
+def _to_text(value):
+    """Return ``value`` as text: the UIs may still hand over UTF-8 bytes."""
+    if isinstance(value, bytes):
+        return value.decode('utf8', 'ignore')
+    return value
+
 
 class DataManager(object):
     def __init__(self):
@@ -39,9 +46,12 @@ class DataManager(object):
     # UI will launch us names in str, we got unicode
     # in our rg, so we must manage it here
     def get_host(self, hname):
+        hname = _to_text(hname)
         return self.rg.hosts.find_by_name(hname)
 
     def get_service(self, hname, sdesc):
+        hname = _to_text(hname)
+        sdesc = _to_text(sdesc)
         return self.rg.services.find_srv_by_name_and_hostname(hname, sdesc)
 
     def get_all_hosts_and_services(self):
@@ -51,9 +61,11 @@ class DataManager(object):
         return all
 
     def get_contact(self, name):
+        name = _to_text(name)
         return self.rg.contacts.find_by_name(name)
 
     def get_contactgroup(self, name):
+        name = _to_text(name)
         return self.rg.contactgroups.find_by_name(name)
 
     def get_contacts(self):
@@ -133,9 +145,7 @@ class DataManager(object):
     # Get the hosts tags sorted by names, and zero size in the end
     def get_host_tags_sorted(self):
         r = []
-        names = self.rg.tags.keys()
-        names.sort()
-        for n in names:
+        for n in sorted(self.rg.tags):
             r.append((n, self.rg.tags[n]))
         return r
 
@@ -150,9 +160,7 @@ class DataManager(object):
     # Get the services tags sorted by names, and zero size in the end
     def get_service_tags_sorted(self):
         r = []
-        names = self.rg.services_tags.keys()
-        names.sort()
-        for n in names:
+        for n in sorted(self.rg.services_tags):
             r.append((n, self.rg.services_tags[n]))
         return r
 
@@ -186,13 +194,13 @@ class DataManager(object):
                         if h.state not in ['UP', 'PENDING'] and not h.is_impact])
 
         if to_sort:
-            res.sort(hst_srv_sort)
+            res.sort(key=cmp_to_key(hst_srv_sort))
         return res
 
     # returns problems, but the most recent before
     def get_problems_time_sorted(self):
         pbs = self.get_all_problems(to_sort=False)
-        pbs.sort(last_state_change_earlier)
+        pbs.sort(key=cmp_to_key(last_state_change_earlier))
         return pbs
 
     # Return all non managed impacts
@@ -321,8 +329,6 @@ class DataManager(object):
     # Return a tree of {'elt': Host, 'fathers': [{}, {}]}
     def get_business_parents(self, obj, levels=3):
         res = {'node': obj, 'fathers': []}
-        # if levels == 0:
-        #     return res
 
         for i in obj.parent_dependencies:
             # We want to get the levels deep for all elements, but

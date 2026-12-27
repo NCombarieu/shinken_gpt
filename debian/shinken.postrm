@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    # Created by the installation or by the daemons, unknown to dpkg
+    rm -f /etc/shinken/shared_secret
+    rm -rf /run/shinken /var/lib/shinken /var/log/shinken
+fi
+
+#DEBHELPER#

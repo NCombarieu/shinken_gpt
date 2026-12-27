@@ -22,12 +22,9 @@
 # This file is used to test host- and service-downtimes.
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
-
-#time.time = original_time_time
-#time.sleep = original_time_sleep
 
 class TestDowntime(ShinkenTest):
 
@@ -54,13 +51,13 @@ class TestDowntime(ShinkenTest):
         print("downtime was scheduled. check its activity and the comment")
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(svc.downtimes[0].fixed)
         self.assertTrue(svc.downtimes[0].is_in_effect)
         self.assertFalse(svc.downtimes[0].can_be_deleted)
         self.assertEqual(1, len(self.sched.comments))
         self.assertEqual(1, len(svc.comments))
-        self.assertIn(svc.comments[0], self.sched.comments.values())
+        self.assertIn(svc.comments[0], list(self.sched.comments.values()))
         self.assertEqual(svc.comments[0].id, svc.downtimes[0].comment_id)
 
         self.scheduler_loop(1, [[svc, 0, 'OK']])
@@ -68,7 +65,7 @@ class TestDowntime(ShinkenTest):
         print("good check was launched, downtime must be active")
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(svc.in_scheduled_downtime)
         self.assertTrue(svc.downtimes[0].fixed)
         self.assertTrue(svc.downtimes[0].is_in_effect)
@@ -79,7 +76,7 @@ class TestDowntime(ShinkenTest):
         print("bad check was launched (SOFT;1), downtime must be active")
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(svc.in_scheduled_downtime)
         self.assertTrue(svc.downtimes[0].fixed)
         self.assertTrue(svc.downtimes[0].is_in_effect)
@@ -92,7 +89,7 @@ class TestDowntime(ShinkenTest):
         print(svc.downtimes[0])
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(svc.in_scheduled_downtime)
         self.assertTrue(svc.downtimes[0].fixed)
         self.assertTrue(svc.downtimes[0].is_in_effect)
@@ -138,13 +135,13 @@ class TestDowntime(ShinkenTest):
         #----------------------------------------------------------------
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertFalse(svc.downtimes[0].fixed)
         self.assertFalse(svc.downtimes[0].is_in_effect)
         self.assertFalse(svc.downtimes[0].can_be_deleted)
         self.assertEqual(1, len(self.sched.comments))
         self.assertEqual(1, len(svc.comments))
-        self.assertIn(svc.comments[0], self.sched.comments.values())
+        self.assertIn(svc.comments[0], list(self.sched.comments.values()))
         self.assertEqual(svc.comments[0].id, svc.downtimes[0].comment_id)
         #----------------------------------------------------------------
         # run the service and return an OK status
@@ -153,7 +150,7 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertFalse(svc.in_scheduled_downtime)
         self.assertFalse(svc.downtimes[0].fixed)
         self.assertFalse(svc.downtimes[0].is_in_effect)
@@ -166,7 +163,7 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [[svc, 2, 'BAD']])
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertFalse(svc.in_scheduled_downtime)
         self.assertFalse(svc.downtimes[0].fixed)
         self.assertFalse(svc.downtimes[0].is_in_effect)
@@ -179,7 +176,7 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [[svc, 2, 'BAD']])
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(svc.downtimes))
-        self.assertIn(svc.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(svc.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(svc.in_scheduled_downtime)
         self.assertFalse(svc.downtimes[0].fixed)
         self.assertTrue(svc.downtimes[0].is_in_effect)
@@ -248,7 +245,6 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
         self.show_actions()
         print("Launch worker loop")
-        #self.worker_loop()
         self.show_actions()
         print("After both launchs")
         time.sleep(20)
@@ -257,13 +253,13 @@ class TestDowntime(ShinkenTest):
         #----------------------------------------------------------------
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(host.downtimes))
-        self.assertIn(host.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(host.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(host.downtimes[0].fixed)
         self.assertTrue(host.downtimes[0].is_in_effect)
         self.assertFalse(host.downtimes[0].can_be_deleted)
         self.assertEqual(1, len(self.sched.comments))
         self.assertEqual(1, len(host.comments))
-        self.assertIn(host.comments[0], self.sched.comments.values())
+        self.assertIn(host.comments[0], list(self.sched.comments.values()))
         self.assertEqual(host.comments[0].id, host.downtimes[0].comment_id)
         self.show_logs()
         self.show_actions()
@@ -275,7 +271,7 @@ class TestDowntime(ShinkenTest):
         self.scheduler_loop(1, [], do_sleep=False)
         self.show_logs()
         self.show_actions()
-
+        
         self.assertEqual(2, self.count_logs())    # start downt, notif downt
         self.clear_logs()
         self.clear_actions()
@@ -352,7 +348,6 @@ class TestDowntime(ShinkenTest):
         self.sched.run_external_command(cmd)
         self.sched.update_downtimes_and_comments()
         self.scheduler_loop(1, [], do_sleep=False)  # push the downtime notification
-        #self.worker_loop() # push the downtime notification
         time.sleep(10)
         #----------------------------------------------------------------
         # check if a downtime object exists (scheduler and host)
@@ -361,13 +356,13 @@ class TestDowntime(ShinkenTest):
         self.assertEqual(1, len(self.sched.downtimes))
         self.assertEqual(1, len(host.downtimes))
         self.assertTrue(host.in_scheduled_downtime)
-        self.assertIn(host.downtimes[0], self.sched.downtimes.values())
+        self.assertIn(host.downtimes[0], list(self.sched.downtimes.values()))
         self.assertTrue(host.downtimes[0].fixed)
         self.assertTrue(host.downtimes[0].is_in_effect)
         self.assertFalse(host.downtimes[0].can_be_deleted)
         self.assertEqual(1, len(self.sched.comments))
         self.assertEqual(1, len(host.comments))
-        self.assertIn(host.comments[0], self.sched.comments.values())
+        self.assertIn(host.comments[0], list(self.sched.comments.values()))
         self.assertEqual(host.comments[0].id, host.downtimes[0].comment_id)
         self.scheduler_loop(4, [[host, 2, 'DOWN']], do_sleep=True)
         self.show_logs()
@@ -431,18 +426,54 @@ class TestDowntime(ShinkenTest):
         # host is down and in downtime. what about service eventhandlers?
 
     def test_notification_after_cancel_flexible_svc_downtime(self):
-        # schedule flexible downtime
-        # good check
+        host = self.sched.hosts.find_by_name("test_host_0")
+        host.act_depend_of = []  # ignore the router
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.act_depend_of = []  # no hostchecks on critical checkresults
+
+        def logs_after(*checks):
+            """What the service logged with these checks, one per minute"""
+            self.clear_logs()
+            self.scheduler_loop(1, [list(check) for check in checks], do_sleep=True)
+            for brok in self.sched.broks:
+                if brok.type == 'log':
+                    brok.prepare()
+            return [line.split('] ', 1)[1].strip() for line in self.get_log_match('SERVICE')]
+
+        # schedule flexible downtime, then a good check: it waits for a problem
+        now = time.time()
+        cmd = "[%lu] SCHEDULE_SVC_DOWNTIME;test_host_0;test_ok_0;%d;%d;0;0;%d;lausser;blablub" % (now, now, now + 3600, 3600)
+        self.sched.run_external_command(cmd)
+        self.assertEqual([], logs_after((host, 0, 'UP'), (svc, 0, 'OK')))
+        self.assertFalse(svc.in_scheduled_downtime)
         # bad check -> SOFT;1
-        #  eventhandler SOFT;1
-        # bad check -> HARD;2
-        #  downtime alert
-        #  eventhandler HARD;2
+        self.assertEqual([
+            'SERVICE ALERT: test_host_0;test_ok_0;CRITICAL;SOFT;1;BAD',
+            'SERVICE EVENT HANDLER: test_host_0;test_ok_0;CRITICAL;SOFT;1;eventhandler',
+        ], logs_after((svc, 2, 'BAD')))
+        # bad check -> HARD;2, the downtime starts and nobody hears about the problem
+        self.assertEqual([
+            'SERVICE ALERT: test_host_0;test_ok_0;CRITICAL;HARD;2;BAD',
+            'SERVICE DOWNTIME ALERT: test_host_0;test_ok_0;STARTED; '
+            'Service has entered a period of scheduled downtime',
+            'SERVICE EVENT HANDLER: test_host_0;test_ok_0;CRITICAL;HARD;2;eventhandler',
+            'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;DOWNTIMESTART (CRITICAL);'
+            'notify-service;BAD',
+        ], logs_after((svc, 2, 'BAD')))
+        self.assertTrue(svc.in_scheduled_downtime)
+        for _ in range(3):  # longer than the notification_interval
+            self.assertEqual([], logs_after((svc, 2, 'BAD')))
         # cancel downtime
-        # bad check -> HARD;2
-        #  notification critical
-        #
-        pass
+        cmd = "[%lu] DEL_SVC_DOWNTIME;%d" % (now, svc.downtimes[0].id)
+        self.sched.run_external_command(cmd)
+        self.assertFalse(svc.in_scheduled_downtime)
+        # bad check -> the notification of the problem, that is still here
+        cancelled, problem = (
+            'SERVICE NOTIFICATION: test_contact;test_host_0;test_ok_0;%s;notify-service;BAD' % state
+            for state in ('DOWNTIMECANCELLED (CRITICAL)', 'CRITICAL'))
+        self.assertEqual([cancelled, problem], logs_after((svc, 2, 'BAD')))
+        self.assertEqual([problem], logs_after((svc, 2, 'BAD')))
+
 
 if __name__ == '__main__':
     unittest.main()

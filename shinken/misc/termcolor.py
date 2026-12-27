@@ -23,10 +23,7 @@
 
 """ANSII Color formatting for output in terminal."""
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import os
-
 
 __ALL__ = ['colored', 'cprint']
 
@@ -129,9 +126,12 @@ def colored(text, color=None, on_color=None, attrs=None):
 def cprint(text, color=None, on_color=None, attrs=None, **kwargs):
     """Print colorize text.
 
-    It accepts arguments of print(function.)
+    It accepts arguments of print function.
     """
-    print((colored(text, color, on_color, attrs)), **kwargs)
+
+    if isinstance(text, bytes):
+        text = text.decode('utf-8', 'replace')
+    print(colored(text, color, on_color, attrs), **kwargs)
 
 
 if __name__ == '__main__':

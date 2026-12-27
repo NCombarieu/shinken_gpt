@@ -1,48 +1,70 @@
 #!/usr/bin/env python
-# Copyright (C) 2009-2014:
-#    Gabes Jean, naparuba@gmail.com
-#    Gerhard Lausser, Gerhard.Lausser@consol.de
-#
-# This file is part of Shinken.
-#
-# Shinken is free software: you can redistribute it and/or modify
-# it under the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Shinken is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU Affero General Public License for more details.
-#
-# You should have received a copy of the GNU Affero General Public License
-# along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-#
-# This file is used to test reading and processing of config files
-#
+# Two objects with the same name: a warning, or an error if conflict_policy is
+# strict.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
+import re
 
-from shinken_test import *
+from shinken_test import ShinkenTest, unittest
+from conf_from_text import ConfFromText
 
 
-class TestDefinitionOrder(ShinkenTest):
+class TestStrictConflictPolicy(ShinkenTest):
 
     def setUp(self):
         self.setup_with_file('etc/shinken_conflict_policy.cfg')
 
     def test_conflict_policy(self):
         self.assertFalse(self.conf.conf_is_correct)
-        #[b.prepare() for b in self.broks]
+        [b.prepare() for b in self.broks]
         logs = [b.data['log'] for b in self.broks if b.type == 'log']
+        for name in ('host name test_host_conflict', 'host name template_conflict',
+                     'service name test_host_specific/test_service_conflict',
+                     'service name test_host_specific/ZE-SERVICE'):
+            self.assertEqual(1, len([log for log in logs if re.search(
+                'ERROR.*duplicate ' + name + ' in .*test_specific.cfg:', log)]), name)
 
-        mesg = 'duplicate host name test_host_conflict'
-        self.assertEqual(1, len([log for log in logs if re.search(mesg, log)]) )
-        mesg = 'duplicate service name test_host_specific/test_service_conflict'
-        self.assertEqual(1, len([log for log in logs if re.search(mesg, log)]) )
-        mesg = 'duplicate service name test_host_specific/ZE-SERVICE'
-        self.assertEqual(1, len([log for log in logs if re.search(mesg, log)]) )
+
+class TestConflictPolicies(ConfFromText):
+
+    OBJECTS = """
+define %(kind)s{
+    use                 gen-host
+    %(kind)s_name       same
+    alias               one
+    %(order)s
+}
+define %(kind)s{
+    use                 gen-host
+    %(kind)s_name       same
+    alias               two
+}
+"""
+
+    def load_twice(self, kind='host', order='', policy=''):
+        self.load(self.OBJECTS % {'kind': kind, 'order': order}
+                  + "define host{\n use gen-host\n host_name h1\n}\n", policy)
+
+    def test_loose_by_default(self):
+        for policy in ('', 'conflict_policy=loose\n'):
+            self.load_twice(policy=policy)
+            self.assert_correct()
+            self.assertEqual('two', self.conf.hosts.find_by_name('same').alias)
+            self.assertIn('duplicate host name same', self.logs())
+
+    def test_strict(self):
+        for kind in ('host', 'hostgroup', 'timeperiod', 'module', 'contactgroup'):
+            self.load_twice(kind, policy='conflict_policy=strict\n')
+            self.assert_refused('duplicate %s name same' % kind, 'test.cfg:8')
+
+    def test_strict_with_definition_order(self):
+        self.load_twice(order='definition_order 50', policy='conflict_policy=strict\n')
+        self.assert_correct()
+        self.assertEqual('one', self.conf.hosts.find_by_name('same').alias)
+
+    def test_unknown_policy(self):
+        self.load_twice(policy='conflict_policy=hard\n')
+        self.assert_refused('conflict_policy', "'hard'")
 
 
 if __name__ == '__main__':

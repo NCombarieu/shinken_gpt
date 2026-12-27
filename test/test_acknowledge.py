@@ -22,14 +22,13 @@
 # This file is used to test acknowledge of problems
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
-from shinken.serializer import serialize, deserialize
 
 
 class TestAcks(ShinkenTest):
-
+    
     def test_ack_soft_service(self):
         self.print_header()
         # retry_interval 2
@@ -42,20 +41,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']])
         self.assertEqual(1, svc.current_notification_number)
@@ -67,37 +66,35 @@ class TestAcks(ShinkenTest):
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.clear_logs()
         self.clear_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # service reaches soft;1
         # there must not be any notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 1 x BAD get soft -------------------------------------")
         self.scheduler_loop(1, [[svc, 2, 'BAD']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # someone acknowledges the problem before a notification goes out
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(svc.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;1;0;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.sched.get_new_actions()
-        #self.worker_loop()
         self.assertTrue(svc.problem_has_been_acknowledged)
-        self.assert_log_match(3, 'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(3, r'ACKNOWLEDGEMENT \(CRITICAL\)')
         self.show_and_clear_logs()
         self.show_actions()
         self.sched.update_downtimes_and_comments()
         self.assertEqual(1, len(svc.comments))
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # service reaches hard;2
         # a notification must have been created but blocked
         # log for alert hard and log for eventhandler
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 1 x BAD get hard -------------------------------------")
         self.scheduler_loop(1, [[svc, 2, 'BAD']])
         self.assertEqual(2, self.count_logs())
@@ -105,11 +102,11 @@ class TestAcks(ShinkenTest):
         self.assertEqual(0, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[svc, 0, 'GOOD']])
         print("- 1 x OK recover")
         self.show_logs()
@@ -120,7 +117,8 @@ class TestAcks(ShinkenTest):
         self.assertEqual(0, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
+    
+    
     def test_ack_hard_service(self):
         self.print_header()
         now = time.time()
@@ -130,20 +128,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']])
         self.assertEqual(1, svc.current_notification_number)
@@ -151,47 +149,44 @@ class TestAcks(ShinkenTest):
         self.assert_log_match(5, 'SERVICE NOTIFICATION')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # stay hard and wait for the second notification (notification_interval)
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD stay hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # admin wakes up and acknowledges the problem
         # the ACK is the only log message
         # a master notification is still around, but can't be sent
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(svc.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;1;0;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.worker_loop()
         self.assertTrue(svc.problem_has_been_acknowledged)
-        self.assert_log_match(1, 'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(1, r'ACKNOWLEDGEMENT \(CRITICAL\)')
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.assertEqual(1, self.count_logs())
         self.assertEqual(1, self.count_actions())
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # remove acknowledgement
         # now notifications are sent again
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         now = time.time()
         cmd = "[%lu] REMOVE_SVC_ACKNOWLEDGEMENT;test_host_0;test_ok_0" % now
         self.sched.run_external_command(cmd)
-
+        
         self.scheduler_loop(1, [], do_sleep=False)
-        #elf.sched.get_new_actions()
-        #self.worker_loop()
         self.show_logs()
         self.show_actions()
         # the contact notification was sent immediately (t_to_go)
@@ -206,27 +201,27 @@ class TestAcks(ShinkenTest):
         self.assertEqual(4, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
         # recover notifications are only sent to contacts which
         # received a critical/warning notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[svc, 0, 'GOOD']])
         print("- 1 x OK recover")
         self.show_logs()
         self.show_actions()
         self.assertEqual(3, self.count_logs())  # alert, eventhndlr, notif
         self.show_actions()
-        print(self.count_actions())
+        print((self.count_actions()))
         self.assertEqual(2, self.count_actions())  # evt, recovery notif zombie
         self.assertFalse(svc.problem_has_been_acknowledged)
         self.assertEqual(0, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
-
+    
+    
     def test_ack_nonsticky_changing_service(self):
         # acknowledge is not sticky
         # service goes from critical to warning
@@ -239,20 +234,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']])
         self.assertEqual(1, svc.current_notification_number)
@@ -260,40 +255,39 @@ class TestAcks(ShinkenTest):
         self.assert_log_match(5, 'SERVICE NOTIFICATION')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # stay hard and wait for the second notification (notification_interval)
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD stay hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # admin wakes up and acknowledges the problem
         # the ACK is the only log message
         # a master notification is still around, but can't be sent
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(svc.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;1;1;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.worker_loop()
         self.assertTrue(svc.problem_has_been_acknowledged)
-        self.assert_log_match(1, 'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(1, r'ACKNOWLEDGEMENT \(CRITICAL\)')
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.assertEqual(1, self.count_logs())
         self.assertEqual(1, self.count_actions())
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # now become warning
         # ack is deleted automatically and notifications are sent again
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(2, [[svc, 1, 'NOT REALLY BAD']], do_sleep=True)
         self.assertFalse(svc.problem_has_been_acknowledged)
         self.show_logs()
@@ -306,25 +300,25 @@ class TestAcks(ShinkenTest):
         self.assertEqual(4, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[svc, 0, 'GOOD']])
         print("- 1 x OK recover")
         self.show_logs()
         self.show_actions()
         self.assertEqual(3, self.count_logs())  # alert, eventhndlr, notification
-
+        
         self.show_actions()
         self.assertEqual(2, self.count_actions())  # evt, one notif zombie left
         self.assertFalse(svc.problem_has_been_acknowledged)
         self.assertEqual(0, svc.current_notification_number)
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
-
+    
+    
     def test_ack_sticky_changing_service(self):
         # acknowledge is sticky
         # service goes from critical to warning
@@ -337,20 +331,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']])
         self.assertEqual(1, svc.current_notification_number)
@@ -358,40 +352,38 @@ class TestAcks(ShinkenTest):
         self.assert_log_match(5, 'SERVICE NOTIFICATION')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # stay hard and wait for the second notification (notification_interval)
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD stay hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # admin wakes up and acknowledges the problem
         # the ACK is the only log message
         # a master notification is still around, but can't be sent
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(svc.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;0;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.scheduler_loop(1, [], do_sleep=True)
-        #self.sched.get_new_actions()
-        #self.worker_loop()
         self.assertTrue(svc.problem_has_been_acknowledged)
-        self.assert_log_match(1, 'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(1, r'ACKNOWLEDGEMENT \(CRITICAL\)')
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.assertEqual(1, self.count_logs())
         self.assertEqual(1, self.count_actions())
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # now become warning
         # ack remains set
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(2, [[svc, 1, 'NOT REALLY BAD']], do_sleep=True)
         self.assertTrue(svc.problem_has_been_acknowledged)
         self.show_logs()
@@ -403,11 +395,11 @@ class TestAcks(ShinkenTest):
         self.show_actions()
         self.assertEqual(1, len(svc.comments))
         self.assertEqual('blablub', svc.comments[0].comment)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[svc, 0, 'GOOD']])
         print("- 1 x OK recover")
         self.show_logs()
@@ -419,7 +411,8 @@ class TestAcks(ShinkenTest):
         self.assertEqual(0, len(svc.comments))
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
+    
+    
     def test_ack_soft_host(self):
         self.print_header()
         # retry_interval 2
@@ -432,20 +425,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, host.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 3 x DOWN get hard -------------------------------------")
         self.scheduler_loop(3, [[host, 2, 'DOWN']])
         self.assertEqual(1, host.current_notification_number)
@@ -457,37 +450,35 @@ class TestAcks(ShinkenTest):
         self.scheduler_loop(1, [[host, 0, 'UP']])
         self.clear_logs()
         self.clear_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # service reaches soft;1
         # there must not be any notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 1 x BAD get soft -------------------------------------")
         self.scheduler_loop(1, [[host, 2, 'DOWN']])
         self.assertEqual(0, host.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # someone acknowledges the problem before a notification goes out
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(host.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_HOST_PROBLEM;test_host_0;1;1;0;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.sched.get_new_actions()
-        #self.worker_loop()
         self.assertTrue(host.problem_has_been_acknowledged)
-        self.assert_log_match(3, 'ACKNOWLEDGEMENT \(DOWN\)')
+        self.assert_log_match(3, r'ACKNOWLEDGEMENT \(DOWN\)')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # service reaches hard;2
         # a notification must have been created but blocked
         # log for alert soft2, hard3 and log for eventhandler soft2, hard3
         # eventhandler hard3 (eventhandler soft2 is already zombied when
         # the workerloop is finished
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[host, 2, 'DOWN']])
         self.show_logs()
@@ -497,28 +488,28 @@ class TestAcks(ShinkenTest):
         self.assertEqual(0, host.current_notification_number)
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
         # recover notifications are only sent to contacts which
         # received a critical/warning notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK recover")
         self.show_logs()
         self.show_actions()
         self.assertEqual(2, self.count_logs())  # alert, eventhndlr, notification
         self.show_actions()
-
-        print(self.count_actions())
+        
+        print((self.count_actions()))
         self.assertEqual(1, self.count_actions())  # evt, no more notif
         self.assertFalse(host.problem_has_been_acknowledged)
         self.assertEqual(0, host.current_notification_number)
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
-
+    
+    
     def test_ack_hard_host(self):
         self.print_header()
         now = time.time()
@@ -528,20 +519,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, host.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(3, [[host, 2, 'DOWN']])
         self.assertEqual(1, host.current_notification_number)
@@ -549,46 +540,44 @@ class TestAcks(ShinkenTest):
         self.assert_log_match(7, 'HOST NOTIFICATION')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # stay hard and wait for the second notification (notification_interval)
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD stay hard -------------------------------------")
         self.scheduler_loop(2, [[host, 2, 'DOWN']], do_sleep=True)
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, host.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # admin wakes up and acknowledges the problem
         # the ACK is the only log message
         # a master notification is still around, but can't be sent
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(host.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_HOST_PROBLEM;test_host_0;1;1;0;lausser;blablub" % now
         self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.worker_loop()
         self.assertTrue(host.problem_has_been_acknowledged)
-        self.assert_log_match(1, 'ACKNOWLEDGEMENT \(DOWN\)')
+        self.assert_log_match(1, r'ACKNOWLEDGEMENT \(DOWN\)')
         self.scheduler_loop(2, [[host, 2, 'DOWN']], do_sleep=True)
         self.assertEqual(1, self.count_logs())
         self.assertEqual(1, self.count_actions())
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # remove acknowledgement
         # now notifications are sent again
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         now = time.time()
         cmd = "[%lu] REMOVE_HOST_ACKNOWLEDGEMENT;test_host_0" % now
         self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.worker_loop()
         # the contact notification was sent immediately (t_to_go)
         self.assertFalse(host.problem_has_been_acknowledged)
         self.scheduler_loop(2, [[host, 2, 'DOWN']], do_sleep=True)
@@ -601,25 +590,25 @@ class TestAcks(ShinkenTest):
         self.assertEqual(4, host.current_notification_number)
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # recover
         # the acknowledgement must have been removed automatically
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'GOOD']])
         print("- 1 x OK recover")
         self.show_logs()
         self.show_actions()
         self.assertEqual(3, self.count_logs())  # alert, eventhndlr, notification
-        print(self.count_actions())
+        print((self.count_actions()))
         self.show_actions()
         self.assertEqual(2, self.count_actions())  # evt,  recovery notif zombie
         self.assertFalse(host.problem_has_been_acknowledged)
         self.assertEqual(0, host.current_notification_number)
         self.show_and_clear_logs()
         self.show_and_clear_actions()
-
-
+    
+    
     def test_unack_removes_comments(self):
         # critical
         # ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;1;test_contact_alias;ackweb6
@@ -636,20 +625,20 @@ class TestAcks(ShinkenTest):
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         svc.checks_in_progress = []
         svc.act_depend_of = []  # no hostchecks on critical checkresults
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         # initialize host/service state
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.scheduler_loop(1, [[host, 0, 'UP']])
         print("- 1 x OK -------------------------------------")
         self.scheduler_loop(1, [[svc, 0, 'OK']])
         self.assertEqual(0, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # first check the normal behavior
         # service reaches hard;2
         # at the end there must be 3 actions: eventhandler hard,
         #   master notification and contact notification
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD get hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']])
         self.assertEqual(1, svc.current_notification_number)
@@ -657,21 +646,21 @@ class TestAcks(ShinkenTest):
         self.assert_log_match(5, 'SERVICE NOTIFICATION')
         self.show_and_clear_logs()
         self.show_actions()
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # stay hard and wait for the second notification (notification_interval)
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         print("- 2 x BAD stay hard -------------------------------------")
         self.scheduler_loop(2, [[svc, 2, 'BAD']], do_sleep=True)
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # admin wakes up and acknowledges the problem
         # the ACK is the only log message
         # a master notification is still around, but can't be sent
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         self.assertFalse(svc.problem_has_been_acknowledged)
         now = time.time()
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;1;lausser;blablub1" % now
@@ -685,12 +674,12 @@ class TestAcks(ShinkenTest):
         cmd = "[%lu] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;2;1;0;lausser;blablub3" % now
         self.sched.run_external_command(cmd)
         self.scheduler_loop(1, [], do_sleep=True)
-
+        
         self.assertTrue(svc.problem_has_been_acknowledged)
         self.show_logs()
-        self.assert_log_match(1, 'ACKNOWLEDGEMENT \(CRITICAL\)')
-        self.assert_log_match(2, 'ACKNOWLEDGEMENT \(CRITICAL\)')
-        self.assert_log_match(3, 'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(1, r'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(2, r'ACKNOWLEDGEMENT \(CRITICAL\)')
+        self.assert_log_match(3, r'ACKNOWLEDGEMENT \(CRITICAL\)')
         self.scheduler_loop(1, [[svc, 2, 'BAD']], do_sleep=True)
         self.assertEqual(1, self.count_actions())
         self.show_and_clear_logs()
@@ -701,16 +690,15 @@ class TestAcks(ShinkenTest):
         self.show_and_clear_logs()
         self.show_actions()
         self.assertEqual(2, svc.current_notification_number)
-
-        #--------------------------------------------------------------
+        
+        # --------------------------------------------------------------
         # remove the ack. the 2 persistent comments must remain
-        #--------------------------------------------------------------
+        # --------------------------------------------------------------
         now = time.time()
         cmd = "[%lu] REMOVE_SVC_ACKNOWLEDGEMENT;test_host_0;test_ok_0" % now
         self.sched.run_external_command(cmd)
         self.sched.get_new_actions()
         self.scheduler_loop(1, [], do_sleep=False)
-        #self.worker_loop()
         self.assertFalse(svc.problem_has_been_acknowledged)
         self.assertEqual(2, len(svc.comments))
         self.assertEqual('blablub1', svc.comments[0].comment)
@@ -737,8 +725,23 @@ class TestAcks(ShinkenTest):
 # notification is sent
 # acknowledgement and comments have disappeared
 
-
-
+    def test_recovery_removes_all_the_ack_comments(self):
+        """One comment out of two was kept, on the service and in the scheduler"""
+        host = self.sched.hosts.find_by_name("test_host_0")
+        svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
+        svc.checks_in_progress = []
+        svc.act_depend_of = []
+        self.scheduler_loop(3, [[host, 0, 'UP'], [svc, 2, 'CRITICAL']])
+        for persistent in (0, 0, 1, 0):
+            self.sched.run_external_command(
+                '[%d] ACKNOWLEDGE_SVC_PROBLEM;test_host_0;test_ok_0;1;0;%d;admin;ack %d'
+                % (time.time(), persistent, persistent))
+        self.scheduler_loop(1, [])
+        self.assertEqual(4, len(svc.comments))
+        self.scheduler_loop(2, [[svc, 0, 'OK']])
+        self.assertFalse(svc.problem_has_been_acknowledged)
+        self.assertEqual(['ack 1'], [c.comment for c in svc.comments])
+        self.assertEqual(['ack 1'], [c.comment for c in self.sched.comments.values()])
 
 
 if __name__ == '__main__':

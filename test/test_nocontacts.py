@@ -22,8 +22,7 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -39,7 +38,7 @@ class TestNoContact(ShinkenTest):
         self.assertEqual([], host.contacts)
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         self.assertEqual([], svc.contacts)
-        self.assertTrue(self.sched.conf.is_correct)
+        self.assertTrue(self.conf.conf_is_correct)
 
 
 if __name__ == '__main__':

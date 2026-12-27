@@ -22,21 +22,18 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+import importlib
 import os
 import time
 import sys
 import traceback
-import io
 
 
-from os.path import join, isdir, abspath, dirname
+from os.path import join, isdir, abspath
 from os import listdir
 
 from shinken.basemodule import BaseModule
 from shinken.log import logger
-import importlib
 
 
 # We need to manage pre-2.0 module types with _ into the new 2.0 - mode
@@ -50,8 +47,7 @@ class ModulesManager(object):
     def __init__(self, modules_type, modules_path, modules):
         self.modules_path = modules_path
         self.modules_type = modules_type
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(plug.module_type) for plug in modules]
+        self.set_modules(modules)
         self.imported_modules = []
         self.modules_assoc = []
         self.instances = []
@@ -66,8 +62,12 @@ class ModulesManager(object):
 
     # Set the modules requested for this manager
     def set_modules(self, modules):
-        self.modules = modules
-        self.allowed_types = [uniform_module_type(mod.module_type) for mod in modules]
+        self.modules = []
+        for mod in modules:
+            if getattr(mod, 'module_type', ''):
+                self.modules.append(mod)
+            else:
+                logger.error("The module %s has no module_type, I cannot load it", mod.get_name())
 
 
     def set_max_queue_size(self, max_queue_size):
@@ -81,7 +81,7 @@ class ModulesManager(object):
 
 
     @classmethod
-    def _try_load(cls, name, package=None):
+    def try_best_load(cls, name, package=None):
         try:
             mod = importlib.import_module(name, package)
         except Exception as err:
@@ -91,27 +91,52 @@ class ModulesManager(object):
             return
         # if the module have a 'properties' and a 'get_instance'
         # then we are happy and we'll use that:
-        try:
-            mod.properties
-            mod.get_instance
-        except AttributeError:
+        if not hasattr(mod, 'properties') or not hasattr(mod, 'get_instance'):
             return
         return mod
 
 
     @classmethod
+    def try_very_bad_load(cls, mod_dir):
+        # put aside any previously imported 'module', or it would be imported again
+        prev_module = sys.modules.pop('module', None)
+        logger.warning(
+            "Trying to load %r as an (very-)old-style shinken \"module\" : "
+            "by adding its path to sys.path. This can be (very) bad in case "
+            "of name conflicts within the files part of %s and others "
+            "top-level python modules; I'll try to limit that.",
+            # by removing the mod_dir from sys.path after while.
+            mod_dir, mod_dir
+        )
+        sys.path.insert(0, mod_dir)
+        try:
+            return importlib.import_module('module')
+        except Exception as err:
+            logger.exception("Could not import bare 'module.py' from %s : %s", mod_dir, err)
+            return
+        finally:
+            sys.path.remove(mod_dir)
+            if prev_module is not None:  # and restore it after we have loaded our one (or not)
+                sys.modules['module'] = prev_module
+
+
+    @classmethod
     def try_load(cls, mod_name, mod_dir=None):
-        mod = cls._try_load(mod_name)
+        msg = ''
+        mod = cls.try_best_load(mod_name)
         if mod:
             msg = "Correctly loaded %s as a very-new-style shinken module :)"
+        else:
+            mod = cls.try_best_load('.module', mod_name)
+            if mod:
+                msg = "Correctly loaded %s as an old-new-style shinken module :|"
+            elif mod_dir:
+                mod = cls.try_very_bad_load(mod_dir)
+                if mod:
+                    msg = "Correctly loaded %s as a very old-style shinken module :s"
+        if msg:
             logger.info(msg, mod_name)
-            return mod
-        mod = cls._try_load('{}.module'.format(mod_name), mod_name)
-        if mod:
-            msg = "Correctly loaded %s as an old-new-style shinken module :|"
-            logger.info(msg, mod_name)
-            return mod
-        return None
+        return mod
 
 
     # Try to import the requested modules ; put the imported modules in self.imported_modules.
@@ -120,17 +145,14 @@ class ModulesManager(object):
         if self.modules_path not in sys.path:
             sys.path.append(self.modules_path)
 
-        modules_dirs = [
-            fname for fname in listdir(self.modules_path)
-            if isdir(join(self.modules_path, fname))
-        ]
+        modules_files = [fname
+                         for fname in listdir(self.modules_path)
+                         if isdir(join(self.modules_path, fname))
+                         # Skip hidden folders (.git) and Python bytecode caches
+                         and not fname.startswith(('.', '__'))]
 
         del self.imported_modules[:]
-        for mod_name in modules_dirs:
-            # No look to .git folder
-            if mod_name == ".git":
-                logger.info("Found '.git' directory in modules, skip it.")
-                continue
+        for mod_name in modules_files:
             mod_file = abspath(join(self.modules_path, mod_name, 'module.py'))
             mod_dir = os.path.normpath(os.path.dirname(mod_file))
             mod = self.try_load(mod_name, mod_dir)
@@ -168,9 +190,9 @@ class ModulesManager(object):
             # Maybe it's a retry
             if not late_start and inst.init_try > 1:
                 # Do not try until 5 sec, or it's too loopy
-                if inst.last_init_try > time.time() - 5:
+                if inst.last_init_try > time.monotonic() - 5:
                     return False
-            inst.last_init_try = time.time()
+            inst.last_init_try = time.monotonic()
 
             # If it's an external, create/update Queues()
             if inst.is_external:
@@ -179,11 +201,8 @@ class ModulesManager(object):
             inst.init()
         except Exception as e:
             logger.error("The instance %s raised an exception %s, I remove it!",
-                         inst.get_name(), e)
-            output = io.StringIO()
-            traceback.print_exc(file=output)
-            logger.error("Back trace of this remove: %s", output.getvalue())
-            output.close()
+                         inst.get_name(), str(e))
+            logger.error("Back trace of this remove: %s", traceback.format_exc())
             return False
         return True
 
@@ -198,7 +217,9 @@ class ModulesManager(object):
 
     # Put an instance to the restart queue
     def set_to_restart(self, inst):
-        self.to_restart.append(inst)
+        # It can fail several times before we restart it
+        if inst not in self.to_restart:
+            self.to_restart.append(inst)
 
 
     # actually only arbiter call this method with start_external=False..
@@ -257,11 +278,20 @@ class ModulesManager(object):
             logger.debug("Ask stop process for %s", inst.get_name())
             inst.stop_process()
             logger.debug("Stop process done")
+        # An internal one has no process to stop, but it can hold a port or a thread
+        elif callable(getattr(inst, 'quit', None)):
+            try:
+                inst.quit()
+            except Exception:
+                logger.error("The module %s failed to quit: %s",
+                             inst.get_name(), traceback.format_exc())
 
         inst.clear_queues(self.manager)
 
         # Then do not listen anymore about it
         self.instances.remove(inst)
+        if inst in self.to_restart:
+            self.to_restart.remove(inst)
 
 
     def check_alive_instances(self):
@@ -286,7 +316,7 @@ class ModulesManager(object):
                 queue_size = 0
                 try:
                     queue_size = inst.to_q.qsize()
-                except Exception as exp:
+                except Exception:
                     pass
                 if queue_size > self.max_queue_size:
                     logger.error("The external module %s got a too high brok queue size (%s > %s)!",
@@ -314,13 +344,17 @@ class ModulesManager(object):
 
     # Do not give to others inst that got problems
     def get_internal_instances(self, phase=None):
-        return [inst for inst in self.instances
-                if not inst.is_external and phase in inst.phases and inst not in self.to_restart]
+        return [inst
+                for inst in self.instances
+                if not inst.is_external and phase in inst.phases
+                and inst not in self.to_restart]
 
 
     def get_external_instances(self, phase=None):
-        return [inst for inst in self.instances
-                if inst.is_external and phase in inst.phases and inst not in self.to_restart]
+        return [inst
+                for inst in self.instances
+                if inst.is_external and phase in inst.phases
+                and inst not in self.to_restart]
 
 
     def get_external_to_queues(self):

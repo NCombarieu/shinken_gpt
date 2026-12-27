@@ -1,5 +1,4 @@
-#!/usr/bin/env python
-
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,77 +22,45 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
-import six
-import sys
-import errno
-import time
-import socket
-import select
+import base64
+import hmac
 import inspect
 import json
-import zlib
-import base64
 import threading
+import time
 import traceback
-import io
-from bottle import abort
+import zlib
 
-try:
-    import ssl
-except ImportError:
-    ssl = None
-    SSLAdapter = None
-try:
-    from OpenSSL import SSL
-except ImportError:
-    SSL = None
-    SSLAdapter = None
-
-try:
-    from cheroot.wsgi import Server as CherryPyWSGIServer
-    if SSL is not None:
-        from cheroot.ssl.pyopenssl import pyOpenSSLAdapter as SSLAdapter
-except ImportError:
-    try:
-        from cherrypy.wsgiserver import CherryPyWSGIServer
-        if SSL is not None:
-            if six.PY2:
-                from cherrypy.wsgiserver.ssl_pyopenssl import pyOpenSSLAdapter as SSLAdapter
-            else:
-                # A bug in CherryPy prevents from using pyOpenSSLAdapter
-                # with python3: https://github.com/cherrypy/cherrypy/issues/1399
-                # This has been fixed in cherrypy >= 9.0.0
-                # If performance is an issue, please consider upgrading cherrypy
-                from cherrypy.wsgiserver.ssl_builtin import BuiltinSSLAdapter as SSLAdapter
-    except ImportError:
-        CherryPyWSGIServer = None
-
-if CherryPyWSGIServer and SSLAdapter:
-    # Create 'safe' SSL adapter by disabling SSLv2/SSLv3 connections
-    class SafeSSLAdapter(SSLAdapter):
-        def get_context(self):
-            c = SSLAdapter.get_context(self)
-            c.set_options(SSL.OP_NO_SSLv2 |
-                          SSL.OP_NO_SSLv3)
-            return c
-else:
-    SafeSSLAdapter = None
-
-from wsgiref import simple_server
-
-# load global helper objects for logs and stats computation
-from shinken.log import logger
-from shinken.stats import statsmgr
-from shinken.serializer import deserialize
-
-# Let's load bottle! :)
 import bottle
-bottle.debug(True)
+
+from .log import logger
+from shinken.http_server import TRUST_CLIENT, LazySSLAdapter, Server
+from shinken.misc.common import RateLimiter
+from shinken.misc.sharedsecret import HEADER as SECRET_HEADER
+from shinken.safepickle import SafeUnpickler
+from shinken.stats import statsmgr
+
+bottle.debug(False)
+
+# Largest HTTP request body accepted by a daemon. A whole configuration part or
+# a whole batch of results or broks travels in one request (about 1 MB for 200
+# hosts with 10 services each): this limit only stops runaway requests.
+MAX_REQUEST_SIZE = 1024 ** 3
+
+# Largest argument once decompressed: a configuration compresses about 10 times,
+# a zlib bomb about 1000 times.
+MAX_ARGUMENT_SIZE = 4 * MAX_REQUEST_SIZE
+
+# Above MEMFILE_MAX (100 KB by default), Bottle silently moves a POST field from
+# request.forms to request.files, where the arguments are not looked for.
+bottle.BaseRequest.MEMFILE_MAX = MAX_REQUEST_SIZE
 
 
 class InvalidWorkDir(Exception):
+    pass
+
+
+class UnusableCertificate(InvalidWorkDir):
     pass
 
 
@@ -101,93 +68,138 @@ class PortNotFree(Exception):
     pass
 
 
-# CherryPy is allowing us to have a HTTP 1.1 server, and so have a KeepAlive
-class CherryPyServer(bottle.ServerAdapter):
+def decompress(data):
+    """Decompress a zlib stream of at most MAX_ARGUMENT_SIZE bytes.
 
-    run_callback = None
+    :raise ValueError: if the stream is larger, truncated or not zlib data
+    """
+    decompressor = zlib.decompressobj()
+    try:
+        result = decompressor.decompress(data, MAX_ARGUMENT_SIZE)
+    except zlib.error as exp:
+        raise ValueError(str(exp)) from exp
+    if decompressor.unconsumed_tail:
+        raise ValueError("more than %d bytes once decompressed" % MAX_ARGUMENT_SIZE)
+    if not decompressor.eof:
+        raise ValueError("truncated zlib data")
+    return result
+
+
+def limit_request_size(app):
+    """WSGI middleware: answer 413 to a request larger than MAX_REQUEST_SIZE."""
+    refusals = RateLimiter()
+
+    def limited_app(environ, start_response):
+        size = int(environ.get('CONTENT_LENGTH') or 0)
+        if size <= MAX_REQUEST_SIZE:
+            return app(environ, start_response)
+        client = environ.get('REMOTE_ADDR')
+        if refusals.allows(client):
+            # The secret was not checked: the client could write lines of its choice
+            path = environ.get('PATH_INFO', '')[:200].encode('unicode_escape').decode('ascii')
+            logger.error("HTTP request %s from %s refused: its body has %d bytes, the maximum "
+                         "is %d (MAX_REQUEST_SIZE in shinken/http_daemon.py)",
+                         path, client, size, MAX_REQUEST_SIZE)
+        answer = b'Request too large'
+        start_response('413 Request Entity Too Large',
+                       [('Content-Type', 'text/plain'), ('Content-Length', str(len(answer)))])
+        return [answer]
+    return limited_app
+
+
+def error_page(error):
+    """Body of an error, in plain text.
+
+    The page of Bottle repeats the address that was asked. A client without the secret could
+    get a long answer, not read it, and so keep a thread.
+    """
+    bottle.response.content_type = 'text/plain; charset=UTF-8'
+    return 'Not found' if error.status_code == 404 else str(error.body)
+
+
+class CherootServer(bottle.ServerAdapter):
+    """Bottle adapter that constructs a maintained Cheroot WSGI server."""
 
     def run(self, handler):  # pragma: no cover
-        daemon_thread_pool_size = self.options['daemon_thread_pool_size']
-        server = CherryPyWSGIServer(
+        daemon_thread_pool_size = self.options["daemon_thread_pool_size"]
+        server = Server(
             (self.host, self.port),
             handler,
             numthreads=daemon_thread_pool_size,
-            shutdown_timeout=1
+            shutdown_timeout=1,
+            # Connections that the kernel keeps until we accept them, 5 by default. It drops
+            # the others: a burst of them made our clients wait one second or more
+            request_queue_size=128,
         )
-        logger.info('Initializing a CherryPy backend with %d threads', daemon_thread_pool_size)
-        use_ssl = self.options['use_ssl']
-        ca_cert = self.options['ca_cert']
-        ssl_cert = self.options['ssl_cert']
-        ssl_key = self.options['ssl_key']
-        if SafeSSLAdapter and use_ssl:
-            server.ssl_adapter = SafeSSLAdapter(ssl_cert, ssl_key, ca_cert)
-        if use_ssl:
-            server.ssl_certificate = ssl_cert
-            server.ssl_private_key = ssl_key
-        if CherryPyServer.run_callback is not None:
-            CherryPyServer.run_callback(server)
+        logger.info(
+            "Initializing a Cheroot backend with %d threads",
+            daemon_thread_pool_size,
+        )
+        if self.options["use_ssl"]:
+            files = [self.options[name] or None for name in ("ssl_cert", "ssl_key", "ca_cert")]
+            try:
+                server.ssl_adapter = LazySSLAdapter(*files)
+            except OSError as exp:
+                raise UnusableCertificate(
+                    "cannot use server_cert %s, server_key %s and ca_cert %s: %s"
+                    % (*files, exp)) from exp
         return server
 
 
-class CherryPyBackend(object):
+class CherootBackend:
     def __init__(self, host, port, use_ssl, ca_cert, ssl_key,
                  ssl_cert, hard_ssl_name_check, daemon_thread_pool_size):
         self.port = port
         self.use_ssl = use_ssl
-        self.srv = None
-
         try:
-            def register_server(server):
-                self.srv = server
-
-            CherryPyServer.run_callback = staticmethod(register_server)
-
-            bottle.run(
+            adapter = CherootServer(
                 host=host,
                 port=port,
-                server=CherryPyServer,
-                quiet=False,
                 use_ssl=use_ssl,
                 ca_cert=ca_cert,
                 ssl_key=ssl_key,
                 ssl_cert=ssl_cert,
-                daemon_thread_pool_size=daemon_thread_pool_size
+                hard_ssl_name_check=hard_ssl_name_check,
+                daemon_thread_pool_size=daemon_thread_pool_size,
             )
-        except socket.error as exp:
-            msg = "Error: Sorry, the port %d is not free: %s" % (self.port, exp)
-            raise PortNotFree(msg)
-        except Exception as e:
-            # must be a problem with http workdir:
-            raise InvalidWorkDir(e)
+            app = bottle.default_app()
+            app.default_error_handler = error_page
+            self.srv = adapter.run(limit_request_size(app))
+        except OSError as exp:
+            msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
+            raise PortNotFree(msg) from exp
+        except UnusableCertificate:
+            raise
+        except Exception as exc:
+            logger.error("Error: the http port cannot be open: %s", traceback.format_exc())
+            raise InvalidWorkDir(exc) from exc
 
+    def close_listening_socket(self):
+        """Close this process' copy of the listening socket.
 
-    # When call, it do not have a socket
-    def get_sockets(self):
-        return []
+        Called in a forked child (worker, manager): the parent server keeps
+        its own socket, but the child must not keep the port bound if it
+        outlives its parent.
+        """
+        sock = getattr(self.srv, 'socket', None)
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
-
-    # We stop our processing, but also try to hard close our socket as cherrypy is not doing it...
     def stop(self):
-        # TODO: find why, but in ssl mode the stop() is locking, so bailout before
-        if self.use_ssl:
-            return
         try:
             self.srv.stop()
         except Exception as exp:
-            logger.warning('Cannot stop the CherryPy backend : %s', exp)
+            logger.warning("Cannot stop the Cheroot backend: %s", exp)
 
-
-    # Will run and LOCK
     def run(self):
         try:
             self.srv.start()
-        except socket.error as exp:
-            msg = "Error: Sorry, the port %d is not free: %s" % (self.port, exp)
-            # from None stops the processing of `exp`: prevents exception in
-            # exception error
-            # PY23COMPAT: raise from not supported in python2
-            #raise PortNotFree(msg) from None
-            six.raise_from(exp, None)
+        except OSError as exp:
+            msg = "Error: Sorry, the port %d is not free: %s" % (self.port, str(exp))
+            raise PortNotFree(msg) from exp
         finally:
             try:
                 self.srv.stop()
@@ -195,411 +207,298 @@ class CherryPyBackend(object):
                 pass
 
 
-# WSGIRef is the default HTTP server, it CAN manage HTTPS, but at a Huge cost for the client,
-# because it's only HTTP1.0
-# so no Keep-Alive, and in HTTPS it's just a nightmare
-class WSGIREFAdapter(bottle.ServerAdapter):
+class FairLock:
+    """The lock that the main loop of a daemon and its HTTP requests share.
 
-    run_callback = None
+    The main loop keeps it, except when it waits. The one of a broker releases it and takes it
+    again at once: with an ordinary lock, the request that waits for it is most often too late,
+    and tries again at the next turn, for ten turns or more. Here, the main loop does not take
+    it back before the request that waits.
+    """
 
-    def run(self, handler):
-        daemon_thread_pool_size = self.options['daemon_thread_pool_size']
-        from wsgiref.simple_server import WSGIRequestHandler
-        LoggerHandler = WSGIRequestHandler
-        if self.quiet:
-            class QuietHandler(WSGIRequestHandler):
-                def log_request(*args, **kw):
-                    pass
-            LoggerHandler = QuietHandler
+    def __init__(self):
+        self.lock = threading.RLock()
+        # Held by the next one that will have the lock, until it has it
+        self.next = threading.Lock()
 
-        srv = simple_server.make_server(
-            self.host,
-            self.port,
-            handler,
-            handler_class=LoggerHandler
-        )
-        logger.info('Initializing a wsgiref backend with %d threads', daemon_thread_pool_size)
-        use_ssl = self.options['use_ssl']
-        ca_cert = self.options['ca_cert']
-        ssl_cert = self.options['ssl_cert']
-        ssl_key = self.options['ssl_key']
+    def acquire(self):
+        with self.next:
+            self.lock.acquire()
 
-        if use_ssl:
-            if not ssl:
-                logger.error("Missing python-openssl library,"
-                             "please install it to open a https backend")
-                raise Exception("Missing python-openssl library, "
-                                "please install it to open a https backend")
-            srv.socket = ssl.wrap_socket(
-                srv.socket,
-                keyfile=ssl_key,
-                certfile=ssl_cert,
-                server_side=True
-            )
-        if WSGIREFAdapter.run_callback is not None:
-            WSGIREFAdapter.run_callback(srv)
-        return srv
+    def release(self):
+        self.lock.release()
 
 
-class WSGIREFBackend(object):
-    def __init__(self, host, port, use_ssl, ca_cert, ssl_key,
-                 ssl_cert, hard_ssl_name_check, daemon_thread_pool_size):
-        self.daemon_thread_pool_size = daemon_thread_pool_size
-        self.srv = None
+class HTTPDaemon:
+    # Endpoints open to anybody: the health checks only need to know that the
+    # daemon answers, for how long its main loop has not, and that it can talk
+    # to the others
+    PUBLIC_ENDPOINTS = frozenset(['ping', 'main_loop_age', 'secret_problem'])
 
-        try:
-            def register_server(server):
-                self.srv = server
-
-            WSGIREFAdapter.run_callback = staticmethod(register_server)
-
-            bottle.run(
-                host=host,
-                port=port,
-                server=WSGIREFAdapter,
-                quiet=True,
-                use_ssl=use_ssl,
-                ca_cert=ca_cert,
-                ssl_key=ssl_key, ssl_cert=ssl_cert,
-                daemon_thread_pool_size=daemon_thread_pool_size
-            )
-        except socket.error as exp:
-            msg = "Error: Sorry, the port %d is not free: %s" % (port, exp)
-            raise PortNotFree(msg)
-
-
-    def get_sockets(self):
-        if self.srv.socket:
-            return [self.srv.socket]
-        else:
-            return []
-
-
-    def get_socks_activity(self, socks, timeout):
-        try:
-            ins, _, _ = select.select(socks, [], [], timeout)
-        except select.error as e:
-            if six.PY2:
-                err, _ = e
-            else:
-                err = e.errno
-            if err == errno.EINTR:
-                return []
-            elif err == errno.EBADF:
-                logger.error('Failed to handle request: %s', e)
-                return []
-            raise
-        return ins
-
-
-    # We are asking us to stop, so we close our sockets
-    def stop(self):
-        for s in self.get_sockets():
-            try:
-                s.close()
-            except Exception:
-                pass
-            self.srv.socket = None
-
-
-    # Manually manage the number of threads
-    def run(self):
-        # Ok create the thread
-        nb_threads = self.daemon_thread_pool_size
-        # Keep a list of our running threads
-        threads = []
-        logger.info('Using a %d http pool size', nb_threads)
-        while True:
-            # We must not run too much threads, so we will loop until
-            # we got at least one free slot available
-            free_slots = 0
-            while free_slots <= 0:
-                to_del = [t for t in threads if not t.is_alive()]
-                for t in to_del:
-                    t.join()
-                    threads.remove(t)
-                free_slots = nb_threads - len(threads)
-                if free_slots <= 0:
-                    time.sleep(0.01)
-
-            socks = self.get_sockets()
-            # Blocking for 0.1 s max here
-            ins = self.get_socks_activity(socks, 0.1)
-            if len(ins) == 0:  # trivial case: no fd activity:
-                continue
-            # If we got activity, Go for a new thread!
-            for sock in socks:
-                if sock in ins:
-                    # GO!
-                    t = threading.Thread(
-                        None,
-                        target=self.handle_one_request_thread,
-                        name='http-request',
-                        args=(sock,)
-                    )
-                    # We don't want to hang the master thread just because this one is still alive
-                    t.daemon = True
-                    t.start()
-                    threads.append(t)
-
-
-    def handle_one_request_thread(self, sock):
-        self.srv.handle_request()
-
-
-
-class HTTPDaemon(object):
     def __init__(self, host, port, http_backend, use_ssl, ca_cert,
-                 ssl_key, ssl_cert, hard_ssl_name_check,
-                 daemon_thread_pool_size):
+                 ssl_key, ssl_cert, hard_ssl_name_check, daemon_thread_pool_size,
+                 shared_secret='', allow_unauthenticated=False):
+        """
+        :param str shared_secret: value that each request must carry; without
+            it, everything is refused but the public endpoints
+        :param bool allow_unauthenticated: accept the requests without the
+            secret, only meant for the time of a migration
+        """
         self.port = port
         self.host = host
         self.srv = None
-        # Port = 0 means "I don't want HTTP server"
+        self.shared_secret = shared_secret
+        self.allow_unauthenticated = allow_unauthenticated
+        self.refusals = RateLimiter()
         if self.port == 0:
             return
 
         self.use_ssl = use_ssl
-
         self.registered_fun = {}
         self.registered_fun_names = []
         self.registered_fun_defaults = {}
 
-        protocol = 'http'
-        if use_ssl:
-            protocol = 'https'
-        self.uri = '%s://%s:%s' % (protocol, self.host, self.port)
+        protocol = "https" if use_ssl else "http"
+        self.uri = "%s://%s:%s" % (protocol, self.host, self.port)
         logger.info("Opening HTTP socket at %s", self.uri)
 
-        if http_backend == 'cherrypy' or http_backend == 'auto' and CherryPyWSGIServer:
-            self.srv = CherryPyBackend(
-                host,
-                port,
-                use_ssl,
-                ca_cert,
-                ssl_key,
-                ssl_cert,
-                hard_ssl_name_check,
-                daemon_thread_pool_size
-            )
-        else:
-            logger.warning('Loading the old WSGI Backend. CherryPy >= 3 is recommanded instead')
-            self.srv = WSGIREFBackend(
-                host,
-                port,
-                use_ssl,
-                ca_cert,
-                ssl_key,
-                ssl_cert,
-                hard_ssl_name_check,
-                daemon_thread_pool_size
-            )
-
-        self.lock = threading.RLock()
-
-
-    # Get the server socket but not if disabled or closed
-    def get_sockets(self):
-        if self.port == 0 or self.srv is None:
-            return []
-        return self.srv.get_sockets()
-
+        self.srv = CherootBackend(
+            host,
+            port,
+            use_ssl,
+            ca_cert,
+            ssl_key,
+            ssl_cert,
+            hard_ssl_name_check,
+            daemon_thread_pool_size,
+        )
+        logger.debug("HTTP backend initialized: %s", self.srv)
+        self.lock = FairLock()
 
     def run(self):
         self.srv.run()
 
+    def close_listening_sockets(self):
+        """Close, in a forked child process, the inherited listening socket.
 
-    def _parse_request_params(self, cbname, method, request, args=[]):
+        The parent daemon is not affected: only the child's file descriptor
+        is closed. See :meth:`CherootBackend.close_listening_socket`.
         """
-        Parses the incoming request, and process the callback parametrs
+        if self.srv is not None:
+            self.srv.close_listening_socket()
 
-        :param list args: The callback parameters
-        :rtype: mixed
-        :return: The callback parameters
+    def authenticate(self, endpoint):
+        """Refuse the current request with 401 if it does not carry the secret.
+
+        The body is not read. The server drops it: see shinken/http_server.py.
         """
-        if method in ('get', 'post'):
-            parms = {}
-            for arg in args:
-                val = None
-                if method == 'post':
-                    val = request.forms.get(arg, None)
-                elif method == 'get':
-                    val = request.GET.get(arg, None)
-                if val:
-                    parms[arg] = val
-                else:
-                    # Checks if the missing arg has a default value
-                    default_args = self.registered_fun_defaults.get(cbname, {})
-                    if arg not in default_args:
-                        abort(400, 'Missing argument %s. request=%s' % arg)
-            return parms
-        elif method == 'put':
-            content = request.body
-            return deserialize(content)
+        # raw(): the bytes of the header as they are, get_header() decodes them as UTF-8
+        received = bottle.request.headers.raw(SECRET_HEADER, '').encode('latin-1')
+        accepted = bool(self.shared_secret) \
+            and hmac.compare_digest(received, self.shared_secret.encode('ascii'))
+        if accepted or self.allow_unauthenticated:
+            bottle.request.environ[TRUST_CLIENT]()
+        if accepted or endpoint in self.PUBLIC_ENDPOINTS:
+            return
+
+        if not self.shared_secret:
+            problem = "this daemon has no shared secret"
+        elif received:
+            problem = "its shared secret is not ours"
         else:
-            abort(400, 'Unmanaged HTTP method: %s' % method)
+            problem = "it has no shared secret"
+        client = bottle.request.environ.get('REMOTE_ADDR')
+        may_log = self.refusals.allows((client, problem))
+        if self.allow_unauthenticated:
+            if may_log:
+                logger.warning("HTTP request %s from %s accepted although %s: "
+                               "http_allow_unauthenticated is set", endpoint, client, problem)
+            return
+        if may_log:
+            logger.warning("HTTP request %s from %s refused (401): %s", endpoint, client, problem)
+        raise bottle.HTTPError(401, "Shared secret required")
 
+    def secret_problem(self, secret_of_file):
+        """Return why this daemon refuses the others, or is about to; '' if it does not.
+
+        Anybody can read it, and Podman does not start the arbiter before the other daemons are
+        healthy: it must not depend on what a client sends, which can be a stranger or a machine
+        that was removed. If two machines have different secrets, the arbiter knows it, because
+        its own requests are refused: see Arbiter.secret_problem().
+
+        :param str secret_of_file: what this daemon would read if it started now, '' if unknown
+        """
+        if self.allow_unauthenticated:
+            return ''
+        if not self.shared_secret:
+            return ('it has no shared secret and refuses the other daemons: create the secret or '
+                    'copy it (see shinken-secret), then restart this daemon')
+        if secret_of_file and secret_of_file != self.shared_secret:
+            return 'the file of its shared secret has changed since it started: restart it'
+        return ''
 
     def register(self, obj):
         methods = inspect.getmembers(obj, predicate=inspect.ismethod)
-        merge = [
-            cbname for (cbname, callback) in methods
-            if cbname in self.registered_fun_names
-        ]
-        if merge != []:
+        merge = [fname for (fname, _function) in methods if fname in self.registered_fun_names]
+        if merge:
             methods_in = [
-                m.__name__ for m in obj.__class__.__dict__.values()
-                if inspect.isfunction(m)
+                method.__name__
+                for method in obj.__class__.__dict__.values()
+                if inspect.isfunction(method)
             ]
-            methods = [m for m in methods if m[0] in methods_in]
-        for (cbname, callback) in methods:
-            if cbname.startswith('_'):
-                continue
-            # Get the args of the function to catch them in the queries
-            if six.PY2:
-                argspec = inspect.getargspec(callback)
-                keywords = argspec.keywords
-            else:
-                argspec = inspect.getfullargspec(callback)
-                keywords = argspec.varkw
-            args = argspec.args
-            varargs = argspec.varargs
-            defaults = argspec.defaults
-            # If we got some defauts, save arg=value so we can lookup
-            # for them after
-            if defaults:
-                default_args = zip(
-                    argspec.args[-len(argspec.defaults):],
-                    argspec.defaults
-                )
-                _d = {}
-                for (argname, defavalue) in default_args:
-                    _d[argname] = defavalue
-                self.registered_fun_defaults[cbname] = _d
-            # remove useless self in args, because we alredy got a bonded method callback
-            if 'self' in args:
-                args.remove('self')
-            #print("Registering", cbname, args, obj)
-            self.registered_fun_names.append(cbname)
-            self.registered_fun[cbname] = (callback)
+            methods = [method for method in methods if method[0] in methods_in]
 
-            # WARNING : we MUST do a 2 levels function here, or the f_wrapper
-            # will be uniq and so will link to the last function again
-            # and again
-            def register_callback(cbname, args, callback, obj, lock):
+        for fname, function in methods:
+            if fname.startswith("_"):
+                continue
+
+            argspec = inspect.getfullargspec(function)
+            args = list(argspec.args)
+            defaults = argspec.defaults
+            if defaults:
+                default_args = zip(args[-len(defaults):], defaults)
+                self.registered_fun_defaults[fname] = dict(default_args)
+            if "self" in args:
+                args.remove("self")
+
+            self.registered_fun_names.append(fname)
+            self.registered_fun[fname] = function
+
+            def register_callback(callback_name, callback_args, callback, lock):
                 def f_wrapper():
                     try:
-                        t0 = time.time()
-                        args_time = aqu_lock_time = calling_time = json_time = 0
-                        need_lock = getattr(callback, 'need_lock', True)
+                        # Before anything is read from the request
+                        self.authenticate(callback_name)
+                        return call_endpoint()
+                    except bottle.HTTPResponse:
+                        # An answer chosen on purpose (400, 403...)
+                        raise
+                    except Exception:
+                        # Bottle would only write the traceback on stderr, which is
+                        # /dev/null in a daemon. The client gets no detail.
+                        logger.error("HTTP request %s from %s failed: %s", callback_name,
+                                     bottle.request.environ.get('REMOTE_ADDR'),
+                                     traceback.format_exc())
+                        raise bottle.HTTPError(500, "Internal Server Error, "
+                                                    "see the log of the daemon") from None
 
-                        # Warning : put the bottle.response set inside the wrapper
-                        # because outside it will break bottle
-                        method = getattr(callback, 'method', 'get').lower()
-                        params = self._parse_request_params(
-                            cbname,
-                            method,
-                            bottle.request,
-                            args
-                        )
+                def bad_request(message, reason=''):
+                    logger.warning("HTTP request %s from %s refused: %s %s", callback_name,
+                                   bottle.request.environ.get('REMOTE_ADDR'), message, reason)
+                    return bottle.HTTPError(400, message)
 
-                        t1 = time.time()
-                        args_time = t1 - t0
+                def call_endpoint():
+                    t0 = time.time()
+                    args_time = aqu_lock_time = calling_time = json_time = 0
+                    need_lock = getattr(callback, "need_lock", True)
 
+                    values = {}
+                    method = getattr(callback, "method", "get").lower()
+                    for argument_name in callback_args:
+                        value = None
+                        if method == "post":
+                            value = bottle.request.forms.get(argument_name, None)
+                            if value is not None:
+                                try:
+                                    value = SafeUnpickler.loads(
+                                        decompress(base64.b64decode(value)))
+                                except Exception as exp:
+                                    # A damaged pickle can raise about anything
+                                    raise bad_request(
+                                        "Invalid argument %s" % argument_name,
+                                        "(%s: %s)" % (type(exp).__name__, exp)) from None
+                        elif method == "get":
+                            value = bottle.request.query.get(argument_name, None)
+
+                        if value is None:
+                            default_args = self.registered_fun_defaults.get(callback_name, {})
+                            if argument_name not in default_args:
+                                raise bad_request("Missing argument %s" % argument_name)
+                            value = default_args[argument_name]
+                        values[argument_name] = value
+
+                    t1 = time.time()
+                    args_time = t1 - t0
+
+                    if need_lock:
+                        logger.debug("HTTP: calling lock for %s", callback_name)
+                        lock.acquire()
+
+                    t2 = time.time()
+                    aqu_lock_time = t2 - t1
+
+                    try:
+                        result = callback(**values)
+                    finally:
                         if need_lock:
-                            logger.debug("HTTP: calling lock for %s", cbname)
-                            lock.acquire()
+                            lock.release()
 
-                        t2 = time.time()
-                        aqu_lock_time = t2 - t1
+                    t3 = time.time()
+                    calling_time = t3 - t2
 
-                        try:
-                            if method in ('get', 'post'):
-                                cbres = callback(**params)
-                            else:
-                                cbres = callback(params)
-                        # Always call the lock release if need
-                        finally:
-                            # Ok now we can release the lock
-                            if need_lock:
-                                lock.release()
+                    encoding = getattr(callback, "encode", "json")
+                    if encoding == "raw" or isinstance(
+                        result, (bytes, bytearray, memoryview)
+                    ):
+                        payload = bytes(result)
+                        bottle.response.content_type = "application/octet-stream"
+                    else:
+                        payload = json.dumps(result)
+                        bottle.response.content_type = "application/json"
+                    t4 = time.time()
+                    json_time = t4 - t3
 
-                        t3 = time.time()
-                        calling_time = t3 - t2
-
-                        global_time = t3 - t0
-                        logger.debug(
-                            "Debug perf: %s [args:%s] [aqu_lock:%s] "
-                            "[calling:%s] [global:%s]",
-                            cbname,
-                            args_time,
-                            aqu_lock_time,
-                            calling_time,
-                            global_time
+                    global_time = t4 - t0
+                    logger.debug(
+                        "Debug perf: %s [args:%s] [aqu_lock:%s][calling:%s] [json:%s] [global:%s]",
+                        callback_name,
+                        args_time,
+                        aqu_lock_time,
+                        calling_time,
+                        json_time,
+                        global_time,
+                    )
+                    timings = [
+                        ("args", args_time),
+                        ("aqulock", aqu_lock_time),
+                        ("calling", calling_time),
+                        ("json", json_time),
+                        ("global", global_time),
+                    ]
+                    for key, elapsed in timings:
+                        statsmgr.timing(
+                            "http.%s.%s" % (callback_name, key),
+                            elapsed,
+                            "perf",
                         )
-                        lst = [
-                            ('args', args_time),
-                            ('aqulock', aqu_lock_time),
-                            ('calling', calling_time),
-                            ('global', global_time)
-                        ]
-                        # increase the stats timers
-                        for (k, _t) in lst:
-                            statsmgr.timing('http.%s.%s' % (cbname, k), _t, 'perf')
 
-                        return cbres
-                    except Exception as e:
-                        logger.error("HTTP Request error: %s", e)
-                        logger.error("function: %s", cbname)
-                        logger.error("object: %s", obj)
-                        logger.error(traceback.format_exc())
-                        abort(500, "Internal Server Error: %s\n. Please check server logs for more details" % e)
+                    return payload
 
-                # Ok now really put the route in place
-                bottle.route('/' + cbname, callback=f_wrapper,
-                             method=getattr(callback, 'method', 'get').upper())
-                # and the name with - instead of _ if need
-                cbname_dash = cbname.replace('_', '-')
-                if cbname_dash != cbname:
-                    bottle.route('/' + cbname_dash, callback=f_wrapper,
-                                 method=getattr(callback, 'method', 'get').upper())
+                bottle.route(
+                    "/" + callback_name,
+                    callback=f_wrapper,
+                    method=getattr(callback, "method", "get").upper(),
+                )
+                dashed_name = callback_name.replace("_", "-")
+                if dashed_name != callback_name:
+                    bottle.route(
+                        "/" + dashed_name,
+                        callback=f_wrapper,
+                        method=getattr(callback, "method", "get").upper(),
+                    )
 
+            register_callback(fname, args, function, self.lock)
 
-            register_callback(cbname, args, callback, obj, self.lock)
-
-        # Add a simple / page
         def slash():
             return "OK"
-        bottle.route('/', callback=slash)
 
+        bottle.route("/", callback=slash)
 
-    def unregister(self, obj):
-        return
-
-
-    def handleRequests(self, s):
-        self.srv.handle_request()
-
-
-    # Close all sockets and delete the server object to be sure
-    # no one is still alive
     def shutdown(self):
         if self.srv is not None:
             self.srv.stop()
             self.srv = None
 
 
-    def get_socks_activity(self, timeout):
-        try:
-            ins, _, _ = select.select(self.get_sockets(), [], [], timeout)
-        except select.error as e:
-            errnum, _ = e
-            if errnum == errno.EINTR:
-                return []
-            raise
-        return ins
-
-
-# TODO: clean this hack:
-# see usage within basemodule & http_daemon.
+# TODO: clean this hack: see usage within basemodule & http_daemon.
 daemon_inst = None

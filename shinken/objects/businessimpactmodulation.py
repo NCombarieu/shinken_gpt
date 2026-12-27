@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -27,10 +26,9 @@
 # The resultmodulation class is used for in scheduler modulation of results
 # like the return code or the output.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
 
-import time
-from shinken.objects.item import Item, Items
+from .item import Item, Items
+
 from shinken.property import StringProp, IntegerProp
 
 
@@ -60,7 +58,8 @@ class Businessimpactmodulations(Items):
     # and replace the name by the tp
     def linkify_cm_by_tp(self, timeperiods):
         for rm in self:
-            mtp_name = rm.modulation_period.strip()
+            # No period: it is always active
+            mtp_name = (rm.modulation_period or '').strip()
 
             # The new member list, in id
             mtp = timeperiods.find_by_name(mtp_name)

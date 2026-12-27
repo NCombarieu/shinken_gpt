@@ -23,15 +23,15 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
+from multiprocessing import Queue
+from shinken.commandcall import CommandCall
 from shinken.worker import Worker
-from multiprocessing import Queue, Manager
-from shinken.objects.service import Service
-from shinken.objects.host import Host
 from shinken.objects.contact import Contact
+
 modconf = Module()
 
 
@@ -49,22 +49,22 @@ class TestTimeout(ShinkenTest):
 
         # These queues connect a poller/reactionner with a worker
         to_queue = Queue()
-        #manager = Manager()
-        from_queue = Queue() #manager.list()
-        control_queue = Queue()
+        from_queue = Queue()
+        for q in (to_queue, from_queue):
+            self.addCleanup(q.close)
 
-        # This testscript plays the role of the reactionner
-        # Now "fork" a worker
+        # This testscript plays the role of the reactionner.
         w = Worker(1, to_queue, from_queue, 1)
         w.id = 1
         w.i_am_dying = False
 
-        # We prepare a notification in the to_queue
+        # We prepare a notification for the worker.
         c = Contact()
         c.contact_name = "mr.schinken"
-        n = Notification('PROBLEM', 'scheduled', 'libexec/sleep_command.sh 7', '', svc, '', '', id=1)
+        cmd = CommandCall(self.sched.commands, 'sleep-command!7')
+        n = Notification('PROBLEM', 'scheduled', 'libexec/sleep_command.sh 7', cmd, svc, '', '',
+                         id=1)
         n.status = "queue"
-        #n.command = "libexec/sleep_command.sh 7"
         n.t_to_go = time.time()
         n.contact = c
         n.timeout = 2
@@ -74,41 +74,37 @@ class TestTimeout(ShinkenTest):
         nn = n.copy_shell()
 
         # Send the job to the worker
-        msg = Message(id=0, type='Do', data=nn)
-        to_queue.put(msg)
+        to_queue.put(Message(id=0, type='Do', data=nn))
 
-        w.checks = []
-        w.returns_queue = from_queue
-        w.s = to_queue
-        w.c = control_queue
         # Now we simulate the Worker's work() routine. We can't call it
         # as w.work() because it is an endless loop
-        for i in range(1, 10):
+        w.checks = []
+        w.s = to_queue
+        w.returns_queue = from_queue
+        launched = False
+        deadline = time.monotonic() + n.timeout + 10
+        while (w.checks or not launched) and time.monotonic() < deadline:
             w.get_new_checks()
-            # During the first loop the sleeping command is launched
+            launched = launched or bool(w.checks)
             w.launch_new_checks()
             w.manage_finished_checks()
-            time.sleep(1)
+            time.sleep(0.05)
 
-        # The worker should have finished it's job now, either correctly or
-        # with a timeout
-        o = from_queue.get()
+        # The worker should have finished its job now, either correctly or
+        # with a timeout.
+        o = from_queue.get(timeout=5)
 
         self.assertEqual('timeout', o.status)
         self.assertEqual(3, o.exit_status)
-        self.assertLess(o.execution_time, n.timeout+1)
+        self.assertLess(o.execution_time, n.timeout + 1)
 
-        # Be a good poller and clean up.
-        to_queue.close()
-        control_queue.close()
-
-        # Now look what the scheduler says to all this
+        # Now look what the scheduler says to all this.
         self.sched.actions[n.id] = n
         self.sched.put_results(o)
         self.show_logs()
-        self.assert_any_log_match("Contact mr.schinken service notification command 'libexec/sleep_command.sh 7 ' timed out after 2 seconds")
-
-
+        self.assert_any_log_match("The notification command 'sleep-command' for contact "
+                                  "'mr.schinken' and service 'test_host_0/test_ok_0' "
+                                  "timed out after 2 seconds")
 
     def test_notification_timeout_on_command(self):
         #
@@ -116,7 +112,6 @@ class TestTimeout(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("test_host_0")
         host.checks_in_progress = []
         host.act_depend_of = []  # ignore the router
@@ -125,7 +120,7 @@ class TestTimeout(ShinkenTest):
         router.act_depend_of = []  # ignore the router
         svc = self.sched.services.find_srv_by_name_and_hostname("test_host_0", "test_ok_0")
         print(svc.checks_in_progress)
-        cs = svc.get_checks_in_progress()
+        cs = svc.checks_in_progress
         self.assertEqual(1, len(cs))
         c = cs.pop()
         print(c)

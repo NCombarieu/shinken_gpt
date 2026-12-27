@@ -5,7 +5,7 @@
 #    Gabes Jean, naparuba@gmail.com
 #    Gerhard Lausser, Gerhard.Lausser@consol.de
 #    Gregory Starck, g.starck@gmail.com
-#    Hartmut Goebel, h.goebel@goebel-consult.de
+#    Hartmut Goebel, h.goebel-consult.de
 #
 # This file is part of Shinken.
 #
@@ -22,24 +22,15 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
-import six
+import errno
 import os
 import time
 import shlex
-import sys
 import subprocess
 import signal
 
-# Try to read in non-blocking mode, from now this only from now on
-# Unix systems
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
-
-from shinken.log import logger
+from .log import logger
+from .util import string_decode, bytes_to_unicode, decode_command_output
 
 __all__ = ('Action',)
 
@@ -51,331 +42,299 @@ only_copy_prop = ('id', 'status', 'command', 't_to_go', 'timeout',
 shellchars = ('!', '$', '^', '&', '*', '(', ')', '~', '[', ']',
               '|', '{', '}', ';', '<', '>', '?', '`')
 
-
-# Try to read a fd in a non blocking mode
-def no_block_read(output):
-    fd = output.fileno()
-    fl = fcntl.fcntl(fd, fcntl.F_GETFL)
-    fcntl.fcntl(fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
-    try:
-        return output.read().decode("utf-8")
-    except Exception:
-        return ''
+# Bytes asked by each read on a pipe: the default capacity of a Linux pipe
+READ_SIZE = 65536
+# Reads done in a row on one pipe, so that a command that never stops writing
+# cannot keep the worker away from its other commands
+MAX_READS = 16
+# Bytes kept in memory for each stream (stdout, stderr) of a command. The rest
+# is read and dropped: the beginning, with the status line, is what matters.
+# Raised to 4 bytes (the longest UTF-8 character) for each character of
+# max_plugins_output_length when this option is very high.
+MAX_KEPT_OUTPUT = 1024 * 1024
+# Seconds left, once a command has exited, to the children that still have its
+# output open: "exec > >(tee log)" in bash gives the last lines to a tee that
+# ends some milliseconds after the command
+OUTPUT_GRACE = 1
+# The machine or the poller has no more descriptors, processes or memory: these errors tell
+# nothing about the command
+SHORTAGES = (errno.EMFILE, errno.ENFILE, errno.EAGAIN, errno.ENOMEM)
 
 
 class __Action(object):
-    """
-    This abstract class is used just for having a common id for both
-    actions and checks.
-    """
+    """Common implementation for actions and checks."""
     id = 0
 
-
-    # Ok when we load a previous created element, we should
-    # not start at 0 for new object, so we must raise the Action.id
-    # if need
     @staticmethod
     def assume_at_least_id(_id):
         Action.id = max(Action.id, _id)
 
-
     def set_type_active(self):
-        "Dummy function, only useful for checks"
         pass
-
 
     def set_type_passive(self):
-        "Dummy function, only useful for checks"
         pass
 
-
     def get_local_environnement(self):
-        """
-
-        Mix the env and the environment variables into a new local
-        env dict.
-
-        Note: We cannot just update the global os.environ because this
-        would effect all other checks.
-        """
-        # Do not use copy.copy() here, as the resulting copy still
-        # changes the real environment (it is still a os._Environment
-        # instance).
         local_env = os.environ.copy()
         for p in self.env:
-            local_env[p] = self.env[p].rstrip('\x00')
+            local_env[p] = bytes_to_unicode(self.env[p]).rstrip('\x00')
         return local_env
 
-
     def execute(self):
-        """
-        Start this action command. The command will be executed in a
-        subprocess.
-        """
-
         self.status = 'launched'
         self.check_time = time.time()
+        self._execution_start_monotonic = time.monotonic()
         self.wait_time = 0.0001
-        self.last_poll = self.check_time
-        # Get a local env variables with our additional values
-        self.local_env = self.get_local_environnement()
+        self.last_poll = self._execution_start_monotonic
+        self.output = ''
+        self.long_output = ''
+        self.perf_data = ''
+        return self.execute__()
 
-        # Initialize stdout and stderr. we will read them in small parts
-        # if the fcntl is available
-        self.stdoutdata = ''
-        self.stderrdata = ''
+    def _elapsed_execution_time(self):
+        start = getattr(self, '_execution_start_monotonic', None)
+        if start is not None:
+            return max(0.0, time.monotonic() - start)
+        return max(0.0, time.time() - self.check_time)
 
-        return self.execute__()  # OS specific part
+    def abort(self, output, exit_status=3):
+        """End an action that cannot be run, with the reason as output."""
+        # Nothing of the process may stay on an object that will be pickled
+        for prop in ('process', '_collected', '_truncated_at', '_exited_after'):
+            self.__dict__.pop(prop, None)
+        self.output = output
+        self.exit_status = exit_status
+        self.status = 'done'
+        self.execution_time = self._elapsed_execution_time()
 
+    def _start_output_collector(self):
+        """Prepare the pipes of the process that was just started.
+
+        They are read by the main loop, never by a thread, so they must not
+        block.
+        """
+        self._collected = (bytearray(), bytearray())
+        self._truncated_at = None
+        # Execution time, known when the process has exited
+        self._exited_after = None
+        for pipe in (self.process.stdout, self.process.stderr):
+            os.set_blocking(pipe.fileno(), False)
+
+    def _collect_output(self, max_plugins_output_length):
+        """Read what the command wrote so far, without waiting for more.
+
+        Return True at the end of the output. It may never come: a background
+        process started by the command can keep the pipes open for hours.
+        """
+        limit = max(MAX_KEPT_OUTPUT, 4 * max_plugins_output_length)
+        at_the_end = True
+        for pipe, data in zip((self.process.stdout, self.process.stderr), self._collected):
+            for _ in range(MAX_READS):
+                try:
+                    chunk = os.read(pipe.fileno(), READ_SIZE)
+                except BlockingIOError:
+                    at_the_end = False
+                    break
+                if not chunk:
+                    break
+                room = limit - len(data)
+                data += chunk[:room]
+                if len(chunk) > room:
+                    self._truncated_at = limit
+                if len(chunk) >= READ_SIZE // 2:
+                    # The pipe can be full (pages may be half used), so the
+                    # command may be waiting for us: come back soon. A little
+                    # later if the output is dropped: it may never stop
+                    self.wait_time = 0.0001 if self._truncated_at is None else 0.002
+            else:
+                at_the_end = False
+        return at_the_end
+
+    def _release_process(self):
+        """Close the pipes, forget the process and return its decoded output."""
+        for pipe in (self.process.stdout, self.process.stderr):
+            pipe.close()
+        del self.process
+        stdoutdata, stderrdata = [decode_command_output(data) for data in self._collected]
+        del self._collected
+        return stdoutdata, stderrdata
+
+    def _set_outputs(self, out, max_plugins_output_length):
+        self.get_outputs(out, max_plugins_output_length)
+        if self._truncated_at is not None:
+            logger.warning("The output of the action %s is too long, only its first %d bytes "
+                           "were kept", self.id, self._truncated_at)
+            self.long_output = ('%s\n[output truncated, only the first %d bytes were kept]'
+                                % (self.long_output, self._truncated_at)).lstrip('\n')
+        del self._truncated_at, self._exited_after
 
     def get_outputs(self, out, max_plugins_output_length):
-        # Squeeze all output after max_plugins_output_length
         out = out[:max_plugins_output_length]
-        # manage escaped pipes
         out = out.replace(r'\|', '___PROTECT_PIPE___')
-        # Then cuts by lines
         elts = out.split('\n')
-        # For perf data
         elts_line1 = elts[0].split('|')
-        # First line before | is output, and strip it
         self.output = elts_line1[0].strip().replace('___PROTECT_PIPE___', '|')
-        # Init perfdata as void
         self.perf_data = ''
-        # After | is perfdata, and strip it
         if len(elts_line1) > 1:
             self.perf_data = elts_line1[1].strip().replace('___PROTECT_PIPE___', '|')
-        # Now manage others lines. Before the | it's long_output
-        # And after it's all perf_data, \n join
         long_output = []
         in_perfdata = False
         for line in elts[1:]:
-            # if already in perfdata, direct append
             if in_perfdata:
                 self.perf_data += ' ' + line.strip().replace('___PROTECT_PIPE___', '|')
-            else:  # not already in? search for the | part :)
-                elts = line.split('|', 1)
-                # The first part will always be long_output
-                long_output.append(elts[0].strip().replace('___PROTECT_PIPE___', '|'))
-                if len(elts) > 1:
+            else:
+                line_elts = line.split('|', 1)
+                long_output.append(line_elts[0].strip().replace('___PROTECT_PIPE___', '|'))
+                if len(line_elts) > 1:
                     in_perfdata = True
-                    self.perf_data += ' ' + elts[1].strip().replace('___PROTECT_PIPE___', '|')
-        # long_output is all non output and perfline, join with \n
+                    self.perf_data += ' ' + line_elts[1].strip().replace('___PROTECT_PIPE___', '|')
         self.long_output = '\n'.join(long_output)
-
+        self.output = string_decode(self.output)
+        self.long_output = string_decode(self.long_output)
+        self.perf_data = string_decode(self.perf_data)
 
     def check_finished(self, max_plugins_output_length):
-        # We must wait, but checks are variable in time
-        # so we do not wait the same for an little check
-        # than a long ping. So we do like TCP: slow start with *2
-        # but do not wait more than 0.1s.
         if self.status != 'launched':
             return
-        self.last_poll = time.time()
-
+        self.last_poll = time.monotonic()
         _, _, child_utime, child_stime, _ = os.times()
-        if self.process.poll() is None:
-            self.wait_time = min(self.wait_time * 2, 0.1)
-            now = time.time()
-
-            # If the fcntl is available (unix) we try to read in a
-            # asynchronous mode, so we won't block the PIPE at 64K buffer
-            # (deadlock...)
-            if fcntl:
-                self.stdoutdata += no_block_read(self.process.stdout)
-                self.stderrdata += no_block_read(self.process.stderr)
-
-            if (now - self.check_time) > self.timeout:
-                self.kill__()
+        elapsed = self._elapsed_execution_time()
+        if self._exited_after is None and self.process.poll() is not None:
+            self._exited_after = self.execution_time = elapsed
+            _, _, n_child_utime, n_child_stime, _ = os.times()
+            self.u_time = n_child_utime - child_utime
+            self.s_time = n_child_stime - child_stime
+            self.wait_time = 0.0001
+        self.wait_time = min(self.wait_time * 2, 0.1)
+        at_the_end = self._collect_output(max_plugins_output_length)
+        if self._exited_after is None:
+            if elapsed > self.timeout:
+                if self.kill__():
+                    try:
+                        self.process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                self._collect_output(max_plugins_output_length)
+                stdoutdata, stderrdata = self._release_process()
+                if not stdoutdata.strip():
+                    stdoutdata = stderrdata
+                self._set_outputs(stdoutdata, max_plugins_output_length)
                 self.status = 'timeout'
-                self.execution_time = now - self.check_time
+                self.execution_time = elapsed
                 self.exit_status = 3
-                # Do not keep a pointer to the process
-                self.process.stdout.close()
-                self.process.stderr.close()
-                del self.process
-                # Get the user and system time
                 _, _, n_child_utime, n_child_stime, _ = os.times()
                 self.u_time = n_child_utime - child_utime
                 self.s_time = n_child_stime - child_stime
-                return
+            return
+        if not at_the_end and elapsed - self._exited_after < OUTPUT_GRACE:
             return
 
-        # Get standards outputs from the communicate function if we do
-        # not have the fcntl module (Windows, and maybe some special
-        # unix like AIX)
-        if fcntl:
-            # The command was to quick and finished even before we can
-            # polled it first. So finish the read.
-            self.stdoutdata += no_block_read(self.process.stdout)
-            self.stderrdata += no_block_read(self.process.stderr)
-        else:
-            self.stdoutdata, self.stderrdata = self.process.communicate()
-
         self.exit_status = self.process.returncode
+        stdoutdata, stderrdata = self._release_process()
 
-        # we should not keep the process now
-        self.process.stdout.close()
-        self.process.stderr.close()
-        del self.process
-
-        # check if process was signaled #11 (SIGSEGV)
         if self.exit_status == -11:
-            self.stderrdata += " signaled #11 (SIGSEGV)"
-        # If abnormal termination of check and no error data, set at least exit status info as error information
-        if not self.stderrdata.strip() and self.exit_status not in valid_exit_status:
-            self.stderrdata += "Abnormal termination with code: %r" % (self.exit_status,)
+            stderrdata += " signaled #11 (SIGSEGV)"
+        if not stderrdata.strip() and self.exit_status not in valid_exit_status:
+            stderrdata += "Abnormal termination with code: %r" % (self.exit_status,)
 
-        # check for bad syntax in command line:
-        if ('sh: -c: line 0: unexpected EOF while looking for matching' in self.stderrdata or
-                ('sh: -c:' in self.stderrdata and ': Syntax' in self.stderrdata) or
-                'Syntax error: Unterminated quoted string' in self.stderrdata):
-            # Very, very ugly. But subprocess._handle_exitstatus does
-            # not see a difference between a regular "exit 1" and a
-            # bailing out shell. Strange, because strace clearly shows
-            # a difference. (exit_group(1) vs. exit_group(257))
-            self.stdoutdata = self.stdoutdata + self.stderrdata
+        if ('sh: -c: line 0: unexpected EOF while looking for matching' in stderrdata
+                or ('sh: -c:' in stderrdata and ': Syntax' in stderrdata)
+                or 'Syntax error: Unterminated quoted string' in stderrdata):
+            stdoutdata = stdoutdata + stderrdata
             self.exit_status = 3
 
         if self.exit_status not in valid_exit_status:
             self.exit_status = 3
+        if not stdoutdata.strip():
+            stdoutdata = stderrdata
 
-        if not self.stdoutdata.strip():
-            self.stdoutdata = self.stderrdata
-
-        # Now grep what we want in the output
-        self.get_outputs(self.stdoutdata, max_plugins_output_length)
-
-        # We can clean the useless properties now
-        del self.stdoutdata
-        del self.stderrdata
-
+        self._set_outputs(stdoutdata, max_plugins_output_length)
         self.status = 'done'
-        self.execution_time = time.time() - self.check_time
-        # Also get the system and user times
-        _, _, n_child_utime, n_child_stime, _ = os.times()
-        self.u_time = n_child_utime - child_utime
-        self.s_time = n_child_stime - child_stime
-
 
     def copy_shell__(self, new_i):
-        """
-        Copy all attributes listed in 'only_copy_prop' from `self` to
-        `new_i`.
-        """
         for prop in only_copy_prop:
             setattr(new_i, prop, getattr(self, prop))
         return new_i
 
-
     def got_shell_characters(self):
-        for c in self.command:
-            if c in shellchars:
+        quote = None
+        escaped = False
+        for char in bytes_to_unicode(self.command):
+            if escaped:
+                escaped = False
+                continue
+            if char == '\\' and quote != "'":
+                escaped = True
+                continue
+            if quote:
+                if char == quote:
+                    quote = None
+                elif quote == '"' and char in ('$', '`'):
+                    return True
+                continue
+            if char in ('"', "'"):
+                quote = char
+                continue
+            if char in shellchars:
                 return True
         return False
 
 
-#
-# OS specific "execute__" & "kill__" are defined by "Action" class
-# definition:
-#
-
-if os.name != 'nt':
-
-    class Action(__Action):
-
-        def execute__(self, force_shell=False):
-            # If the command line got shell characters, we should go
-            # in a shell mode. So look at theses parameters
-            force_shell |= self.got_shell_characters()
-
-            try:
-                if six.PY2:
-                    command = self.command.encode("utf-8")
-                else:
-                    command = self.command
-                if force_shell is False:
-                    command = shlex.split(command)
-                else:
-                    # In case of shell command, only check syntax, do not split
-                    # the chain
-                    shlex.split(command)
-            except Exception as exp:
-                self.output = 'Not a valid shell command: ' + exp.__str__()
-                self.exit_status = 3
-                self.status = 'done'
-                self.execution_time = time.time() - self.check_time
-                return
-
-            # Now: GO for launch!
-            # logger.debug("Launching: %s" % (self.command.encode('utf8', 'ignore')))
-
-            # The preexec_fn=os.setsid is set to give sons a same
-            # process group. See
-            # http://www.doughellmann.com/PyMOTW/subprocess/ for
-            # detail about this.
-            try:
-                self.process = subprocess.Popen(
-                    command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    close_fds=True, shell=force_shell, env=self.local_env,
-                    preexec_fn=os.setsid)
-            except OSError as exp:
-                logger.error("Fail launching command: %s %s %s",
-                             self.command, exp, force_shell)
-                # Maybe it's just a shell we try to exec. So we must retry
-                if (not force_shell and exp.errno == 8 and exp.strerror == 'Exec format error'):
-                    return self.execute__(True)
-                self.process = None
-                self.output = exp.__str__()
-                self.exit_status = 2
-                self.status = 'done'
-                self.execution_time = time.time() - self.check_time
-
-                # Maybe we run out of file descriptor. It's not good at all!
-                if exp.errno == 24 and exp.strerror == 'Too many open files':
-                    return 'toomanyopenfiles'
-
-
-        def kill__(self):
-            # We kill a process group because we launched them with
-            # preexec_fn=os.setsid and so we can launch a whole kill
-            # tree instead of just the first one
-            os.killpg(self.process.pid, signal.SIGKILL)
-            # Try to force close the descriptors, because python seems to have problems with them
-            for fd in [self.process.stdout, self.process.stderr]:
-                try:
-                    fd.close()
-                except Exception:
-                    pass
-
-
-else:
-
-    import ctypes
-
-    TerminateProcess = ctypes.windll.kernel32.TerminateProcess
-
-
-    class Action(__Action):
-
-        def execute__(self):
+class Action(__Action):
+    def execute__(self, force_shell=False):
+        force_shell |= self.got_shell_characters()
+        self.command = bytes_to_unicode(self.command)
+        if force_shell:
+            cmd = self.command
+        else:
             try:
                 cmd = shlex.split(self.command)
-            except Exception as exp:
-                self.output = 'Not a valid shell command: ' + exp.__str__()
-                self.exit_status = 3
-                self.status = 'done'
-                self.execution_time = time.time() - self.check_time
+            except ValueError as exp:
+                self.abort('Not a valid shell command: %s' % exp)
                 return
+            if not cmd:
+                self.abort('The command is empty')
+                return
+        try:
+            # The environment is not kept on the action: it would go back to
+            # the scheduler with the result, with the secrets of the daemon
+            self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                            close_fds=True, shell=force_shell,
+                                            env=self.get_local_environnement(),
+                                            start_new_session=True)
+            self._start_output_collector()
+        except OSError as exp:
+            if exp.errno == errno.ENOEXEC and not force_shell:
+                # A script without a shebang: a shell can run it
+                return self.execute__(True)
+            if exp.errno in SHORTAGES:
+                logger.debug("Cannot launch the command of the action %s now: %s",
+                             self.id, exp)
+                self.abort(str(exp))
+                return 'shortage'
+            # The error gives the name of the program. The arguments can be
+            # passwords: not for everybody who reads the logs
+            logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+            logger.debug("The command of the action %s is: %s", self.id, self.command)
+            # Not launched is a problem, but 2 means "in maintenance" for a maintenance
+            # check: nobody would be notified any more
+            is_maintenance = getattr(self, 'check_variant', 'state') == 'maintenance'
+            self.abort(str(exp), exit_status=3 if is_maintenance else 2)
+        except ValueError as exp:
+            # NUL byte or lone surrogate in the command or its environment
+            logger.error("Fail launching the command of the action %s: %s", self.id, exp)
+            self.abort('Not a valid command: %s' % exp)
 
-            try:
-                self.process = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env=self.local_env, shell=True)
-            except WindowsError as exp:
-                logger.info("We kill the process: %s %s", exp, self.command)
-                self.status = 'timeout'
-                self.execution_time = time.time() - self.check_time
-
-
-        def kill__(self):
-            TerminateProcess(int(self.process._handle), -1)
+    def kill__(self):
+        """Kill the process group. Return False if we have no right to do it."""
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exp:
+            # The command switched to another user (sudo, setuid plugin)
+            logger.warning("Cannot kill the command of the action %s after its timeout, "
+                           "it runs as another user: %s", self.id, exp)
+            return False
+        return True

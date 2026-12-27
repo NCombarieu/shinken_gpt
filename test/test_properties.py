@@ -1,7 +1,7 @@
 # Copyright (C) 2009-2014:
 #    Gabes Jean, naparuba@gmail.com
 #    Gerhard Lausser, Gerhard.Lausser@consol.de
-#    Hartmut Goebel, h.goebel@goebel-consult.de
+#    Hartmut Goebel, h.goebel-consult.de
 #
 # This file is part of Shinken.
 #
@@ -22,9 +22,12 @@
 Test shinken.property
 """
 
-from __future__ import absolute_import, division, print_function, unicode_literals
 
-import __import_shinken
+from __future__ import absolute_import
+import __import_shinken  # noqa: F401 (finds the shinken of this tree)
+
+import sys
+PY3 = sys.version_info >= (3,)
 
 import shinken
 from shinken.property import none_object
@@ -169,14 +172,14 @@ class TestListProp(PropertyTests, ShinkenTest):
         self.assertEqual(p.pythonize(""), [])
         self.assertEqual(p.pythonize("1,2,3"), ["1", "2", "3"])
         # Default is to split on coma for list also.
-        self.assertEquals(p.pythonize(["1,2,3", "4,5,6"]), ["1","2","3", "4","5","6"])
+        self.assertEqual(p.pythonize(["1,2,3", "4,5,6"]), ["1","2","3", "4","5","6"])
 
     def test_pythonize_nosplit(self):
         p = self.prop_class(split_on_coma=False)
         self.assertEqual(p.pythonize(""), [""])
         self.assertEqual(p.pythonize("1,2,3"), ["1,2,3"])
         # Default is to split on coma for list also.
-        self.assertEquals(p.pythonize(["1,2,3", "4,5,6"]), ["1,2,3", "4,5,6"])
+        self.assertEqual(p.pythonize(["1,2,3", "4,5,6"]), ["1,2,3", "4,5,6"])
 
 
 
@@ -193,21 +196,13 @@ class TestLogLevelProp(PropertyTests, ShinkenTest):
         self.assertEqual(p.pythonize("WARN"), 30)
         self.assertEqual(p.pythonize("WARNING"), 30)
         self.assertEqual(p.pythonize("ERROR"), 40)
-        ## 'FATAL' is not defined in std-module `logging._levelNames`
-        #self.assertEqual(p.pythonize("FATAL"), 50)
         self.assertEqual(p.pythonize("CRITICAL"), 50)
         self.assertEqual(p.pythonize(["NOTSET", "CRITICAL"]), 50)
-
-
-## :todo: fix DictProp error if no `elts_prop` are passed
-## class TestDictProp(PropertyTests, ShinkenTest):
-##     """Test the DictProp class"""
-##
-##     prop_class = shinken.property.DictProp
-##
-##     def test_pythonize(self):
-##         p = self.prop_class()
-##         self.assertEqual(p.pythonize(""), "")
+        self.assertEqual(p.pythonize(" info "), 20)
+        self.assertEqual(p.pythonize("20"), 20)
+        self.assertEqual(p.pythonize(20), 20)
+        for bad in ("FOO", "", "-1"):
+            self.assertRaises(shinken.property.PythonizeError, p.pythonize, bad)
 
 
 class TestAddrProp(PropertyTests, ShinkenTest):

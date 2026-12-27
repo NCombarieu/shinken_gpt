@@ -22,8 +22,8 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -33,7 +33,6 @@ class TestNonStrippedList(ShinkenTest):
         self.setup_with_file('etc/shinken_non_stripped_list.cfg')
 
     def test_dummy(self):
-        now = time.time()
         #
         # Config is not correct because of a wrong relative path
         # in the main config file

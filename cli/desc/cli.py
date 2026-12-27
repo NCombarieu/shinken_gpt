@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 # Copyright (C) 2009-2014:
 #    Gabes Jean, naparuba@gmail.com
@@ -21,54 +21,35 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
+import sys
 
-import os
-from shinken.objects import Host
 from shinken.log import logger
 
-# Will be populated by the shinken CLI command
-CONFIG = None
 
+def do_desc(*types, cls='host'):
+    # It loads a lot of code, that the other commands do not need
+    from shinken.objects.config import Config
 
-############# ********************        SERVE           ****************###########
-def serve(port):
-    port = int(port)
-    logger.info("Serving documentation at port %s", port)
-    import SimpleHTTPServer
-    import SocketServer
-    doc_dir   = CONFIG['paths']['doc']
-    html_dir  = os.path.join(doc_dir, 'build', 'html')
-    os.chdir(html_dir)
-    try:
-        Handler = SimpleHTTPServer.SimpleHTTPRequestHandler
-        httpd = SocketServer.TCPServer(("", port), Handler)
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    except Exception as exp:
-        logger.error(exp)
-
-def do_desc(cls='host'):
-    properties = Host.properties
-    prop_names = properties.keys()
-    prop_names.sort()
-    for k in prop_names:
-        v = properties[k]
-        if v.has_default:
-            print(k, '(%s)' % v.default)
-        else:
-            print(k)
-
+    known = {name: values[0] for name, values in Config.types_creations.items()}
+    known.update({values[2]: values[0] for values in Config.types_creations.values()})
+    for name in types or [cls]:
+        if name not in known:
+            logger.error("Unknown type %s, choose one of: %s", name,
+                         ', '.join(sorted(Config.types_creations)))
+            sys.exit(2)
+        if len(types) > 1:
+            print("%s:" % name)
+        for prop, entry in sorted(known[name].properties.items()):
+            print(prop, '(required)' if entry.required else '(%s)' % entry.default)
 
 
 exports = {
-    do_desc : {
+    do_desc: {
         'keywords': ['desc'],
         'args': [
-            {'name' : '--cls', 'default':'host', 'description':'Object type to describe'},
-
-            ],
-        'description': 'List this object type properties'
-        },
-    }
+            {'name': 'types', 'description': 'Types of object: host, service, contact...'},
+            {'name': '--cls', 'default': 'host', 'description': 'The same, for one type'},
+        ],
+        'description': 'List the properties of a type of object, with their default values'
+    },
+}

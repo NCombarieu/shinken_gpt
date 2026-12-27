@@ -22,8 +22,8 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -35,7 +35,6 @@ class TestConfig(ShinkenTest):
     def test_host_missing_adress(self):
         # The router got no adress. It should be set with the
         # host_name instead and should nto be an error
-        now = time.time()
         router = self.sched.hosts.find_by_name("test_router_0")
         print("router adress:", router.address)
         self.assertEqual('test_router_0', router.address)

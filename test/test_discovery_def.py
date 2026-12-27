@@ -22,12 +22,14 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
 class TestDiscoveryConf(ShinkenTest):
+    # shinken-discovery loads the configuration itself
+    pickle_conf = False
 
     def setUp(self):
         self.setup_with_file('etc/shinken_discovery_def.cfg')
@@ -146,7 +148,7 @@ class TestDiscoveryConf(ShinkenTest):
 
         # Should not match this
         self.assertEqual(False, genhttp.is_matching(key, value) )
-
+        
         # But should match this one
         key = 'openports'
         value = '80'
@@ -165,8 +167,8 @@ class TestDiscoveryConf(ShinkenTest):
 
         print("Writing properties")
         print(genhttp.writing_properties)
-
-
+        
+        
 
 
     def test_discorun_matches(self):
@@ -191,7 +193,7 @@ class TestDiscoveryConf(ShinkenTest):
         self.assertEqual(True, linux.is_matching_disco_datas(l))
 
 
-
+    
 
 
 if __name__ == '__main__':

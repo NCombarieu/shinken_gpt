@@ -1,0 +1,13 @@
+etc/shinken/certs
+usr/bin/shinken
+usr/bin/shinken-healthcheck
+usr/bin/shinken-secret
+usr/lib/shinken
+usr/lib/systemd/system/shinken.target
+usr/lib/sysusers.d/shinken.conf
+usr/lib/tmpfiles.d/shinken.conf
+usr/share/man/man8/shinken-healthcheck.8.gz
+usr/share/man/man8/shinken-secret.8.gz
+usr/share/man/man8/shinken.8.gz
+var/lib/shinken
+var/log/shinken

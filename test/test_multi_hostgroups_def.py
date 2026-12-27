@@ -22,8 +22,8 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -38,7 +38,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         print("Get the hosts and services")
-        now = time.time()
         host = self.sched.hosts.find_by_name("will crash")
         self.assertIsNot(host, None)
         svc = self.sched.services.find_srv_by_name_and_hostname("will crash", "Crash")

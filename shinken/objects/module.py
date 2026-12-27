@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,12 +22,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
+from .item import Item, Items
 
-from shinken.objects.item import Item, Items
 from shinken.property import StringProp, ListProp
 from shinken.util import strip_and_uniq
-from shinken.log import logger
 
 
 class Module(Item):
@@ -49,7 +46,7 @@ class Module(Item):
         return self.module_name
 
     def __repr__(self):
-        return '<module type=%s name=%s />' % (self.module_type, self.module_name)
+        return '<module type=%s name=%s />' % (getattr(self, 'module_type', None), self.module_name)
 
 
 class Modules(Items):
@@ -75,9 +72,9 @@ class Modules(Items):
                 if plug is not None:
                     new_modules.append(plug)
                 else:
-                    err = "[module] unknown %s module from %s" % (plug_name, s.get_name())
-                    logger.error(err)
-                    s.configuration_errors.append(err)
+                    self.configuration_warnings.append(
+                        "unknown module '%s' in the modules of the module '%s'%s, it is ignored" % (
+                            plug_name, s.get_name(), self.get_source(s)))
             s.modules = new_modules
 
 

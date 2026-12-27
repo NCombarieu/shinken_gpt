@@ -23,8 +23,8 @@
 # business rules.
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import print_function
+from __future__ import absolute_import
 import re
 
 from shinken_test import (
@@ -369,6 +369,22 @@ class TestBusinesscorrelExpand(ShinkenTest):
         self.assertEqual(3, svc_cor.last_hard_state_id)
         self.assertTrue(svc_cor.output.startswith("Error while re-evaluating business rule"))
 
+    # The macro can be anywhere in the rule
+    def test_macro_expansion_bprule_inner_macro_modulated(self):
+        svc_cor = self.sched.services.find_srv_by_name_and_hostname("dummy_modulated", "bprule_inner_macro_modulated")
+        svc1 = self.sched.services.find_srv_by_name_and_hostname("test_host_01", "srv1")
+        svc2 = self.sched.services.find_srv_by_name_and_hostname("test_host_02", "srv2")
+        self.scheduler_loop(2, [[svc1, 2, 'CRITICAL'], [svc2, 0, 'OK']])
+        self.scheduler_loop(2, [[svc_cor, None, None]], do_sleep=True)
+        self.assertEqual('CRITICAL', svc_cor.state)
+
+        # Now one of them is enough
+        self.sched.macromodulations.find_by_name("xof_modulation").customs['_XOF'] = '1'
+        self.scheduler_loop(2, [[svc_cor, None, None]], do_sleep=True)
+        self.assertEqual('(1 of: test_host_01,srv1 & test_host_02,srv2) & test_host_02,srv2',
+                         svc_cor.processed_business_rule)
+        self.assertEqual('OK', svc_cor.state)
+
     def test_macro_expansion_bprule_macro_profile(self):
         if PROFILE_BP_RULE_RE_PROCESSING is False:
             return
@@ -430,7 +446,7 @@ class TestConfigBroken(ShinkenTest):
         self.assertFalse(self.conf.conf_is_correct)
 
         # Get the arbiter's log broks
-        #[b.prepare() for b in self.broks]
+        [b.prepare() for b in self.broks]
         logs = [b.data['log'] for b in self.broks if b.type == 'log']
 
         self.assertEqual(1, len([log for log in logs if re.search('Business rule uses invalid regex', log)]) )

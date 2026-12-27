@@ -1,5 +1,4 @@
 #!/usr/bin/env python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,13 +22,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
 
 from shinken.objects.satellitelink import SatelliteLink, SatelliteLinks
 from shinken.property import BoolProp, IntegerProp, StringProp
-from shinken.log import logger
-from shinken.http_client import HTTPException
-from shinken.serializer import serialize
+from shinken.http_client import HTTPExceptions
 
 
 class ReceiverLink(SatelliteLink):
@@ -40,7 +36,7 @@ class ReceiverLink(SatelliteLink):
     properties = SatelliteLink.properties.copy()
     properties.update({
         'receiver_name':      StringProp(fill_brok=['full_status'], to_send=True),
-        'port':               IntegerProp(default=7772, fill_brok=['full_status']),
+        'port':               IntegerProp(default=7773, fill_brok=['full_status']),
         'manage_sub_realms':  BoolProp(default=True, fill_brok=['full_status']),
         'manage_arbiters':    BoolProp(default=False, fill_brok=['full_status'], to_send=True),
         'direct_routing':     BoolProp(default=False, fill_brok=['full_status'], to_send=True),
@@ -55,28 +51,26 @@ class ReceiverLink(SatelliteLink):
     def register_to_my_realm(self):
         self.realm.receivers.append(self)
 
-    def push_host_names(self, data):
-        sched_id = data["sched_id"]
-        hnames = data["hnames"]
+    def prepare_for_conf(self):
+        super().prepare_for_conf()
+        # The configurations whose host names were taken by the receiver
+        self.known_host_names = set()
+
+    def put_conf(self, conf):
+        # Maybe it needs one because it was restarted: then it does not know any host
+        self.known_host_names = set()
+        return super().put_conf(conf)
+
+    def push_host_names(self, sched_id, hnames):
+        """Tell to which scheduler the commands about these hosts go, for direct_routing."""
         try:
-            if self.con is None:
-                self.create_connection()
-            logger.info(" (%s)", self.uri)
-
-            # If the connection failed to initialize, bail out
-            if self.con is None:
-                self.add_failed_check_attempt()
-                return
-
-            # r = self.con.push_host_names(sched_id, hnames)
-            self.con.get('ping')
-            self.con.put(
-                'push_host_names',
-                serialize({'sched_id': sched_id, 'hnames': hnames}),
-                wait='long'
-            )
-        except HTTPException as exp:
+            with self.connection() as con:
+                con.get('ping')
+                con.post('push_host_names', {'sched_id': sched_id, 'hnames': hnames}, wait='long')
+        except HTTPExceptions as exp:
             self.add_failed_check_attempt(reason=str(exp))
+            return
+        self.known_host_names.add(sched_id)
 
 
 class ReceiverLinks(SatelliteLinks):

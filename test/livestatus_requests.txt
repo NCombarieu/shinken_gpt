@@ -1,0 +1,1002 @@
+# Requests of real Livestatus clients (Check_MK Multisite and Thruk), one per paragraph,
+# taken from the test suites of the original mod-livestatus module.
+
+GET status
+Columns: livestatus_version program_version program_start
+
+GET status
+Columns: service_checks_rate host_checks_rate external_commands_rate connections_rate forks_rate log_messages_rate cached_log_messages
+
+GET hosts
+Columns: name custom_variable_names custom_variable_values services
+
+GET services
+Columns: service_in_notification_period service_last_check service_action_url_expanded service_comments_with_info service_icon_image service_notifications_enabled service_check_command service_custom_variable_names service_perf_data service_scheduled_downtime_depth service_accept_passive_checks host_state service_has_been_checked service_notes_url_expanded service_downtimes service_modified_attributes_list service_custom_variable_values service_acknowledged service_plugin_output host_has_been_checked service_last_state_change service_description service_active_checks_enabled service_pnpgraph_present host_name service_is_flapping service_state
+Filter: host_name = test_host_0
+Limit: 1001
+
+GET services
+Columns: service_in_notification_period service_last_check service_action_url_expanded service_long_plugin_output service_last_notification service_latency service_comments_with_info service_has_been_checked service_notifications_enabled service_contact_groups service_next_check service_check_command service_custom_variable_names service_perf_data service_max_check_attempts service_groups service_scheduled_downtime_depth service_accept_passive_checks service_icon_image service_execution_time service_notes_url_expanded service_next_notification service_downtimes service_modified_attributes_list service_custom_variable_values service_acknowledged service_plugin_output service_last_state_change service_description service_current_attempt host_address service_active_checks_enabled service_check_type service_pnpgraph_present service_contacts service_notification_period host_name service_is_flapping service_state host_has_been_checked host_state
+Filter: service_description = Dummy Service
+Filter: host_name = test_host_0
+Limit: 1001
+
+GET log
+Columns: log_lineno host_name service_description
+Filter: log_time >= 1290000000
+Filter: class = 1
+Stats: state = 0
+Stats: state = 1
+Stats: state = 2
+Stats: state = 3
+Stats: state != 0
+Limit: 1001
+
+GET log
+Columns: log_state_type log_plugin_output log_state log_lineno host_name service_description log_time log_type
+Filter: log_time >= 1290000000
+Filter: class = 1
+Filter: class = 3
+Or: 2
+Limit: 1001
+
+GET servicegroups
+Columns: servicegroup_members_with_state servicegroup_alias servicegroup_name
+Limit: 1001
+
+GET servicegroups
+Columns: servicegroup_alias servicegroup_num_hosts_warn servicegroup_name servicegroup_num_hosts_crit servicegroup_num_hosts_ok servicegroup_num_hosts_unknown servicegroup_num_hosts_pending
+Limit: 1001
+
+GET status
+Columns: accept_passive_host_checks accept_passive_service_checks check_external_commands check_host_freshness check_service_freshness enable_event_handlers enable_flap_detection enable_notifications execute_host_checks execute_service_checks last_command_check last_log_rotation livestatus_version nagios_pid obsess_over_hosts obsess_over_services process_performance_data program_start program_version interval_length
+
+GET hosts
+Stats: check_type = 0
+StatsAnd: 1
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+StatsAnd: 1
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+
+GET hosts
+Filter: has_been_checked = 1
+Filter: check_type = 0
+Stats: sum execution_time
+Stats: sum latency
+Stats: sum percent_state_change
+Stats: min execution_time
+Stats: min latency
+Stats: min percent_state_change
+Stats: max execution_time
+Stats: max latency
+Stats: max percent_state_change
+
+GET hosts
+Filter: has_been_checked = 1
+Filter: check_type = 1
+Stats: sum percent_state_change
+Stats: min percent_state_change
+Stats: max percent_state_change
+
+GET services
+Stats: check_type = 0
+StatsAnd: 1
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+StatsAnd: 1
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: last_check >= 1290000000
+StatsAnd: 3
+
+GET services
+Filter: has_been_checked = 1
+Filter: check_type = 0
+Stats: sum execution_time
+Stats: sum latency
+Stats: sum percent_state_change
+Stats: min execution_time
+Stats: min latency
+Stats: min percent_state_change
+Stats: max execution_time
+Stats: max latency
+Stats: max percent_state_change
+
+GET services
+Filter: has_been_checked = 1
+Filter: check_type = 1
+Stats: sum percent_state_change
+Stats: min percent_state_change
+Stats: max percent_state_change
+
+GET hosts
+Stats: name !=
+StatsAnd: 1
+Stats: check_type = 0
+StatsAnd: 1
+Stats: check_type = 1
+StatsAnd: 1
+Stats: has_been_checked = 0
+StatsAnd: 1
+Stats: has_been_checked = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: has_been_checked = 0
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 0
+StatsAnd: 2
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 1
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: has_been_checked = 1
+Stats: state = 2
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: is_flapping = 1
+StatsAnd: 1
+Stats: flap_detection_enabled = 0
+StatsAnd: 1
+Stats: notifications_enabled = 0
+StatsAnd: 1
+Stats: event_handler_enabled = 0
+StatsAnd: 1
+Stats: check_type = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: check_type = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: accept_passive_checks = 0
+StatsAnd: 1
+Stats: state = 1
+Stats: childs !=
+StatsAnd: 2
+
+GET services
+Stats: description !=
+StatsAnd: 1
+Stats: check_type = 0
+StatsAnd: 1
+Stats: check_type = 1
+StatsAnd: 1
+Stats: has_been_checked = 0
+StatsAnd: 1
+Stats: has_been_checked = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: has_been_checked = 0
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 0
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 1
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: host_state != 0
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 1
+Stats: host_state = 0
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 6
+Stats: has_been_checked = 1
+Stats: state = 2
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: host_state != 0
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 2
+Stats: host_state = 0
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 6
+Stats: has_been_checked = 1
+Stats: state = 3
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: check_type = 0
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: active_checks_enabled = 0
+StatsAnd: 4
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: host_state != 0
+StatsAnd: 3
+Stats: has_been_checked = 1
+Stats: state = 3
+Stats: host_state = 0
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 6
+Stats: is_flapping = 1
+StatsAnd: 1
+Stats: flap_detection_enabled = 0
+StatsAnd: 1
+Stats: notifications_enabled = 0
+StatsAnd: 1
+Stats: event_handler_enabled = 0
+StatsAnd: 1
+Stats: check_type = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: check_type = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: accept_passive_checks = 0
+StatsAnd: 1
+
+GET comments
+Columns: author comment entry_time entry_type expires expire_time host_name id persistent service_description source type
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+
+GET downtimes
+Columns: author comment end_time entry_time fixed host_name id start_time service_description triggered_by
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+
+GET hosts
+Stats: name !=
+
+GET hosts
+Columns: accept_passive_checks acknowledged action_url action_url_expanded active_checks_enabled address alias check_command check_freshness check_interval check_options check_period check_type checks_enabled childs comments current_attempt current_notification_number event_handler_enabled execution_time custom_variable_names custom_variable_values first_notification_delay flap_detection_enabled groups has_been_checked high_flap_threshold icon_image icon_image_alt icon_image_expanded is_executing is_flapping last_check last_notification last_state_change latency long_plugin_output low_flap_threshold max_check_attempts name next_check notes notes_expanded notes_url notes_url_expanded notification_interval notification_period notifications_enabled num_hosts_crit num_hosts_ok num_hosts_pending num_hosts_unknown num_hosts_warn num_hosts obsess_over_host parents percent_state_change perf_data plugin_output process_performance_data retry_interval scheduled_downtime_depth state state_type modified_attributes_list
+Limit: 150
+
+GET hosts
+Columns: accept_passive_checks acknowledged action_url action_url_expanded active_checks_enabled address alias check_command check_freshness check_interval check_options check_period check_type checks_enabled childs comments current_attempt current_notification_number event_handler_enabled execution_time custom_variable_names custom_variable_values first_notification_delay flap_detection_enabled groups has_been_checked high_flap_threshold icon_image icon_image_alt icon_image_expanded is_executing is_flapping last_check last_notification last_state_change latency long_plugin_output low_flap_threshold max_check_attempts name next_check notes notes_expanded notes_url notes_url_expanded notification_interval notification_period notifications_enabled num_hosts_crit num_hosts_ok num_hosts_pending num_hosts_unknown num_hosts_warn num_hosts obsess_over_host parents percent_state_change perf_data plugin_output process_performance_data retry_interval scheduled_downtime_depth state state_type modified_attributes_list
+Filter: name = test_host_0
+
+GET comments
+Columns: author comment entry_time entry_type expires expire_time host_name id persistent service_description source type
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: host_name = test_host_0
+Filter: service_description =
+
+GET downtimes
+Columns: author comment end_time entry_time fixed host_name id start_time service_description triggered_by
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: host_name = test_host_0
+Filter: service_description =
+
+GET services
+Columns: accept_passive_checks acknowledged action_url action_url_expanded active_checks_enabled check_command check_interval check_options check_period check_type checks_enabled comments current_attempt current_notification_number description event_handler event_handler_enabled custom_variable_names custom_variable_values execution_time first_notification_delay flap_detection_enabled groups has_been_checked high_flap_threshold host_acknowledged host_action_url_expanded host_active_checks_enabled host_address host_alias host_checks_enabled host_check_type host_comments host_groups host_has_been_checked host_icon_image_expanded host_icon_image_alt host_is_executing host_is_flapping host_name host_notes_url_expanded host_notifications_enabled host_scheduled_downtime_depth host_state host_accept_passive_checks icon_image icon_image_alt icon_image_expanded is_executing is_flapping last_check last_notification last_state_change latency long_plugin_output low_flap_threshold max_check_attempts next_check notes notes_expanded notes_url notes_url_expanded notification_interval notification_period notifications_enabled obsess_over_service percent_state_change perf_data plugin_output process_performance_data retry_interval scheduled_downtime_depth state state_type modified_attributes_list
+Filter: host_name = test_host_0
+Limit: 150
+
+GET services
+Stats: description !=
+
+GET services
+Columns: accept_passive_checks acknowledged action_url action_url_expanded active_checks_enabled check_command check_interval check_options check_period check_type checks_enabled comments current_attempt current_notification_number description event_handler event_handler_enabled custom_variable_names custom_variable_values execution_time first_notification_delay flap_detection_enabled groups has_been_checked high_flap_threshold host_acknowledged host_action_url_expanded host_active_checks_enabled host_address host_alias host_checks_enabled host_check_type host_comments host_groups host_has_been_checked host_icon_image_expanded host_icon_image_alt host_is_executing host_is_flapping host_name host_notes_url_expanded host_notifications_enabled host_scheduled_downtime_depth host_state host_accept_passive_checks icon_image icon_image_alt icon_image_expanded is_executing is_flapping last_check last_notification last_state_change latency long_plugin_output low_flap_threshold max_check_attempts next_check notes notes_expanded notes_url notes_url_expanded notification_interval notification_period notifications_enabled obsess_over_service percent_state_change perf_data plugin_output process_performance_data retry_interval scheduled_downtime_depth state state_type modified_attributes_list
+Limit: 150
+
+GET services
+Columns: accept_passive_checks acknowledged action_url action_url_expanded active_checks_enabled check_command check_interval check_options check_period check_type checks_enabled comments current_attempt current_notification_number description event_handler event_handler_enabled custom_variable_names custom_variable_values execution_time first_notification_delay flap_detection_enabled groups has_been_checked high_flap_threshold host_acknowledged host_action_url_expanded host_active_checks_enabled host_address host_alias host_checks_enabled host_check_type host_comments host_groups host_has_been_checked host_icon_image_expanded host_icon_image_alt host_is_executing host_is_flapping host_name host_notes_url_expanded host_notifications_enabled host_scheduled_downtime_depth host_state host_accept_passive_checks icon_image icon_image_alt icon_image_expanded is_executing is_flapping last_check last_notification last_state_change latency long_plugin_output low_flap_threshold max_check_attempts next_check notes notes_expanded notes_url notes_url_expanded notification_interval notification_period notifications_enabled obsess_over_service percent_state_change perf_data plugin_output process_performance_data retry_interval scheduled_downtime_depth state state_type modified_attributes_list
+Filter: host_name = test_host_0
+Filter: description = Dummy Service
+
+GET comments
+Columns: author comment entry_time entry_type expires expire_time host_name id persistent service_description source type
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: host_name = test_host_0
+Filter: service_description = Dummy Service
+
+GET downtimes
+Columns: author comment end_time entry_time fixed host_name id start_time service_description triggered_by
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: host_name = test_host_0
+Filter: service_description = Dummy Service
+
+GET services
+Columns: host_name service_description state check_type
+Filter: host_name = test_host_0
+Filter: description = test_ok_0
+
+GET services
+Columns: host_name description state state_type plugin_output host_state host_state_type host_plugin_output
+Filter: host_state != 0
+
+GET services
+Columns: host_name description modified_attributes modified_attributes_list
+Filter: host_name = test_host_0
+Filter: description = test_ok_0
+
+GET hosts
+Stats: name !=
+Stats: check_type = 0
+Stats: check_type = 1
+Stats: has_been_checked = 1
+Stats: state = 0
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 1
+StatsAnd: 2
+Stats: has_been_checked = 1
+Stats: state = 2
+StatsAnd: 2
+Stats: has_been_checked = 0
+Stats: has_been_checked = 0
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: has_been_checked = 0
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 2
+Stats: state = 0
+Stats: has_been_checked = 1
+Stats: active_checks_enabled = 0
+StatsAnd: 3
+Stats: state = 0
+Stats: has_been_checked = 1
+Stats: scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: state = 1
+Stats: has_been_checked = 1
+Stats: acknowledged = 1
+StatsAnd: 3
+Stats: state = 1
+Stats: scheduled_downtime_depth > 0
+Stats: has_been_checked = 1
+StatsAnd: 3
+Stats: state = 1
+Stats: active_checks_enabled = 0
+Stats: has_been_checked = 1
+StatsAnd: 3
+Stats: state = 1
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: has_been_checked = 1
+StatsAnd: 5
+Stats: state = 2
+Stats: acknowledged = 1
+Stats: has_been_checked = 1
+StatsAnd: 3
+Stats: state = 2
+Stats: scheduled_downtime_depth > 0
+Stats: has_been_checked = 1
+StatsAnd: 3
+Stats: state = 2
+Stats: active_checks_enabled = 0
+StatsAnd: 2
+Stats: state = 2
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: has_been_checked = 1
+StatsAnd: 5
+Stats: is_flapping = 1
+Stats: flap_detection_enabled = 0
+Stats: notifications_enabled = 0
+Stats: event_handler_enabled = 0
+Stats: active_checks_enabled = 0
+Stats: accept_passive_checks = 0
+Stats: state = 1
+Stats: childs !=
+StatsAnd: 2
+
+GET comments
+Columns: host_name source type author comment entry_time entry_type expire_time
+Filter: service_description =
+
+GET hosts
+Columns: comments has_been_checked state name address acknowledged notifications_enabled active_checks_enabled is_flapping scheduled_downtime_depth is_executing notes_url_expanded action_url_expanded icon_image_expanded icon_image_alt last_check last_state_change plugin_output next_check long_plugin_output
+
+GET services
+Filter: has_been_checked = 1
+Filter: check_type = 0
+Stats: sum has_been_checked
+Stats: sum latency
+Stats: sum execution_time
+Stats: min latency
+Stats: min execution_time
+Stats: max latency
+Stats: max execution_time
+
+GET services
+Filter: has_been_checked = 1
+Filter: check_type = 0
+Stats: sum has_been_checked as has_been_checked
+Stats: sum latency as latency_sum
+Stats: sum execution_time as execution_time_sum
+Stats: min latency as latency_min
+Stats: min execution_time as execution_time_min
+Stats: max latency as latency_max
+Stats: max execution_time as execution_time_max
+
+GET hostgroups
+Columns: name num_services_pending num_services_ok num_services_warn num_services_crit num_services_unknown worst_service_state worst_service_hard_state
+
+GET comments
+Columns: host_name service_description id source type author comment entry_time entry_type persistent expire_time expires
+Filter: service_description !=
+
+GET comments
+Columns: author entry_type expires expire_time host_name id persistent service_description source type
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+
+GET log
+Filter: options ~ ;HARD;
+Filter: type = HOST ALERT
+Filter: time >= 1290000000
+Filter: time <= 1290000000
+Filter: current_service_description !=
+Filter: service_description =
+Filter: host_name !=
+And: 2
+Filter: service_description =
+Filter: host_name =
+And: 2
+Or: 3
+Columns: time state state_type host_name service_description current_host_groups current_service_groups plugin_output
+
+GET services
+Columns: host_name service_description event_handler_enabled event_handler
+Filter: host_name = test_host_0
+Filter: description = test_ok_0
+
+GET services
+Columns: host_name service_description action_url
+Filter: host_name = test_host_0
+Filter: service_description = test_ok_0
+
+GET services
+Columns: host_name service_description action_url_expanded
+Filter: host_name = test_host_0
+Filter: service_description = test_ok_0
+
+GET services
+Columns: host_name service_description icon_image_expanded
+Filter: host_name = test_host_0
+Filter: service_description = test_ok_0
+
+GET services
+Columns: host_name service_description notes_url_expanded
+Filter: host_name = test_host_0
+Filter: service_description = test_ok_0
+
+GET services
+Columns: host_name service_description custom_variable_names custom_variable_values
+Filter: host_name = test_host_0
+Filter: service_description = test_ok_0
+
+GET hostsbygroup
+Columns: host_name hostgroup_name host_services_with_state host_services
+Filter: host_name = test_host_0
+
+GET log
+Filter: current_host_name =
+Filter: current_service_description =
+And: 2
+Columns: message current_service_groups
+
+GET hosts
+Filter: has_been_checked = 10
+Filter: check_type = 10
+Stats: sum percent_state_change
+Stats: min percent_state_change
+Stats: max percent_state_change
+
+GET services
+Filter: contacts >= test_contact
+Stats: state != 9999
+Stats: state = 0
+Stats: state = 1
+Stats: state = 2
+Stats: state = 3
+StatsGroupBy: host_name
+
+GET log
+Columns: host_name service_description
+Filter: log_time >= 1290000000
+Filter: class = 1
+Stats: state = 0
+Stats: state = 1
+Stats: state = 2
+Stats: state = 3
+Stats: state != 0
+Limit: 1001
+
+GET services
+Filter: host_name = test_host_0
+Filter: description = test_ok_0
+Columns: description host_name display_name
+
+GET services
+Columns: host_name description
+Filter: host_name = test_host_005
+Filter: description = test_ok_00
+
+GET services
+Columns: host_name description
+
+GET services
+Columns: host_name description
+Filter: host_name = test_host_005
+Filter: description = test_ok_00
+And: 2
+Negate:
+
+GET hosts
+Columns: host_name num_services
+Filter: host_name = test_host_005
+
+GET services
+Columns: host_name description
+Filter: host_name = test_host_005
+Filter: description = test_ok_00
+Negate:
+
+GET hosts
+Columns: name num_services_ok num_services_warn num_services_crit num_services_unknown worst_service_state worst_service_hard_state
+Filter: name = test_host_005
+
+GET hosts
+Columns: num_services_warn num_services_crit num_services_unknown worst_service_state worst_service_hard_state
+Filter: name = test_host_005
+
+GET hostgroups
+Columns: name num_services_ok num_services_warn num_services_crit num_services_unknown worst_service_state worst_service_hard_state
+Filter: name = hostgroup_01
+
+GET hostgroups
+Columns: num_services_warn num_services_crit num_services_unknown worst_service_state worst_service_hard_state
+Filter: name = hostgroup_01
+
+GET hostsbygroup
+Columns: host_name hostgroup_name
+
+GET servicesbyhostgroup
+Filter: host_groups >= up
+Stats: has_been_checked = 0
+Stats: state = 0
+Stats: has_been_checked != 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 4
+Stats: state = 0
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: state = 1
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 1
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 1
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 2
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 2
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 2
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 3
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 3
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 3
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+StatsGroupBy: hostgroup_name
+
+GET servicesbyhostgroup
+Stats: has_been_checked = 0
+Stats: state = 0
+Stats: has_been_checked != 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 4
+Stats: state = 0
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsAnd: 3
+Stats: state = 1
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 1
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 1
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 2
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 2
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 2
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 3
+Stats: acknowledged = 0
+Stats: host_acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+StatsAnd: 5
+Stats: state = 3
+Stats: acknowledged = 1
+Stats: host_acknowledged = 1
+StatsOr: 2
+StatsAnd: 2
+Stats: state = 3
+Stats: scheduled_downtime_depth > 0
+Stats: host_scheduled_downtime_depth > 0
+StatsOr: 2
+StatsAnd: 2
+StatsGroupBy: hostgroup_name
+
+GET servicegroups
+Columns: name members
+Filter: name = servicegroup_01
+
+GET services
+Columns: host_name service_description state
+Filter: state != 0
+
+GET services
+Limit: 3
+Columns: host_name service_description state
+Filter: state != 0
+
+GET services
+Columns: host_name service_description state
+
+GET comments
+Columns: author comment entry_time entry_type expires expire_time host_name id persistent service_description source type
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: comment ~~ 99
+Filter: author ~~ 99
+Or: 2
+
+GET downtimes
+Columns: author comment end_time entry_time fixed host_name id start_time service_description triggered_by
+Filter: service_description !=
+Filter: service_description =
+Or: 2
+Filter: comment ~~ 99
+Filter: author ~~ 99
+Or: 2
+
+GET services
+Columns: host_has_been_checked host_name host_state
+Filter: description ~~ 99
+Filter: groups >= 99
+Filter: plugin_output ~~ 99
+Filter: long_plugin_output ~~ 99
+Filter: host_name ~~ 99
+Filter: host_alias ~~ 99
+Filter: host_address ~~ 99
+Filter: host_groups >= 99
+Filter: host_comments >= -1
+Filter: host_downtimes >= -1
+Filter: comments >= -1
+Filter: downtimes >= -1
+Or: 4
+Or: 9
+
+GET hosts
+Filter: name = test_router_0
+Columns: name display_name
+
+GET services
+Filter: host_name = test_host_000
+Filter: description = test_unknown_00
+Columns: description host_name display_name
+
+GET hosts
+Stats: state >= 0
+Stats: state > 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 2
+Stats: state > 0
+Stats: scheduled_downtime_depth = 0
+Stats: acknowledged = 0
+StatsAnd: 3
+Filter: custom_variable_names < _REALNAME
+
+GET hosts
+Columns: name state has_been_checked worst_service_state scheduled_downtime_depth
+Filter: custom_variable_names < _REALNAME
+
+GET services
+Stats: state >= 0
+Stats: state > 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+Stats: host_state = 0
+StatsAnd: 4
+Stats: state > 0
+Stats: scheduled_downtime_depth = 0
+Stats: host_scheduled_downtime_depth = 0
+Stats: acknowledged = 0
+Stats: host_state = 0
+StatsAnd: 5
+Filter: host_custom_variable_names < _REALNAME
+
+GET hosts
+Columns: name state worst_service_state
+Filter: custom_variable_names >= _REALNAME
+
+GET hosts
+Columns: name state worst_service_state
+Filter: custom_variable_names < _REALNAME
+Filter: state > 0
+Filter: worst_service_state > 0
+Or: 2
+
+GET hosts
+Columns: host_scheduled_downtime_depth host_num_hosts_pending host_pnpgraph_present host_comments_with_info host_num_hosts_crit host_icon_image host_in_notification_period host_custom_variable_values host_modified_attributes_list host_downtimes host_acknowledged host_custom_variable_names host_state host_accept_passive_checks host_has_been_checked host_check_command host_num_hosts_ok host_num_hosts_unknown host_notifications_enabled host_active_checks_enabled host_is_flapping host_action_url_expanded host_name host_num_hosts_warn host_notes_url_expanded
+Filter: host_custom_variable_names < _REALNAME
+Limit: 1001
+
+GET services
+Columns: service_in_notification_period service_last_check service_action_url_expanded service_comments_with_info service_icon_image service_notifications_enabled service_check_command service_custom_variable_names service_perf_data service_scheduled_downtime_depth service_accept_passive_checks host_state service_has_been_checked service_notes_url_expanded service_downtimes service_modified_attributes_list service_custom_variable_values service_acknowledged service_plugin_output host_has_been_checked service_last_state_change service_description service_active_checks_enabled service_pnpgraph_present host_name service_is_flapping service_state
+Filter: host_custom_variable_names < _REALNAME
+Filter: host_custom_variable_names < _REALNAME
+Limit: 1001

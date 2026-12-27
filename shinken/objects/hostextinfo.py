@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,22 +22,21 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 """ This is the main class for the Host ext info. In fact it's mainly
 about the configuration part. Parameters are merged in Hosts so it's
 no use in running part
 """
 
-import six
-from shinken.objects.item import Item, Items
+
+from .item import Item, Items
+
 from shinken.autoslots import AutoSlots
-from shinken.util import to_hostnames_list
-from shinken.property import StringProp, ListProp
+from shinken.property import StringProp
 
 
-class HostExtInfo(six.with_metaclass(AutoSlots, Item)):
-
+# AutoSlots create the __slots__ with properties and
+# running_properties names
+class HostExtInfo(Item, metaclass=AutoSlots):
     id = 1  # zero is reserved for host (primary node for parents)
     my_type = 'hostextinfo'
 
@@ -95,7 +93,6 @@ class HostExtInfo(six.with_metaclass(AutoSlots, Item)):
     # host_name is needed
     def is_correct(self):
         state = True
-        cls = self.__class__
 
         return state
 
@@ -130,11 +127,11 @@ class HostsExtInfo(Items):
     # Merge extended host information into host
     def merge(self, hosts):
         for ei in self:
-            host_name = ei.get_name()
-            h = hosts.find_by_name(host_name)
-            if h is not None:
-                # FUUUUUUUUUUsion
-                self.merge_extinfo(h, ei)
+            for host_name in ei.get_name().split(','):
+                h = hosts.find_by_name(host_name.strip())
+                if h is not None:
+                    # FUUUUUUUUUUsion
+                    self.merge_extinfo(h, ei)
 
     def merge_extinfo(self, host, extinfo):
         properties = ['notes',
@@ -142,7 +139,8 @@ class HostsExtInfo(Items):
                       'icon_image',
                       'icon_image_alt',
                       'vrml_image',
-                      'statusmap_image']
+                      'statusmap_image',
+                      '3d_coords']
         # host properties have precedence over hostextinfo properties
         for p in properties:
             if getattr(host, p) == '' and getattr(extinfo, p) != '':

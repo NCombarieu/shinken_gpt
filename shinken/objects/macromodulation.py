@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,11 +22,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 import time
 
-from shinken.objects.item import Item, Items
+from .item import Item, Items
+
 from shinken.property import StringProp
 from shinken.util import to_name_if_possible
 from shinken.log import logger
@@ -75,7 +73,7 @@ class MacroModulation(Item):
         for prop, entry in cls.properties.items():
             if prop not in cls._special_properties:
                 if not hasattr(self, prop) and entry.required:
-                    logger.warning(
+                    logger.error(
                         "[macromodulation::%s] %s property not set", self.get_name(), prop
                     )
                     state = False  # Bad boy...

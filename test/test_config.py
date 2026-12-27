@@ -22,8 +22,7 @@
 # This file is used to test reading and processing of config files
 #
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
+from __future__ import absolute_import
 from shinken_test import *
 
 
@@ -37,7 +36,6 @@ class TestConfig(ShinkenTest):
         # in the main config file
         #
         self.assertFalse(self.conf.conf_is_correct)
-        #self.show_logs()
 
 
 if __name__ == '__main__':

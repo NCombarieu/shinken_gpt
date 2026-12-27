@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,15 +22,14 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
 from copy import copy
 
-from shinken.objects.item import Item, Items
+from .item import Item, Items
 from shinken.objects.matchingitem import MatchingItem
-from shinken.objects.service import Service
-from shinken.objects.host import Host
-from shinken.property import StringProp, ListProp, IntegerProp
+from .service import Service
+from .host import Host
+from shinken.log import logger
+from shinken.property import StringProp, ListProp, IntegerProp, PythonizeError
 
 
 class Discoveryrule(MatchingItem):
@@ -43,9 +41,6 @@ class Discoveryrule(MatchingItem):
         'discoveryrule_name':    StringProp(),
         'creation_type':         StringProp(default='service'),
         'discoveryrule_order':   IntegerProp(default=0),
-        # 'check_command':         StringProp (),
-        # 'service_description':   StringProp (),
-        # 'use':                   StringProp(),
     })
 
     running_properties = {
@@ -96,9 +91,14 @@ class Discoveryrule(MatchingItem):
         # in writing properties if start with + (means 'add this')
         # in writing properties if start with - (means 'del this')
         for key in params:
-            # Some key are quite special
-            if key in cls.properties:
-                setattr(self, key, params[key])
+            # Some key are quite special. The use is for the object to create: a
+            # rule has no template
+            if key in cls.properties and key != 'use':
+                try:
+                    setattr(self, key, cls.properties[key].pythonize(params[key]))
+                except (PythonizeError, ValueError) as exp:
+                    logger.warning("[discovery] rule %s: bad value for %s, the default one is "
+                                   "used: %s", params.get('discoveryrule_name', ''), key, exp)
             elif (key in ['use'] or
                   key.startswith('+') or
                   key.startswith('-') or

@@ -1,5 +1,4 @@
 #!/usr/bin/env python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,19 +22,16 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
-
-import six
 import time
 
-#from .action import Action
-from shinken.action import Action
+from .action import Action
 from shinken.property import IntegerProp, StringProp, FloatProp, BoolProp
 from shinken.autoslots import AutoSlots
 
-""" TODO: Add some comment about this class for the doc"""
-class EventHandler(six.with_metaclass(AutoSlots, Action)):
 
+# AutoSlots create the __slots__ with properties and
+# running_properties names
+class EventHandler(Action, metaclass=AutoSlots):
     my_type = 'eventhandler'
 
     properties = {
@@ -47,7 +43,7 @@ class EventHandler(six.with_metaclass(AutoSlots, Action)):
         'output':         StringProp(default=''),
         'long_output':    StringProp(default=''),
         't_to_go':        StringProp(default=0),
-        'check_time':     StringProp(default=0),
+        'check_time':     IntegerProp(default=0),
         'execution_time': FloatProp(default=0),
         'u_time':         FloatProp(default=0.0),
         's_time':         FloatProp(default=0.0),
@@ -55,16 +51,16 @@ class EventHandler(six.with_metaclass(AutoSlots, Action)):
         'perf_data':      StringProp(default=''),
         'sched_id':       IntegerProp(default=0),
         'timeout':        IntegerProp(default=10),
-        'check_time':     IntegerProp(default=0),
         'command':        StringProp(default=''),
         'module_type':    StringProp(default='fork'),
         'worker':         StringProp(default='none'),
+        # When it was given to its worker. Not set before.
+        'polled_at':      IntegerProp(default=0),
         'reactionner_tag':     StringProp(default='None'),
         'is_snapshot':    BoolProp(default=False),
         'priority':       IntegerProp(default=100),
     }
 
-    # id = 0  #Is common to Actions
     def __init__(self, command, id=None, ref=None, timeout=10, env={},
                  module_type='fork', reactionner_tag='None',
                  is_snapshot=False, priority=100):
@@ -87,7 +83,7 @@ class EventHandler(six.with_metaclass(AutoSlots, Action)):
         self.u_time = 0
         self.s_time = 0
         self.perf_data = ''
-        self.env = {}
+        self.env = env
         self.module_type = module_type
         self.worker = 'none'
         self.reactionner_tag = reactionner_tag
@@ -127,6 +123,8 @@ class EventHandler(six.with_metaclass(AutoSlots, Action)):
         return self.id
 
 
+    # Call by pickle to dataify the comment
+    # because we DO NOT WANT REF in this pickleisation!
     def __getstate__(self):
         cls = self.__class__
         # id is not in *_properties

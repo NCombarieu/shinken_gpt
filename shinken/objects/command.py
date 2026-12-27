@@ -1,5 +1,4 @@
 #!/usr/bin/python
-
 # -*- coding: utf-8 -*-
 
 # Copyright (C) 2009-2014:
@@ -23,24 +22,15 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Shinken.  If not, see <http://www.gnu.org/licenses/>.
 
-from __future__ import absolute_import, division, print_function, unicode_literals
 
-import six
-from shinken.objects.item import Item, Items
-from shinken.brok import Brok
-from shinken.property import StringProp, IntegerProp, BoolProp
+from .item import Item, Items
+from shinken.property import StringProp, IntegerProp, BoolProp, PythonizeError
 from shinken.autoslots import AutoSlots
 
 
-# Ok, slots are fun: you cannot set the __autoslots__
-# on the same class you use, fun isn't it? So we define*
-# a dummy useless class to get such :)
-class DummyCommand(object):
-    pass
-
-
-class Command(six.with_metaclass(AutoSlots, Item)):
-
+# AutoSlots create the __slots__ with properties and
+# running_properties names
+class Command(Item, metaclass=AutoSlots):
     id = 0
     my_type = "command"
 
@@ -58,7 +48,6 @@ class Command(six.with_metaclass(AutoSlots, Item)):
 
     def __init__(self, params={}):
         setattr(self, 'id', self.__class__.id)
-        # self.id = self.__class__.id
         self.__class__.id += 1
 
         self.init_running_properties()
@@ -71,16 +60,23 @@ class Command(six.with_metaclass(AutoSlots, Item)):
             # Manage customs values
             if key.startswith('_'):
                 self.customs[key.upper()] = params[key]
+            # Our own properties need the good type: the string '0' is true
+            elif key in self.properties and key not in Item.properties:
+                try:
+                    setattr(self, key, self.properties[key].pythonize(params[key]))
+                except (PythonizeError, ValueError) as exp:
+                    self.configuration_errors.append(
+                        "Error while pythonizing parameter '%s': %s" % (key, exp))
             else:
                 setattr(self, key, params[key])
 
         if not hasattr(self, 'timeout'):
-            self.timeout = '-1'
+            self.timeout = -1
 
         if not hasattr(self, 'poller_tag'):
             self.poller_tag = 'None'
         if not hasattr(self, 'enable_environment_macros'):
-            self.enable_environment_macros = 0
+            self.enable_environment_macros = False
         if not hasattr(self, 'reactionner_tag'):
             self.reactionner_tag = 'None'
         if not hasattr(self, 'module_type'):
@@ -111,10 +107,10 @@ class Command(six.with_metaclass(AutoSlots, Item)):
             if brok_type in entry.fill_brok:
                 if hasattr(self, prop):
                     data[prop] = getattr(self, prop)
-                # elif 'default' in entry[prop]:
-                #    data[prop] = entry.default
 
 
+    # Call by pickle to dataify the comment
+    # because we DO NOT WANT REF in this pickleisation!
     def __getstate__(self):
         cls = self.__class__
         # id is not in *_properties
@@ -141,8 +137,8 @@ class Command(six.with_metaclass(AutoSlots, Item)):
     # In 1.0 we move to a dict save. Before, it was
     # a tuple save, like
     # ({'id': 11}, {'poller_tag': 'None', 'reactionner_tag': 'None',
-    # 'command_line': '/usr/local/nagios/bin/rss-multiuser',
-    # 'module_type': 'fork', 'command_name': 'notify-by-rss'})
+    # 'command_line': u'/usr/local/nagios/bin/rss-multiuser',
+    # 'module_type': 'fork', 'command_name': u'notify-by-rss'})
     def __setstate_pre_1_0__(self, state):
         for d in state:
             for k, v in d.items():
