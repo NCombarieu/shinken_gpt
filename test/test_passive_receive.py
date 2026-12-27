@@ -60,7 +60,7 @@ def livestatus(monkeypatch):
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    monkeypatch.setenv("SHINKEN_LIVESTATUS", "127.0.0.1:%d" % server.server_address[1])
+    monkeypatch.setenv("SHINKEN_PASSIVE_LIVESTATUS", "127.0.0.1:%d" % server.server_address[1])
     monkeypatch.setenv("SHINKEN_PASSIVE_HOST", "srv-web01")
     monkeypatch.delenv("SSH_ORIGINAL_COMMAND", raising=False)
     yield server
@@ -155,7 +155,7 @@ def test_remote_command_is_refused(livestatus, monkeypatch, capsys):
 
 
 def test_livestatus_down(monkeypatch, capsys):
-    monkeypatch.setenv("SHINKEN_LIVESTATUS", "127.0.0.1:1")
+    monkeypatch.setenv("SHINKEN_PASSIVE_LIVESTATUS", "127.0.0.1:1")
     monkeypatch.setenv("SHINKEN_PASSIVE_HOST", "srv-web01")
     monkeypatch.delenv("SSH_ORIGINAL_COMMAND", raising=False)
     code, out = run(monkeypatch, capsys, "srv-web01\tBackup\t0\tOK\n")
@@ -199,7 +199,7 @@ def test_environment_cannot_override_binding(livestatus, monkeypatch, capsys, ss
     monkeypatch.setenv("SHINKEN_PASSIVE_HOST", "srv-db01")
     monkeypatch.setenv("SSH_USER_AUTH", auth_info(directory, KEY_WEB))
     monkeypatch.setattr("sys.stdin", io.StringIO("srv-db01\tBackup\t0\tOK\n"))
-    code = receiver.main(["--livestatus", os.environ["SHINKEN_LIVESTATUS"],
+    code = receiver.main(["--livestatus", os.environ["SHINKEN_PASSIVE_LIVESTATUS"],
                           "--authorized-keys", str(authorized)])
     out = capsys.readouterr().out
     assert code == 1 and "may only send results for srv-web01" in out

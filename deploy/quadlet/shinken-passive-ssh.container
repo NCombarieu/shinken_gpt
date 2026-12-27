@@ -15,7 +15,7 @@ Network=shinken.network
 # (PodmanArgs : la clé NetworkAlias= n'existe que depuis Podman 5.2)
 PodmanArgs=--network-alias=passive-ssh
 Environment=TZ=Europe/Paris
-Environment=SHINKEN_LIVESTATUS=broker:50000
+Environment=SHINKEN_PASSIVE_LIVESTATUS=broker:50000
 PublishPort=2222:2222
 Volume=%h/shinken/etc:/etc/shinken:ro,z
 # Volume propre (HOME du compte sshd, clé d'hôte), jamais partagé

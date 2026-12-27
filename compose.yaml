@@ -164,7 +164,7 @@ services:
     command: ["passive-ssh"]
     environment:
       TZ: ${TZ:-Europe/Paris}
-      SHINKEN_LIVESTATUS: broker:50000
+      SHINKEN_PASSIVE_LIVESTATUS: broker:50000
     ports:
       - "${SHINKEN_PASSIVE_PORT:-2222}:2222"
     # Volume propre : la clé d'hôte SSH ne doit pas être lisible par les autres

@@ -302,13 +302,15 @@ EOF
 }
 
 run_passive_sshd() {
-  state_dir="${SHINKEN_PASSIVE_STATE:-${data_root}/passive-ssh}"
-  runtime="${SHINKEN_PASSIVE_RUNTIME:-/tmp/shinken-sshd}"
-  authorized="${SHINKEN_PASSIVE_AUTHORIZED_KEYS:-${secrets_root}/passive/authorized_keys}"
-  port="${SHINKEN_PASSIVE_PORT:-2222}"
-  livestatus="${SHINKEN_LIVESTATUS:-broker:50000}"
+  # Fixed paths and port: compose.yaml and the quadlet publish 2222, and mount
+  # passive/authorized_keys with the configuration.
+  state_dir="${data_root}/passive-ssh"
+  runtime=/tmp/shinken-sshd
+  authorized="${secrets_root}/passive/authorized_keys"
+  port=2222
+  livestatus="${SHINKEN_PASSIVE_LIVESTATUS:-broker:50000}"
   case "$livestatus" in
-    *[!A-Za-z0-9.:_-]*|"") fail "invalid SHINKEN_LIVESTATUS=$livestatus (expected host:port)" 1 ;;
+    *[!A-Za-z0-9.:_-]*|"") fail "invalid SHINKEN_PASSIVE_LIVESTATUS=$livestatus (expected host:port)" 1 ;;
   esac
   mkdir -p "$state_dir" "$runtime"
   chmod 700 "$state_dir" "$runtime"

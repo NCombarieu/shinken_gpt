@@ -255,7 +255,7 @@ podman run -d --name lab-sshtarget --network "$NETWORK" --network-alias sshtarge
 podman run -d --name lab-passive-ssh --network "$NETWORK" --network-alias passive-ssh \
     --security-opt no-new-privileges --security-opt apparmor=unconfined --cap-drop ALL \
     --read-only --tmpfs /tmp:mode=1777 --tmpfs /run/shinken:mode=1777 \
-    -e SHINKEN_CONTAINER_DNS=1 -e TZ=Europe/Paris -e SHINKEN_LIVESTATUS=broker:50000 \
+    -e SHINKEN_CONTAINER_DNS=1 -e TZ=Europe/Paris -e SHINKEN_PASSIVE_LIVESTATUS=broker:50000 \
     -v "$CONFIG_DIR:/etc/shinken:ro,z" -v /var/lib/shinken \
     "$IMAGE" passive-ssh >/dev/null
 

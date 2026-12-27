@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: send results on stdin, do not pass a remote command")
         return 2
 
-    address = options.get("livestatus", os.environ.get("SHINKEN_LIVESTATUS", "broker:50000"))
+    address = options.get("livestatus", os.environ.get("SHINKEN_PASSIVE_LIVESTATUS", "broker:50000"))
     livestatus = Livestatus(address)
     try:
         host_passive, services = livestatus.known_objects(bound_host)
