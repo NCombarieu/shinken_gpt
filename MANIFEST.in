@@ -17,12 +17,14 @@ recursive-include packaging *
 recursive-include debian *
 recursive-include plugins-local *
 recursive-include integration *
+recursive-include contrib *
 recursive-include doc *
 recursive-include manpages *
 recursive-include test *
 prune etc/certs
 prune etc/ssh_keys
-include etc/certs/README.md etc/ssh_keys/README.md
+prune etc/passive
+include etc/certs/README.md etc/ssh_keys/README.md etc/passive/README.md
 # The account of the administrator. Its model is in libexec
 exclude etc/notify_by_xmpp.ini
 prune test/.pytest_cache
