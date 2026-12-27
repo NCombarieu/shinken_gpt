@@ -4,6 +4,8 @@
 # Usage : shinken-entrypoint <rôle> [options du daemon]
 #   rôle : arbiter | scheduler | poller | reactionner | broker | receiver
 #          check  (valide la configuration : shinken-arbiter -v, puis sort)
+#          passive-ssh (réception des résultats passifs par SSH,
+#                 doc/admin/recettes/passif-ssh.md)
 #          shell  (ouvre un /bin/sh)   ou toute autre commande, exécutée telle quelle.
 #   Les options vont au daemon. Sans « -c », il lit le fichier habituel de la
 #   configuration : shinken.cfg ou daemons/<rôle>d.ini.
@@ -53,6 +55,9 @@ set -eu
 role="${1:-arbiter}"
 [ "$#" -gt 0 ] && shift
 config_root="${SHINKEN_CONFIG:-/etc/shinken}"
+# passive/authorized_keys is read from the mounted configuration, never from the
+# runtime copy (config_root points to the copy once it is prepared).
+secrets_root="$config_root"
 
 # Répertoire de données commun aux six conteneurs
 data_root="${SHINKEN_DATA_DIR:-/var/lib/shinken}"
@@ -79,11 +84,11 @@ enabled() {
 case "$role" in
   arbiter|check) default_config=shinken.cfg ;;
   scheduler|broker|poller|reactionner|receiver) default_config="daemons/${role}d.ini" ;;
-  shell) default_config='' ;;
+  shell|passive-ssh) default_config='' ;;
   *)
     default_config=''
     command -v "$role" >/dev/null || fail "unknown role or command '${role}'. Roles: \
-arbiter scheduler poller reactionner broker receiver check shell" 127
+arbiter scheduler poller reactionner broker receiver check passive-ssh shell" 127
     ;;
 esac
 for arg in "$@"; do
@@ -296,6 +301,50 @@ EOF
   config_root="$runtime_root"
 }
 
+run_passive_sshd() {
+  # Fixed paths and port: compose.yaml and the quadlet publish 2222, and mount
+  # passive/authorized_keys with the configuration.
+  state_dir="${data_root}/passive-ssh"
+  runtime=/tmp/shinken-sshd
+  authorized="${secrets_root}/passive/authorized_keys"
+  port=2222
+  livestatus="${SHINKEN_PASSIVE_LIVESTATUS:-broker:50000}"
+  case "$livestatus" in
+    *[!A-Za-z0-9.:_-]*|"") fail "invalid SHINKEN_PASSIVE_LIVESTATUS=$livestatus (expected host:port)" 1 ;;
+  esac
+  mkdir -p "$state_dir" "$runtime"
+  chmod 700 "$state_dir" "$runtime"
+  [ -f "$state_dir/ssh_host_ed25519_key" ] \
+    || ssh-keygen -q -t ed25519 -N "" -f "$state_dir/ssh_host_ed25519_key"
+  if [ ! -r "$authorized" ]; then
+    fail "$authorized is missing or unreadable; no client could connect" 1
+  fi
+  # sshd (StrictModes) checks the ownership and modes of AuthorizedKeysFile
+  # and of every parent directory: use a private copy outside /tmp.
+  cp "$authorized" "$state_dir/authorized_keys"
+  chmod 600 "$state_dir/authorized_keys"
+  cat >"$runtime/sshd_config" <<EOF
+Port $port
+HostKey $state_dir/ssh_host_ed25519_key
+PidFile $runtime/sshd.pid
+AuthorizedKeysFile $state_dir/authorized_keys
+AllowUsers $(id -un)
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitUserEnvironment no
+PermitUserRC no
+ExposeAuthInfo yes
+ForceCommand /usr/local/bin/shinken-passive-receive --livestatus $livestatus --authorized-keys $state_dir/authorized_keys
+DisableForwarding yes
+PermitTTY no
+PrintMotd no
+LogLevel INFO
+EOF
+  exec /usr/sbin/sshd -D -e -f "$runtime/sshd_config"
+}
+
 case "$role" in
   arbiter|scheduler|broker|poller|reactionner|receiver)
     # The daemons would work and be healthy, but save nothing
@@ -325,6 +374,9 @@ case "$role" in
     ;;
   check)
     exec shinken-arbiter -v "$@"
+    ;;
+  passive-ssh)
+    run_passive_sshd
     ;;
   shell)
     exec /bin/sh "$@"

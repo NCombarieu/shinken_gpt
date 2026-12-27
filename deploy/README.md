@@ -25,6 +25,8 @@ podman build --format docker -t localhost/shinken:2.4.3 -t localhost/shinken:lat
 mkdir -p ~/.config/containers/systemd
 cp deploy/quadlet/* ~/.config/containers/systemd/
 systemctl --user daemon-reload
+# Facultatif, récepteur des résultats passifs par SSH (doc/admin/recettes/passif-ssh.md) :
+# cp deploy/quadlet-passive/* ~/.config/containers/systemd/
 
 # 4. Démarrage, et démarrage au boot sans session ouverte
 systemctl --user start shinken-arbiter.service   # démarre aussi les satellites

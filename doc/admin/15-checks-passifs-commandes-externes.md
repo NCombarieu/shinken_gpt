@@ -215,9 +215,16 @@ passive result of … comes from the future`, une fois par heure et par objet.
 ### 3. Soumettre depuis une autre machine
 
 Le port Livestatus n'est publié que sur `127.0.0.1` : ne l'ouvrez pas au
-réseau. Faites passer le résultat par SSH, avec une clé qui ne permet rien
-d'autre. Sur le serveur Shinken, dans `~/.ssh/authorized_keys` du compte dédié
-(une seule ligne) :
+réseau. Faites passer le résultat par SSH.
+
+**Méthode recommandée :** le récepteur SSH fourni (service `passive-ssh`).
+Chaque clé y est liée à un seul hôte, et seuls des résultats de checks sont
+acceptés : voir la recette
+[machines qui envoient leurs résultats par SSH](recettes/passif-ssh.md).
+
+**Sans ce récepteur**, un compte SSH du serveur peut relayer vers Livestatus
+avec une clé qui ne permet rien d'autre. Sur le serveur Shinken, dans
+`~/.ssh/authorized_keys` du compte dédié (une seule ligne) :
 
 ```
 command="nc -N 127.0.0.1 50000",restrict ssh-ed25519 AAAA... sauvegarde@srv-bdd-01

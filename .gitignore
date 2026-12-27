@@ -54,6 +54,8 @@ etc/certs/*
 !etc/certs/README.md
 etc/ssh_keys/*
 !etc/ssh_keys/README.md
+etc/passive/*
+!etc/passive/README.md
 # Secret shared by the daemons, when it is given with the configuration
 etc/shared_secret
 # Account of the notifications by XMPP

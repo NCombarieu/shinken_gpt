@@ -95,7 +95,7 @@ def test_versions_are_the_same():
     ("Containerfile", r"(?m)^ARG SHINKEN_VERSION=(.*)$"),
     ("compose.yaml", r"\$\{SHINKEN_VERSION:-(.*?)\}"),
     (".env.example", r"(?m)^SHINKEN_VERSION=(.*)$"),
-    ("deploy/quadlet/*.container", r"(?m)^Image=localhost/shinken:(.*)$"),
+    ("deploy/quadlet*/*.container", r"(?m)^Image=localhost/shinken:(.*)$"),
     ("integration/quadlet-lab.sh", r"(?m)^VERSION=(.*)$"),
     ("manpages/sources/*.rst", r"(?m)^:Version: +(.*)$"),
     ("manpages/manpages/*.8", r'(?m)^\.TH "\S+" "8" "\S+" "(.*?)" '),

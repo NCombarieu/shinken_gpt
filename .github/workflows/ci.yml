@@ -257,6 +257,8 @@ jobs:
           podman run --rm shinken:test sh -c 'test "$(id -u)" != 0'
           podman run --rm shinken:test python -c 'import argparse, os; assert os.path.exists(argparse.__cached__)'
           podman image inspect shinken:test --format '{{ index .Labels "org.opencontainers.image.version" }} {{ .Config.Healthcheck.Test }}'
+      - name: Every plugin referenced by etc/commands exists and loads
+        run: podman run --rm -v "$PWD/etc:/etc/shinken:ro" -v "$PWD/integration:/opt/integration:ro" shinken:test shell /opt/integration/check_image_plugins.sh
       - name: The image has the code of the repository, and nothing is missing
         run: |
           mkdir "$RUNNER_TEMP/image"

@@ -159,6 +159,8 @@ rm -r "$etc/README.md"
 rm -f "$etc/notify_by_xmpp.ini"
 rm -rf "$etc/certs" "$etc/ssh_keys"
 mkdir "$etc/certs" "$etc/ssh_keys"
+# Keys of the passive SSH receiver, that only the container image has
+rm -rf "$etc/passive"
 find "$etc" -type f -exec chmod 644 {} +
 
 adapt() {

@@ -18,6 +18,7 @@ Une variable à 0 ou 1 accepte aussi `true`, `yes`, `on`, `false`, `no` et `off`
 | `SHINKEN_MODULES_DIR` | conteneurs | `/usr/local/lib/shinken/modules` | Dossier des modules, écrit dans la configuration de tous les daemons. |
 | `SHINKEN_LIVESTATUS_HOST` | conteneurs | `0.0.0.0` | Adresse d'écoute de Livestatus dans le conteneur. |
 | `SHINKEN_STATUS_WEBUI_HOST` | conteneurs | `0.0.0.0` | Adresse d'écoute de `status-webui` dans le conteneur. |
+| `SHINKEN_PASSIVE_LIVESTATUS` | conteneur `passive-ssh` | `broker:50000` | Livestatus (`hôte:port`) où le récepteur SSH envoie les résultats passifs (doc/admin/recettes/passif-ssh.md). |
 | `SHINKEN_ROLE` | `shinken-healthcheck` |   | Daemon à tester, quand la commande n'a pas d'argument. |
 | `SHINKEN_MAX_LOOP_AGE` | `shinken-healthcheck` | `180` | Secondes depuis le dernier tour de la boucle principale, au-delà desquelles le daemon est déclaré bloqué. |
 | `MALLOC_ARENA_MAX` | scheduler | `2` en conteneur et avec les paquets | Nombre de réserves de mémoire libre de la bibliothèque C. Sans limite, la mémoire du scheduler grossit à chaque rechargement. |

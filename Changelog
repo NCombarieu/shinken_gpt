@@ -625,6 +625,17 @@ Shinken ChangeLog
         Del: scripts bin/launch_*.sh, bin/stop_*.sh, bin/restart_all_debug.sh, liens
              bin/shinken-*.py et external_commands/.
         Del: InfluxDB et Grafana dans compose.yaml (profil experimental-metrics).
+        Add: récepteur des résultats passifs envoyés par SSH : rôle passive-ssh de l'image,
+             service facultatif de compose.yaml (profil passive), quadlet dans
+             deploy/quadlet-passive/. Une clé par machine, liée à un seul hôte, seuls des
+             résultats de checks acceptés : doc/admin/recettes/passif-ssh.md. Variables
+             SHINKEN_PASSIVE_PORT et SHINKEN_PASSIVE_LIVESTATUS.
+        Add: image : modules Perl de SNMPv3 pour les scripts check_snmp_*.pl, bibliothèques
+             de check_mysql et check_pgsql, openssh-server. Aucune clé d'hôte SSH n'est
+             gardée dans l'image. Le compte shinken a /bin/sh pour shell, sans quoi sshd
+             refuse les commandes imposées.
+        Fix: shinken-healthcheck interroge localhost en IPv4 et en IPv6 : un daemon dont
+             l'adresse est localhost peut n'écouter que sur ::1.
         Del: le code pour Windows, Android et Python 2, et environ 2 700 lignes sans
              utilisateur.
 
@@ -643,6 +654,13 @@ Shinken ChangeLog
         Add: libexec/check_api_json.py (check d'API JSON : valeur attendue, seuils
              maximums ou minimums, jeton lu dans un fichier) et ses commandes
              etc/commands/check_api_json.cfg.
+        Add: modèle passive-service et commande check_passive_stale : un service passif
+             sans résultat depuis 15 minutes devient UNKNOWN.
+        Add: contrib/checks/ : clients shinken-passive-send (sh et PowerShell), commande
+             imposée shinken-checks pour check_by_ssh, exemple nsclient.ini (NRPE en TLS,
+             alias, script PowerShell) et check_example.ps1.
+        Add: recette des résultats passifs par SSH ; recettes Windows (NSClient++), SNMP
+             (v3 avec les scripts Manubulon) et Linux par SSH complétées.
         Add: un exemple complet de configuration, doc/exemples/fromagerie-vauquelin/ : une
              entreprise fictive sur deux sites, tous les types d'objets, 82 cas d'usage. Un
              tableau donne pour chacun le fichier et la page du guide.

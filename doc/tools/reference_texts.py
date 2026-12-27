@@ -1034,6 +1034,9 @@ ENVIRONMENT = [
      "Adresse d'écoute de Livestatus dans le conteneur."),
     ('SHINKEN_STATUS_WEBUI_HOST', 'conteneurs', '`0.0.0.0`',
      "Adresse d'écoute de `status-webui` dans le conteneur."),
+    ('SHINKEN_PASSIVE_LIVESTATUS', 'conteneur `passive-ssh`', '`broker:50000`',
+     "Livestatus (`hôte:port`) où le récepteur SSH envoie les résultats passifs "
+     "(doc/admin/recettes/passif-ssh.md)."),
     ('SHINKEN_ROLE', '`shinken-healthcheck`', '',
      "Daemon à tester, quand la commande n'a pas d'argument."),
     ('SHINKEN_MAX_LOOP_AGE', '`shinken-healthcheck`', '`180`',
